@@ -13,6 +13,8 @@ async function expectNothingRemoved(page: Page) {
 test("the canvas shows lineage, a decision goes through approval, and no removed figure appears", async ({ page }) => {
   const problems: string[] = [];
   page.on("pageerror", (e) => problems.push(e.message));
+  // The specs share one backend: set the approval this test is about, whatever an earlier spec left behind.
+  expect((await page.request.put("/api/settings", { data: { team_approval: "always" } })).ok()).toBe(true);
 
   await page.goto("/#/boardroom");
   const runway = page.getByTestId("kpi-runway");

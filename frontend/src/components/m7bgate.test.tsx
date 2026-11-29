@@ -109,7 +109,13 @@ describe("F28 chit-chat never becomes a topic or an open decision", () => {
   const dubai = { message: "Should we open a Dubai office?", subject: "A full Dubai office" };
 
   it("knows a decision question from small talk, meta-questions and requests", () => {
-    for (const q of ["Should we open a Dubai office?", "Can we afford two more engineers this year?", "Open a Dubai office"]) {
+    for (const q of [
+      "Should we open a Dubai office?",
+      "Can we afford two more engineers this year?",
+      "Open a Dubai office",
+      "Should we hire a sales agent in Dubai?",
+      "Should we hire a financial advisor?",
+    ]) {
       expect(isDecisionQuestion(q), q).toBe(true);
     }
     for (const q of [
@@ -200,7 +206,8 @@ describe("F33 nothing floats over content", () => {
       readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : e.name.endsWith(".tsx") && !e.name.includes("test") ? [join(dir, e.name)] : []));
     // A full-width bar the page leaves room for (the phone's Accept bar, inset-x-0) is docked, not floating.
     const floating = walk("src").filter((f) =>
-      (readFileSync(f, "utf-8").match(/className="[^"]*\bfixed\b[^"]*"/g) ?? []).some((c) => /bottom-\d/.test(c) && !c.includes("inset-x-0")),
+      // every quoted or template string (className="…", cn("…"), `…`) that makes something fixed at the bottom
+      (readFileSync(f, "utf-8").match(/["`][^"`]*\bfixed\b[^"`]*["`]/g) ?? []).some((c) => /bottom-\d/.test(c) && !c.includes("inset-x-0")),
     );
     expect(floating).toEqual([]);
   });
@@ -253,5 +260,20 @@ describe("F32 the Prioritisation Matrix explains itself", () => {
     fireEvent.focus(bubble);
     expect(screen.getByTestId("matrix-hint")).toHaveTextContent("Dubai office · value 4.0/5 · feasibility 2.0/5 · score 3.20 · rank 1");
     vi.unstubAllGlobals();
+  });
+});
+
+describe("F28 a re-run or memo of the decision stays the open decision", () => {
+  it("keeps runs with the same decision's frame, never small talk", async () => {
+    const { openDecision, decisionQuestion } = await import("@/lib/workspace");
+    const frame = { type: "new_office", subject: "A full Dubai office", options: [] } as never;
+    const run = (id: string, message: string, startedAt: string, withFrame = true) =>
+      ({ id, message, startedAt, frame: withFrame ? frame : null, decisionType: withFrame ? "new_office" : null }) as never;
+    const asked = run("a", "Should we open a Dubai office?", "2026-11-28T10:00:00Z");
+    const rerun = run("b", "Re-run the Financial Analyst assuming two hires", "2026-11-28T10:05:00Z");
+    const chat = { ...(run("c", "But right now I want him to explain", "2026-11-28T10:06:00Z") as object), frame: { type: "general", subject: "This decision" } } as never;
+    expect((openDecision([asked, rerun, chat]) as { id: string } | null)?.id).toBe("b");
+    expect(decisionQuestion([asked, rerun, chat])).toBe("Should we open a Dubai office?");
+    expect(openDecision([chat])).toBeNull();
   });
 });

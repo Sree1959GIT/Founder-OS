@@ -35,9 +35,36 @@ export function applyTheme(theme: Theme, root: HTMLElement = document.documentEl
   root.style.colorScheme = theme;
 }
 
+/** The theme on <html> now, kept current when it changes (for code that needs real colours, such as charts). */
+export function useThemeName(): Theme {
+  const read = () => (document.documentElement.dataset.theme === "light" ? "light" : "dark") as Theme;
+  const [name, setName] = useState<Theme>(read);
+  useEffect(() => {
+    const observer = new MutationObserver(() => setName(read()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
+  }, []);
+  return name;
+}
+
+/** A theme colour as a real colour string, read from the CSS custom property (SVG attributes need real colours). */
+export function cssColour(name: string, fallback: string): string {
+  if (typeof window === "undefined") return fallback;
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return value || fallback;
+}
+
 export function useTheme(): { theme: Theme; toggle: () => void } {
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.dataset.theme as Theme | undefined) ?? initialTheme());
   useEffect(() => applyTheme(theme), [theme]);
+  // Another FounderOS tab changed the theme: follow it.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === THEME_KEY && (e.newValue === "light" || e.newValue === "dark")) setTheme(e.newValue);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
   const toggle = useCallback(() => {
     setTheme((t) => {
       const next: Theme = t === "dark" ? "light" : "dark";

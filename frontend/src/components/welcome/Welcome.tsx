@@ -9,7 +9,7 @@ import type { HealthState } from "@/hooks/useHealth";
 import { unlockAudio } from "@/lib/audioUnlock";
 import { useVoice } from "@/lib/voiceContext";
 import { tableTopic } from "@/lib/format";
-import { useWorkspace, type RunView } from "@/lib/workspace";
+import { decisionQuestion, useWorkspace, type RunView } from "@/lib/workspace";
 import { cn } from "@/lib/utils";
 
 const EXAMPLES = ["Should we open a Dubai office?", "Can we afford two more engineers this year?", "Should we raise our prices by 10%?"];
@@ -37,7 +37,7 @@ export function KeyChip({ health }: { health: HealthState }) {
   );
 }
 
-const openTopic = (run: RunView) => tableTopic({ message: run.message, subject: run.frame?.subject }, null);
+const openTopic = (run: RunView, question: string | null) => tableTopic({ message: question ?? run.message, subject: run.frame?.subject }, null);
 
 export function Welcome({ health }: { health: HealthState }) {
   const { send, state, decisionRun } = useWorkspace();
@@ -51,6 +51,7 @@ export function Welcome({ health }: { health: HealthState }) {
     unlockAudio(); // iPhone Safari: the first tap unlocks sound for the Advisor's voice
     setText("");
     void send(q);
+    window.location.hash = "#/boardroom"; // the question opens the Boardroom (Home stays Welcome, F31)
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -65,7 +66,7 @@ export function Welcome({ health }: { health: HealthState }) {
             // Founder F22: an unfinished decision is offered in one line; it is never reopened by itself.
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-border bg-card py-1 pl-4 pr-1 text-[14px]" data-testid="open-decision">
               <span>
-                You have an open decision: <strong className="font-semibold">{openTopic(decisionRun)}</strong>.
+                You have an open decision: <strong className="font-semibold">{openTopic(decisionRun, decisionQuestion(Object.values(state.runs)))}</strong>.
               </span>
               <a
                 href="#/boardroom"

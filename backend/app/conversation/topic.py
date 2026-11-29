@@ -26,9 +26,10 @@ _ACTS = re.compile(
     re.I,
 )
 # About the app, its team or the conversation: never a decision.
+# A noun like "agent" or "advisor" on its own is not meta: "Should we hire a sales agent?" is a decision.
 _META = re.compile(
-    r"\b(?:you|your|yourself|advisor|agent|agents|team member|introduce|speaking|voice|microphone|this app|"
-    r"founderos)\b",
+    r"\b(?:(?:are|do|did|can|could|will|would|why)\s+you|introduce|speaking for|speak for|the agents|"
+    r"team members?|this app|founderos|microphone)\b",
     re.I,
 )
 _CHANGE_SPLIT = re.compile(r"\s*(?:\n\s*The founder then added:|· changed:)\s*", re.I)

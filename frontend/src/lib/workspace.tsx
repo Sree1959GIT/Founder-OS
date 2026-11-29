@@ -100,6 +100,30 @@ export type Turn =
     };
 
 /** The agents of a run, in the order they were spawned. */
+/**
+ * Founder F28: the open decision is the newest run of a real decision question, or a run that carries the same
+ * decision's frame (a change, a re-run of one agent, Accept writing its memo). Small talk never opens one.
+ */
+/** The question that opened the current decision (its re-runs and memo runs carry other words). */
+export function decisionQuestion(runs: RunView[]): string | null {
+  return (
+    runs
+      .filter((r) => (r.frame || r.decisionType) && isDecisionQuestion(r.message))
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]?.message ?? null
+  );
+}
+
+export function openDecision(runs: RunView[]): RunView | null {
+  const asked = runs.filter((r) => (r.frame || r.decisionType) && isDecisionQuestion(r.message));
+  const same = (r: RunView) =>
+    Boolean(r.frame) && asked.some((d) => d.frame && d.frame.type === r.frame?.type && d.frame.subject === r.frame?.subject);
+  return (
+    runs
+      .filter((r) => asked.includes(r) || same(r))
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] ?? null
+  );
+}
+
 export const teamOf = (run: RunView | null): AgentView[] =>
   run ? run.order.flatMap((id) => run.agents[id] ?? []) : [];
 
@@ -780,11 +804,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       slow,
       spoken,
       currentRun: state.currentRunId ? (state.runs[state.currentRunId] ?? null) : null,
-      decisionRun:
-        Object.values(state.runs)
-          // Founder F28: only a real decision question becomes the open decision, never small talk with a frame.
-          .filter((run) => (run.frame || run.decisionType) && isDecisionQuestion(run.message))
-          .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] ?? null,
+      decisionRun: openDecision(Object.values(state.runs)),
       restoredTurnIds,
     }),
     [state, send, follow, toggleQuiet, amendment, queued, slow, spoken, restoredTurnIds],

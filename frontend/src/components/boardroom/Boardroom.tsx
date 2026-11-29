@@ -11,7 +11,7 @@ import { money, prefillAsk, signedMonths, tableTopic } from "@/lib/format";
 import { proposedFrame, runsAfter } from "@/lib/proposal";
 import { latencyLine } from "@/lib/voice";
 import { useVoice } from "@/lib/voiceContext";
-import { teamOf, useWorkspace, type AgentView, type RunView } from "@/lib/workspace";
+import { decisionQuestion, teamOf, useWorkspace, type AgentView, type RunView } from "@/lib/workspace";
 import { cn } from "@/lib/utils";
 
 interface Seat {
@@ -286,7 +286,7 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
   const shown = decision ?? run;
   // Founder F24, F28: the topic of the newest decision question ("Dubai office"); small talk never changes it.
   const question = tableTopic(
-    decision ? { message: decision.message, subject: decision.frame?.subject } : null,
+    decision ? { message: decisionQuestion(Object.values(state.runs)) ?? decision.message, subject: decision.frame?.subject } : null,
     run ? { message: run.message, isDecision: run === decision } : null,
   );
   const said = caption(state.turns, voice.saying, voice.heard);

@@ -56,6 +56,13 @@ for (const theme of ["light", "dark"] as const) {
       const boardroom = await colours(page);
       expect(boardroom).toEqual(first); // F29/F30: the same scheme as Welcome
       if (shots) await page.screenshot({ path: `${shots}/${theme}-boardroom-${name}.png` });
+      // The scenario chart's lines and ticks take the theme's colours (read at run time, not var() in SVG).
+      const tick = page.locator(".recharts-cartesian-axis-tick-value").first();
+      if (await tick.count()) {
+        const fill = await tick.getAttribute("fill");
+        expect(fill ?? "", "chart ticks use a real colour").toMatch(/^#/);
+      }
+      if (shots && name === "desktop") await page.screenshot({ path: `${shots}/${theme}-boardroom-full-${name}.png`, fullPage: true });
 
       for (const [hash, label] of [
         ["#/activity", "activity"],

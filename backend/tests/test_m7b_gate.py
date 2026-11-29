@@ -101,6 +101,8 @@ async def test_hush_leaves_a_held_push_to_talk_listening(finance: Any) -> None:
         "Should we raise our prices by 10%?",
         "Open a Dubai office",
         "Should we hire two engineers? · changed: three",
+        "Should we hire a sales agent in Dubai?",
+        "Should we hire a financial advisor?",
     ],
 )
 def test_a_decision_question_is_one(text: str) -> None:

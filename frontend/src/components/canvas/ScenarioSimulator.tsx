@@ -13,6 +13,7 @@ import {
   YAxis,
 } from "recharts";
 
+import { cssColour, useThemeName } from "@/lib/theme";
 import { AssumptionTag, ErrorNote, Figure, LineageChip, Section } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,9 +26,17 @@ import {
 } from "@/lib/api";
 import { money, moneyShort, monthLabel } from "@/lib/format";
 
-// Founder F30: chart colours come from the theme (index.css --chart-*), so the chart reads in Light and Dark.
-const BASE = "var(--chart-base)";
-const SCENARIO = "var(--chart-scenario)";
+// Founder F30: chart colours come from the theme (index.css --chart-*), read as real colours because SVG attributes
+// cannot use var(). The charts re-render when the theme changes (useThemeName).
+const FALLBACK: Record<string, string> = {
+  "--chart-base": "#8fb4ff",
+  "--chart-scenario": "#f2a93b",
+  "--chart-scenario-soft": "#f2a93b66",
+  "--chart-tick": "#acb2cf",
+  "--chart-grid": "#202850",
+  "--chart-warn": "#ffc98a",
+};
+const col = (name: string) => cssColour(name, FALLBACK[name] ?? "#888888");
 const NEUTRAL: ScenarioAdjustments = {
   price_change_pct: 0,
   churn_change_pts: 0,
@@ -80,11 +89,11 @@ function Legend({ items }: { items: { color: string; dashed?: boolean; label: st
   );
 }
 
-const axisProps = {
-  tick: { fill: "var(--chart-tick)", fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
+const axisProps = () => ({
+  tick: { fill: col("--chart-tick"), fontSize: 11, fontFamily: "JetBrains Mono, monospace" },
   tickLine: false,
-  axisLine: { stroke: "var(--chart-grid)" },
-} as const;
+  axisLine: { stroke: col("--chart-grid") },
+}) as const;
 
 const tooltipStyle = {
   contentStyle: { background: "hsl(var(--card))", border: "1px solid hsl(var(--border-strong))", borderRadius: 8, fontSize: 12 },
@@ -95,6 +104,7 @@ const tooltipStyle = {
 const toMonth = (value: string | null) => (value ? value.slice(0, 7) : null);
 
 function CashChart({ result }: { result: ScenarioResult }) {
+  useThemeName();
   const zero = toMonth(result.scenario_zero_cash_month);
   const months = result.points.map((p) => p.month);
   const at = zero ? months.indexOf(zero) : -1;
@@ -112,14 +122,14 @@ function CashChart({ result }: { result: ScenarioResult }) {
     <div className="relative h-[280px] w-full" role="img" aria-label="Cash by month, base against scenario">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={result.points} margin={{ top: 12, right: 24, left: 4, bottom: 0 }}>
-          <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
-          <XAxis dataKey="month" tickFormatter={monthLabel} minTickGap={32} {...axisProps} />
+          <CartesianGrid stroke={col("--chart-grid")} vertical={false} />
+          <XAxis dataKey="month" tickFormatter={monthLabel} minTickGap={32} {...axisProps()} />
           <YAxis
             tickFormatter={(v: number) => moneyShort(v, result.currency)}
             width={64}
             domain={[Math.floor(lo - pad), Math.ceil(hi + pad)]}
             allowDataOverflow={false}
-            {...axisProps}
+            {...axisProps()}
           />
           <Tooltip
             {...tooltipStyle}
@@ -130,17 +140,17 @@ function CashChart({ result }: { result: ScenarioResult }) {
             <ReferenceArea
               x1={bandStart}
               x2={zero}
-              fill={SCENARIO}
+              fill={col("--chart-scenario")}
               fillOpacity={0.14}
-              label={{ value: "Under 3 months of cash", position: "insideTop", fill: "var(--chart-warn)", fontSize: 11 }}
+              label={{ value: "Under 3 months of cash", position: "insideTop", fill: col("--chart-warn"), fontSize: 11 }}
             />
           ) : null}
           {zero && at >= 0 ? (
             <ReferenceLine
               x={zero}
-              stroke={SCENARIO}
+              stroke={col("--chart-scenario")}
               strokeDasharray="3 3"
-              label={{ value: "Zero cash", position: "insideBottomRight", fill: "var(--chart-warn)", fontSize: 11 }}
+              label={{ value: "Zero cash", position: "insideBottomRight", fill: col("--chart-warn"), fontSize: 11 }}
             />
           ) : null}
           {/* The scenario first and wider, the base on top and thinner: where they overlap, both stay visible. */}
@@ -148,13 +158,13 @@ function CashChart({ result }: { result: ScenarioResult }) {
             type="monotone"
             dataKey="scenario_cash"
             name="Scenario"
-            stroke={SCENARIO}
+            stroke={col("--chart-scenario")}
             strokeWidth={3.5}
             strokeDasharray="7 5"
             dot={false}
             isAnimationActive={false}
           />
-          <Line type="monotone" dataKey="base_cash" name="Base" stroke={BASE} strokeWidth={1.75} dot={false} isAnimationActive={false} />
+          <Line type="monotone" dataKey="base_cash" name="Base" stroke={col("--chart-base")} strokeWidth={1.75} dot={false} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
     </div>
@@ -163,13 +173,14 @@ function CashChart({ result }: { result: ScenarioResult }) {
 }
 
 function FanChart({ result, currency }: { result: MonteCarloResult; currency: string }) {
+  useThemeName();
   return (
     <div className="h-[220px] w-full" role="img" aria-label="Monte Carlo range of cash by month">
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={result.points} margin={{ top: 12, right: 24, left: 4, bottom: 0 }}>
-          <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
-          <XAxis dataKey="month" tickFormatter={monthLabel} minTickGap={32} {...axisProps} />
-          <YAxis tickFormatter={(v: number) => moneyShort(v, currency)} width={64} {...axisProps} />
+          <CartesianGrid stroke={col("--chart-grid")} vertical={false} />
+          <XAxis dataKey="month" tickFormatter={monthLabel} minTickGap={32} {...axisProps()} />
+          <YAxis tickFormatter={(v: number) => moneyShort(v, currency)} width={64} {...axisProps()} />
           <Tooltip
             {...tooltipStyle}
             labelFormatter={(m: string) => monthLabel(m)}
@@ -183,11 +194,11 @@ function FanChart({ result, currency }: { result: MonteCarloResult; currency: st
             dataKey={(p: { p10: number; p90: number }) => [p.p10, p.p90]}
             name="P10 to P90"
             stroke="none"
-            fill={SCENARIO}
+            fill={col("--chart-scenario")}
             fillOpacity={0.2}
             isAnimationActive={false}
           />
-          <Line type="monotone" dataKey="p50" name="P50" stroke={SCENARIO} strokeWidth={2} dot={false} isAnimationActive={false} />
+          <Line type="monotone" dataKey="p50" name="P50" stroke={col("--chart-scenario")} strokeWidth={2} dot={false} isAnimationActive={false} />
         </ComposedChart>
       </ResponsiveContainer>
     </div>
@@ -206,6 +217,7 @@ function Tile({ label, value }: { label: string; value: string }) {
 const runway = (months: number | null) => (months === null ? "beyond the model" : `${months.toFixed(2)} mo`);
 
 export function ScenarioSimulator({ frame }: { frame: DecisionFrame | null }) {
+  useThemeName();
   const [levers, setLevers] = useState<ScenarioAdjustments>(NEUTRAL);
   const [scenario, setScenario] = useState<ScenarioResult | null>(null);
   const [fan, setFan] = useState<MonteCarloResult | null>(null);
@@ -244,7 +256,7 @@ export function ScenarioSimulator({ frame }: { frame: DecisionFrame | null }) {
     <>
       <Section
         title="Cash runway · base vs scenario"
-        aside={<Legend items={[{ color: BASE, label: "Base" }, { color: SCENARIO, dashed: true, label: "Scenario" }]} />}
+        aside={<Legend items={[{ color: col("--chart-base"), label: "Base" }, { color: col("--chart-scenario"), dashed: true, label: "Scenario" }]} />}
       >
         <div data-testid="scenario-simulator" className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_260px]">
           <div className="min-w-0">
@@ -340,7 +352,7 @@ export function ScenarioSimulator({ frame }: { frame: DecisionFrame | null }) {
               Monte Carlo · <span className="num">{fan.runs.toLocaleString("en-US")}</span> runs
             </>
           }
-          aside={<Legend items={[{ color: SCENARIO, label: "P50" }, { color: "var(--chart-scenario-soft)", label: "P10 to P90 runway range" }]} />}
+          aside={<Legend items={[{ color: col("--chart-scenario"), label: "P50" }, { color: col("--chart-scenario-soft"), label: "P10 to P90 runway range" }]} />}
         >
           <div data-testid="monte-carlo">
             <FanChart result={fan} currency={scenario?.currency ?? "USD"} />

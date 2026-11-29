@@ -17,6 +17,7 @@ import { useRoute } from "@/hooks/useRoute";
 import { fetchSettings, putSettings } from "@/lib/api";
 import { browserCurrency, currencyMissing } from "@/lib/currency";
 import { LEFT, maxWidth, railShown, RIGHT, shownWidths, usePanelLayout, useViewportWidth } from "@/lib/layout";
+import { isDecisionQuestion } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { VoiceProvider } from "@/lib/voiceContext";
 import { useWorkspace, WorkspaceProvider } from "@/lib/workspace";
@@ -77,13 +78,17 @@ function Home({ health, agentsOpen, toggleAgents }: { health: HealthState; agent
   const { state } = useWorkspace();
   const route = useRoute();
   const boardroom = route.path === "boardroom";
-  // A question asked on Welcome (typed, a chip, or spoken) opens the Boardroom; Home always shows Welcome (F31).
-  const asked = state.turns.filter((t) => t.role === "you").length;
+  // A decision question spoken on Welcome opens the Boardroom (typed ones and chips go there themselves); small talk
+  // picked up by an open mic does not move the page. Home always shows Welcome (F31).
+  const yours = state.turns.filter((t) => t.role === "you");
+  const asked = yours.length;
+  const last = yours[yours.length - 1];
+  const lastText = last && last.role === "you" ? last.text : "";
   const seen = useRef(asked);
   useEffect(() => {
-    if (asked > seen.current && !boardroom) window.location.hash = "#/boardroom";
+    if (asked > seen.current && !boardroom && isDecisionQuestion(lastText)) window.location.hash = "#/boardroom";
     seen.current = asked;
-  }, [asked, boardroom]);
+  }, [asked, boardroom, lastText]);
   if (!boardroom) return <Welcome health={health} />;
   return <Workspace agentsOpen={agentsOpen} toggleAgents={toggleAgents} />;
 }
