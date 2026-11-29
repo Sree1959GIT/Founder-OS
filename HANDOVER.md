@@ -7,7 +7,7 @@
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
 - **Next milestone:** M7c (invite login), only after **M7b** (PR #17, Major) is ACCEPTED: the founder runs the re-test MC1–MC10 below (F20–F27, 2026-11-28), plus MB2, AM-S5, AM-S8. M7b built F8d, F19, F9 and F18 (Founder feedback, top: RESOLVED on `claude/serene-knuth-si17hr`). Fix rounds 2 and 3 (PRs #14, #15) are merged. M7a itself is merged (PR #13, Medium gate 2026-11-26). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-11-28 (M7b re-test: F20, F21 pass; new findings F28–F34 recorded, not fixed yet)
+- **Last updated:** 2026-11-29 (M7b re-test fix round: F28–F34 fixed on `claude/serene-knuth-si17hr`, PR #17; awaiting the founder's re-test MD1–MD9)
 
 ## Milestones
 | # | Milestone | Status | Notes |
@@ -82,21 +82,26 @@
 | M7a fix round 2 (F4–F8, F12) | [Sree1959GIT/Founder-OS#14](https://github.com/Sree1959GIT/Founder-OS/pull/14) | Light | ACCEPTED (SM, merged after the re-test of 2026-11-26 in Edge): F4 pass, F5 pass (AQ. detected, unknown-key message, re-detect on Qwen), F6 pass, F7 pass for 429, F12 pass in Settings and the memo ("about ₹26: Groq 9 calls"), **F8 fail** (now F8b). The Gemini AI Studio key hit free-tier limits (429), so the cloud tests used a free Groq key (`gsk_…`, `openai/gpt-oss-120b`). New findings F4b, F7b, F8b, F12b, F13 fixed in fix round 3 below |
 | M7a fix round 3 (F4b, F7b, F8b, F12b, F13) | [Sree1959GIT/Founder-OS#15](https://github.com/Sree1959GIT/Founder-OS/pull/15) | Light | MERGED; re-test 2026-11-26 (main, Edge, Groq key): AM-R2 pass; AM-R3 Groq pass, **Gemini fail** (now F7c); **AM-R4 fail** (now F8c); AM-R5 pass (memo "about ₹11: Groq 7 calls (Estimated: US$0.12)", Activity "Run cost about ₹35"); **AM-R6 fail** (now F13b). Voice stopping when Activity opens is F9 (M7b). New findings F14–F17 fixed in fix round 4 below |
 | M7a fix round 4 (F7c, F8c, F13b, F14–F17) | [Sree1959GIT/Founder-OS#16](https://github.com/Sree1959GIT/Founder-OS/pull/16) | Light | MERGED; re-test 2026-11-26: AM-S1, AM-S4, AM-S6, AM-S7 pass; **AM-S3 partly**: the backend logs "Slow check: People & Ops 5.3 s of 3 s -> offer sent" but no offer appears on screen (now F8d, M7b); AM-S5 and AM-S8 to re-test in M7b |
-| M7b Decision Room UI redesign | [Sree1959GIT/Founder-OS#17](https://github.com/Sree1959GIT/Founder-OS/pull/17) | **Major** | M7b founder gate in progress (2026-11-26/27, Edge): design accepted in principle; findings F20–F27 fixed 2026-11-28. M7b re-test 2026-11-28: F20, F21 pass; new findings F28–F34 (see Founder feedback), to fix before ACCEPTED |
+| M7b Decision Room UI redesign | [Sree1959GIT/Founder-OS#17](https://github.com/Sree1959GIT/Founder-OS/pull/17) | **Major** | M7b founder gate in progress (2026-11-26/27, Edge): design accepted in principle; findings F20–F27 fixed 2026-11-28. M7b re-test 2026-11-28: F20, F21 pass; new findings F28–F34 FIXED 2026-11-29, AWAITING FOUNDER re-test MD1–MD9 (then MC3–MC10, MB2, AM-S5, AM-S8). GitHub Actions possibly blocked until 1 Dec: suites run in the session, results in the PR |
 
 ## Current session
 - Started (UTC): 2026-11-29 03:08 (cloud session, **M7b re-test fix round: F28–F34**, on `claude/serene-knuth-si17hr`, PR #17; no new PR; time-box 90 min). GitHub Actions may be blocked until 1 Dec (storage quota): the full suites run in this session and their results go into the PR.
 - Plan:
   - [x] F30 (design first): Light (cream) and Dark (navy) themes in `docs/design/DESIGN.md`
-  - [ ] F28 only a real decision question sets the topic or an open decision (frontend and backend, same rule)
-  - [ ] F31 + F29 Home tab and clickable logo → Welcome (`#/`); Workspace → Boardroom (`#/boardroom`); one theme for the whole app, so a page never changes colour after navigating
-  - [ ] F30 theme on `<html>` (Light/Dark, toggle in the top bar, per viewer, first visit = system); every page, chart and chip on tokens; AA in both
-  - [ ] F32 Matrix help: quadrant explanations, bubble tooltips, "moved from … to …; rank a → b"
-  - [ ] F33 no floating pill over content (the voice dock moves into the top bar)
-  - [ ] F34 "A team of AI advisors argues it out" (and How it works)
-  - [ ] Screenshots light + dark, 1440 + 390: Welcome, Boardroom, Activity, Decisions, Settings; re-test list; self-review; suites in the PR
+  - [x] F28 only a real decision question sets the topic or an open decision (frontend and backend, same rule)
+  - [x] F31 + F29 Home tab and clickable logo → Welcome (`#/`); Workspace → Boardroom (`#/boardroom`); one theme for the whole app, so a page never changes colour after navigating
+  - [x] F30 theme on `<html>` (Light/Dark, toggle in the top bar, per viewer, first visit = system); every page, chart and chip on tokens; AA in both
+  - [x] F32 Matrix help: quadrant explanations, bubble tooltips, "moved from … to …; rank a → b"
+  - [x] F33 no floating pill over content (the voice dock moves into the top bar)
+  - [x] F34 "A team of AI advisors argues it out" (and How it works)
+  - [x] Screenshots light + dark, 1440 + 390: Welcome, Boardroom, Activity, Decisions, Settings; re-test list; self-review; suites in the PR
 - Progress log:
   - F30 design: DESIGN.md defines Light (cream) and Dark (navy) for every page, the toggle, theme-safe status chips and charts, F28/F32/F33/F34 rules.
+  - F28 `is_decision_question` (backend `app/conversation/topic.py`) and `isDecisionQuestion` (frontend `lib/format.ts`), same rule; `_remember_answer` and `openDecision` use it.
+  - F29/F30/F31/F33: theme on `<html data-theme>` (`lib/theme.ts`), toggle in the top bar, no page-level theme; Home tab + logo → `#/`, Workspace → `#/boardroom`; voice dock in the top bar.
+  - F34 wording; F32 matrix help (`lib/priorities.ts`).
+  - e2e `e2e/m7b-themes.spec.ts`: Welcome, Boardroom, Activity, Decisions, Settings in Light and Dark at 1440/390 (same colours on every page and after navigating back; body and muted text ≥ 4.5:1); screenshots in `docs/design/screens/m7b-themes/`.
+  - Self-review (/code-review): 8 findings, all fixed.
 
 ### Previous session (M7b gate fix round F20–F27)
 - Started (UTC): 2026-11-28 04:14 (cloud session, **M7b gate fix round: F20–F27**, on the existing branch `claude/serene-knuth-si17hr`, PR #17; no new PR; time-box 2 h). Design reference: `docs/design/DESIGN.md`.
@@ -412,7 +417,8 @@ Previous session (M3a):
   - [x] Real Ollama run ("What's our runway?" → 10.65 with lineage), wrap-up, PR
 
 ## Current state
-### Decision Room redesign (M7b, 2026-11-26; gate fix round F20–F27, 2026-11-28)
+### Decision Room redesign (M7b, 2026-11-26; gate fix rounds F20–F27, 2026-11-28, and F28–F34, 2026-11-29)
+- **Themes (F30):** `lib/theme.ts` (`applyTheme` before first paint in `main.tsx`, `useTheme`, `useThemeName`, `cssColour`); `index.css` `:root` = Dark, `:root[data-theme="light"]` = Light (the old `.theme-cream` is gone). Routes: `#/` Home = Welcome, `#/boardroom` = Workspace. Open decision: `openDecision` / `decisionQuestion` in `lib/workspace.tsx`. Tests: `src/components/m7bgate.test.tsx` (F28–F34), `backend/tests/test_m7b_gate.py` (F28), e2e `e2e/m7b-themes.spec.ts`.
 - **Gate fix round (2026-11-28):** see Founder feedback → "[M7b] Founder gate 2026-11-26/27". Code: `components/boardroom/Boardroom.tsx` (seats, talk buttons, Speaking/Stop, LIVE bar, compact stage, Focus), `lib/boardroom.ts` (`teamSeats`, `seatPositions`, `seatSize`), `lib/layout.ts` (`rightCollapsed`, `toggleFocus`, `CANVAS_MIN` 560, `LG` 1024), `lib/voiceContext.tsx` (`talkTo`, `hush`, mute, keys), `lib/voice.ts` (`hush`, `setMuted`), `backend/app/voice/session.py` (`hush` control), `lib/format.ts` (`figureSize`, `topicOf`, `tableTopic`, `briefAnswer`), `components/HealthBadge.tsx` (`SystemStatus`), `lib/workspace.tsx` (`entered`, `restoredTurnIds`). Tests: `src/components/m7bgate.test.tsx`, `src/components/boardroom/boardroom.gate.test.tsx`, `backend/tests/test_m7b_gate.py`, e2e `e2e/m7b-gate.spec.ts`. `playwright.config.ts` reads `PW_CHROMIUM_PATH` (a sandbox's own Chromium; unset on Windows and CI).
 - **Superseded by the fix round:** the hands-free/hold-to-talk select and the latency overlay left the Advisor panel (the latency line is now the LIVE pill's tooltip); "Start voice" is gone; the old right panel handle now shows from `lg` (1024 px).
 - **Look:** tokens in `frontend/src/index.css` (navy glass is the app default; `.theme-cream` is the Welcome screen: cream `#F4EFE6`, ink `#141414`, tomato `#FF5B2E`). Fonts self-hosted with @fontsource: Instrument Serif (titles, the question, memo headings), Inter (text, memo body), JetBrains Mono (numbers). Source Serif 4 removed. `.glass` only on frames (table, header, phone "speaking now" card); text sits on solid `--card`. Glows are two blurred accents. No new animation library: CSS only.
@@ -1018,7 +1024,7 @@ Known issues / notes:
 - `engine/` coverage was not measured (pytest-cov is not a dev dependency); every module has dedicated tests.
 
 ## Next steps (after M7b, 2026-11-26)
-0. **Gate check:** M7b is a **Major** gate. The founder runs the re-test **MC1–MC10** (F20–F27, fixed 2026-11-28), then MB2, AM-S5 and AM-S8, on Windows (Edge) and a phone, and writes ACCEPTED (or the issues) in the Gate log. Until then the next session works only on that feedback, on this branch.
+0. **Gate check:** M7b is a **Major** gate. The founder runs the re-test **MD1–MD9** (F28–F34, fixed 2026-11-29), then MC3–MC10 (F20–F27), MB2, AM-S5 and AM-S8, on Windows (Edge) and a phone, and writes ACCEPTED (or the issues) in the Gate log. Until then the next session works only on that feedback, on this branch.
 1. M7c (invite login, per-member workspaces) only after M7b is ACCEPTED. The memo versions folder is already per workspace.
 2. M7g wires the Quick/Thorough toggle on Welcome (`components/welcome/Welcome.tsx`, `depth` state) and can give each face its own voice.
 3. Possible follow-ups seen this session: send Reject to the team as a constraint ("rule out X"); mark a memo decided from the memo page; calibration should replace a rewritten memo's predictions instead of adding them again.
@@ -1051,7 +1057,18 @@ Earlier next steps (after the M6 gate fix round, 2026-11-19):
 4. After M6: Laya fine-tuning (C8) and Jev (C9); Dubai verification of figures quoted from a decision on record; smaller ideas (reload a conversation after refresh, a mapping form for failing Excel files, Jev in the cost ledger, a cash metric, `OllamaEmbedder` delegating to `OllamaProvider.embed`); G could later draw which agent read whose findings, if the lane records it.
 
 ## Windows verification checklist (for the founder)
-**M7b gate fix round (F20–F27), about 20 minutes. Run this one first: MC1 to MC10, then MB2, AM-S5 and AM-S8.** Windows PowerShell 5.1, Ollama in Docker, Edge, the sample data; a phone on the same Wi-Fi for MC10. `git fetch; git checkout claude/serene-knuth-si17hr; git pull; .\setup.bat`, then `.\run.bat`. Screenshots of what to expect: `docs/design/screens/m7b-gate/`. Write the results in the Gate log.
+**M7b re-test fix round (F28–F34), about 20 minutes. Run this one first: MD1 to MD9, then the MC items not yet passed (MC3–MC10), MB2, AM-S5 and AM-S8.** Edge, `git pull`, `.\run.bat`. Screenshots: `docs/design/screens/m7b-themes/` (every page, Light and Dark, 1440 and 390 px).
+- **MD1 (F30).** First visit in a new InPrivate window: **expect** the theme follows Windows (Settings → Personalisation → Colours → app mode). Press the sun/moon button in the top bar: **expect** every page (Home, Workspace, Activity, Decisions, Data, Vault, Settings), the header, cards, inputs and charts switch together; F5 keeps it; a second open tab follows. Read every page in both themes: nothing hard to read.
+- **MD2 (F29).** Open Workspace, then Activity, then Decisions, then Workspace again: **expect** exactly the same colours every time.
+- **MD3 (F31).** Click **Home** and the **FounderOS logo**: **expect** the Welcome page. **Workspace** opens the Boardroom. Ask a question on Welcome: the Boardroom opens.
+- **MD4 (F28).** Ask "Should we open a Dubai office?". Then say or type "I want to know like why the analyst said that", "why are you speaking for the Financial Analyst?" and "introduce the team": **expect** the table still says "Dubai office". Close the tab and open the address again: **expect** Welcome offers "You have an open decision: Dubai office." (never a piece of chit-chat).
+- **MD5 (F28).** Ask "Should we hire a sales agent in Dubai?": **expect** the topic changes to that question.
+- **MD6 (F32).** Decisions → Prioritisation Matrix: hover each quadrant (and Tab to it): **expect** its meaning in plain words. Hover a bubble: its title, value and feasibility out of 5, score, rank. Drag one into another quadrant: **expect** "Moved from … to …; rank a → b".
+- **MD7 (F33).** On Welcome and Settings, with voice off and on: **expect** no pill floating over the content; with voice on, the voice status sits in the top bar. If the black "……" pill still appears, take a screenshot that includes the browser's address bar.
+- **MD8 (F34).** **Expect** the headline "Ask a hard question. A team of AI advisors argues it out. You decide." and "A team of 2 to 8 advisors…" in How it works.
+- **MD9 (phone).** On the phone, both themes: the header fits on one row (logo mark, Local only, theme, Settings), no sideways scroll.
+
+**M7b gate fix round (F20–F27), about 20 minutes: MC1 to MC10 (MC1, MC2 passed on 2026-11-28; F22's "Continue it?" now opens via Home → Welcome).** Windows PowerShell 5.1, Ollama in Docker, Edge, the sample data; a phone on the same Wi-Fi for MC10. `git fetch; git checkout claude/serene-knuth-si17hr; git pull; .\setup.bat`, then `.\run.bat`. Screenshots of what to expect: `docs/design/screens/m7b-gate/`. Write the results in the Gate log.
 - **MC1 (F22). Open on Welcome.** With a decision already asked earlier, close the tab and open http://127.0.0.1:5173 again (F5 too). **Expect** the cream Welcome page every time, with one line at the top: "You have an open decision: Dubai office. Continue it?". Press it: the Boardroom opens; the earlier conversation is folded under "Earlier in this conversation (N)"; nothing is said aloud.
 - **MC2 (F21). One status.** **Expect** the top bar shows "All systems OK" (or "Slow right now" with Ollama stopped), never "Ollama · Qdrant · GPU · Storage". Click it: Settings → System lists the services.
 - **MC3 (F20). Whole numbers.** In the Boardroom at 100 % and at 125 % zoom, and with the Advisor panel dragged wide. **Expect** every metric card shows the whole figure ("$172,280.47", "$255,344.27"): smaller or on two lines, never "…". The cards wrap to a new row instead of breaking apart.
@@ -1682,7 +1699,7 @@ write the issues under "Founder feedback".
     search (BM25) only`, and **never** `(None)`.
 
 ## Founder feedback
-### [M7b] Re-test 2026-11-28 (PR #17): F20, F21 PASS; new findings F28–F34 to fix before ACCEPTED
+### [M7b] Re-test 2026-11-28 (PR #17): F20, F21 PASS; F28–F34 RESOLVED 2026-11-29 on `claude/serene-knuth-si17hr`, awaiting re-test MD1–MD9
 **To fix:**
 - **F28.** Topics and open decisions are taken from chit-chat. The table showed "I want to know like why…", and Welcome offered "You have an open decision: But right now I want him….". Only a real decision question (e.g. "Should we open a Dubai office?") may set the topic or create an open decision. Small talk, meta-questions ("why are you speaking for the Financial Analyst?") and requests ("introduce the team") never do; the topic stays as it was.
 - **F29.** After visiting Activity or Decisions and returning, the Workspace shows a different colour scheme from the first visit. The same page must always look the same.
@@ -1691,6 +1708,15 @@ write the issues under "Founder feedback".
 - **F32.** Prioritisation Matrix help: hovering over or focusing a quadrant explains it in plain words (e.g. "Plan carefully: high value but hard to do. Break it into steps first"). Hovering over a bubble shows its title and scores. After dragging a bubble, show what changed ("Moved from Plan carefully to Do now; rank 2 → 1").
 - **F33.** A floating black "……" pill sits at the bottom centre and covers content on Welcome and Settings. Remove it, or dock it where it never covers content.
 - **F34.** The Welcome headline says "Six AI advisors", but the team is 2–8 agents chosen per question. Use: "Ask a hard question. A team of AI advisors argues it out. You decide." Fix the same wording elsewhere ("How it works").
+
+**Fixed (2026-11-29):**
+- **F28** One rule, in the backend (`is_decision_question`, `app/conversation/topic.py`) and the page (`isDecisionQuestion`): a question that asks what *we* should do ("Should we…", "Can we afford…", "Is it worth…", "What if we…") or a plain instruction about the business ("Open a Dubai office") is a decision; small talk, questions addressed to the app ("why are you…", "can you…"), "introduce the team" and metric look-ups ("What is our runway?") are not. Only a decision question (or a change, re-run or memo of the open one) sets the topic or the open decision; anything else leaves the topic as it was. With no decision yet, the table says "Your next decision".
+- **F29** Cause: the theme was chosen per page (Welcome wrapped itself in cream; the rest was navy), and "Workspace" showed Welcome or the Boardroom depending on what had happened. Now the theme is on `<html>` for the whole app, and each tab always shows the same page.
+- **F30** Two themes, Light (cream) and Dark (navy), defined in `docs/design/DESIGN.md` and `src/index.css` (`[data-theme]`). Every page, the header, cards, inputs, chips, notes and charts follow the chosen theme (status chips and the privacy note use theme tokens; chart colours are read from the theme). A sun/moon toggle in the top bar, kept per viewer (`founderos.theme.v1`); a first visit follows the system setting; other open tabs follow. Body and muted text measured ≥ 4.5:1 on every page in both themes (e2e).
+- **F31** A Home tab and the FounderOS logo go to Welcome (`#/`); Workspace opens the Boardroom (`#/boardroom`). A question asked on Welcome opens the Boardroom; F5 stays on the page you are on; opening the address starts on Welcome.
+- **F32** Prioritisation Matrix: hovering over or focusing a quadrant shows its meaning ("Plan carefully: high value but hard to do. Break it into steps first."); a bubble shows its title, value and feasibility out of 5, score, rank and cost; after a drag or arrow move, one line says what changed ("Dubai: Moved from Plan carefully to Do now; rank 2 → 1.").
+- **F33** FounderOS draws no floating pill: the only floating element was the voice dock (bottom left, shown on other pages while voice is on); it now sits in the top bar. A test fails if any component adds a fixed element at the bottom other than the phone's full-width Accept bar. If a black "……" pill still shows at the bottom centre, it is not drawn by FounderOS (most likely the browser's own, e.g. Edge's read-aloud or a Windows dictation bar): a screenshot with the address bar would tell.
+- **F34** Headline "Ask a hard question. A team of AI advisors argues it out. You decide."; How it works: "A team of 2 to 8 advisors, picked for your question, …".
 
 ### [M7b] Founder gate 2026-11-26/27 (Edge; PR #17): design accepted in principle; F20–F27 RESOLVED 2026-11-28 on `claude/serene-knuth-si17hr`, awaiting re-test MC1–MC10
 Design reference for the fixes: `docs/design/DESIGN.md` (read it before any UI change).
