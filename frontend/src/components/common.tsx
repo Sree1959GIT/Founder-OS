@@ -2,17 +2,17 @@ import { CheckCircle2, CircleAlert, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import type { Citation, Lineage, VerificationView } from "@/lib/api";
-import { lineageLabel, prefillAsk, withPeriod } from "@/lib/format";
+import { figureSize, lineageLabel, prefillAsk, withPeriod } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 type Tone = "amber" | "ok" | "info" | "neutral" | "danger";
 
 const TONES: Record<Tone, string> = {
-  amber: "border-[#4A3A1C] bg-[#2B2213] text-signal-soft",
-  ok: "border-[#1F5A45] bg-[#10261E] text-ok",
-  info: "border-[#2E4A6E] bg-[#141E2C] text-info",
+  amber: "border-attention-border bg-attention text-signal-soft",
+  ok: "border-ok/40 bg-ok/10 text-ok",
+  info: "border-info/40 bg-info/10 text-info",
   neutral: "border-border-strong bg-card text-muted-foreground",
-  danger: "border-[#5A2A2A] bg-[#2A1616] text-danger",
+  danger: "border-danger/40 bg-danger/10 text-danger",
 };
 
 export function Pill({ tone = "neutral", children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
@@ -140,7 +140,7 @@ export function VerificationBadge({ verification }: { verification: Verification
               </span>
               <button
                 type="button"
-                className="mt-2.5 inline-flex h-8 items-center rounded-lg bg-signal px-3 text-xs font-semibold text-[#1A1206]"
+                className="mt-2.5 inline-flex h-8 items-center rounded-lg bg-signal px-3 text-xs font-semibold text-on-signal"
                 onClick={() => {
                   setOpen(false);
                   prefillAsk("My figures: ");
@@ -183,7 +183,7 @@ export const ASSUMPTION_LABEL = "assumption, confirm";
 
 export function AssumptionTag({ label = ASSUMPTION_LABEL }: { label?: string }) {
   return (
-    <span className="inline-flex items-center whitespace-nowrap rounded border border-dashed border-[#4A3A1C] px-1.5 py-0.5 text-[11px] font-medium text-signal-soft">
+    <span className="inline-flex items-center whitespace-nowrap rounded border border-dashed border-attention-border px-1.5 py-0.5 text-[11px] font-medium text-signal-soft">
       {label}
     </span>
   );
@@ -227,7 +227,7 @@ function usePopover() {
 }
 
 const chipClass =
-  "num inline-flex max-w-full cursor-pointer items-center gap-1 break-words rounded border border-dashed border-[#2E4A6E] bg-transparent px-1.5 py-0.5 text-left text-[11px] text-info hover:bg-[#141E2C]";
+  "num inline-flex max-w-full cursor-pointer items-center gap-1 break-words rounded border border-dashed border-info/50 bg-transparent px-1.5 py-0.5 text-left text-[11px] text-info hover:bg-info/10";
 
 /** Dashed blue chip that opens where a number came from: formula, rows, file. */
 export function LineageChip({ lineage, label, align = "left" }: { lineage: Lineage; label?: string; align?: "left" | "right" }) {
@@ -375,7 +375,7 @@ export function Section({
 
 export function ErrorNote({ children }: { children: ReactNode }) {
   return (
-    <p role="alert" className="flex items-start gap-2 rounded-lg border border-[#5A2A2A] bg-[#2A1616] px-3 py-2 text-xs text-danger">
+    <p role="alert" className="flex items-start gap-2 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
       <CircleAlert aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
       <span>{children}</span>
     </p>
@@ -384,4 +384,16 @@ export function ErrorNote({ children }: { children: ReactNode }) {
 
 export function EmptyNote({ children }: { children: ReactNode }) {
   return <p className="rounded-xl border border-dashed border-border-strong px-4 py-6 text-center text-muted-foreground">{children}</p>;
+}
+
+/**
+ * Founder F20: a figure is never cut off. A long one steps down a size, and if it still does not fit it wraps onto a
+ * second line (`overflow-wrap: anywhere`): never an ellipsis.
+ */
+export function Figure({ value, className, sizes }: { value: string; className?: string; sizes?: readonly [string, string, string] }) {
+  return (
+    <p className={cn("num min-w-0 font-semibold leading-tight [overflow-wrap:anywhere]", figureSize(value, sizes), className)} data-testid="figure" title={value}>
+      {value}
+    </p>
+  );
 }

@@ -28,7 +28,7 @@ import {
   type TurnOutcome,
 } from "@/lib/api";
 import { load, save, unfinished } from "@/lib/persist";
-import { runTitle } from "@/lib/format";
+import { isDecisionQuestion, runTitle } from "@/lib/format";
 
 export interface AgentView extends AgentInstance {
   status: string;
@@ -42,6 +42,10 @@ export interface AgentView extends AgentInstance {
   provided: string;
   artifactIds: string[];
   checks: number;
+  /** Founder F8d: the slow-agent offer on the agent's own card ("" when none). */
+  slowReason?: string;
+  /** Founder F19: "Groq hit its per-minute limit, so People & Ops finished on Qwen on our server." ("" when not). */
+  fallback?: string;
 }
 
 export interface RunView {
@@ -96,6 +100,30 @@ export type Turn =
     };
 
 /** The agents of a run, in the order they were spawned. */
+/**
+ * Founder F28: the open decision is the newest run of a real decision question, or a run that carries the same
+ * decision's frame (a change, a re-run of one agent, Accept writing its memo). Small talk never opens one.
+ */
+/** The question that opened the current decision (its re-runs and memo runs carry other words). */
+export function decisionQuestion(runs: RunView[]): string | null {
+  return (
+    runs
+      .filter((r) => (r.frame || r.decisionType) && isDecisionQuestion(r.message))
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]?.message ?? null
+  );
+}
+
+export function openDecision(runs: RunView[]): RunView | null {
+  const asked = runs.filter((r) => (r.frame || r.decisionType) && isDecisionQuestion(r.message));
+  const same = (r: RunView) =>
+    Boolean(r.frame) && asked.some((d) => d.frame && d.frame.type === r.frame?.type && d.frame.subject === r.frame?.subject);
+  return (
+    runs
+      .filter((r) => asked.includes(r) || same(r))
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] ?? null
+  );
+}
+
 export const teamOf = (run: RunView | null): AgentView[] =>
   run ? run.order.flatMap((id) => run.agents[id] ?? []) : [];
 
@@ -142,7 +170,7 @@ const MAX_HELD = 2000;
 const RECOVER_WAIT_MS = 3000;
 const RECOVER_ATTEMPTS = 400; // 20 minutes: longer than any run
 
-const LANE_EVENTS = new Set(["narration", "recap", "amendment.offered", "queue.added", "queue.offered", "slow.offered", "spend"]);
+export const LANE_EVENTS = new Set(["narration", "recap", "amendment.offered", "queue.added", "queue.offered", "slow.offered", "spend"]);
 
 function emptyRun(id: string, message: string, at: string): RunView {
   return {
@@ -183,6 +211,8 @@ function agentFrom(instance: AgentInstance, at: string): AgentView {
     provided: instance.provider,
     artifactIds: [],
     checks: 0,
+    slowReason: "",
+    fallback: "",
   };
 }
 
@@ -269,6 +299,12 @@ function withRunEvent(run: RunView, event: AgentEvent): RunView {
           },
         };
       }
+      break;
+    case "agent.slow":
+      if (agent) next.agents = { ...next.agents, [agentId]: { ...agent, slowReason: (data.reason as string) || "slow" } };
+      break;
+    case "agent.fallback":
+      if (agent) next.agents = { ...next.agents, [agentId]: { ...agent, fallback: (data.text as string) || "", slowReason: "" } };
       break;
     case "run.progress":
       next.progress = (data.text as string) ?? next.progress;
@@ -497,11 +533,17 @@ interface WorkspaceApi {
   currentRun: RunView | null;
   /** The latest decision stays open on the canvas when a small question follows it. */
   decisionRun: RunView | null;
+  /** Founder F22: the turns restored from an earlier visit, by id (shown folded, never recited). */
+  restoredTurnIds: ReadonlySet<string>;
 }
 
 const Context = createContext<WorkspaceApi | null>(null);
 
-const EVENT_TYPES = [
+/**
+ * Every event type the page listens for on /api/events. An SSE frame with a named event reaches only a listener for
+ * that name, so a type missing here is dropped in the browser (founder F8d: the slow offer was sent, never shown).
+ */
+export const EVENT_TYPES = [
   "run.started",
   "team.proposed",
   "team.approved",
@@ -513,14 +555,12 @@ const EVENT_TYPES = [
   "agent.artifact",
   "agent.done",
   "agent.rerun",
+  "agent.slow",
+  "agent.fallback",
   "run.finished",
   "run.progress",
-  "narration",
-  "recap",
-  "amendment.offered",
-  "queue.added",
-  "queue.offered",
   "turn.classified",
+  ...LANE_EVENTS,
 ];
 
 async function recover(runId: string, send: Dispatch<Action>, giveUpAfterMisses = RECOVER_ATTEMPTS) {
@@ -550,6 +590,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   // Runs this window already follows. A turn sent while the first is still being planned arrives before React has
   // rendered that run, so the state alone cannot say whether it is new (founder re-test RW6).
   const followed = useRef(new Set<string>());
+  const restoredTurnIds = useRef<ReadonlySet<string>>(new Set(state.turns.map((t) => t.id))).current;
 
   // A reload keeps the conversation and the open decision (founder review 17). Streaming text saves at most twice a second.
   useEffect(() => {
@@ -763,12 +804,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       slow,
       spoken,
       currentRun: state.currentRunId ? (state.runs[state.currentRunId] ?? null) : null,
-      decisionRun:
-        Object.values(state.runs)
-          .filter((run) => run.frame || run.decisionType)
-          .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] ?? null,
+      decisionRun: openDecision(Object.values(state.runs)),
+      restoredTurnIds,
     }),
-    [state, send, follow, toggleQuiet, amendment, queued, slow, spoken],
+    [state, send, follow, toggleQuiet, amendment, queued, slow, spoken, restoredTurnIds],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

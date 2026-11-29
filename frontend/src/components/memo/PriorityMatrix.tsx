@@ -4,13 +4,12 @@ import { ErrorNote, Section } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { fetchPriorities, putPriorities, type Criterion, type OptionScore, type ScoredOption } from "@/lib/api";
 import { moneyShort } from "@/lib/format";
+import { movedLine, QUADRANTS } from "@/lib/priorities";
 
-const QUADRANTS = [
-  { name: "Plan carefully", className: "left-3 top-2 text-signal-soft" },
-  { name: "Do now", className: "right-3 top-2 text-ok" },
-  { name: "Drop", className: "bottom-2 left-3 text-muted-foreground" },
-  { name: "Quick wins", className: "bottom-2 right-3 text-info" },
-];
+/** A 0..1 axis position as the 1–5 score a member reads. */
+const outOfFive = (position: number | null | undefined) => (MIN + (position ?? 0.5) * (MAX - MIN)).toFixed(1);
+
+
 
 const MIN = 1;
 const MAX = 5;
@@ -36,6 +35,12 @@ export function PriorityMatrix() {
   const [name, setName] = useState("");
   const board = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState<{ name: string; x: number; y: number } | null>(null);
+  const [quadrantHint, setQuadrantHint] = useState<string | null>(null);
+  const [bubbleHint, setBubbleHint] = useState<string | null>(null);
+  const hint = bubbleHint ?? quadrantHint;
+  // The newest scores, also between a save and its re-render: a quick second move compares against these.
+  const latest = useRef<OptionScore[]>([]);
+  const [moved, setMoved] = useState("");
 
   useEffect(() => {
     fetchPriorities()
@@ -43,34 +48,42 @@ export function PriorityMatrix() {
         if (!Array.isArray(view.criteria)) return;
         setCriteria(view.criteria);
         setOptions(view.options);
-        setScores(view.scoring?.options ?? []);
+        latest.current = view.scoring?.options ?? [];
+        setScores(latest.current);
         setShares(view.scoring?.weights ?? {});
       })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : "Priorities could not be read"));
   }, []);
 
-  const save = async (nextCriteria: Criterion[], nextOptions: ScoredOption[]) => {
+  const save = async (nextCriteria: Criterion[], nextOptions: ScoredOption[]): Promise<OptionScore[] | null> => {
     setCriteria(nextCriteria);
     setOptions(nextOptions);
     if (!nextOptions.length) {
       setScores([]);
-      return;
+      return [];
     }
     try {
       const view = await putPriorities(nextCriteria, nextOptions);
-      setScores(view.scoring?.options ?? []);
+      const next = view.scoring?.options ?? [];
+      latest.current = next;
+      setScores(next);
       setShares(view.scoring?.weights ?? {});
       setError(null);
+      return next;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Priorities could not be saved");
+      return null;
     }
   };
 
   const placed = (who: string, x: number, y: number) => {
+    const before = (latest.current.length ? latest.current : scores).find((s) => s.name === who);
     const next = options.map((o) =>
       o.name === who ? withAxis(withAxis(o, criteria, "feasibility", x), criteria, "value", y) : o,
     );
-    void save(criteria, next);
+    void save(criteria, next).then((after) => {
+      if (after) setMoved(movedLine(who, before, after.find((s) => s.name === who)));
+    });
   };
 
   const pointerPosition = (e: PointerEvent) => {
@@ -122,22 +135,45 @@ export function PriorityMatrix() {
               <span aria-hidden="true" className="absolute left-1/2 top-0 h-full w-px bg-border-strong" />
               <span aria-hidden="true" className="absolute left-0 top-1/2 h-px w-full bg-border-strong" />
               {QUADRANTS.map((q) => (
-                <span key={q.name} className={`absolute text-xs font-semibold ${q.className}`}>
-                  {q.name}
-                </span>
+                <div
+                  key={q.name}
+                  tabIndex={0}
+                  role="group"
+                  aria-label={q.help}
+                  title={q.help}
+                  className={`absolute h-1/2 w-1/2 outline-none hover:bg-foreground/[0.03] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-signal ${q.area}`}
+                  onPointerEnter={() => setQuadrantHint(q.help)}
+                  onPointerLeave={() => setQuadrantHint(null)}
+                  onFocus={() => setQuadrantHint(q.help)}
+                  onBlur={() => setQuadrantHint(null)}
+                  data-testid="matrix-quadrant"
+                >
+                  <span className={`absolute text-xs font-semibold ${q.label}`}>{q.name}</span>
+                </div>
               ))}
+              {hint ? (
+                <p role="tooltip" className="pointer-events-none absolute inset-x-3 bottom-8 z-20 mx-auto max-w-sm rounded-lg border border-border-strong bg-card px-3 py-2 text-center text-xs text-foreground shadow-lg" data-testid="matrix-hint">
+                  {hint}
+                </p>
+              ) : null}
               {scores.map((s) => {
                 const held = dragging?.name === s.name ? dragging : null;
                 const x = held ? held.x : (s.feasibility ?? 0.5);
                 const y = held ? held.y : (s.value ?? 0.5);
                 const size = 28 + 44 * Math.sqrt((s.cost ?? biggest * 0.25) / biggest);
+                // Founder F32: the bubble's own tooltip: its title and scores.
+                const about = `${s.name} · value ${outOfFive(s.value)}/5 · feasibility ${outOfFive(s.feasibility)}/5 · score ${s.total.toFixed(2)} · rank ${s.rank}${s.cost ? ` · ${moneyShort(s.cost)}` : ""}`;
                 return (
                   <button
                     key={s.name}
                     type="button"
                     aria-label={`${s.name}: ${s.quadrant ?? "unplaced"}, rank ${s.rank}. Arrow keys move it.`}
-                    title={`${s.name}${s.cost ? ` · ${moneyShort(s.cost)}` : ""}`}
-                    className="absolute flex cursor-grab items-center justify-center rounded-full border border-signal bg-signal/20 text-[11px] font-semibold text-foreground"
+                    title={about}
+                    onPointerEnter={() => setBubbleHint(about)}
+                    onPointerLeave={() => setBubbleHint(null)}
+                    onFocus={() => setBubbleHint(about)}
+                    onBlur={() => setBubbleHint(null)}
+                    className="absolute z-10 flex cursor-grab items-center justify-center rounded-full border border-signal bg-signal/20 text-[11px] font-semibold text-foreground"
                     style={{
                       width: size,
                       height: size,
@@ -165,6 +201,11 @@ export function PriorityMatrix() {
               })}
             </div>
             <p className="mt-1 text-center text-xs text-muted-foreground">Execution feasibility</p>
+            {moved ? (
+              <p role="status" className="mt-1 text-center text-[13px] font-medium text-foreground" data-testid="matrix-moved">
+                {moved}
+              </p>
+            ) : null}
           </div>
         </div>
 

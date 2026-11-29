@@ -12,7 +12,7 @@ export function Logo() {
           strokeLinejoin="round"
         />
       </svg>
-      <span className="text-base font-bold tracking-tight text-foreground">FounderOS</span>
+      <span className="hidden text-base font-bold tracking-tight text-foreground sm:inline">FounderOS</span>
     </div>
   );
 }

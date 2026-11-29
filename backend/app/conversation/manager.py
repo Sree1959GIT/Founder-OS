@@ -40,6 +40,7 @@ from app.conversation.classifier import (
     plain,
 )
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
+from app.conversation.topic import is_decision_question
 from app.llm.base import LLMError, LLMProvider, Message
 from app.voice.domain import count_reading
 from app.voice.spoken import summarise
@@ -529,6 +530,8 @@ class ConversationManager:
             return f"The Verifier sent {name} back to check a figure."
         if event.type == "agent.rerun":
             return f"{name} restarted with your edited brief."
+        if event.type == "agent.fallback":  # founder F19: a switch to Qwen is said, never silent
+            return str(data.get("text") or f"{name} finished on Qwen on our server.")
         return ""
 
     def _finished(self, session: Session, run_id: str, event: AgentEvent) -> None:
@@ -610,7 +613,10 @@ class ConversationManager:
             return
         first = [p.strip() for p in split_sentences(result.answer) if p.strip()][:2]
         session.local.add("advisor", " ".join(first)[:500])
-        if result.decision_frame is not None:
+        # Founder F28: only a real decision question (or a change or memo of one) becomes the open decision; small talk
+        # and questions about the team never do, even if a frame came back.
+        amended = getattr(getattr(run, "context", None), "amendment_of", None)
+        if result.decision_frame is not None and (amended or is_decision_question(run.message if run else "")):
             session.decision_run_id = run_id
 
     @staticmethod
