@@ -205,3 +205,22 @@ describe("F33 nothing floats over content", () => {
     expect(floating).toEqual([]);
   });
 });
+
+describe("F34 never 'six advisors'", () => {
+  it("the headline and How it works say a team of advisors", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    const { Welcome } = await import("@/components/welcome/Welcome");
+    const { WorkspaceProvider } = await import("@/lib/workspace");
+    const { VoiceProvider } = await import("@/lib/voiceContext");
+    render(
+      <WorkspaceProvider>
+        <VoiceProvider>
+          <Welcome health={{ kind: "loading" }} />
+        </VoiceProvider>
+      </WorkspaceProvider>,
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Ask a hard question. A team of AI advisors argues it out. You decide.");
+    expect(screen.getByTestId("welcome")).not.toHaveTextContent(/six/i);
+    vi.unstubAllGlobals();
+  });
+});

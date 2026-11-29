@@ -400,7 +400,7 @@ disagree, fix one of them in the same PR; the founder's brief `docs/design/M7B_D
 
 ## Overview
 
-FounderOS is for business owners, not engineers. A member asks a hard question; six or so AI advisors argue it out
+FounderOS is for business owners, not engineers. A member asks a hard question; a team of 2 to 8 AI advisors, chosen for that question, argues it out
 around a glass table; the member gets clear options with costs and risks and decides. The feeling we want is
 "love at first sight": calm, warm, confident, a little theatrical, and never an engineering dashboard.
 

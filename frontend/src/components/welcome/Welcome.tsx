@@ -16,7 +16,7 @@ const EXAMPLES = ["Should we open a Dubai office?", "Can we afford two more engi
 
 const STEPS = [
   { n: "1", title: "You ask", text: "Type or say the decision on your mind, in your own words." },
-  { n: "2", title: "Your team debates", text: "Six advisors read your numbers and notes, argue it out and check each other." },
+  { n: "2", title: "Your team debates", text: "A team of 2 to 8 advisors, picked for your question, reads your numbers and notes, argues it out and checks each other." },
   { n: "3", title: "You get a clear choice", text: "Options with costs and risks, one proposal, and a memo you can keep." },
 ];
 
@@ -83,7 +83,7 @@ export function Welcome({ health }: { health: HealthState }) {
 
         <section className="rise flex flex-col gap-6" aria-labelledby="welcome-title">
           <h1 id="welcome-title" className="display max-w-5xl text-[44px] leading-[1.02] sm:text-[64px] lg:text-[84px]">
-            Ask a hard question. Six AI advisors argue it out. <em className="not-italic text-signal-soft">You decide.</em>
+            Ask a hard question. A team of AI advisors argues it out. <em className="not-italic text-signal-soft">You decide.</em>
           </h1>
           <p className="max-w-2xl text-[17px] leading-relaxed text-muted-foreground sm:text-[19px]">
             They read your own numbers, check each other's work, and give you clear options with costs and risks. In about

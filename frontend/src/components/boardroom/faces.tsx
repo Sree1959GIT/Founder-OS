@@ -32,7 +32,7 @@ export const TEAM: Record<string, Member> = {
   verifier: { name: "Verifier", role: "Checks each claim against a source.", color: "#7FDCB8", shape: "shield" },
 };
 
-/** The six advisors on the Welcome screen, after the host. */
+/** Some of the advisors a team can draw on, shown on the Welcome screen after the host (a team is 2 to 8, per question). */
 export const WELCOME_TEAM = ["financial_analyst", "market_scout", "librarian", "people_ops", "devils_advocate", "memo_writer"];
 
 export const memberOf = (type: string): Member =>

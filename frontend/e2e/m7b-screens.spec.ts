@@ -25,7 +25,7 @@ for (const [name, width, height] of [
 
     await page.goto("/");
     const welcome = page.getByTestId("welcome");
-    await expect(welcome.getByRole("heading", { level: 1 })).toHaveText("Ask a hard question. Six AI advisors argue it out. You decide.");
+    await expect(welcome.getByRole("heading", { level: 1 })).toHaveText("Ask a hard question. A team of AI advisors argues it out. You decide.");
     await expect(welcome).toContainText("They read your own numbers, check each other's work");
     await expect(page.getByTestId("meet-team").getByRole("listitem")).toHaveCount(7);
     await expect(page.getByRole("button", { name: "Should we open a Dubai office?" })).toBeVisible();
