@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from app.conversation.topic import is_decision_question
 from app.engine.calibration import CalibrationStore
 from app.engine.duckdb_engine import FinanceDB
 from app.engine.metrics import MetricsEngine
@@ -89,3 +90,50 @@ async def test_hush_leaves_a_held_push_to_talk_listening(finance: Any) -> None:
     assert session.ptt_active
     provider.release.set()
     await session.close()
+
+
+# --- F28 (re-test 2026-11-28): only a real decision question opens a decision -------------------------------------
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Should we open a Dubai office?",
+        "Can we afford two more engineers this year?",
+        "Should we raise our prices by 10%?",
+        "Open a Dubai office",
+        "Should we hire two engineers? · changed: three",
+    ],
+)
+def test_a_decision_question_is_one(text: str) -> None:
+    assert is_decision_question(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I want to know like why the analyst said that",
+        "But right now I want him to explain the numbers",
+        "why are you speaking for the Financial Analyst?",
+        "introduce the team",
+        "Can you introduce the team?",
+        "What is our runway?",
+        "hello",
+    ],
+)
+def test_chit_chat_is_never_a_decision(text: str) -> None:
+    assert not is_decision_question(text)
+
+
+def test_chit_chat_with_a_frame_never_becomes_the_open_decision(finance: Any) -> None:
+    _voice, _wire, _stt, _tts, manager = make(finance, [])
+    session = manager.session(None)
+    frame_result = SimpleNamespace(status="done", answer="Here is the team. They will help.", decision_frame=object())
+    manager.orchestrator.runs["real"] = SimpleNamespace(
+        message="Should we open a Dubai office?", result=frame_result, context=None
+    )
+    manager._remember_answer(session, "real")
+    assert session.decision_run_id == "real"
+    manager.orchestrator.runs["chat"] = SimpleNamespace(
+        message="But right now I want him to introduce the team", result=frame_result, context=None
+    )
+    manager._remember_answer(session, "chat")
+    assert session.decision_run_id == "real"  # the topic stays as it was

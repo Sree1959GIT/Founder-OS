@@ -284,10 +284,10 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
   // The voice speaks as the Advisor: its "Speaking" tag and Stop button sit under the Advisor's face.
   const voiceSeat = voice.voice === "speaking" ? "advisor" : null;
   const shown = decision ?? run;
-  // Founder F24: the current topic ("Dubai office"), updated with each new question; never "This decision".
+  // Founder F24, F28: the topic of the newest decision question ("Dubai office"); small talk never changes it.
   const question = tableTopic(
     decision ? { message: decision.message, subject: decision.frame?.subject } : null,
-    run ? { message: run.message, isDecision: run === decision || Boolean(run.frame || run.decisionType) } : null,
+    run ? { message: run.message, isDecision: run === decision } : null,
   );
   const said = caption(state.turns, voice.saying, voice.heard);
   const [ref, width] = useOwnWidth();

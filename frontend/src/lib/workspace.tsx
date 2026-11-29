@@ -29,7 +29,7 @@ import {
   type TurnOutcome,
 } from "@/lib/api";
 import { load, save, unfinished } from "@/lib/persist";
-import { runTitle } from "@/lib/format";
+import { isDecisionQuestion, runTitle } from "@/lib/format";
 
 export interface AgentView extends AgentInstance {
   status: string;
@@ -793,7 +793,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       currentRun: state.currentRunId ? (state.runs[state.currentRunId] ?? null) : null,
       decisionRun:
         Object.values(state.runs)
-          .filter((run) => run.frame || run.decisionType)
+          // Founder F28: only a real decision question becomes the open decision, never small talk with a frame.
+          .filter((run) => (run.frame || run.decisionType) && isDecisionQuestion(run.message))
           .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] ?? null,
       entered,
       enter,

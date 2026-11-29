@@ -339,9 +339,28 @@ export function topicOf(question: string, maxWords = 6): string {
   return short.charAt(0).toUpperCase() + short.slice(1);
 }
 
+const DECISION_ASKS =
+  /^(?:(?:so|ok|okay|and|now|right|alright|hey|please)[,\s]+)*(?:(?:should|shall|can|could|would|do|does|must|will)\s+(?:we|i|the company|our company)\b|(?:is|would)\s+it\s+(?:worth|wise|smart|a good idea|better)\b|(?:are|am)\s+(?:we|i)\s+(?:ready|able)\s+to\b|what\s+if\s+we\b|how\s+much\s+(?:would|will|does|do)\s+it\s+cost\s+(?:us\s+)?to\b|which\s+(?:option|one|market|city|country|hire|plan)\s+should\b)/i;
+const DECISION_ACTS =
+  /^(?:let'?s\s+)?(?:open|hire|launch|raise|cut|expand|enter|buy|build|start|close|move|increase|lower|drop|invest|sign|acquire|outsource|relocate|fundraise)\s+(?!you\b|yourself\b|him\b|her\b|them\b|me\b)/i;
+const ABOUT_THE_APP = /\b(?:you|your|yourself|advisor|agent|agents|team member|introduce|speaking|voice|microphone|this app|founderos)\b/i;
+
 /**
- * The table's topic: the newest question's, or the open decision's own subject while the decision itself (or a step
- * of it, like Accept writing its memo) is on the table. A generic subject ("This decision") gives way to the question.
+ * Founder F28: only a real decision question ("Should we open a Dubai office?") names the topic or opens a decision.
+ * Small talk, questions about the app or the team ("why are you speaking for the Financial Analyst?") and requests
+ * ("introduce the team") never do. The same rule as `is_decision_question` in backend/app/conversation/topic.py.
+ */
+export function isDecisionQuestion(message: string): boolean {
+  const text = runTitle(message, 400).split(" · changed: ")[0]?.trim() ?? "";
+  if (text.split(/\s+/).filter(Boolean).length < 3) return false;
+  if (ABOUT_THE_APP.test(text)) return false;
+  return DECISION_ASKS.test(text) || DECISION_ACTS.test(text);
+}
+
+/**
+ * The table's topic (F24, F28): the newest decision question's; the open decision's subject while the decision itself
+ * (or Accept / Ask more on it) is on the table. Small talk, a metric look-up or a question about the team leaves the
+ * topic as it was. A generic subject ("This decision") gives way to the question.
  */
 export function tableTopic(
   decision: { message: string; subject?: string | null } | null,
@@ -351,10 +370,9 @@ export function tableTopic(
     const subject = (d.subject ?? "").trim();
     return subject && !GENERIC_SUBJECT.test(subject) ? decisionTitle(subject, d.message) : topicOf(d.message);
   };
-  const decisionStep = (m: string) => /^(?:go with|tell me more about)\s+["“]/i.test(m.trim());
-  if (current && !current.isDecision && !(decision && decisionStep(current.message))) return topicOf(current.message);
+  if (current && !current.isDecision && isDecisionQuestion(current.message)) return topicOf(current.message);
   if (decision) return ofDecision(decision);
-  return current ? topicOf(current.message) : "Your question";
+  return "Your next decision";
 }
 
 /** Markdown to plain sentences: headings, list marks, emphasis, links and tables go; the words stay. */

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Figure } from "@/components/common";
 import { BriefAnswer } from "@/components/chat/AnswerCard";
-import { briefAnswer, figureSize, tableTopic, topicOf } from "@/lib/format";
+import { briefAnswer, figureSize, isDecisionQuestion, tableTopic, topicOf } from "@/lib/format";
 
 /** M7b founder gate (2026-11-26/27): regression tests for F20–F27. Fakes only. */
 
@@ -26,7 +26,7 @@ describe("F20 a figure is never cut off", () => {
 describe("F24 the table shows the current topic", () => {
   it("names the topic of a question in a few words", () => {
     expect(topicOf("Should we open a Dubai office?")).toBe("Dubai office");
-    expect(topicOf("What is our runway?")).toBe("Runway");
+    expect(topicOf("What is our runway?")).toBe("Runway"); // the words; F28 decides whether it is used
     expect(topicOf("Should we hire two more engineers?")).toBe("Two more engineers");
     expect(topicOf("Should we open a Dubai office? · changed: only two people")).toBe("Dubai office");
   });
@@ -102,5 +102,50 @@ describe("F23 the Advisor answers in 3 sentences or fewer", () => {
     render(<BriefAnswer text={wall} streaming={false} />);
     expect(screen.getByTestId("answer-brief").querySelector("p")).not.toHaveTextContent("Kill criteria");
     expect(screen.getByTestId("answer-full")).not.toHaveAttribute("open");
+  });
+});
+
+describe("F28 chit-chat never becomes a topic or an open decision", () => {
+  const dubai = { message: "Should we open a Dubai office?", subject: "A full Dubai office" };
+
+  it("knows a decision question from small talk, meta-questions and requests", () => {
+    for (const q of ["Should we open a Dubai office?", "Can we afford two more engineers this year?", "Open a Dubai office"]) {
+      expect(isDecisionQuestion(q), q).toBe(true);
+    }
+    for (const q of [
+      "I want to know like why the analyst said that",
+      "But right now I want him to explain",
+      "why are you speaking for the Financial Analyst?",
+      "introduce the team",
+      "What is our runway?",
+      "hello",
+    ]) {
+      expect(isDecisionQuestion(q), q).toBe(false);
+    }
+  });
+
+  it("keeps the topic as it was", () => {
+    expect(tableTopic(dubai, { message: "I want to know like why…", isDecision: false })).toBe("Dubai office");
+    expect(tableTopic(dubai, { message: "why are you speaking for the Financial Analyst?", isDecision: false })).toBe("Dubai office");
+    expect(tableTopic(null, { message: "introduce the team", isDecision: false })).toBe("Your next decision");
+  });
+
+  it("never offers small talk as the open decision on Welcome", async () => {
+    const { reducer, initialState } = await import("@/lib/workspace");
+    const { save } = await import("@/lib/persist");
+    let s = reducer(initialState, { type: "session", id: "s1" });
+    s = reducer(s, { type: "run", runId: "chat", message: "But right now I want him to explain" });
+    const chat = s.runs.chat;
+    if (!chat) throw new Error("no run");
+    s = { ...s, runs: { chat: { ...chat, decisionType: "general", status: "done" } } };
+    save(s);
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    vi.stubGlobal("EventSource", undefined);
+    const { default: App } = await import("@/App");
+    render(<App />);
+    expect(await screen.findByTestId("welcome")).toBeInTheDocument();
+    expect(screen.queryByTestId("open-decision")).not.toBeInTheDocument();
+    window.localStorage.clear();
+    vi.unstubAllGlobals();
   });
 });
