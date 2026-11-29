@@ -39,12 +39,13 @@ export const memberOf = (type: string): Member =>
   TEAM[type] ?? { name: type.replace(/_/g, " "), role: "", color: "#A9B0D0", shape: "circle" };
 
 function Body({ shape, color }: { shape: Shape; color: string }) {
-  const common = { fill: color };
+  // Founder F30: a faint ink outline keeps a light face (the cream Advisor) visible on the Light theme's cream.
+  const common = { fill: color, stroke: "rgba(20,20,20,0.45)", strokeWidth: 1.5 };
   switch (shape) {
     case "square":
       return <rect x="8" y="10" width="48" height="46" rx="12" {...common} />;
     case "hex":
-      return <path d="M32 7 L55 20 L55 45 L32 58 L9 45 L9 20 Z" strokeLinejoin="round" stroke={color} strokeWidth="6" {...common} />;
+      return <path d="M32 7 L55 20 L55 45 L32 58 L9 45 L9 20 Z" {...common} strokeLinejoin="round" stroke={color} strokeWidth="6" />;
     case "tall":
       return <rect x="13" y="6" width="38" height="52" rx="19" {...common} />;
     case "squircle":
@@ -52,7 +53,7 @@ function Body({ shape, color }: { shape: Shape; color: string }) {
     case "pill":
       return <rect x="6" y="14" width="52" height="40" rx="20" {...common} />;
     case "shield":
-      return <path d="M32 7 L54 14 C54 38 46 51 32 58 C18 51 10 38 10 14 Z" strokeLinejoin="round" stroke={color} strokeWidth="4" {...common} />;
+      return <path d="M32 7 L54 14 C54 38 46 51 32 58 C18 51 10 38 10 14 Z" {...common} strokeLinejoin="round" stroke={color} strokeWidth="4" />;
     case "diamond":
       return <rect x="14" y="14" width="36" height="36" rx="10" transform="rotate(45 32 32)" {...common} />;
     case "drop":

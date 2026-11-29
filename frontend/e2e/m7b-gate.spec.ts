@@ -60,8 +60,8 @@ test("F25 F27 F24 F21: the adaptive table, voice on the faces, the topic, one st
   await page.getByTestId("focus-team").click();
   await expect(page.getByTestId("options-panel")).toBeVisible();
 
-  // F22: a reload opens on Welcome, with one line to continue.
-  await page.reload();
+  // F22: opening the app opens on Welcome, with one line to continue (F5 on the Boardroom stays there, F31).
+  await page.goto("/");
   await expect(page.getByTestId("welcome")).toBeVisible();
   await expect(page.getByTestId("open-decision")).toContainText("You have an open decision: Dubai office.");
   await page.waitForTimeout(700); // the headline's rise has finished
