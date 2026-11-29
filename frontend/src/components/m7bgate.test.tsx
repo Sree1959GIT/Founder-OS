@@ -224,3 +224,34 @@ describe("F34 never 'six advisors'", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("F32 the Prioritisation Matrix explains itself", () => {
+  it("every quadrant has plain words; a move says what changed", async () => {
+    const { QUADRANTS, movedLine } = await import("@/lib/priorities");
+    expect(QUADRANTS.find((q) => q.name === "Plan carefully")?.help).toBe("Plan carefully: high value but hard to do. Break it into steps first.");
+    expect(QUADRANTS.map((q) => q.name).sort()).toEqual(["Do now", "Drop", "Plan carefully", "Quick wins"]);
+    const score = (quadrant: string, rank: number) => ({ name: "Dubai", quadrant, rank, total: 3, value: 0.8, feasibility: 0.6, cost: null }) as never;
+    expect(movedLine("Dubai", score("Plan carefully", 2), score("Do now", 1))).toBe("Dubai: Moved from Plan carefully to Do now; rank 2 → 1.");
+    expect(movedLine("Dubai", score("Do now", 1), score("Do now", 1))).toBe("Dubai: Still in Do now; rank stays 1.");
+  });
+
+  it("hovering or focusing a quadrant shows its help, and a bubble shows its title and scores", async () => {
+    const { PriorityMatrix } = await import("@/components/memo/PriorityMatrix");
+    const view = {
+      criteria: [
+        { name: "Revenue", axis: "value", direction: "benefit", weight: 0.5 },
+        { name: "Effort", axis: "feasibility", direction: "cost", weight: 0.5 },
+      ],
+      options: [{ name: "Dubai office", cost: 50000, scores: { Revenue: 4, Effort: 2 } }],
+      scoring: { options: [{ name: "Dubai office", quadrant: "Plan carefully", rank: 1, total: 3.2, value: 0.75, feasibility: 0.25, cost: 50000 }], weights: { Revenue: 0.5, Effort: 0.5 } },
+    };
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(view), { status: 200 }))));
+    render(<PriorityMatrix />);
+    const bubble = await screen.findByRole("button", { name: /Dubai office: Plan carefully, rank 1/ });
+    fireEvent.focus(screen.getAllByTestId("matrix-quadrant")[0] as HTMLElement);
+    expect(screen.getByTestId("matrix-hint")).toHaveTextContent("Plan carefully: high value but hard to do. Break it into steps first.");
+    fireEvent.focus(bubble);
+    expect(screen.getByTestId("matrix-hint")).toHaveTextContent("Dubai office · value 4.0/5 · feasibility 2.0/5 · score 3.20 · rank 1");
+    vi.unstubAllGlobals();
+  });
+});
