@@ -85,6 +85,20 @@
 | M7b Decision Room UI redesign | [Sree1959GIT/Founder-OS#17](https://github.com/Sree1959GIT/Founder-OS/pull/17) | **Major** | M7b founder gate in progress (2026-11-26/27, Edge): design accepted in principle; findings F20–F27 fixed 2026-11-28. M7b re-test 2026-11-28: F20, F21 pass; new findings F28–F34 (see Founder feedback), to fix before ACCEPTED |
 
 ## Current session
+- Started (UTC): 2026-11-29 03:08 (cloud session, **M7b re-test fix round: F28–F34**, on `claude/serene-knuth-si17hr`, PR #17; no new PR; time-box 90 min). GitHub Actions may be blocked until 1 Dec (storage quota): the full suites run in this session and their results go into the PR.
+- Plan:
+  - [x] F30 (design first): Light (cream) and Dark (navy) themes in `docs/design/DESIGN.md`
+  - [ ] F28 only a real decision question sets the topic or an open decision (frontend and backend, same rule)
+  - [ ] F31 + F29 Home tab and clickable logo → Welcome (`#/`); Workspace → Boardroom (`#/boardroom`); one theme for the whole app, so a page never changes colour after navigating
+  - [ ] F30 theme on `<html>` (Light/Dark, toggle in the top bar, per viewer, first visit = system); every page, chart and chip on tokens; AA in both
+  - [ ] F32 Matrix help: quadrant explanations, bubble tooltips, "moved from … to …; rank a → b"
+  - [ ] F33 no floating pill over content (the voice dock moves into the top bar)
+  - [ ] F34 "A team of AI advisors argues it out" (and How it works)
+  - [ ] Screenshots light + dark, 1440 + 390: Welcome, Boardroom, Activity, Decisions, Settings; re-test list; self-review; suites in the PR
+- Progress log:
+  - F30 design: DESIGN.md defines Light (cream) and Dark (navy) for every page, the toggle, theme-safe status chips and charts, F28/F32/F33/F34 rules.
+
+### Previous session (M7b gate fix round F20–F27)
 - Started (UTC): 2026-11-28 04:14 (cloud session, **M7b gate fix round: F20–F27**, on the existing branch `claude/serene-knuth-si17hr`, PR #17; no new PR; time-box 2 h). Design reference: `docs/design/DESIGN.md`.
 - Plan for F25–F27, checked against the brief (M7B_DESIGN_BRIEF §2 and Phone) and DESIGN.md (Layout, Components):
   - **F25 table:** seats = the host plus exactly the agents the planner chose (proposed, then working), 2 to 8, evenly spaced on the oval from the top; no placeholders and no dimmed "empty" faces. Each seat: face ringed in its own agent colour, a name tag filled with that colour (ink text, AA), a warmer glow (tomato plus the agent's colour). Seats shrink a step for 7–8 agents so none sits on the topic. The phone keeps the strip.

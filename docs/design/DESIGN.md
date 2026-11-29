@@ -2,14 +2,14 @@
 version: alpha
 name: FounderOS Decision Room
 description: >-
-  Cream and editorial on Welcome, navy glass in the Boardroom. Business owners ask a hard question, a team of
+  One look for the whole app in two themes (founder F30): Light (cream, ink and tomato) and Dark (navy glass). Business owners ask a hard question, a team of
   AI advisors argues it out around a table, and the owner decides. Built from docs/design/M7B_DESIGN_BRIEF.md
   (locked 22 Nov 2026) and the live tokens in frontend/src/index.css and frontend/tailwind.config.ts.
 colors:
   # The one accent everywhere: the speaking agent, the leading option, the main action.
   primary: "#FF5B2E"
   on-primary: "#141414"
-  # Boardroom (dark glass, the app default; :root in index.css)
+  # Dark theme (navy glass; :root and [data-theme="dark"] in index.css). Every page in Dark uses these.
   navy-bg: "#070B1F"
   navy-panel: "#0B1029"
   navy-card: "#0D1230"
@@ -27,7 +27,7 @@ colors:
   navy-attention-border: "#7C3A1C"
   glow-tomato: "#FF5B2E"
   glow-violet: "#5B4DFF"
-  # Welcome (light, editorial; .theme-cream in index.css)
+  # Light theme (cream, editorial; [data-theme="light"] in index.css). Every page in Light uses these.
   cream-bg: "#F4EFE6"
   cream-panel: "#EBE3D6"
   cream-card: "#FCFAF6"
@@ -234,6 +234,32 @@ components:
     backgroundColor: "{colors.navy-panel}"
     textColor: "{colors.navy-text}"
     height: 56px
+  glass-header-light:
+    backgroundColor: "{colors.cream-panel}"
+    textColor: "{colors.ink}"
+    height: 56px
+  theme-toggle:
+    backgroundColor: "{colors.navy-card}"
+    textColor: "{colors.navy-text}"
+    rounded: "{rounded.md}"
+    size: 44px
+  theme-toggle-light:
+    backgroundColor: "{colors.cream-card}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.md}"
+    size: 44px
+  solid-panel-light:
+    backgroundColor: "{colors.cream-card}"
+    textColor: "{colors.ink}"
+    borderColor: "{colors.cream-border}"
+    rounded: "{rounded.xl}"
+    padding: 16px
+  matrix-tooltip:
+    backgroundColor: "{colors.navy-card}"
+    textColor: "{colors.navy-text}"
+    typography: "{typography.body-sm}"
+    rounded: "{rounded.md}"
+    padding: 8px
   solid-panel:
     backgroundColor: "{colors.navy-card}"
     textColor: "{colors.navy-text}"
@@ -378,22 +404,34 @@ FounderOS is for business owners, not engineers. A member asks a hard question; 
 around a glass table; the member gets clear options with costs and risks and decides. The feeling we want is
 "love at first sight": calm, warm, confident, a little theatrical, and never an engineering dashboard.
 
-Two moods, one system:
-- **Welcome** (no decision open): light and editorial. Cream paper, ink type, one tomato accent, a big serif
-  headline. It says what the product does in plain words.
-- **Boardroom** (a decision is open): dark navy glass with two soft colour glows. A frosted header, an oval glass
-  table with the topic in serif, original character faces in the seats, solid panels for every number.
+**One look, two themes (founder F30).** The whole app, every page, the header, cards, inputs and charts, follows
+the theme the viewer chose; nothing changes colour when you move between pages (F29).
+- **Light**: cream paper, ink type, one tomato accent. Editorial and calm.
+- **Dark**: navy with two soft colour glows, a frosted header and glass frames.
+- The top bar has a Light/Dark toggle. The choice is kept per viewer (`founderos.theme.v1`); a first visit follows the
+  system setting (`prefers-color-scheme`). Both themes meet WCAG AA for text and controls.
 
-Every other page (Activity, Decisions, Data, Vault, Settings) uses the same tokens, fonts and plain words.
+The pages:
+- **Home / Welcome** (`#/`, the Home tab and the logo): a big serif headline that says what the product does in
+  plain words, the question box, how it works, the team, today's numbers.
+- **Boardroom** (`#/boardroom`, the Workspace tab): an oval glass table with the topic in serif, original character
+  faces in the seats, solid panels for every number.
+- Activity, Decisions, Data, Vault and Settings: the same tokens, fonts and plain words.
 
 ## Colors
 
 - **Tomato `primary` (#FF5B2E) is the only accent.** It marks the speaking agent, the leading option and the main
   action. On a tomato fill, text is ink (#141414, 6.6:1). For tomato *text* use `navy-signal-soft` on navy and
   `cream-signal-soft` on cream (5.9:1), never raw tomato.
-- **Navy** is the Boardroom and app default. `navy-card` (#0D1230) is the solid panel that all text and numbers sit
-  on; `navy-text-muted` reaches 8:1 on it.
-- **Cream** is Welcome (`.theme-cream`) and the memo sheet (`paper`).
+- **Themes.** Tokens are CSS variables set on `<html data-theme="light|dark">`; components use only the semantic
+  names (`background`, `panel`, `card`, `border`, `foreground`, `muted-foreground`, `signal`, `info`, `ok`,
+  `danger`, `attention`). Dark takes the `navy-*` values, Light the `cream-*` values. A component never picks a
+  theme of its own (no page-level cream or navy wrapper).
+- **Dark**: `navy-card` (#0D1230) is the solid panel that all text and numbers sit on; `navy-text-muted` reaches 8:1.
+- **Light**: `cream-card` (#FCFAF6) is the solid panel; `cream-text-muted` reaches 7:1, `cream-signal-soft` 5.9:1.
+- **Status chips** are tinted from their status token (e.g. `ok` at 10 % fill, 40 % border), so they read in both
+  themes. Charts read their colours from the same tokens at run time.
+- The memo sheet (`paper`) is cream in both themes.
 - **Status colours** (`ok`, `info`, `danger`, `attention`) always come with a text label. Status is never shown by
   colour alone.
 - **Agent colours**: each agent has its own bright colour, used for its face, its seat ring and its coloured name tag
@@ -433,7 +471,7 @@ Every other page (Activity, Decisions, Data, Vault, Settings) uses the same toke
 
 - Three layers: the navy background with glows, then glass **frames** (the header, the table, panel edges), then
   **solid panels** (`navy-card`) carrying all text and numbers.
-- Glass is `rgba(255,255,255,0.06)` with a 13 % white border and an 18 px blur at 140 % saturation. The header glass is
+- Glass is `rgba(255,255,255,0.06)` in Dark (ink at 4 % in Light) with a 13 % white border (ink at 12 % in Light) and an 18 px blur at 140 % saturation. The header glass is
   86 % solid panel, so its text reads over anything scrolled beneath it.
 - **Lite mode** (`html[data-lite="1"]`): no blur, no glows, no animation. Glass becomes a solid panel. It turns on
   automatically on `prefers-reduced-motion` or a slow device, and there is a Settings toggle. Every screen must
@@ -443,6 +481,9 @@ Every other page (Activity, Decisions, Data, Vault, Settings) uses the same toke
 
 - Radius: 6 px for small chips, 8 px for controls, 12 to 14 px for cards and panels, and full (pill) for buttons,
   chips, name tags and the oval table.
+- **Prioritisation Matrix help (F32)**: hovering over or focusing a quadrant explains it in plain words; a bubble's
+  tooltip shows its title and scores; after a drag, one line says what changed ("Moved from Plan carefully to Do
+  now; rank 2 → 1").
 - **Faces** are simple, original inline-SVG characters, one consistent family: each has its own shape (circle,
   square, hexagon, tall, squircle, pill, shield, diamond, drop), two eyes and a small mouth. The Devil's Advocate
   has small horns; the Advisor (the host) wears a tomato dot. Never use stock avatars, emoji or anything that looks
@@ -458,6 +499,10 @@ Every other page (Activity, Decisions, Data, Vault, Settings) uses the same toke
 
 ## Voice & Content Strategy
 
+- The team is 2 to 8 advisors chosen for each question: never say "six advisors" (F34). Headline: "Ask a hard
+  question. A team of AI advisors argues it out. You decide."
+- Only a real decision question ("Should we open a Dubai office?") names the topic or opens a decision; small talk,
+  questions about the app or the team, and requests ("introduce the team") never do (F28).
 - Plain words for business owners. Never show "Ollama", "Qdrant", "GPU", "429" or model IDs to members. The top bar
   shows one plain status ("All systems OK" / "Slow right now"); the details live in Settings (F21).
 - **The Advisor speaks in 3 sentences or fewer** (F23). Details (kill criteria, predictions, sources) stay in the
@@ -512,6 +557,8 @@ Every other page (Activity, Decisions, Data, Vault, Settings) uses the same toke
 - Repeat the same status line, or recite old memos in the chat.
 - Load fonts or scripts from a CDN, or use emoji or stock avatars.
 - Copy another product's layout, illustrations or brand (see References).
+- Give one page its own theme, or float a pill or toast over content (F29, F30, F33); docked status lives in the top
+  bar.
 
 ## References (learn from, do not copy)
 
