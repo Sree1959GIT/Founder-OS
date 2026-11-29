@@ -149,3 +149,59 @@ describe("F28 chit-chat never becomes a topic or an open decision", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("F30 one theme for the whole app, light and dark", () => {
+  afterEach(() => {
+    window.localStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it("a first visit follows the system; the choice is kept per viewer", async () => {
+    const { initialTheme, applyTheme, THEME_KEY } = await import("@/lib/theme");
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("light") }) as MediaQueryList);
+    expect(initialTheme()).toBe("light");
+    window.localStorage.setItem(THEME_KEY, "dark");
+    expect(initialTheme()).toBe("dark");
+    applyTheme("light");
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+  });
+
+  it("F29 F31: the toggle sets the theme on <html>, Home and the logo go to Welcome, and navigating never changes it", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    vi.stubGlobal("EventSource", undefined);
+    const { applyTheme, THEME_KEY } = await import("@/lib/theme");
+    applyTheme("dark");
+    const { default: App } = await import("@/App");
+    render(<App />);
+    fireEvent.click(await screen.findByTestId("theme-toggle"));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(window.localStorage.getItem(THEME_KEY)).toBe("light");
+    expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("href", "#/");
+    expect(screen.getByTestId("logo-home")).toHaveAttribute("href", "#/");
+    expect(screen.getByRole("link", { name: "Workspace" })).toHaveAttribute("href", "#/boardroom");
+    // No page carries its own theme: the same colours on every page.
+    expect(document.querySelector(".theme-cream")).toBeNull();
+    for (const hash of ["#/activity", "#/memo", "#/boardroom", "#/settings", "#/"]) {
+      window.location.hash = hash;
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+      await new Promise((r) => setTimeout(r, 0));
+      expect(document.documentElement.dataset.theme, hash).toBe("light");
+      expect(document.querySelector(".theme-cream"), hash).toBeNull();
+    }
+  });
+});
+
+describe("F33 nothing floats over content", () => {
+  it("no component draws a fixed pill at the bottom of the page (the phone's own Accept bar aside)", async () => {
+    const { readFileSync, readdirSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const walk = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : e.name.endsWith(".tsx") && !e.name.includes("test") ? [join(dir, e.name)] : []));
+    // A full-width bar the page leaves room for (the phone's Accept bar, inset-x-0) is docked, not floating.
+    const floating = walk("src").filter((f) =>
+      (readFileSync(f, "utf-8").match(/className="[^"]*\bfixed\b[^"]*"/g) ?? []).some((c) => /bottom-\d/.test(c) && !c.includes("inset-x-0")),
+    );
+    expect(floating).toEqual([]);
+  });
+});

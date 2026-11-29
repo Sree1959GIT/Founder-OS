@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { AgentActivity } from "@/components/activity/AgentActivity";
 import { AgentWindow } from "@/components/activity/AgentWindow";
 import { BoardroomStage, OptionsPanel, PhoneBar } from "@/components/boardroom/Boardroom";
 import { CanvasCards } from "@/components/canvas/Canvas";
 import { AdvisorPanel } from "@/components/chat/AdvisorPanel";
-import { VoiceDock } from "@/components/chat/VoiceControls";
 import { ResizeHandle } from "@/components/layout/ResizeHandle";
 import { TopBar } from "@/components/layout/TopBar";
 import { MemoView } from "@/components/memo/MemoView";
@@ -73,15 +72,19 @@ function Workspace({ agentsOpen, toggleAgents }: { agentsOpen: boolean; toggleAg
   );
 }
 
-/** Founder F22: the app always opens on Welcome; the Boardroom after a question in this visit, or on "Continue it". */
+/** Founder F22, F31: Home ("#/") is always Welcome; the Boardroom is "#/boardroom" (Workspace, "Continue it?"). */
 function Home({ health, agentsOpen, toggleAgents }: { health: HealthState; agentsOpen: boolean; toggleAgents: () => void }) {
-  const { entered, enter } = useWorkspace();
+  const { state } = useWorkspace();
   const route = useRoute();
   const boardroom = route.path === "boardroom";
+  // A question asked on Welcome (typed, a chip, or spoken) opens the Boardroom; Home always shows Welcome (F31).
+  const asked = state.turns.filter((t) => t.role === "you").length;
+  const seen = useRef(asked);
   useEffect(() => {
-    if (boardroom) enter();
-  }, [boardroom, enter]);
-  if (!boardroom && !entered) return <Welcome health={health} />;
+    if (asked > seen.current && !boardroom) window.location.hash = "#/boardroom";
+    seen.current = asked;
+  }, [asked, boardroom]);
+  if (!boardroom) return <Welcome health={health} />;
   return <Workspace agentsOpen={agentsOpen} toggleAgents={toggleAgents} />;
 }
 
@@ -123,7 +126,6 @@ export default function App() {
     <WorkspaceProvider>
       <VoiceProvider>
         <Shell health={health} view={route.view} agentsOpen={agentsOpen} toggleAgents={toggleAgents} />
-        {route.view !== "workspace" ? <VoiceDock /> : null}
       </VoiceProvider>
       {agentsOpen ? <AgentWindow onClose={closeAgents} /> : null}
     </WorkspaceProvider>
@@ -141,12 +143,11 @@ function Shell({
   agentsOpen: boolean;
   toggleAgents: () => void;
 }) {
-  const { entered } = useWorkspace();
   const route = useRoute();
-  const welcome = view === "workspace" && route.path !== "boardroom" && !entered;
+  const welcome = view === "workspace" && route.path !== "boardroom";
   return (
-    <div className={welcome ? "theme-cream flex min-h-full flex-col bg-background text-foreground" : "flex min-h-full flex-col"}>
-      <TopBar health={health} view={view} />
+    <div className="flex min-h-full flex-col bg-background text-foreground">
+      <TopBar health={health} route={route} />
       <div className={cn("relative flex flex-1 flex-wrap items-stretch overflow-x-clip md:flex-nowrap", view === "workspace" && !welcome && "pb-24 md:pb-0")}>
         <Body health={health} agentsOpen={agentsOpen} toggleAgents={toggleAgents} />
       </div>

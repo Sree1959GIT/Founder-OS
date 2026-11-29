@@ -31,7 +31,7 @@ describe("F18: one memo per decision, with its versions", () => {
     render(<MemoView path="decisions/2026-11-26-dubai.md" />);
     await waitFor(() => expect(screen.getByTestId("memo-latest")).toHaveTextContent(`Latest · ${memoWhen("2026-11-26T10:42")}`));
     expect(screen.getByTestId("memo-versions")).toHaveTextContent("Travel-led pilot");
-    expect(screen.getByRole("link", { name: "Back to the decision" })).toHaveAttribute("href", "#/");
+    expect(screen.getByRole("link", { name: "Back to the decision" })).toHaveAttribute("href", "#/boardroom"); // F31: the Boardroom; Home is Welcome
     expect(screen.getByRole("button", { name: "Close the memo" })).toBeInTheDocument();
     screen.getByRole("button", { name: "Regenerate memo" }).click();
     expect(send).toHaveBeenCalledWith('Write the memo again for "Dubai office", with what we know now.');

@@ -352,7 +352,7 @@ export function AgentActivity() {
   return (
     <main className="flex min-w-0 flex-1 flex-col gap-4 px-6 py-5">
       <div className="flex flex-wrap items-center gap-3">
-        <a href="#/" className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
+        <a href="#/boardroom" className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
           <ArrowLeft aria-hidden="true" className="h-4 w-4" />
           Back to workspace
         </a>

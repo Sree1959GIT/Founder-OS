@@ -259,7 +259,7 @@ export function SettingsPanel() {
           </div>
         </div>
       ) : null}
-      <section className="flex items-start gap-2.5 rounded-2xl border border-[#1F5A45] bg-[#10261E] p-4" data-testid="privacy-note">
+      <section className="flex items-start gap-2.5 rounded-2xl border border-ok/40 bg-ok/10 p-4" data-testid="privacy-note">
         <ShieldCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-ok" />
         <p className="text-[13px] leading-relaxed text-foreground">{view.privacy_note}</p>
       </section>

@@ -210,7 +210,7 @@ export function AIModelCard({ onChanged, redetect = 0 }: { onChanged?: () => voi
         "rounded-2xl border p-4 transition-colors",
         verified
           ? "border-[#39FF14]/60 bg-card"
-          : "border-border bg-[#16171A] text-foreground/90",
+          : "border-border bg-background text-foreground/90",
       )}
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

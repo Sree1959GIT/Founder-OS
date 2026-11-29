@@ -84,7 +84,7 @@ function RiskList({ artifact }: { artifact: Artifact }) {
                 className={
                   high
                     ? "rounded bg-signal px-1.5 py-0.5 text-[11px] font-semibold text-on-signal"
-                    : "rounded bg-[#3A4150] px-1.5 py-0.5 text-[11px] font-semibold text-foreground"
+                    : "rounded bg-border-strong px-1.5 py-0.5 text-[11px] font-semibold text-foreground"
                 }
               >
                 {high ? "High" : "Med"}

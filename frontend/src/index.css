@@ -28,10 +28,17 @@
     --attention-border: 20.0 62.9% 30.0%; /* #7C3A1C */
     --glass: 0 0% 100%;
     --radius: 10px;
+    /* Chart colours (full colours: SVG reads them directly). */
+    --chart-base: #8fb4ff;
+    --chart-scenario: #f2a93b;
+    --chart-scenario-soft: #f2a93b66;
+    --chart-tick: #acb2cf;
+    --chart-grid: #202850;
+    --chart-warn: #ffc98a;
   }
 
-  /* The Welcome screen: light and editorial. */
-  .theme-cream {
+  /* Founder F30: the Light theme (cream, ink and tomato) for the whole app; Dark (navy) is :root above. */
+  :root[data-theme="light"] {
     --bg: 37.5 42.9% 93.1%; /* #F4EFE6 cream */
     --panel: 37.1 35.0% 88.8%; /* #EBE3D6 */
     --card: 40.0 50.0% 97.6%; /* #FCFAF6 */
@@ -47,8 +54,17 @@
     --danger: 0 64.6% 40.0%; /* #A82424 */
     --bubble-user: 37.5 36.4% 91.4%;
     --attention: 30.0 100% 94.1%;
-    --attention-border: 20.0 62.9% 60.0%;
-    --glass: 0 0% 100%;
+    --attention-border: 20.0 62.9% 45.0%;
+    --glass: 0 0% 7.8%; /* ink: glass frames are a faint ink tint on cream */
+    --paper: 37.5 42.9% 93.1%;
+    --ink: 0 0% 7.8%;
+    --on-signal: 0 0% 7.8%;
+    --chart-base: #1f4b8a;
+    --chart-scenario: #a8590a;
+    --chart-scenario-soft: #a8590a55;
+    --chart-tick: #5b554e;
+    --chart-grid: #dbd1c2;
+    --chart-warn: #8a4506;
   }
 
   * {
@@ -113,6 +129,10 @@ html[data-lite="1"] .glass-header {
 }
 .glow-violet {
   background: #5b4dff;
+}
+/* Light: the glows are softer on cream. */
+:root[data-theme="light"] .glow {
+  opacity: 0.18;
 }
 html[data-lite="1"] .glass {
   -webkit-backdrop-filter: none;

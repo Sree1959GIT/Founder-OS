@@ -44,14 +44,17 @@ export function MicButton({ big = false, label }: { big?: boolean; label?: strin
   );
 }
 
-/** Founder F9: on pages without the Advisor panel, voice carries on, with its mic and live words in a small dock. */
+/**
+ * Founder F9: on pages without the Boardroom, voice carries on, with its mic and live words. Founder F33: docked in the
+ * top bar, never floating over content.
+ */
 export function VoiceDock() {
   const v = useVoice();
   if (!v.on && !v.error) return null;
   const line = v.heard ? `“${v.heard}”` : v.saying || STATE_WORDS[v.voice];
   return (
     <div
-      className="print-hide fixed bottom-4 left-4 z-40 flex max-w-[min(420px,calc(100vw-32px))] items-center gap-3 rounded-full border border-border-strong bg-card py-1.5 pl-1.5 pr-4 shadow-lg"
+      className="print-hide flex min-w-0 max-w-[min(320px,45vw)] items-center gap-2 rounded-full border border-border-strong bg-card py-0.5 pl-0.5 pr-3"
       data-testid="voice-dock"
       role="region"
       aria-label="Voice"

@@ -40,7 +40,7 @@ export function KeyChip({ health }: { health: HealthState }) {
 const openTopic = (run: RunView) => tableTopic({ message: run.message, subject: run.frame?.subject }, null);
 
 export function Welcome({ health }: { health: HealthState }) {
-  const { send, state, decisionRun, enter } = useWorkspace();
+  const { send, state, decisionRun } = useWorkspace();
   const voice = useVoice();
   const [text, setText] = useState("");
   const [depth, setDepth] = useState<"quick" | "thorough">("thorough");
@@ -58,7 +58,7 @@ export function Welcome({ health }: { health: HealthState }) {
   };
 
   return (
-    <main className="theme-cream flex min-h-[calc(100vh-61px)] w-full flex-col bg-background text-foreground" data-testid="welcome">
+    <main className="flex min-h-[calc(100vh-61px)] w-full flex-col bg-background text-foreground" data-testid="welcome">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-14 px-4 pb-20 pt-8 sm:px-8 md:pt-14">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {decisionRun ? (
@@ -69,8 +69,7 @@ export function Welcome({ health }: { health: HealthState }) {
               </span>
               <a
                 href="#/boardroom"
-                onClick={enter}
-                className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-ink px-4 text-[13px] font-semibold text-paper hover:no-underline"
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-foreground px-4 text-[13px] font-semibold text-background hover:no-underline"
               >
                 Continue it?
                 <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
@@ -145,7 +144,7 @@ export function Welcome({ health }: { health: HealthState }) {
                     onClick={() => setDepth(d)}
                     className={cn(
                       "min-h-[40px] whitespace-nowrap rounded-full px-4 text-sm",
-                      depth === d ? "bg-ink font-semibold text-paper" : "text-muted-foreground hover:text-foreground",
+                      depth === d ? "bg-foreground font-semibold text-background" : "text-muted-foreground hover:text-foreground",
                     )}
                   >
                     {d === "quick" ? "Quick · ~1 min" : "Thorough · ~4 min"}

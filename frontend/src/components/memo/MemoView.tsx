@@ -23,7 +23,7 @@ function downloadText(filename: string, text: string): void {
 
 /** Founder F18: "Ask the team about this" opens the Boardroom with the question started in the Advisor's box. */
 function askTeam(title: string): void {
-  window.location.hash = "#/";
+  window.location.hash = "#/boardroom";
   window.setTimeout(() => prefillAsk(`About the memo "${title}": `), 80);
 }
 
@@ -125,7 +125,7 @@ export function MemoView({ path: wanted }: { path?: string }) {
       </div>
       <div className="flex min-w-0 flex-col gap-3">
         <div className="print-hide flex items-center justify-between gap-2">
-          <a href="#/" className="inline-flex min-h-[44px] items-center gap-1.5 text-sm">
+          <a href="#/boardroom" className="inline-flex min-h-[44px] items-center gap-1.5 text-sm">
             <ArrowLeft aria-hidden="true" className="h-4 w-4" />
             Back to the decision
           </a>
