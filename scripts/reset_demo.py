@@ -9,7 +9,8 @@ What it does, with FounderOS closed:
    test memos (such as `decisions/2026-11-06-open-dubai-office.md`), uploads, the DuckDB file, the decision and LLM
    logs and the calibration store all go there, and can be copied back by hand.
 2. Copies the shipped sample notes (`sample_data/vault/`) into a fresh `vault/<workspace>/`.
-3. Keeps your Settings (`ui_settings.json`) unless `--settings` is given.
+3. Keeps your Settings (`ui_settings.json`), your name (`profile.json`) and your AI model and key (`ai_model.json`)
+   unless `--settings` is given (founder F42).
 The next start loads the Northwind financials into the empty DuckDB file (`AUTO_LOAD_SAMPLE_DATA=true`, the default)
 and re-indexes the vault; stale search vectors in Qdrant are removed by that re-index. Models, Qdrant's own storage
 and `.env` are never touched.
@@ -30,6 +31,8 @@ sys.path.insert(0, str(ROOT / "backend"))
 from app.config import Settings  # noqa: E402
 
 SETTINGS_FILE = "ui_settings.json"
+# Founder F42: the member's name and AI model are settings too; a demo reset keeps them.
+KEPT_FILES = (SETTINGS_FILE, "profile.json", "ai_model.json")
 
 
 def port_in_use(port: int, host: str = "127.0.0.1") -> bool:
@@ -47,9 +50,9 @@ def reset(settings: Settings, workspace: str, keep_settings: bool = True, now: d
     data = settings.workspace_data_dir(workspace)
     backup = settings.workspace_data_dir(workspace).parent / "backups" / f"reset-{stamp}-{workspace}"
     backup.mkdir(parents=True, exist_ok=False)
-    kept: bytes | None = None
-    if keep_settings and (data / SETTINGS_FILE).is_file():
-        kept = (data / SETTINGS_FILE).read_bytes()
+    kept: dict[str, bytes] = {}
+    if keep_settings:
+        kept = {name: (data / name).read_bytes() for name in KEPT_FILES if (data / name).is_file()}
     if vault.exists():
         shutil.move(str(vault), str(backup / "vault"))
     if data.exists():
@@ -63,8 +66,8 @@ def reset(settings: Settings, workspace: str, keep_settings: bool = True, now: d
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path, target)
     data.mkdir(parents=True, exist_ok=True)
-    if kept is not None:
-        (data / SETTINGS_FILE).write_bytes(kept)
+    for name, content in kept.items():
+        (data / name).write_bytes(content)
     return backup
 
 
@@ -72,7 +75,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--workspace", default=None, help="workspace id (default: WORKSPACE_ID, normally 'default')")
     parser.add_argument("--yes", action="store_true", help="do not ask")
-    parser.add_argument("--settings", action="store_true", help="also reset Settings (ui_settings.json)")
+    parser.add_argument("--settings", action="store_true", help="also reset Settings, your name and AI model (ui_settings.json, profile.json, ai_model.json)")
     parser.add_argument("--port", type=int, default=8000, help="the backend port to check (default 8000)")
     args = parser.parse_args()
     settings = Settings()

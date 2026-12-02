@@ -171,7 +171,7 @@ _GO = re.compile(
 )
 _JUST = re.compile(r"^(?:(?:no|ok|okay|actually|then)[,\s]+)*(?:just|only)\s+(?P<who>.+?)[\s.!?]*$", re.I)
 _ADD = re.compile(
-    r"(?:\b(?:add|bring in|also|plus|include|and|with|get)\s+(?P<who>[^,.!?]+?)(?:\s+(?:too|as well))?(?=$|[,.!?]|\s+"
+    r"(?:\b(?:add|bring in|also|plus|include|get)\s+(?P<who>[^,.!?]+?)(?:\s+(?:too|as well))?(?=$|[,.!?]|\s+"
     r"(?:but|and drop|and remove|without)\b))|(?:(?P<who2>[^,.!?]+?)\s+(?:too|as well))",
     re.I,
 )

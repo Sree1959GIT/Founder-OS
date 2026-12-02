@@ -388,6 +388,11 @@ class VoiceSession:
             await self._skip_intro()
         elif kind == "meet_team":
             await self._meet_team(None)
+        elif kind == "talk_to" and isinstance(message.get("agent"), str):
+            # M7g-2a (brief item 3): a face tapped. Only that agent comes; the Advisor's face brings her back.
+            outcome = self.manager.talk_to(self.session_id, str(message["agent"]))
+            await self._emit({"type": "turn", "text": "", "outcome": outcome.model_dump(mode="json")})
+            await self._say("conversation", outcome.reply, None, None, keep=True, first=True)
         elif kind == "greet":
             hour = message.get("hour")
             await self._greet(int(hour) if isinstance(hour, int | float) and 0 <= hour < 24 else 12)
@@ -661,7 +666,9 @@ class VoiceSession:
             await self._set_state("listening" if self.config.mode == "duplex" else "idle")
             return
         if paused:
-            if self._answers_a_question(heard.text) or lane_rules(heard.text) not in (None, "backchannel"):
+            # M7g-2a (F44): while she waits for the name, what the member says is the answer, never a listening noise.
+            naming = self._naming is not None
+            if naming or self._answers_a_question(heard.text) or lane_rules(heard.text) not in (None, "backchannel"):
                 # "Yes" said over the last words of "Stop the team? Say yes to stop." is an answer, not a listening
                 # noise: it must reach the lane, not just resume the speech. So must a change, a question or a
                 # stop that the lane's own rules recognise (founder re-test S4): no model is asked about those.
@@ -1006,9 +1013,10 @@ class VoiceSession:
         if run_id in self._stopped or run.cancel_requested:
             return  # founder re-test S1: a run the founder stopped is never summarised
         spoken = summarise(result)
+        voice_of = run.solo or HOST  # M7g-2a: the agent the founder asked for alone answers in its own voice
         for line in spoken.lead:
             if line != said_early:
-                await self._say("answer", line, run_id, turn)
+                await self._say("answer", line, run_id, turn, speaker=voice_of)
         if run_id != self.manager.session(self.session_id).run_id:
             return  # the founder has moved on to another run: its summary owns the offers
         self.offers.more = spoken.more
@@ -1206,6 +1214,13 @@ class VoiceSession:
         """M7g-1 (brief item 5): the member asks for the floor. The speaker stops politely, the Advisor gives the
         floor ("Yes, Sreedhar, go ahead."), and what was cut off is said again once the member has been answered.
         The team's research and number work are never touched."""
+        if self._naming is not None:
+            # M7g-2a (F44): she is waiting for the member's name. Join in only quietens her and listens: there is no
+            # "go ahead" and nothing to resume, and the answer still counts as the name.
+            if self.speaking() or self._current is not None:
+                await self._interrupt("join_in")
+            await self._emit({"type": "join_in", "by": by, "resume": 0, "naming": True})
+            return
         if self.speaking() or self._current is not None or not self._says.empty():
             await self._interrupt("join_in")
         at, cut = self._cut
@@ -1299,11 +1314,22 @@ class VoiceSession:
     async def _meet_team(self, turn: TurnMetric | None) -> None:
         """ "Meet the team (again)": the full introduction of the team at the table, or of the first advisors when no
         decision is open."""
+        if self._intro_playing():
+            return  # M7g-2a (F48): "Meet the team" while an introduction plays never starts a second copy
         session = self.manager.sessions.get(self.session_id)
         run = self.manager.orchestrator.runs.get(session.run_id) if session and session.run_id else None
         plan = run.plan if run is not None else None
         team = [m.type for m in plan.team] if plan is not None and len(plan.team) >= 2 else ROSTER
         await self._introduce(team, run.run_id if run is not None else None, full=True, turn=turn)
+
+    def _intro_playing(self) -> bool:
+        """An introduction is being said or waits to be said."""
+        if self._current is not None and self._current.intro:
+            return True
+        waiting = _drain(self._says)
+        for s in waiting:
+            self._says.put_nowait(s)
+        return any(s.intro and s.epoch == self.epoch for s in waiting)
 
     async def _greet(self, hour: int) -> None:
         """M7g-1 (brief items 1, 2): entering the Boardroom with nothing open. Once per conversation."""

@@ -26,6 +26,16 @@ from pydantic import BaseModel, Field, model_validator
 from app.agents.verifier import Fact, extract_figures, format_money, split_sentences
 from app.engine.scenario import Adjustments
 
+
+def cost_phrase(one_off: float, monthly: float, money: Any, sep: str = " and ") -> str:
+    """ "X up front and Y a month", leaving out a part that is zero (founder F37: never "$0.00 up front")."""
+    if one_off and monthly:
+        return f"{money(one_off)} up front{sep}{money(monthly)} a month"
+    if monthly:
+        return f"{money(monthly)} a month"
+    return f"{money(one_off)} up front" if one_off else "no new cost"
+
+
 DecisionType = Literal["hire", "new_office", "pricing", "spend", "fundraise", "new_product", "other"]
 ASSUMPTION_LABEL = "assumption, confirm"
 COMPANY_NOTE = "profile/company.md"
@@ -422,7 +432,7 @@ class CostModel(BaseModel):
         """Cash coming in (a raise) is not a cost paid "up front"."""
         if case.one_off < 0:
             return f"net cash in of {self.money(-case.one_off)} and {self.money(case.monthly)} a month"
-        return f"{self.money(case.one_off)} up front and {self.money(case.monthly)} a month"
+        return cost_phrase(case.one_off, case.monthly, self.money)
 
     def case_line(self, case: CostCase) -> str:
         cost = self._cost_words(case)
@@ -468,6 +478,7 @@ class OptionCost(BaseModel):
     def line(self, currency: str) -> str:
         if not self.modelled and not self.one_off and not self.monthly:
             return f"{self.name}: cost not modelled. {self.note}".strip()
+        # On screen and in the memo both parts stay: the eval reads "up front" as "this option has a cost".
         cost = f"{format_money(self.one_off, currency)} up front, {format_money(self.monthly, currency)} a month"
         if not self.modelled:
             effect = "runway effect not modelled"

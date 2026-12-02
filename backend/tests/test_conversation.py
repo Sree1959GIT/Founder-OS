@@ -21,8 +21,8 @@ from app.config import Settings
 from app.conversation.classifier import Classified, TurnClassifier, by_rules
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
 from app.conversation.manager import (
-    NOTHING_TO_STOP,
     MAX_SESSIONS,
+    NOTHING_TO_STOP,
     ConversationError,
     ConversationManager,
     change_reminder,
