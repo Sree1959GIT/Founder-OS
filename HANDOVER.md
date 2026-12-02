@@ -7,9 +7,9 @@
 
 ## Quick status
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
-- **Next milestone:** M7c (invite login), only after **M7b** (PR #17, Major) is ACCEPTED: the founder runs the re-test MC1–MC10 below (F20–F27, 2026-11-28), plus MB2, AM-S5, AM-S8. M7b built F8d, F19, F9 and F18 (Founder feedback, top: RESOLVED on `claude/serene-knuth-si17hr`). Fix rounds 2 and 3 (PRs #14, #15) are merged. M7a itself is merged (PR #13, Medium gate 2026-11-26). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
+- **Next milestone:** M7g-1 (docs/design/M7G_BRIEF.md). Founder order (2026-12-02): M7g-1 (Medium), M7g-2 (Major), then M7c. M7b is ACCEPTED (Major gate 2026-12-02, PR #17 merged). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-11-29 (M7b re-test fix round: F28–F34 fixed on `claude/serene-knuth-si17hr`, PR #17; awaiting the founder's re-test MD1–MD9)
+- **Last updated:** 2026-12-02 (docs only: M7g brief, M7g before M7c, M7g split into M7g-1/M7g-2)
 
 ## Milestones
 | # | Milestone | Status | Notes |
@@ -24,12 +24,13 @@
 | M5 | Voice pipeline | DONE, awaiting Major gate (live check RM1–RM6) | All of PRD §8 for M5, measured on the founder's PC (see Current state). Fix rounds 2026-11-13: V7 and how the Advisor speaks; then R1–R8 (a filler never stops a team, one opening turn and silence, re-run of one agent, transcription). Round 3, 2026-11-14: S1–S5 (a stopped run is never spoken, each offer once, it waits after an offer, a change said mid-run, one telling per goal and memo). Round 4, 2026-11-15: T1–T5 ("Yes?" answers the offer, one change gets one offer and one card, no verification line when no team ran, code's trade-off). Round 5, 2026-11-15: U0–U5 (only a clear request starts a team, fillers do nothing, fuzzy re-run, greetings, one chip per metric) and the spoken reminder. Round 6, 2026-11-15: the scripted runner. Round 7, 2026-11-16: a change is always said aloud (it cuts off speech), the reminder after a finished run, the stage line, `FOUNDEROS_STAGE_DELAY_S`. Round 8, 2026-11-16: W1–W5 (a repeated change, the badge after a change, one offer after every decision answer, "leave it", re-run from the last decision team). Founder's numbers: first words p50 890 ms, metric answer p50 1738 ms |
 | M6 | Windows packaging, polish & demo | DONE (merged, PR #12; Major gate ACCEPTED 2026-11-19; tagged `v1.0-local`) | **M6a** (merged, PR #11; PK1–PK8 pass): `run.bat`/`setup.bat` from a fresh clone, `scripts/download_models.py`, README fresh install, `docs/DEMO_SCRIPT.md`, `reset_demo.bat`, M5 carry-overs X1–X5 and Y1–Y3. **M6b** (2026-11-18): F resizable and foldable panels (remembered per viewer), G movable agent window, Kokoro on the GPU (metric answer p50 2.38 s → 1.66 s on this PC), a re-run with a change already in the answer re-runs only that agent |
 | M7a | AI model settings | DONE (merged, PR #13; Medium gate 2026-11-26: AM1–AM7 pass, AM8 partly). Fix round 2 (F4–F8, F12) merged (PR #14). Fix round 3 (F4b, F7b, F8b, F12b, F13) merged (PR #15). Fix round 4 (F7c, F8c, F13b, F14–F17) on `claude/bold-tesla-cibyyq`, awaiting re-test AM-S1–AM-S8 | Settings → AI model card (8 presets, Test key with a 15 s limit, green chip, plain-English errors), Fernet keys per workspace, deep-work routing with Qwen fallback, `scripts/ensure_secret.py`, arm64 CI job, `docs/ARM64.md` |
-| M7b | Decision Room UI redesign: Welcome screen and Glass Boardroom, desktop and phone | DONE on `claude/serene-knuth-si17hr`, awaiting the Major gate (MB1–MB12) | Brief `docs/design/M7B_DESIGN_BRIEF.md`. F8d, F19, F9, F18 fixed; Welcome (cream), Boardroom (navy glass, table, faces, options, live caption), phone layout at 390 px, Lite mode, model card polish |
+| M7b | Decision Room UI redesign: Welcome screen and Glass Boardroom, desktop and phone | DONE (merged, PR #17; Major gate ACCEPTED 2026-12-02) | Brief `docs/design/M7B_DESIGN_BRIEF.md`. F8d, F19, F9, F18 fixed; Welcome (cream), Boardroom (navy glass, table, faces, options, live caption), phone layout at 390 px, Lite mode, model card polish |
+| M7g-1 | The meeting comes alive: name and pronunciation, opening greeting, one-by-one intros, a voice per agent, Join in, face strip in the LIVE bar, F35, F40 | NOT STARTED | Brief `docs/design/M7G_BRIEF.md`. Medium gate. Before M7c (founder, 2026-12-02) |
+| M7g-2 | Talk to anyone, sound human: talk by name, conversational tone (F37), Quick/Thorough with time estimate, Geopolitical Analyst, one interjection, F38, F39, F41 | NOT STARTED | Brief `docs/design/M7G_BRIEF.md`. Major gate; the Members Beta sign-off moves to after M7f |
 | M7c | Invite login and per-member encrypted workspaces | NOT STARTED | |
 | M7d | Oracle Cloud Always Free Arm VM deploy behind Cloudflare HTTPS | NOT STARTED | |
 | M7e | Data lifecycle: 30-day auto-delete, reminders day 23 and 29, Download/Delete, Decision Pack export and revive, India DPDP privacy and consent | NOT STARTED | |
 | M7f | Onboarding: quick figures, Excel/CSV templates, Tally import, currency auto-detect and confirm | NOT STARTED | |
-| M7g | Round-table team: intros with distinct voices, Quick/Thorough mode with time estimate, talk to an agent by name, Geopolitical Analyst | NOT STARTED | Members Beta gate |
 | M7h | Key ring & smart routing (after M7d): several keys with failover and Qwen last (F10), cost/quality routing within the privacy choice from a server model catalogue (F11), a weekly job proposing catalogue updates for the founder to approve (F11b) | NOT STARTED | Recorded 2026-11-26; gate tier to confirm (Medium proposed) |
 
 ## Review gates (every PR passes all four)
@@ -62,7 +63,8 @@
 | M7d Oracle Arm deploy | Medium |
 | M7e Data lifecycle, DPDP | Medium |
 | M7f Onboarding | Medium |
-| M7g Round-table team | **Major** (Members Beta gate) |
+| M7g-1 The meeting comes alive | Medium |
+| M7g-2 Talk to anyone, sound human | **Major** |
 | M7h Key ring & smart routing | Medium (proposed, founder to confirm) |
 | Partial-milestone PRs and bug-fix PRs | Light |
 
@@ -87,14 +89,17 @@
 - **Known limits:** Quick/Thorough does nothing yet (M7g); tapping a face does not route the question to that agent yet (M7g); Reject is on screen only; a spoken or typed "stop" still stops the team (accepted in M5/M6); phones need HTTPS for the mic (M7d).
 
 ## Founder feedback (open items only; resolved history in the archive)
-### [M7b] Fixed, awaiting the founder's re-test
-- **F22–F27** (fixed 2026-11-28): F22 Welcome on open (MC1 passed), F23 3-sentence answers (MC10), F24 topic (MC4), F25 table fits the team (MC5), F26 panels and narrow centre (MC6), F27 voice on the faces (MC7–MC9).
-- **F28, F32, F33, F34** (fixed 2026-11-29): re-test MD4–MD9. F29, F30, F31 PASS (MD1–MD3, 29 Nov).
-- **MB2:** Accept writes the memo for that option, not a new team.
-- **F14 (AM-S5):** one Prioritisation Matrix entry per decision. **F17 (AM-S8):** one "waiting for a cloud model" line per agent.
+### [M7b] Verified
+- **F22** verified (MC1 passed 2026-11-28; M7b Major gate ACCEPTED 2026-12-02).
 
-### New
-- **F35.** Remove the 'Workspace default' chip from the top bar. It is info only; M7c will show the account via the avatar. Do in M7g.
+### New (2026-12-02), with target milestone
+- **F35.** Remove the "Workspace default" chip from the top bar. → **M7g-1**
+- **F36.** The header fits on one row at 390 px, also with large phone fonts. → **M7c**
+- **F37.** Conversational tone: the short answer sounds like a person talking (no "$0.00 up front", no run-on sentences, rounded figures when spoken, exact on screen); ask back only about something the founder can decide; reword "Did you say … Say yes to look into it". → **M7g-2**
+- **F38.** Option-card figures never split inside a number (step down a size or wrap the whole figure). → **M7g-2**
+- **F39.** Double-click a panel edge resets its size. → **M7g-2**
+- **F40.** Space never touches the mic outside the Boardroom; on memo pages it scrolls. → **M7g-1**
+- **F41.** Remove an entry from the Prioritisation Matrix; unscored bubbles never hide each other. → **M7g-2**
 
 ## Open questions for founder
 - **(F8) Answering the slow-agent offer by voice.** The offer is spoken, but the answer is by button only ("Continue on Qwen on our server" / "Keep waiting"). Saying "continue on Qwen" would need a new turn type in the lane's classifier; worth it in M7b with the Boardroom, or now?
@@ -104,11 +109,11 @@
 - **(M7a) Prices for members' models.** A model with no known price is counted at $15/$75 per million tokens so the cap still protects the member, which overstates cheap models (Groq, OpenRouter). Should M7f/M7c let members type the price, or should we keep a fuller price table?
 - **(M7b) A bare "stop" while the voice is speaking.** Today a spoken or typed "stop" stops the team (accepted in M5/M6, D3); Stop, Esc and speaking over the voice only stop the speech. Should a bare "stop" said over the voice only stop the speech?
 
-## Next steps (after M7b, 2026-11-26)
-0. **Gate check:** M7b is a **Major** gate. The founder runs the re-test **MD1–MD9** (F28–F34, fixed 2026-11-29), then MC3–MC10 (F20–F27), MB2, AM-S5 and AM-S8, on Windows (Edge) and a phone, and writes ACCEPTED (or the issues) in the Gate log. Until then the next session works only on that feedback, on this branch.
-1. M7c (invite login, per-member workspaces) only after M7b is ACCEPTED. The memo versions folder is already per workspace.
-2. M7g wires the Quick/Thorough toggle on Welcome (`components/welcome/Welcome.tsx`, `depth` state) and can give each face its own voice.
-3. Possible follow-ups seen this session: send Reject to the team as a constraint ("rule out X"); mark a memo decided from the memo page; calibration should replace a rewritten memo's predictions instead of adding them again.
+## Next steps (2026-12-02)
+1. **M7g-1** (Medium gate): the meeting comes alive. Brief `docs/design/M7G_BRIEF.md` §M7g-1 (F35, F40). Wires per-agent voices; the Quick/Thorough toggle on Welcome (`components/welcome/Welcome.tsx`, `depth` state) waits for M7g-2.
+2. **M7g-2** (Major gate): talk to anyone, sound human. Brief §M7g-2 (F37, F38, F39, F41).
+3. **M7c** (invite login, per-member workspaces), then M7d, M7e, M7f; the Members Beta sign-off at the end (after M7f). F36 goes with M7c. The memo versions folder is already per workspace.
+4. Possible follow-ups: send Reject to the team as a constraint ("rule out X"); mark a memo decided from the memo page; calibration should replace a rewritten memo's predictions instead of adding them again.
 
 ## Windows verification checklist (M7b)
 **M7b re-test fix round (F28–F34), about 20 minutes. Run this one first: MD1 to MD9, then the MC items not yet passed (MC3–MC10), MB2, AM-S5 and AM-S8.** Edge, `git pull`, `.\run.bat`. Screenshots: `docs/design/screens/m7b-themes/` (every page, Light and Dark, 1440 and 390 px).
