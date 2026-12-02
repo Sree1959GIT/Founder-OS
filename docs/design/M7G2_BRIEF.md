@@ -1,0 +1,21 @@
+# M7g-2 brief (founder, 2 Dec 2026)
+M7g-2 is split: M7g-2a "the conversation" (Medium gate), then M7g-2b "the meeting" (Major gate). M7g-3 is parked (see the end). Numbers always come from the engine; agents only say them.
+
+## M7g-2a: the conversation (Medium)
+1. Start from Home (F45). Home is where you meet the Advisor: her face is on Home; "Talk" (or typing) talks to her there. When a discussion is agreed (item 2), she says "Let's take this to the boardroom" and the app moves to Workspace with her already seated. Opening Workspace directly still works: "Welcome to the boardroom, Shreedhar. What shall we look at?"
+2. Explore, then intent, then agree the team (replaces "every decision question calls the team at once"):
+   - A fact question ("What is our runway?") gets a direct answer, as today.
+   - An exploring question ("What's the situation in Dubai?") gets a short answer from the data and vault plus ONE helpful question back. No team yet.
+   - When it becomes a decision ("I'm thinking of a small office"), she restates it in one line ("So the question is whether to open a small office in Dubai. That's worth a proper discussion."), proposes the team with a few words each, and asks "Anyone else, or fewer?". The founder adds or removes people by voice or in the approval panel; the founder's choice wins (e.g. "just the Financial Analyst"). Only then does the team start. A typed full decision question still goes through this one short turn.
+3. Talk to one agent (F46). "I want to speak to Devil's Advocate" (or tapping a face) brings ONLY that agent; it says hello in its own voice and opens in its role ("Devil's Advocate here. What would you like me to challenge?"), then answers as itself with its own prompt and tools. A talk request is not a decision. Test sentence: "I just want to speak to the Financial Analyst" → "Sure, here's the Financial Analyst."
+4. Natural speech (F37). No routine confirmations: remove "Did you say … Say yes to look into it". If speech was not understood: "Sorry, I missed that. Could you say it again?". Confirm only costly or irreversible actions, naturally ("Just to check: shall I stop the team?"). Spoken answers: short sentences, rounded figures aloud ("about 32 thousand dollars a month"), exact figures on screen; no "$0.00 up front"; ask back only about something the founder can decide. "Nothing is running" becomes "The team has already finished, so there's nothing to stop."
+5. One voice at a time (F48). A second Play stops the first; pressing the same Play again stops it; "Meet the team" while an intro plays never starts a second copy. Nothing ever plays two voices at once.
+6. Ask the name once (F44). With no name stored, "What should I call you?" → "Did I say it right?" → "How do you say it?" works; while she waits for the name, an answer never counts as Join in.
+7. reset_demo keeps profile.json and ai_model.json, like ui_settings.json (F42).
+8. Join in returns to the mic mode the founder had before (founder answer, 2 Dec).
+
+## M7g-2b: the meeting (Major)
+1. Agents report their own findings, 1–2 sentences each in their own voice; the Advisor no longer narrates everyone's work.
+2. The Advisor moderates: calls on people; one speaker at a time; after about 4 one-to-one turns or an off-topic turn: "Let's stay focused on <topic>. Anything else you'd like to ask <agent> before we move on?"; the founder's interruptions go to her first, she answers or hands over ("That's one for the Financial Analyst").
+3. One challenge round per decision: Devil's Advocate challenges a finding, the owning agent replies once, the Advisor sums up.
+4. Closing the meeting (F50): "Let's end the discussion", "Let's conclude this", "Wrap up" or a Close meeting button. If work is running: "Market Scout is still working. Shall I stop and close with what we have?". Then a 2–3
