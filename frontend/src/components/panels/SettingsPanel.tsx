@@ -5,6 +5,7 @@ import { ErrorNote, Pill, Section } from "@/components/common";
 import { HealthBadge } from "@/components/HealthBadge";
 import { useHealth } from "@/hooks/useHealth";
 import { AIModelCard } from "@/components/panels/AIModelCard";
+import { AgentVoices, YouCard } from "@/components/panels/YouCard";
 import { Button } from "@/components/ui/button";
 import { leaveTo, setNavigationGuard } from "@/hooks/useRoute";
 import { fetchSettings, putSettings, type SettingsView } from "@/lib/api";
@@ -264,6 +265,8 @@ export function SettingsPanel() {
         <p className="text-[13px] leading-relaxed text-foreground">{view.privacy_note}</p>
       </section>
 
+      <YouCard />
+
       <AIModelCard onChanged={refreshCloud} redetect={redetect} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -455,7 +458,7 @@ export function SettingsPanel() {
 function LiteSection() {
   const { choice, active, setChoice } = useLite();
   return (
-    <Section title="Look">
+    <Section title="Look & voice">
       <fieldset className="flex flex-col gap-2" data-testid="lite-mode">
         <legend className="mb-1 text-[13px]">Lite mode: no blur or animation, for older PCs and phones</legend>
         <div className="flex flex-wrap gap-2">
@@ -468,6 +471,9 @@ function LiteSection() {
         </div>
         <p className="text-xs text-muted-foreground">{active ? "Lite mode is on." : "Lite mode is off."}</p>
       </fieldset>
+      <div className="mt-4">
+        <AgentVoices />
+      </div>
     </Section>
   );
 }

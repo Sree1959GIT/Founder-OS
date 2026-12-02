@@ -40,7 +40,11 @@ REMINDER = "Your change to three hires isn't in this answer yet. Say yes to rest
 GREETING = "Hello. What would you like to look at?"
 DUBAI = "Should we start a Dubai office?"
 CHANGE = "Assume three hires."
-FOUNDER_VOICE = "am_michael"  # FounderOS speaks af_heart: the founder's phrases use another voice
+FOUNDER_VOICE = "am_michael"  # FounderOS speaks af_heart (and one voice per agent): the founder's phrases use another
+# M7g-1: the member's name, spelled and said (Settings → You).
+NAME, SAY_AS = "Sreedhar", "Shreedhar"
+GO_AHEAD = f"Yes, {NAME}, go ahead."
+RESUMED = "As I was saying"
 
 
 # --- the backend ----------------------------------------------------------------------------------------------------
@@ -356,6 +360,21 @@ class Spoken(Channel):
 
     def said_since(self, inbox_mark: int) -> list[str]:
         return [str(m.get("text")) for m in self.inbox[inbox_mark:] if m.get("type") == "say"]
+
+    async def control(self, message: dict[str, Any]) -> None:
+        """What a button sends (Join in, the stop under a face, Skip intro, the Boardroom's greeting)."""
+        await self.ws.send(json.dumps(message))
+
+    def of(self, kind: str, inbox_mark: int = 0) -> list[dict[str, Any]]:
+        return [m for m in self.inbox[inbox_mark:] if m.get("type") == kind]
+
+    async def until_said(self, inbox_mark: int, start: str, timeout: float = 60) -> bool:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if any(s.startswith(start) for s in self.said_since(inbox_mark)):
+                return True
+            await asyncio.sleep(0.25)
+        return False
 
 
 # --- scenarios ------------------------------------------------------------------------------------------------------
@@ -1005,6 +1024,132 @@ async def d3(ch: Channel, r: Result) -> None:
     c.check("no change card", not offered)
 
 
+# --- M7g-1: the greeting, Join in, skip, a bare "stop" (founder brief docs/design/M7G_BRIEF.md) --------------------
+async def _named(ch: Channel) -> None:
+    r = await ch.http.put("/api/profile", json={"first_name": NAME, "say_as": SAY_AS})
+    r.raise_for_status()
+
+
+async def _summary_playing(ch: Spoken, r: Result) -> tuple[str | None, int]:
+    """The Dubai question, then until the run's summary has begun to play."""
+    s = await ch.say(DUBAI, settle=2)
+    r.steps.append(s)
+    if not s.check("a team started", s.run_started) or s.run_started is None:
+        return None, 0
+    deadline = time.time() + 600
+    while time.time() < deadline:
+        if any(m.get("lane") == "answer" and m.get("run_id") == s.run_started for m in ch.of("say")):
+            break
+        await asyncio.sleep(0.1)
+    await asyncio.sleep(0.6)  # a little way into its first sentence
+    return s.run_started, len(ch.inbox)
+
+
+async def g1(ch: Channel, r: Result) -> None:
+    """The opening: entering the Boardroom with nothing open, the Advisor greets by name with the time of day."""
+    await _named(ch)
+    s = Step(said="(enters the Boardroom at 3 pm)")
+    r.steps.append(s)
+    expected = f"Good afternoon, {NAME}. Would you like to meet the team, or shall we get started on a decision?"
+    if not isinstance(ch, Spoken):
+        shown = (await ch.http.get("/api/profile/opening", params={"hour": 15})).json()
+        s.lines.append(f"[screen] {shown.get('text')}")
+        s.check("the screen shows the greeting with the spelling", shown.get("text") == expected)
+        return
+    mark = len(ch.inbox)
+    await ch.control({"type": "greet", "hour": 15})
+    s.check("the Advisor greeted by name", await ch.until_said(mark, "Good afternoon,"))
+    s.lines += ch.said_since(mark)
+    s.check("the caption has the spelling", expected in s.lines)
+    s.check("the Advisor said it, in her voice", all(m.get("speaker") == "advisor" for m in ch.of("say", mark)))
+    await ch.wait_quiet()
+    again = len(ch.inbox)
+    await ch.control({"type": "greet", "hour": 15})
+    await asyncio.sleep(2)
+    s.check("never greeted twice", not ch.said_since(again))
+
+
+async def j1(ch: Channel, r: Result) -> None:
+    """Join in over the summary: a polite pause, the member is answered, then "As I was saying…"."""
+    if not isinstance(ch, Spoken):
+        r.steps.append(Step(said="(spoken only: the typed box has no speech to join)"))
+        return
+    await _named(ch)
+    run_id, mark = await _summary_playing(ch, r)
+    if run_id is None:
+        return
+    j = Step(said="(✋ Join in, or Space)")
+    r.steps.append(j)
+    await ch.control({"type": "join_in"})
+    j.check(f'the Advisor said "{GO_AHEAD}"', await ch.until_said(mark, GO_AHEAD, timeout=10))
+    j.check("the speech stopped for it", any(m.get("reason") == "join_in" for m in ch.of("interrupt", mark)))
+    await ch.wait_quiet()
+    q = await ch.say("What is our runway?", settle=3)
+    r.steps.append(q)
+    q.check("the summary carried on after the answer", await ch.until_said(mark, RESUMED, timeout=90))
+    q.lines = ch.said_since(mark)
+    q.check("the run was never cancelled", not ch.events.since(0, type="recap", status="cancelled", run_id=run_id))
+
+
+async def j2(ch: Channel, r: Result) -> None:
+    """A Join in phrase ("Excuse me.") said over the voice does the same as the button."""
+    if not isinstance(ch, Spoken):
+        r.steps.append(Step(said="(spoken only)"))
+        return
+    await _named(ch)
+    run_id, mark = await _summary_playing(ch, r)
+    if run_id is None:
+        return
+    c = await ch.say("Excuse me.", settle=2, over_voice=True)
+    r.steps.append(c)
+    c.check(f'the Advisor said "{GO_AHEAD}"', await ch.until_said(mark, GO_AHEAD, timeout=10))
+    c.check("no new run started", c.run_started is None)
+
+
+async def k1(ch: Channel, r: Result) -> None:
+    """The stop under a face (or Esc) skips the line being said; the rest is still said."""
+    if not isinstance(ch, Spoken):
+        r.steps.append(Step(said="(spoken only)"))
+        return
+    run_id, mark = await _summary_playing(ch, r)
+    if run_id is None:
+        return
+    first = ch.said_since(mark - 1)[-1:] if mark else []
+    k = Step(said="(the stop under the speaking face)")
+    r.steps.append(k)
+    after = len(ch.inbox)
+    await ch.control({"type": "skip"})
+    await asyncio.sleep(6)
+    await ch.wait_quiet()
+    k.lines = ch.said_since(after)
+    k.notes.append(f"skipped: {first}")
+    k.check("the line stopped", any(m.get("reason") == "skip" for m in ch.of("interrupt", after)))
+    k.check("the next line was still said", bool(k.lines) and k.lines[0] not in first)
+
+
+async def h1(ch: Channel, r: Result) -> None:
+    """A bare "stop" said while the voice speaks stops the speech only; "stop the team" stops the work."""
+    if not isinstance(ch, Spoken):
+        r.steps.append(Step(said="(spoken only: a typed stop stops the team at once, as before)"))
+        return
+    s = await ch.say(DUBAI, settle=1)
+    r.steps.append(s)
+    if not s.check("a team started", s.run_started) or s.run_started is None:
+        return
+    run_id = s.run_started
+    mark = len(ch.inbox)
+    while time.time() < ch.audio_until - 0.5 or not ch.of("say", mark):  # the team's introductions are playing
+        await asyncio.sleep(0.1)
+    c = await ch.say("Stop.", settle=3, over_voice=True)
+    r.steps.append(c)
+    c.check("the speech stopped (hushed)", bool(ch.of("hushed", mark)))
+    c.check('no "Stop the team?" question', _has(c.lines, "stop the team?") == 0)
+    c.check("the team kept working", not ch.events.since(0, type="recap", status="cancelled", run_id=run_id))
+    w = await ch.say("Stop the team.", settle=4)
+    r.steps.append(w)
+    w.check("the work stopped", bool(ch.events.since(0, type="recap", status="cancelled", run_id=run_id)))
+
+
 SCENARIOS = {
     "D2": d2,
     "D3": d3,
@@ -1029,6 +1174,11 @@ SCENARIOS = {
     "X4": x4,
     "X5": w3,  # "yes" walks through the risks, "no" does nothing (founder W3, confirmed again in M6a)
     "Y1+Y2": y1_y2,
+    "G1": g1,  # M7g-1: the greeting by name
+    "J1": j1,  # M7g-1: Join in, answered, then "As I was saying…"
+    "J2": j2,  # M7g-1: "Excuse me." over the voice
+    "K1": k1,  # M7g-1: skip the line being said
+    "H1": h1,  # M7g-1: a bare "stop" stops the speech only
 }
 
 

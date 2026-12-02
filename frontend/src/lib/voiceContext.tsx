@@ -6,7 +6,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { VoiceClient, type VoiceBargeIn, type VoiceMode, type VoiceState, type VoiceTurnMetric } from "@/lib/voice";
+import { VoiceClient, type VoiceBargeIn, type VoiceLine, type VoiceMode, type VoiceState, type VoiceTurnMetric } from "@/lib/voice";
 import { useWorkspace } from "@/lib/workspace";
 
 export const STATE_WORDS: Record<VoiceState, string> = {
@@ -42,8 +42,24 @@ export interface VoiceApi {
   talkingTo: { id: string; name: string } | null;
   /** Tap a face: voice on if needed, hands-free, talking to that agent. The same face again stops listening. */
   talkTo: (id: string, name: string) => Promise<void>;
-  /** Stop the speech now (the Stop button under the speaking face, or Esc). Never stops the team. */
+  /** Stop all speech now. Never stops the team. */
   hush: () => void;
+  /** M7g-1: who is speaking now (agent type and name); the Advisor when nothing says otherwise. */
+  speaker: { id: string; name: string };
+  /** M7g-1: skip the line being said (the stop under the speaking face, or Esc). The rest is still said. */
+  skip: () => void;
+  /** M7g-1: ✋ Join in (also Space while someone speaks, in the Boardroom). */
+  joinIn: () => Promise<void>;
+  /** M7g-1: the team being introduced (in order), the faces that have joined so far, and whether it is under way. */
+  introTeam: string[];
+  joined: string[];
+  introducing: boolean;
+  skipIntro: () => void;
+  meetTeam: () => Promise<void>;
+  /** The Advisor's opening (once per conversation; the backend keeps count). */
+  greet: () => void;
+  /** A short note from the voice ("Speech stopped. The team keeps working…"), or "". */
+  note: string;
   muted: boolean;
   toggleMute: () => void;
 }
@@ -85,6 +101,13 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const [barge, setBarge] = useState<VoiceBargeIn | null>(null);
   const [talkingTo, setTalkingTo] = useState<{ id: string; name: string } | null>(null);
   const [muted, setMuted] = useState(false);
+  const [speaker, setSpeaker] = useState<{ id: string; name: string }>({ id: "advisor", name: "Advisor" });
+  const [introTeam, setIntroTeam] = useState<string[]>([]);
+  const [joined, setJoined] = useState<string[]>([]);
+  const [introducing, setIntroducing] = useState(false);
+  const [note, setNote] = useState("");
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
   const talkingRef = useRef(talkingTo);
   talkingRef.current = talkingTo;
   const spokenRef = useRef(spoken);
@@ -119,7 +142,25 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         setUnsure("");
         if (text.trim()) spokenRef.current(text, outcome);
       },
-      onSay: (_lane, text) => setSaying(text),
+      onSay: (_lane, text, line?: VoiceLine) => {
+        setSaying(text);
+        setNote("");
+        setSpeaker({ id: line?.speaker ?? "advisor", name: line?.name ?? "Advisor" });
+        if (line?.intro) {
+          const face = line.about ?? (line.speaker !== "advisor" ? line.speaker : null);
+          if (face) setJoined((j) => (j.includes(face) ? j : [...j, face]));
+        } else {
+          setIntroducing(false); // the introduction is over (or was cut short by an answer)
+        }
+      },
+      onJoinIn: () => setNote(""),
+      onHushed: (text) => setNote(text),
+      onMeet: (team) => {
+        setIntroTeam(team);
+        setJoined([]);
+        setIntroducing(team.length > 0);
+      },
+      onIntroSkipped: () => setIntroducing(false),
       onTurnMetric: setTurn,
       onBargeIn: setBarge,
       onLevel: setLevel,
@@ -141,6 +182,8 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     setSaying("");
     setTalkingTo(null);
     setMuted(false);
+    setSpeaker({ id: "advisor", name: "Advisor" });
+    setIntroducing(false);
   }, []);
 
   useEffect(() => () => client.current?.stop(), []);
@@ -156,6 +199,15 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     client.current?.hush();
     setSaying("");
   }, []);
+  const skip = useCallback(() => {
+    client.current?.skip();
+    setSaying("");
+  }, []);
+  const skipIntro = useCallback(() => {
+    client.current?.skipIntro();
+    setIntroducing(false);
+  }, []);
+  const greet = useCallback(() => client.current?.greet(), []);
   const toggleMute = useCallback(() => {
     setMuted((m) => {
       client.current?.setMuted(!m);
@@ -183,21 +235,44 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     [connect, switchMode],
   );
 
-  // Founder F27 keys, anywhere but while typing: Space = hold to talk, Esc = stop speaking, M = mute the mic.
+  /** Voice on (hands-free) if needed; true once the socket is there. */
+  const ensureHandsFree = useCallback(async (): Promise<boolean> => {
+    if (!client.current) {
+      setMode("duplex");
+      modeRef.current = "duplex";
+      await connect();
+      return client.current !== null;
+    }
+    if (modeRef.current !== "duplex") switchMode("duplex");
+    return true;
+  }, [connect, switchMode]);
+  const joinIn = useCallback(async () => {
+    if (await ensureHandsFree()) client.current?.joinIn();
+  }, [ensureHandsFree]);
+  const meetTeam = useCallback(async () => {
+    if (await ensureHandsFree()) client.current?.meetTeam();
+  }, [ensureHandsFree]);
+
+  // Founder F27 keys, anywhere but while typing: Esc = skip the line being said, M = mute the mic. Space only in the
+  // Boardroom (founder F40: on every other page it scrolls and never touches the mic): hold to talk, or, while
+  // someone speaks, Join in (M7g-1).
   const held = useRef(false);
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "Escape" && client.current) {
-        hush(); // Esc stops the speech wherever the focus is
+        skip(); // Esc skips the line being said wherever the focus is
         return;
       }
       if (typingIn(e.target)) return;
       if (e.code === "Space") {
-        // Voice off: Space starts it only in the Boardroom (it never asks for the mic while reading a page).
-        if (!client.current && !document.querySelector("[data-voice-keys]")) return;
+        if (!document.querySelector("[data-voice-keys]")) return; // F40: outside the Boardroom Space scrolls
         e.preventDefault();
         if (e.repeat || held.current) return;
+        if (client.current && voiceRef.current === "speaking") {
+          void joinIn(); // M7g-1: Space while someone speaks is Join in
+          return;
+        }
         held.current = true;
         void (async () => {
           if (!client.current) await connect();
@@ -223,7 +298,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
     };
-  }, [connect, hush, switchMode, toggleMute]);
+  }, [connect, joinIn, skip, switchMode, toggleMute]);
 
   const value = useMemo<VoiceApi>(
     () => ({
@@ -248,8 +323,18 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       hush,
       muted,
       toggleMute,
+      speaker,
+      skip,
+      joinIn,
+      introTeam,
+      joined,
+      introducing,
+      skipIntro,
+      meetTeam,
+      greet,
+      note,
     }),
-    [voice, mode, level, heard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute],
+    [voice, mode, level, heard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, introTeam, joined, introducing, skipIntro, meetTeam, greet, note],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

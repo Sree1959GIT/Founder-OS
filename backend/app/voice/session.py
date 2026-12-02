@@ -169,6 +169,9 @@ class VoiceConfig:
     # Founder re-test R6: a turn the recogniser is less sure of than this is read back before it is acted on
     # ("Did you say ...?"). 0: never ask.
     confirm_below: float = 0.0
+    # M7g-1 (brief item 3): the team joins one by one, each agent introduced and saying one line in its own voice.
+    # Off: the one opening turn of founder decision R4 ("I've put together a team of five: …").
+    intros: bool = True
 
 
 @dataclass
@@ -1387,7 +1390,7 @@ class VoiceSession:
                 # Founder F8: a slow cloud agent is said at once; the choice is on the card.
                 await self._say("conversation", str(event.data["text"]), event.run_id, self.current_turn, keep=True)
                 continue
-            if event.type == "narration" and event.data.get("kind") in ("team", "approval"):
+            if self.config.intros and event.type == "narration" and event.data.get("kind") in ("team", "approval"):
                 team = [str(m.get("type") or "") for m in event.data.get("team") or []]
                 await self._introduce(
                     team,

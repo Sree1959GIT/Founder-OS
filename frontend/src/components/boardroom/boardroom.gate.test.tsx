@@ -34,6 +34,16 @@ const voice = {
   talkingTo: { id: "market_scout", name: "Market Scout" } as { id: string; name: string } | null,
   talkTo: vi.fn(),
   hush: vi.fn(),
+  skip: vi.fn(),
+  joinIn: vi.fn(),
+  skipIntro: vi.fn(),
+  meetTeam: vi.fn(),
+  greet: vi.fn(),
+  speaker: { id: "advisor", name: "Advisor" },
+  introTeam: [] as string[],
+  joined: [] as string[],
+  introducing: false,
+  note: "",
   muted: false,
   toggleMute: vi.fn(),
   disconnect: vi.fn(),
@@ -58,6 +68,7 @@ vi.mock("@/lib/workspace", async (orig) => ({
 beforeEach(() => {
   voice.talkTo.mockClear();
   voice.hush.mockClear();
+  voice.skip.mockClear();
 });
 
 describe("F25 the table adapts to the team", () => {
@@ -104,13 +115,14 @@ describe("F27 voice lives on the faces", () => {
     expect(screen.queryByText("Start voice")).not.toBeInTheDocument();
   });
 
-  it("the speaking face has a Speaking tag whose Stop button only hushes the voice", () => {
+  it("the speaking face has a Speaking tag whose stop only skips the line (M7g-1)", () => {
     render(<BoardroomStage>{null}</BoardroomStage>);
     const table = screen.getByTestId("boardroom-table");
     const tag = within(table).getByTestId("speaking-tag");
     expect(tag.closest("[data-testid=seat]")).toHaveAttribute("data-type", "advisor");
-    fireEvent.click(within(tag).getByRole("button", { name: /Stop Advisor speaking/ }));
-    expect(voice.hush).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(tag).getByRole("button", { name: /Skip what Advisor is saying/ }));
+    expect(voice.skip).toHaveBeenCalledTimes(1);
+    expect(voice.hush).not.toHaveBeenCalled();
     expect(voice.disconnect).not.toHaveBeenCalled();
   });
 

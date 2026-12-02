@@ -21,6 +21,9 @@ Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
 
 ### Progress log
 - 10:44 Oriented; plan written.
+- Backend: `app/profile.py` + `/api/profile` (+ `/opening`), `/api/voices`, `/api/voice/sample`; `app/voice/voices.json` + `cast.py`; `app/voice/meeting.py`; session: speaker per line, greeting, name flow, intros, Join in, skip, skip intro, meet the team, bare stop = speech only, "stop the team"/"cancel" = stop at once. `VOICE_INTROS` (default true; false = the R4 opening line). Tests `tests/test_m7g1.py` (fakes).
+- Frontend: Settings → You and Look & voice (`panels/YouCard.tsx`); LIVE bar on desktop and phone with the face strip, ✋ Join in, Skip intro / Meet the team again, speaker's name in the caption; intros on the table; empty Boardroom = Advisor alone + opening; Esc/stop under a face = skip; Space only in the Boardroom (F40), Join in while speaking; F35 chip removed. Tests `m7g1.test.tsx`, `lib/voiceKeys.test.tsx`.
+- `scripts/voice_scenarios.py`: G1 greeting, J1 Join in, J2 "Excuse me", K1 skip, H1 bare stop.
 
 ## Milestones
 | # | Milestone | Status | Notes |

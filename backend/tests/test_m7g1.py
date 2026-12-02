@@ -66,6 +66,7 @@ def meeting(profile: Profile | None = None) -> Meeting:
 
 
 def with_meeting(finance: Any, m: Meeting, script: list[str] | None = None, **options: Any) -> tuple[Any, ...]:
+    options.setdefault("intros", True)
     session, wire, stt, tts, manager = make(finance, script or [], **options)
     session.meeting = m
     return session, wire, stt, tts, manager

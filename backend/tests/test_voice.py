@@ -93,6 +93,8 @@ def make(
     )
     manager = ConversationManager(orch)
     wire, stt, tts = Wire(), FakeSTT(script=script), FakeTTS()
+    # The M5-M7b voice tests check the R4 opening turn; tests/test_m7g1.py turns the M7g-1 introductions on.
+    config.setdefault("intros", False)
     session = VoiceSession(
         manager, stt, tts, EnergyVAD(), wire.send, config=VoiceConfig(mode=mode, **config), metrics=VoiceMetrics()
     )

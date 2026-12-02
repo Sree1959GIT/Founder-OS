@@ -1,11 +1,11 @@
-import { ArrowUpRight, Check, Focus, Mic, MicOff, PanelRightClose, PanelRightOpen, PanelsLeftRight, Radio, Square, Undo2, X } from "lucide-react";
+import { ArrowUpRight, Check, FastForward, Focus, Hand, Mic, MicOff, PanelRightClose, PanelRightOpen, PanelsLeftRight, Radio, Square, Undo2, Users, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { Face, memberOf } from "@/components/boardroom/faces";
 import { MicButton } from "@/components/chat/VoiceControls";
 import { Pill } from "@/components/common";
 import { Button } from "@/components/ui/button";
-import type { DecisionFrame } from "@/lib/api";
+import { fetchOpening, type DecisionFrame } from "@/lib/api";
 import { caption, evidenceLine, seatPositions, seatSize, seatStatus, speakingId, teamSeats, useBoardroomRun, type SeatTone } from "@/lib/boardroom";
 import { money, prefillAsk, signedMonths, tableTopic } from "@/lib/format";
 import { proposedFrame, runsAfter } from "@/lib/proposal";
@@ -32,7 +32,21 @@ const TONE_CLASS: Record<SeatTone, string> = {
   idle: "text-muted-foreground",
 };
 
-function seatsOf(run: RunView | null, voiceSpeaking: boolean): { seats: Seat[]; speaking: string | null } {
+/** M7g-1: while the team is being introduced, a face takes its seat when its introduction begins. */
+export interface IntroState {
+  introTeam: string[];
+  joined: string[];
+  introducing: boolean;
+}
+
+function seatsOf(run: RunView | null, voiceSpeaking: boolean, intro?: IntroState): { seats: Seat[]; speaking: string | null } {
+  const all = seatsAll(run, voiceSpeaking, intro);
+  if (!intro?.introducing) return all;
+  // Only the faces whose introduction has begun; the host is always there.
+  return { ...all, seats: all.seats.filter((s) => s.type === "advisor" || intro.joined.includes(s.type)) };
+}
+
+function seatsAll(run: RunView | null, voiceSpeaking: boolean, intro?: IntroState): { seats: Seat[]; speaking: string | null } {
   const agents: AgentView[] = teamOf(run);
   const speaking = speakingId(run, agents, voiceSpeaking);
   const host: Seat = {
@@ -63,20 +77,29 @@ function seatsOf(run: RunView | null, voiceSpeaking: boolean): { seats: Seat[]; 
     name: a.name,
     status: run?.awaitingApproval ? { text: "needs your OK", tone: "next" as SeatTone } : { text: "next", tone: "next" as SeatTone },
   }));
-  return { speaking, seats: [host, ...proposed] };
+  if (proposed.length || !intro?.introTeam.length) return { speaking, seats: [host, ...proposed] };
+  // M7g-1: nothing open and "Meet the team": the advisors being introduced sit at the table.
+  const meeting = intro.introTeam.map((type) => ({ id: type, type, name: memberOf(type).name, status: { text: "joined", tone: "idle" as SeatTone } }));
+  return { speaking, seats: [host, ...meeting] };
 }
 
 /**
  * One seat (founder F25, F27): the face in its own colour is a button ("Talk to …"); under it a name tag filled with
  * the agent's colour, its status, and while its voice speaks a "Speaking" tag with a Stop button.
  */
-function SeatView({ seat, speaking, voiceSpeaking, size = 56 }: { seat: Seat; speaking: boolean; voiceSpeaking: boolean; size?: number }) {
+function SeatView({ seat, speaking, voiceSpeaking, size = 56, order = 0 }: { seat: Seat; speaking: boolean; voiceSpeaking: boolean; size?: number; order?: number }) {
   const voice = useVoice();
   const color = memberOf(seat.type).color;
   // Talked to by agent type: a proposed seat and the working agent that replaces it are the same face.
   const talking = voice.talkingTo?.id === seat.type;
   return (
-    <div className="flex w-[124px] flex-col items-center gap-1 text-center" data-testid="seat" data-type={seat.type} title={seat.title}>
+    <div
+      className="rise flex w-[124px] flex-col items-center gap-1 text-center"
+      style={{ animationDelay: `${Math.min(order, 8) * 120}ms` }}
+      data-testid="seat"
+      data-type={seat.type}
+      title={seat.title}
+    >
       <button
         type="button"
         aria-label={talking ? `Stop talking to ${seat.name}` : `Talk to ${seat.name}`}
@@ -103,9 +126,9 @@ function SeatView({ seat, speaking, voiceSpeaking, size = 56 }: { seat: Seat; sp
           Speaking
           <button
             type="button"
-            onClick={voice.hush}
-            aria-label={`Stop ${seat.name} speaking (Esc)`}
-            title="Stop speaking (Esc). The team keeps working."
+            onClick={voice.skip}
+            aria-label={`Skip what ${seat.name} is saying (Esc)`}
+            title="Skip this line (Esc). The team keeps working."
             className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-ink text-paper"
           >
             <Square aria-hidden="true" className="h-3 w-3 fill-current" />
@@ -139,7 +162,7 @@ function Table({ question, seats, speaking, voiceSeat }: { question: string; sea
           const place = places[i] ?? { left: 50, top: 50 };
           return (
             <li key={seat.id} className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${place.left}%`, top: `${place.top}%` }}>
-              <SeatView seat={seat} speaking={speaking === seat.id} voiceSpeaking={voiceSeat === seat.id} size={size} />
+              <SeatView seat={seat} speaking={speaking === seat.id} voiceSpeaking={voiceSeat === seat.id} size={size} order={i} />
             </li>
           );
         })}
@@ -205,12 +228,29 @@ function PhoneVoiceNotice() {
  * The LIVE caption bar (founder F27): what is being said and who the member is talking to. Voice starts on the faces
  * (no "Start voice" button here); while voice is on, Mute (M) and Voice off. Neither stops the team.
  */
-function CaptionBar({ line, who }: { line: string; who: "you" | "advisor" }) {
+/** M7g-1: the team's faces, always visible in the LIVE bar (desktop and phone), the speaker highlighted. */
+function FaceStrip({ seats, speaking }: { seats: Seat[]; speaking: string | null }) {
+  return (
+    <ul className="flex shrink-0 items-center -space-x-1" aria-label="The team" data-testid="face-strip">
+      {seats.map((seat) => {
+        const now = seat.id === speaking;
+        return (
+          <li key={seat.id} title={now ? `${seat.name} is speaking` : seat.name} data-speaking={now ? "true" : undefined} className={cn("rounded-full", now ? "z-10 ring-2 ring-signal" : "opacity-80")}>
+            <Face type={seat.type} size={now ? 28 : 22} speaking={now} />
+            <span className="sr-only">{now ? `${seat.name}, speaking` : seat.name}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function CaptionBar({ line, who, seats, speaking }: { line: string; who: "you" | "advisor"; seats: Seat[]; speaking: string | null }) {
   const voice = useVoice();
-  const notice = voiceNotice(voice);
+  const notice = voiceNotice(voice) || voice.note;
   const lead = voice.talkingTo ? `Talking to ${voice.talkingTo.name}` : voice.on ? (voice.mode === "ptt" ? "Hold Space to talk" : "Listening") : "Tap a face to talk";
   return (
-    <div className="sticky bottom-3 z-20 hidden flex-wrap items-center gap-x-3 gap-y-1.5 rounded-2xl border border-border-strong bg-card px-4 py-2.5 shadow-xl md:flex" data-testid="caption-bar">
+    <div className="sticky bottom-[96px] z-20 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-2xl border border-border-strong bg-card px-3 py-2 shadow-xl md:bottom-3 md:px-4 md:py-2.5" data-testid="caption-bar">
       <span
         className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-signal px-2 py-0.5 text-[11px] font-bold tracking-[0.1em] text-on-signal"
         title={voice.turn || voice.barge ? `Last turn, measured on the backend: ${latencyLine(voice.turn, voice.barge)}` : undefined}
@@ -219,7 +259,8 @@ function CaptionBar({ line, who }: { line: string; who: "you" | "advisor" }) {
         <Radio aria-hidden="true" className="h-3 w-3" />
         LIVE
       </span>
-      <span className="shrink-0 text-[13px] font-semibold text-signal-soft" data-testid="talking-to">
+      <FaceStrip seats={seats} speaking={speaking} />
+      <span className="hidden shrink-0 text-[13px] font-semibold text-signal-soft md:inline" data-testid="talking-to">
         {lead}
       </span>
       <p className="min-w-[12rem] flex-1 text-[14px] text-foreground" aria-live="polite" title={line}>
@@ -229,13 +270,38 @@ function CaptionBar({ line, who }: { line: string; who: "you" | "advisor" }) {
           </span>
         ) : line ? (
           <span className="line-clamp-2">
-            <span className="text-muted-foreground">{who === "you" ? "You: " : "Advisor: "}</span>
+            <span className="text-muted-foreground" data-testid="caption-speaker">
+              {who === "you" ? "You: " : `${voice.on ? voice.speaker.name : "Advisor"}: `}
+            </span>
             {line}
           </span>
         ) : (
           <span className="text-muted-foreground">The team's words appear here as they talk.</span>
         )}
       </p>
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        <Button
+          type="button"
+          className="h-11 gap-1.5 rounded-full"
+          title="Ask for the floor (Space while someone speaks). The speaker pauses and carries on after you."
+          onClick={() => void voice.joinIn()}
+          data-testid="join-in"
+        >
+          <Hand aria-hidden="true" className="h-4 w-4" />
+          Join in
+        </Button>
+        {voice.introducing ? (
+          <Button type="button" variant="outline" className="h-11 gap-1.5 rounded-full" onClick={voice.skipIntro} data-testid="skip-intro">
+            <FastForward aria-hidden="true" className="h-4 w-4" />
+            Skip intro
+          </Button>
+        ) : (
+          <Button type="button" variant="ghost" className="h-11 gap-1.5 rounded-full" title="Each advisor says who they are" onClick={() => void voice.meetTeam()} data-testid="meet-team">
+            <Users aria-hidden="true" className="h-4 w-4" />
+            Meet the team again
+          </Button>
+        )}
+      </div>
       {voice.on ? (
         <div className="flex shrink-0 items-center gap-1.5">
           <Button
@@ -256,6 +322,22 @@ function CaptionBar({ line, who }: { line: string; who: "you" | "advisor" }) {
       ) : null}
     </div>
   );
+}
+
+/** The Advisor's opening for an empty Boardroom ("Good afternoon, Sreedhar. …"), from the member's local hour. */
+function useOpening(empty: boolean): string {
+  const [text, setText] = useState("");
+  useEffect(() => {
+    if (!empty) return;
+    let live = true;
+    fetchOpening(new Date().getHours())
+      .then((o) => live && setText(o.ask_name ? `${o.text} Tap my face to tell me, or add your name in Settings → You.` : o.text))
+      .catch(() => undefined); // the backend is down: the caption keeps its own placeholder
+    return () => {
+      live = false;
+    };
+  }, [empty]);
+  return empty ? text : "";
 }
 
 /** Below this width the centre shows the phone-style stage instead of the table (founder F26). */
@@ -280,16 +362,28 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
   const { state } = useWorkspace();
   const voice = useVoice();
   const { run, decision } = useBoardroomRun();
-  const { seats, speaking } = seatsOf(run, voice.voice === "speaking");
-  // The voice speaks as the Advisor: its "Speaking" tag and Stop button sit under the Advisor's face.
-  const voiceSeat = voice.voice === "speaking" ? "advisor" : null;
+  const intro: IntroState = { introTeam: voice.introTeam, joined: voice.joined, introducing: voice.introducing };
+  const voiceSpeaking = voice.voice === "speaking";
+  const { seats, speaking: busy } = seatsOf(run, voiceSpeaking, intro);
+  // M7g-1: the voice speaks as whoever says the line: its "Speaking" tag and stop sit under that face (the Advisor's
+  // when the speaker has no seat).
+  const speakerSeat = seats.find((s) => s.type === voice.speaker.id)?.id ?? "advisor";
+  const introduced = intro.introducing ? seats.find((s) => s.type === voice.joined[voice.joined.length - 1])?.id : undefined;
+  const voiceSeat = voiceSpeaking ? speakerSeat : null;
+  const speaking = voiceSpeaking ? (voice.speaker.id === "advisor" && introduced ? introduced : speakerSeat) : busy;
+  // M7g-1 (brief item 2): entering with nothing open, only the Advisor is at the table and greets the member.
+  const opening = useOpening(!run);
+  const { on: voiceOn, greet } = voice;
+  useEffect(() => {
+    if (!run && voiceOn) greet();
+  }, [run, voiceOn, greet]);
   const shown = decision ?? run;
   // Founder F24, F28: the topic of the newest decision question ("Dubai office"); small talk never changes it.
   const question = tableTopic(
     decision ? { message: decisionQuestion(Object.values(state.runs)) ?? decision.message, subject: decision.frame?.subject } : null,
     run ? { message: run.message, isDecision: run === decision } : null,
   );
-  const said = caption(state.turns, voice.saying, voice.heard);
+  const said = caption(state.turns, voice.saying, voice.heard) ?? (!run && opening ? { who: "advisor" as const, text: opening } : null);
   const [ref, width] = useOwnWidth();
   const compact = width > 0 && width < TABLE_MIN;
   return (
@@ -329,7 +423,7 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
         </div>
       ) : null}
       {children}
-      <CaptionBar line={said?.text ?? ""} who={said?.who ?? "advisor"} />
+      <CaptionBar line={said?.text ?? ""} who={said?.who ?? "advisor"} seats={seats} speaking={speaking} />
     </main>
   );
 }

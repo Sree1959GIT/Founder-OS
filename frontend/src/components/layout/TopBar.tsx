@@ -39,16 +39,12 @@ function ThemeToggle() {
 }
 
 export function TopBar({ health, route }: { health: HealthState; route: Route }) {
-  const workspace = health.kind === "ready" ? health.data.workspace_id : "default";
   return (
     <header className="glass-header print-hide sticky top-0 z-30 flex min-h-[61px] flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 text-foreground md:static md:px-6 md:py-2.5">
       <a href="#/" aria-label="FounderOS: go to Home" className="rounded-md hover:no-underline" data-testid="logo-home">
         <Logo />
       </a>
-      <div className="hidden items-center gap-2 rounded-md border border-border-strong bg-card px-3 py-1.5 md:flex">
-        <span className="text-xs text-muted-foreground">Workspace</span>
-        <span className="font-semibold">{workspace}</span>
-      </div>
+      {/* Founder F35: no "Workspace default" chip; M7c shows the account on the avatar. */}
       <nav aria-label="Main" className="order-last -mx-4 flex w-[calc(100%+32px)] items-center gap-1 overflow-x-auto px-4 md:order-none md:mx-0 md:w-auto md:flex-wrap md:overflow-visible md:px-0">
         {LINKS.map((link) => {
           const current = link.active(route);

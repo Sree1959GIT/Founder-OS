@@ -60,6 +60,9 @@ let card: AIModelView = verified;
 let current: SettingsView = cloudOn;
 const fetchSettings = vi.fn(async () => current);
 vi.mock("@/lib/api", () => ({
+  // M7g-1: Settings → You and Look & voice.
+  fetchProfile: vi.fn(async () => ({ first_name: "", say_as: "", spoken: "", asked: false, introduced: [] })),
+  fetchVoices: vi.fn(async () => ({ voices: [] })),
   fetchAIModel: vi.fn(async () => card),
   testAIModel: (body: unknown) => testAIModel(body),
   removeAIModelKey: vi.fn(async () => {

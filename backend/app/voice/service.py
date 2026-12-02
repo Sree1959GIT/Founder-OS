@@ -88,6 +88,7 @@ class VoiceService:
             echo_gate=s.voice_echo_gate,
             still_working_s=s.voice_still_working_s,
             confirm_below=s.voice_confirm_below,
+            intros=s.voice_intros,
         )
 
     # ---------------------------------------------------------------------------------------------------- loading
