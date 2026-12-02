@@ -223,8 +223,15 @@ export class VoiceClient {
     this.control({ type: "quiet", quiet });
   }
 
+  /** Sent while the socket is still opening (M7g-1: Join in, Meet the team or the greeting right after voice on). */
+  private pending: string[] = [];
+  private ready = false;
+
   private control(message: Record<string, unknown>): void {
-    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+    const text = JSON.stringify(message);
+    if (this.ready && this.socket?.readyState === WebSocket.OPEN) this.socket.send(text);
+    else if (this.socket && this.socket.readyState === WebSocket.CONNECTING) this.pending.push(text);
+    else if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(text); // open, before "ready"
   }
 
   private fail(message: string): void {
@@ -235,7 +242,9 @@ export class VoiceClient {
   private message(m: Record<string, unknown>): void {
     switch (m.type) {
       case "ready":
+        this.ready = true;
         this.on.onReady(String(m.session_id), (m.status as Record<string, unknown>) ?? {});
+        for (const text of this.pending.splice(0)) this.socket?.send(text);
         break;
       case "state":
         this.on.onState(m.state as VoiceState);

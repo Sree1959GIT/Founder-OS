@@ -105,7 +105,7 @@ describe("the LIVE bar", () => {
     expect(within(table).getAllByTestId("seat").map((s) => s.getAttribute("data-type"))).toEqual(["advisor", "market_scout"]);
     fireEvent.click(screen.getByTestId("skip-intro"));
     expect(voice.skipIntro).toHaveBeenCalled();
-    expect(screen.queryByTestId("meet-team")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("meet-team-again")).not.toBeInTheDocument();
   });
 
   it("nothing open: only the Advisor at the table, the opening by name, and the greeting asked for", async () => {
@@ -116,7 +116,7 @@ describe("the LIVE bar", () => {
     await waitFor(() => expect(screen.getByTestId("caption-bar")).toHaveTextContent("Good afternoon, Sreedhar."));
     expect(api.fetchOpening).toHaveBeenCalledWith(new Date().getHours());
     expect(voice.greet).toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId("meet-team"));
+    fireEvent.click(screen.getByTestId("meet-team-again"));
     expect(voice.meetTeam).toHaveBeenCalled();
   });
 });

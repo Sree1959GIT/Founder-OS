@@ -281,6 +281,7 @@ class VoiceSession:
         self._naming: str | None = None  # asking the member's name: "name", "check" or "say_as"
         self._name_rounds = 0
         self._hour = 12
+        self._acks_given: set[str] = set()  # the Advisor's own "go ahead" lines: never resumed
 
     # ------------------------------------------------------------------------------------------------ lifecycle
     async def start(self) -> None:
@@ -1209,9 +1210,10 @@ class VoiceSession:
         resume = cut if self.clock() - at <= CUT_KEEP_S else []
         self._cut = (0.0, [])
         # Lines of a run the member stopped, and the Advisor's own "go ahead", are never resumed.
-        resume = [s for s in resume if not self._dropped(s) and not s.text.startswith("Yes,")]
+        resume = [s for s in resume if not self._dropped(s) and s.text not in self._acks_given]
         self._joined = [*(self._joined or []), *resume]
         line = join_ack(self.meeting.profiles.load())
+        self._acks_given.add(line.text)
         await self._say("conversation", line.text, None, None, keep=True, first=True, spoken=line.spoken)
         await self._emit({"type": "join_in", "by": by, "resume": len(self._joined)})
         if self._join_timer is not None:
@@ -1221,8 +1223,10 @@ class VoiceSession:
     async def _join_wait(self) -> None:
         """Join in with nothing said: the speaker carries on after a while."""
         await asyncio.sleep(JOIN_WAIT_S)
-        while not self._floor.is_set():  # the member is speaking, or being answered: their turn resumes it
-            await asyncio.sleep(0.2)
+        # The member is speaking, or being answered: their turn resumes it. Bounded, like the speaker's own wait.
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(FLOOR_WAIT_S):
+                await self._floor.wait()
         if self._joined is not None:
             self._join_timer = None
             await self._resume_joined()

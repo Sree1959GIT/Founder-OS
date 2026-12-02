@@ -156,13 +156,13 @@ async def test_stop_is_asked_about_and_only_yes_stops_the_team(finance: Any) -> 
 async def test_stop_by_voice_is_confirmed_aloud(finance: Any) -> None:
     provider = slow_provider()
     session, wire, _, _tts, manager = make(
-        finance, ["Stop.", "Yes."], provider=provider, mode="duplex", approval_policy="never", still_working_s=0
+        finance, ["Stop it.", "Yes."], provider=provider, mode="duplex", approval_policy="never", still_working_s=0
     )
     await session.start()
     await session.control({"type": "text", "text": TEAM_QUESTION})
     await wait_for(lambda: bool(wire.of("turn")))
     run = manager.orchestrator.runs[wire.of("turn")[0]["outcome"]["run_id"]]
-    await stream(session, wav_bytes("okay"))  # heard as "Stop."
+    await stream(session, wav_bytes("okay"))  # heard as "Stop it." (M7g-1: a bare "stop" stops the speech only)
     await wait_for(lambda: any(m["text"] == STOP_QUESTION for m in wire.of("say")))
     assert not run.task.done()  # type: ignore[union-attr]
     await asyncio.sleep(0.3)  # the question has been said: the founder answers after it
@@ -630,13 +630,13 @@ async def test_a_yes_spoken_over_the_end_of_the_question_is_still_an_answer(fina
     """ "Yes" while "Stop the team? Say yes to stop." is still playing must not be taken for a listening noise."""
     provider = slow_provider()
     session, wire, _, _tts, manager = make(
-        finance, ["Stop.", "Yes."], provider=provider, mode="duplex", approval_policy="never", still_working_s=0
+        finance, ["Stop it.", "Yes."], provider=provider, mode="duplex", approval_policy="never", still_working_s=0
     )
     await session.start()
     await session.control({"type": "text", "text": TEAM_QUESTION})
     await wait_for(lambda: bool(wire.of("turn")))
     run = manager.orchestrator.runs[wire.of("turn")[0]["outcome"]["run_id"]]
-    await stream(session, wav_bytes("okay"))  # heard as "Stop.": spoken, so it is asked about
+    await stream(session, wav_bytes("okay"))  # heard as "Stop it.": spoken, so it is asked about
     await wait_for(lambda: any(m["text"] == STOP_QUESTION for m in wire.of("say")))
     session.speaking_until = session.clock() + 30  # the question is still being played
     await stream(session, wav_bytes("okay"))  # heard as "Yes."

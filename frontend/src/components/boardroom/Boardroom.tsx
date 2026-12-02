@@ -296,7 +296,7 @@ function CaptionBar({ line, who, seats, speaking }: { line: string; who: "you" |
             Skip intro
           </Button>
         ) : (
-          <Button type="button" variant="ghost" className="h-11 gap-1.5 rounded-full" title="Each advisor says who they are" onClick={() => void voice.meetTeam()} data-testid="meet-team">
+          <Button type="button" variant="ghost" className="h-11 gap-1.5 rounded-full" title="Each advisor says who they are" onClick={() => void voice.meetTeam()} data-testid="meet-team-again">
             <Users aria-hidden="true" className="h-4 w-4" />
             Meet the team again
           </Button>

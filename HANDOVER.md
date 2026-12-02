@@ -7,17 +7,17 @@
 
 ## Quick status
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
-- **Next milestone:** M7g-1 (docs/design/M7G_BRIEF.md). Founder order (2026-12-02): M7g-1 (Medium), M7g-2 (Major), then M7c. M7b is ACCEPTED (Major gate 2026-12-02, PR #17 merged). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
+- **Next milestone:** M7g-2 (docs/design/M7G_BRIEF.md §M7g-2), after the founder's Medium gate on **M7g-1** (PR on `claude/gifted-brahmagupta-0o09aa`, checklist G1–G10 below). Then M7c. M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-12-02 (docs only: M7g brief, M7g before M7c, M7g split into M7g-1/M7g-2)
+- **Last updated:** 2026-12-02 (M7g-1 built: name and greeting, intros, a voice per agent, Join in, skip, face strip, F35, F40; awaiting the Medium gate)
 
 ## Current session (M7g-1, started 2026-12-02 10:44 UTC, branch `claude/gifted-brahmagupta-0o09aa`)
 Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
-- [ ] Backend: per-workspace profile (first name, "say it as", introduced agents) + `/api/profile`; voices data file `backend/app/voice/voices.json` (one Kokoro voice per agent, Advisor af_heart) + `/api/voice/sample`
-- [ ] Backend voice: every line carries its speaker and voice; greeting by name and time of day; ask the name once; one-by-one intros (full first time per workspace, name only after) with Skip intro and Meet the team again; Join in (control, phrases) with polite pause and "As I was saying…"; skip the current line; bare "stop"/"quiet" stops speech only, "stop the team"/"cancel" stops the work
-- [ ] Frontend: Settings "You" card and "Look & voice" (Play per agent); Boardroom opening (Advisor alone), intros on screen, ✋ Join in and the face strip in the LIVE bar (desktop and phone), caption names the speaker, Space = Join in while speaking (Boardroom only), Esc / stop under a face = skip; F35, F40
-- [ ] `scripts/voice_scenarios.py`: Join in, skip, bare "stop", greeting; tests with fakes
-- [ ] Wrap-up: full checks, self-review, HANDOVER, PR
+- [x] Backend: per-workspace profile (first name, "say it as", introduced agents) + `/api/profile`; voices data file `backend/app/voice/voices.json` (one Kokoro voice per agent, Advisor af_heart) + `/api/voice/sample`
+- [x] Backend voice: every line carries its speaker and voice; greeting by name and time of day; ask the name once; one-by-one intros (full first time per workspace, name only after) with Skip intro and Meet the team again; Join in (control, phrases) with polite pause and "As I was saying…"; skip the current line; bare "stop"/"quiet" stops speech only, "stop the team"/"cancel" stops the work
+- [x] Frontend: Settings "You" card and "Look & voice" (Play per agent); Boardroom opening (Advisor alone), intros on screen, ✋ Join in and the face strip in the LIVE bar (desktop and phone), caption names the speaker, Space = Join in while speaking (Boardroom only), Esc / stop under a face = skip; F35, F40
+- [x] `scripts/voice_scenarios.py`: Join in, skip, bare "stop", greeting; tests with fakes
+- [x] Wrap-up: full checks, self-review, HANDOVER, PR
 
 ### Progress log
 - 10:44 Oriented; plan written.
@@ -39,7 +39,7 @@ Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
 | M6 | Windows packaging, polish & demo | DONE (merged, PR #12; Major gate ACCEPTED 2026-11-19; tagged `v1.0-local`) | **M6a** (merged, PR #11; PK1–PK8 pass): `run.bat`/`setup.bat` from a fresh clone, `scripts/download_models.py`, README fresh install, `docs/DEMO_SCRIPT.md`, `reset_demo.bat`, M5 carry-overs X1–X5 and Y1–Y3. **M6b** (2026-11-18): F resizable and foldable panels (remembered per viewer), G movable agent window, Kokoro on the GPU (metric answer p50 2.38 s → 1.66 s on this PC), a re-run with a change already in the answer re-runs only that agent |
 | M7a | AI model settings | DONE (merged, PR #13; Medium gate 2026-11-26: AM1–AM7 pass, AM8 partly). Fix round 2 (F4–F8, F12) merged (PR #14). Fix round 3 (F4b, F7b, F8b, F12b, F13) merged (PR #15). Fix round 4 (F7c, F8c, F13b, F14–F17) on `claude/bold-tesla-cibyyq`, awaiting re-test AM-S1–AM-S8 | Settings → AI model card (8 presets, Test key with a 15 s limit, green chip, plain-English errors), Fernet keys per workspace, deep-work routing with Qwen fallback, `scripts/ensure_secret.py`, arm64 CI job, `docs/ARM64.md` |
 | M7b | Decision Room UI redesign: Welcome screen and Glass Boardroom, desktop and phone | DONE (merged, PR #17; Major gate ACCEPTED 2026-12-02) | Brief `docs/design/M7B_DESIGN_BRIEF.md`. F8d, F19, F9, F18 fixed; Welcome (cream), Boardroom (navy glass, table, faces, options, live caption), phone layout at 390 px, Lite mode, model card polish |
-| M7g-1 | The meeting comes alive: name and pronunciation, opening greeting, one-by-one intros, a voice per agent, Join in, face strip in the LIVE bar, F35, F40 | IN PROGRESS | Brief `docs/design/M7G_BRIEF.md`. Medium gate. Before M7c (founder, 2026-12-02) |
+| M7g-1 | The meeting comes alive: name and pronunciation, opening greeting, one-by-one intros, a voice per agent, Join in, face strip in the LIVE bar, F35, F40 | DONE on `claude/gifted-brahmagupta-0o09aa`, awaiting the Medium gate (G1–G10) | Brief `docs/design/M7G_BRIEF.md`. Medium gate. Before M7c (founder, 2026-12-02) |
 | M7g-2 | Talk to anyone, sound human: talk by name, conversational tone (F37), Quick/Thorough with time estimate, Geopolitical Analyst, one interjection, F38, F39, F41 | NOT STARTED | Brief `docs/design/M7G_BRIEF.md`. Major gate; the Members Beta sign-off moves to after M7f |
 | M7c | Invite login and per-member encrypted workspaces | NOT STARTED | |
 | M7d | Oracle Cloud Always Free Arm VM deploy behind Cloudflare HTTPS | NOT STARTED | |
@@ -82,7 +82,17 @@ Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
 | M7h Key ring & smart routing | Medium (proposed, founder to confirm) |
 | Partial-milestone PRs and bug-fix PRs | Light |
 
-## Current state (2026-11-29)
+## Current state (2026-12-02)
+- **M7g-1 (this branch, awaiting the Medium gate):**
+  - **You** (Settings, top): first name, optional "Say it as", Play (the Advisor says "Hello, <say it as>."), Save name. Stored in `data/<workspace>/profile.json` (`app/profile.py`, `/api/profile`), not a secret. Speech uses "say it as", text the spelling; a line uses the name at most once.
+  - **Opening:** an empty Boardroom shows only the Advisor and her greeting ("Good afternoon, Sreedhar. Would you like to meet the team, or shall we get started on a decision?", the browser's local hour, `/api/profile/opening`); with voice on she says it, once per conversation. No name stored: she asks once ("What should I call you?", then "Did I say it right, …?"; "no" → "How do you say it?") and saves it (`app/voice/meeting.py`).
+  - **Intros:** when the planner picks a team, faces join one by one; the Advisor says one line per agent and the agent says its own line in its own voice; after the first time in a workspace an agent says only "<Name> here." (`profile.json` `introduced`). Skip intro and Meet the team again in the LIVE bar; "meet the team" also by voice. Intros are narration: the work never waits, and a ready answer drops what is left. `VOICE_INTROS=false` restores the single R4 opening line.
+  - **A voice per agent:** `backend/app/voice/voices.json` (data, not agent logic; Advisor af_heart; US/UK, female/male, all different), `cast.py`; every line carries its speaker, the TTS gets that voice, the caption names the speaker. Settings → Look & voice lists each advisor with Play (`/api/voices`, `/api/voice/sample`).
+  - **Join in:** ✋ Join in in the LIVE bar, Space while someone speaks (Boardroom only), or "Excuse me" / "I have a point" / "Can I add something?" / "One moment". The line stops, the Advisor says "Yes, Sreedhar, go ahead.", the mic opens (hands-free), the member is answered (by the lane, as before), then "As I was saying, …" with the cut line and the rest. With nothing said for 8 s it carries on by itself. Never stops research or numbers.
+  - **Skip and stop:** the stop under the speaking face, or Esc, skips that line only (`skip`). A bare spoken "stop"/"quiet" stops the speech only (note on screen: "Say “stop the team” to stop the work."). Spoken "stop the team" or "cancel" stops the work at once. Typed "stop" in the box still stops at once (unchanged).
+  - **LIVE bar:** now also on the phone; the team's faces as a small strip, the speaker highlighted. **F35** workspace chip removed. **F40** Space never touches the mic outside the Boardroom.
+  - Tests (2026-12-02): backend `pytest -q` 1648 passed, 1 skipped (`tests/test_m7g1.py` 48, all fakes); ruff clean; frontend lint, tsc, build clean, vitest 128 (`m7g1.test.tsx`, `lib/voiceKeys.test.tsx`); Playwright 17/17. Screenshots `docs/design/screens/m7g1/`. Real-voice scenarios on the PC: `python scripts/voice_scenarios.py --only G1 J1 J2 K1 H1 --spoken`.
+  - Not yet (M7g-2): talking to an agent by name (agents other than the Advisor answer), Quick/Thorough, Geopolitical Analyst, conversational tone (F37).
 - **v1 (M0–M6)** is ACCEPTED and tagged `v1.0-local`: native Windows 11 app (`setup.bat`, `run.bat`, `reset_demo.bat`), FastAPI backend, Vite/React frontend, Ollama (qwen3:8b) local LLM, Qdrant vault search, Whisper/Kokoro voice.
 - **Financial spine (M1):** DuckDB routines compute every figure with a `Lineage` (no LLM arithmetic); runway, burn, MRR, margin, scenarios and Monte Carlo.
 - **Vault and search (M2):** Markdown vault per workspace, hybrid RAG with citations; decision memos live in `vault/decisions/`.
@@ -115,21 +125,41 @@ Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
 - **F40.** Space never touches the mic outside the Boardroom; on memo pages it scrolls. → **M7g-1**
 - **F41.** Remove an entry from the Prioritisation Matrix; unscored bubbles never hide each other. → **M7g-2**
 
+## Decisions made this session (M7g-1, 2026-12-02)
+- **A bare "stop" while the voice is speaking** (was an open question since M7b): answered by brief item 5. A bare spoken "stop" or "quiet" stops the speech only; only "stop the team" or "cancel" stops the work (spoken: at once, no "Stop the team?" question). Other spoken stop words ("stop it", "hold on") still ask "Stop the team? Say yes to stop." first, and a typed "stop" still stops at once, as decided in M5/M6.
+- The stop under the speaking face and Esc **skip the current line** (brief item 5); "hush" (all speech) stays for a bare "stop" and quiet mode.
+- Intros sit behind `VOICE_INTROS` (default true). The M5–M7b voice tests run with it off, so they keep testing the R4 summary path; `tests/test_m7g1.py` covers the intros.
+- The voices: Advisor af_heart; Financial Analyst bm_george, Market Scout am_fenrir, Librarian bf_emma, People & Ops af_bella, Revenue & Customer am_puck, Regulatory & Tax bm_lewis, Prioritiser af_nicole, Perspective Lens bf_isabella, Devil's Advocate am_onyx, Memo Writer bf_alice (`voices.json`; change there).
+- Join in resumes the whole cut line (prefixed "As I was saying, "), not the exact word it stopped on.
+
 ## Open questions for founder
+- **(M7g-1) Join in on the phone.** The button turns the mic on hands-free (like tapping a face). Push-to-talk users get hands-free from then on until they tap the face again. Fine, or should Join in go back to push-to-talk after the answer?
 - **(F8) Answering the slow-agent offer by voice.** The offer is spoken, but the answer is by button only ("Continue on Qwen on our server" / "Keep waiting"). Saying "continue on Qwen" would need a new turn type in the lane's classifier; worth it in M7b with the Boardroom, or now?
 - **(F12) "Cost nothing" aloud.** An all-Qwen decision shows "This decision cost nothing…" but does not say it, so the spoken flow stays short. Say if you want it spoken too.
 - **(M7h) Gate tier.** Recorded as Medium (proposed). Confirm.
 - **(M7a) Approval after a verified key.** With the default `TEAM_APPROVAL=cloud_only`, verifying a key makes every decision team with a cloud agent wait for approval. For members in M7c: keep asking (safer, one click) or default to Never (smoother)? Recommendation: keep `cloud_only` and show the approval inline in the M7b Boardroom.
 - **(M7a) Prices for members' models.** A model with no known price is counted at $15/$75 per million tokens so the cap still protects the member, which overstates cheap models (Groq, OpenRouter). Should M7f/M7c let members type the price, or should we keep a fuller price table?
-- **(M7b) A bare "stop" while the voice is speaking.** Today a spoken or typed "stop" stops the team (accepted in M5/M6, D3); Stop, Esc and speaking over the voice only stop the speech. Should a bare "stop" said over the voice only stop the speech?
 
 ## Next steps (2026-12-02)
-1. **M7g-1** (Medium gate): the meeting comes alive. Brief `docs/design/M7G_BRIEF.md` §M7g-1 (F35, F40). Wires per-agent voices; the Quick/Thorough toggle on Welcome (`components/welcome/Welcome.tsx`, `depth` state) waits for M7g-2.
-2. **M7g-2** (Major gate): talk to anyone, sound human. Brief §M7g-2 (F37, F38, F39, F41).
+1. **Gate:** the founder runs G1–G10 below (Medium) and merges the M7g-1 PR. Optional on the PC: `python scripts/voice_scenarios.py --only G1 J1 J2 K1 H1 --spoken`.
+2. **M7g-2** (Major gate): talk to anyone, sound human. Brief §M7g-2 (F37, F38, F39, F41). Hooks ready: every line has a `speaker`; `cast.get(agent).voice`; the Quick/Thorough toggle on Welcome (`components/welcome/Welcome.tsx`, `depth` state); "talk to" (`voice.talkingTo`) still reaches the Advisor only.
 3. **M7c** (invite login, per-member workspaces), then M7d, M7e, M7f; the Members Beta sign-off at the end (after M7f). F36 goes with M7c. The memo versions folder is already per workspace.
 4. Possible follow-ups: send Reject to the team as a constraint ("rule out X"); mark a memo decided from the memo page; calibration should replace a rewritten memo's predictions instead of adding them again.
 
-## Windows verification checklist (M7b)
+## Windows verification checklist (M7g-1, Medium gate, about 15 minutes)
+Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one. Screenshots: `docs/design/screens/m7g1/`.
+- **G1. Your name (Settings).** Click the gear (Settings) at the top right. In the first card, **You**: in **First name** type `Sreedhar`; in **Say it as (optional)** type `Shreedhar`; press **Save name** (expect "Saved."); press **Play**: **expect** the Advisor's voice saying "Hello, Shreedhar." (F5 keeps both fields.)
+- **G2. The opening.** Open **Workspace** with no decision open (fresh start: `.\reset_demo.bat`, or a new InPrivate window after reset). **Expect** only the Advisor at the table and the LIVE bar reading "Advisor: Good afternoon, Sreedhar. Would you like to meet the team, or shall we get started on a decision?" (morning/evening by your clock). Tap the Advisor's face: **expect** her to say it, saying "Shreedhar", once.
+- **G3. Ask once.** In Settings → You clear the first name and Save; then delete `data\default\profile.json` and restart `.\run.bat`. Open Workspace and tap the Advisor's face: **expect** "What should I call you?". Say "Sreedhar": "Did I say it right, Sreedhar?" Say "No": "Sorry. How do you say it?" Say "Shreedhar": she asks again; say "Yes": "Thank you, Sreedhar. Would you like to meet the team…". Settings → You shows both. Reloading never asks again.
+- **G4. Intros.** Ask "Should we open a Dubai office?". **Expect** the faces to join one by one; for each, the Advisor says one line and the agent answers in its **own** voice (male/female, US/UK clearly different); the LIVE bar names who speaks. The team's cards keep changing while they talk (the work does not wait). Ask a second decision question: each agent now says only "<Name> here."
+- **G5. Skip intro / Meet the team again.** During the intro press **Skip intro**: **expect** the intro stops, the team keeps working. After it, press **Meet the team again**: the full intro plays again.
+- **G6. Look & voice.** Settings → Look & voice: **expect** each advisor listed with its accent and a **Play** button that speaks in that voice.
+- **G7. Join in.** While the Advisor reads the summary, press **✋ Join in** (or press **Space**). **Expect** her to stop and say "Yes, Sreedhar, go ahead."; ask "What is our runway?"; she answers, then "As I was saying, …" and finishes. Say "Excuse me." over her: the same. Nothing stops the team.
+- **G8. Skip and stop.** While she speaks, press the small stop under her face (or **Esc**): **expect** that line to stop and the next one to follow. Say "Stop." over her: **expect** silence and the note "Speech stopped. The team keeps working…"; the team keeps working (Activity). Say "Stop the team.": **expect** "Stopping the team." and the run stops.
+- **G9. F40 and F35.** On Decisions (a memo) press **Space**: **expect** the page scrolls, the mic is never asked for. **Expect** no "Workspace default" chip in the top bar on any page.
+- **G10. Phone.** On the phone (390 px): **expect** the LIVE bar with the small strip of faces (the speaker highlighted) and ✋ Join in above the bottom bar, no sideways scroll.
+
+## Windows verification checklist (M7b, ACCEPTED 2026-12-02; kept for reference)
 **M7b re-test fix round (F28–F34), about 20 minutes. Run this one first: MD1 to MD9, then the MC items not yet passed (MC3–MC10), MB2, AM-S5 and AM-S8.** Edge, `git pull`, `.\run.bat`. Screenshots: `docs/design/screens/m7b-themes/` (every page, Light and Dark, 1440 and 390 px).
 - **MD1 (F30). PASS (29 Nov).** First visit in a new InPrivate window: **expect** the theme follows Windows (Settings → Personalisation → Colours → app mode). Press the sun/moon button in the top bar: **expect** every page (Home, Workspace, Activity, Decisions, Data, Vault, Settings), the header, cards, inputs and charts switch together; F5 keeps it; a second open tab follows. Read every page in both themes: nothing hard to read.
 - **MD2 (F29). PASS (29 Nov).** Open Workspace, then Activity, then Decisions, then Workspace again: **expect** exactly the same colours every time.
