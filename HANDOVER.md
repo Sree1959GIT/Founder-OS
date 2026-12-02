@@ -9,7 +9,7 @@
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
 - **Next milestone:** M7g-2a "the conversation" is DONE on `claude/fervent-hawking-1y6uwi` ([Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20), AWAITING the founder's Medium gate: checklist "Windows verification checklist (M7g-2a)" below). Then M7g-2b "the meeting" (Major gate), then M7c. M7g-1 PASSED its Medium gate (2026-12-02, [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) merged). M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-12-02 17:30 UTC (M7g-2a done, PR open, awaiting the Medium gate)
+- **Last updated:** 2026-12-02 17:00 UTC (M7g-2a done, PR open, awaiting the Medium gate)
 
 ## Current session (M7g-2a, started 2026-12-02 16:16 UTC, branch `claude/fervent-hawking-1y6uwi`)
 Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
@@ -24,8 +24,8 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 
 ### Progress log
 - 16:16 Oriented; plan written.
-- 16:20–17:00 Backend: intent step, `app/conversation/agree.py`, manager flows (explore, agree, talk to one), natural speech, F42, F44, F48, boardroom welcome; frontend Home (F45), proposal on Home, talk_to, Join in mode; voice scenarios A2, A3, A5, A6.
-- 17:00–17:25 Full checks; GATE 2 self-review (`/code-review`): 5 findings, all fixed (see the PR). Backend 1700 passed, 1 skipped; vitest 133; Playwright 17/17; ruff, lint, tsc, build clean.
+- 16:20–16:45 Backend: intent step, `app/conversation/agree.py`, manager flows (explore, agree, talk to one), natural speech, F42, F44, F48, boardroom welcome; frontend Home (F45), proposal on Home, talk_to, Join in mode; voice scenarios A2, A3, A5, A6.
+- 16:45–16:58 Full checks; GATE 2 self-review (`/code-review`): 5 findings, all fixed (see the PR). Backend 1700 passed, 1 skipped; vitest 133; Playwright 17/17; ruff, lint, tsc, build clean.
 
 ## Milestones
 | # | Milestone | Status | Notes |
