@@ -11,6 +11,17 @@
 - **Review:** every PR must pass the 4 gates in "Review gates" below
 - **Last updated:** 2026-12-02 (docs only: M7g brief, M7g before M7c, M7g split into M7g-1/M7g-2)
 
+## Current session (M7g-1, started 2026-12-02 10:44 UTC, branch `claude/gifted-brahmagupta-0o09aa`)
+Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
+- [ ] Backend: per-workspace profile (first name, "say it as", introduced agents) + `/api/profile`; voices data file `backend/app/voice/voices.json` (one Kokoro voice per agent, Advisor af_heart) + `/api/voice/sample`
+- [ ] Backend voice: every line carries its speaker and voice; greeting by name and time of day; ask the name once; one-by-one intros (full first time per workspace, name only after) with Skip intro and Meet the team again; Join in (control, phrases) with polite pause and "As I was saying…"; skip the current line; bare "stop"/"quiet" stops speech only, "stop the team"/"cancel" stops the work
+- [ ] Frontend: Settings "You" card and "Look & voice" (Play per agent); Boardroom opening (Advisor alone), intros on screen, ✋ Join in and the face strip in the LIVE bar (desktop and phone), caption names the speaker, Space = Join in while speaking (Boardroom only), Esc / stop under a face = skip; F35, F40
+- [ ] `scripts/voice_scenarios.py`: Join in, skip, bare "stop", greeting; tests with fakes
+- [ ] Wrap-up: full checks, self-review, HANDOVER, PR
+
+### Progress log
+- 10:44 Oriented; plan written.
+
 ## Milestones
 | # | Milestone | Status | Notes |
 |---|---|---|---|
@@ -25,7 +36,7 @@
 | M6 | Windows packaging, polish & demo | DONE (merged, PR #12; Major gate ACCEPTED 2026-11-19; tagged `v1.0-local`) | **M6a** (merged, PR #11; PK1–PK8 pass): `run.bat`/`setup.bat` from a fresh clone, `scripts/download_models.py`, README fresh install, `docs/DEMO_SCRIPT.md`, `reset_demo.bat`, M5 carry-overs X1–X5 and Y1–Y3. **M6b** (2026-11-18): F resizable and foldable panels (remembered per viewer), G movable agent window, Kokoro on the GPU (metric answer p50 2.38 s → 1.66 s on this PC), a re-run with a change already in the answer re-runs only that agent |
 | M7a | AI model settings | DONE (merged, PR #13; Medium gate 2026-11-26: AM1–AM7 pass, AM8 partly). Fix round 2 (F4–F8, F12) merged (PR #14). Fix round 3 (F4b, F7b, F8b, F12b, F13) merged (PR #15). Fix round 4 (F7c, F8c, F13b, F14–F17) on `claude/bold-tesla-cibyyq`, awaiting re-test AM-S1–AM-S8 | Settings → AI model card (8 presets, Test key with a 15 s limit, green chip, plain-English errors), Fernet keys per workspace, deep-work routing with Qwen fallback, `scripts/ensure_secret.py`, arm64 CI job, `docs/ARM64.md` |
 | M7b | Decision Room UI redesign: Welcome screen and Glass Boardroom, desktop and phone | DONE (merged, PR #17; Major gate ACCEPTED 2026-12-02) | Brief `docs/design/M7B_DESIGN_BRIEF.md`. F8d, F19, F9, F18 fixed; Welcome (cream), Boardroom (navy glass, table, faces, options, live caption), phone layout at 390 px, Lite mode, model card polish |
-| M7g-1 | The meeting comes alive: name and pronunciation, opening greeting, one-by-one intros, a voice per agent, Join in, face strip in the LIVE bar, F35, F40 | NOT STARTED | Brief `docs/design/M7G_BRIEF.md`. Medium gate. Before M7c (founder, 2026-12-02) |
+| M7g-1 | The meeting comes alive: name and pronunciation, opening greeting, one-by-one intros, a voice per agent, Join in, face strip in the LIVE bar, F35, F40 | IN PROGRESS | Brief `docs/design/M7G_BRIEF.md`. Medium gate. Before M7c (founder, 2026-12-02) |
 | M7g-2 | Talk to anyone, sound human: talk by name, conversational tone (F37), Quick/Thorough with time estimate, Geopolitical Analyst, one interjection, F38, F39, F41 | NOT STARTED | Brief `docs/design/M7G_BRIEF.md`. Major gate; the Members Beta sign-off moves to after M7f |
 | M7c | Invite login and per-member encrypted workspaces | NOT STARTED | |
 | M7d | Oracle Cloud Always Free Arm VM deploy behind Cloudflare HTTPS | NOT STARTED | |
