@@ -23,21 +23,24 @@ from pydantic import BaseModel, Field
 from app.agents.decision_frame import _NUMBER_WORDS as _COUNT_NAMES
 from app.agents.decision_frame import _place, classify_decision, inputs_question, parse_inputs, units_of
 from app.agents.events import AgentEvent, EventBus, EventType
-from app.agents.graph import AgentOrchestrator, RunContext
+from app.agents.graph import AgentOrchestrator, RunContext, TeamEdit
 from app.agents.registry import REGISTRY
 from app.agents.runtime import Plan, _instance, single_metric
 from app.agents.verifier import extract_figures, split_sentences
+from app.conversation import agree as meet
 from app.conversation.classifier import (
     Classified,
     TurnClassifier,
     TurnKind,
     by_rules,
     clear_request,
+    intent_of,
     is_filler,
     is_greeting,
     is_leave,
     is_noise,
     plain,
+    talk_target,
 )
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
 from app.conversation.topic import is_decision_question
@@ -54,6 +57,9 @@ CHANGE_STILL_OPEN = "You asked for a change while the team worked, and this answ
 GREETING = "Hello. What would you like to look at?"
 LEAVE = "Okay, leaving it as it is."
 UNCLEAR = "I'm not sure what you'd like me to look at. Ask it as a question, or name the decision."
+# M7g-2a (brief item 4): no routine read-back ("Did you say …? Say yes to look into it").
+SAY_AGAIN = "Sorry, I missed that. Could you say it again?"
+NOTHING_TO_STOP = "The team has already finished, so there's nothing to stop."
 _CHANGE_WORDS = re.compile(
     r"^(?:(?:actually|also|and|so|wait|ok|okay|please|sorry)[,\s]+)*(?:assume|assuming|make it|change it to|use)\s+",
     re.I,
@@ -136,7 +142,7 @@ AGENT_ALIASES: dict[str, tuple[str, ...]] = {
     "devils_advocate": ("devil's advocate", "devils advocate", "advocate"),
     "memo_writer": ("memo writer", "memo"),
 }
-STOP_QUESTION = "Stop the team? Say yes to stop."
+STOP_QUESTION = "Just to check: shall I stop the team?"  # M7g-2a (brief item 4): natural, no routine "say yes"
 # Answers to the one yes/no question the lane has open (founder re-test R1, R3, R8). Naming the action again counts
 # as yes ("stop", "restart"); "keep going" counts as no.
 _YES = re.compile(
@@ -208,6 +214,10 @@ class TurnOutcome(BaseModel):
         default=None,
         description='This turn answered an offer on screen: {"what": "amendment" | "queue", "id": ..., "accept": ...}',
     )
+    go_to: str | None = Field(default=None, description='M7g-2a: "boardroom" once a discussion is agreed')
+    talking_to: str | None = Field(
+        default=None, description='M7g-2a: the agent the founder asked for alone ("advisor": back to the Advisor)'
+    )
 
 
 class Session:
@@ -226,6 +236,11 @@ class Session:
         self.asked: Asked | None = None
         self.more: tuple[str, str, list[str]] | None = None  # founder W3: (run, the offer, what yes says)
         self.chose_asked: str | None = None  # founder Y2: the run whose either/or question a yes was asked about
+        # M7g-2a (brief items 2, 3)
+        self.explored = ""  # the place or subject the founder explored last ("Dubai")
+        self.exploring: dict[str, str] = {}  # run -> the place it explored: its one question back comes after it
+        self.agreeing: dict[str, str] = {}  # run -> the restated decision, while its team waits to be agreed
+        self.talking_to: str | None = None  # the one agent the founder asked for
 
 
 _LEFT_IN_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
@@ -288,8 +303,10 @@ class ConversationManager:
         fast_timeout_s: float = 4.0,
         global_context: Callable[[], GlobalContext] = GlobalContext,
         quiet: bool = False,
+        agree_team: bool = False,
     ) -> None:
         self.orchestrator = orchestrator
+        self.agree_team = agree_team  # M7g-2a: a decision's team is agreed with the founder before it starts
         self.bus: EventBus = orchestrator.bus
         self.classifier = classifier or TurnClassifier(orchestrator.decisions, fast_timeout_s)
         self.fast = fast
@@ -363,6 +380,9 @@ class ConversationManager:
         amendment_of: str | None = None,
         plan_override: Plan | None = None,
         reuse: dict[str, Any] | None = None,
+        *,
+        agree: bool = False,
+        solo: str | None = None,
     ) -> RunContext:
         session.asked = None  # a new run: whatever was being asked about the old one is over
         session.more = None
@@ -373,7 +393,12 @@ class ConversationManager:
             recent_turns=session.local.recent(),
             amendment_of=amendment_of,
         )
-        run = self.orchestrator.start(message, context=snapshot, plan_override=plan_override, reuse=reuse)
+        if agree or solo:
+            run = self.orchestrator.start(
+                message, context=snapshot, plan_override=plan_override, reuse=reuse, agree=agree, solo=solo
+            )
+        else:
+            run = self.orchestrator.start(message, context=snapshot, plan_override=plan_override, reuse=reuse)
         session.run_id = run.run_id
         task = asyncio.create_task(self._narrate(session, run.run_id))
         session.narrators.add(task)
@@ -401,6 +426,14 @@ class ConversationManager:
                 if event.type == "agent.slow":
                     self._slow_offer(session, run_id, event)
                     continue
+                if event.type == "team.proposed" and event.data.get("agree"):
+                    self._propose_team(session, run_id, event)
+                    continue
+                if event.type == "team.approved" and run_id in session.agreeing:
+                    session.agreeing.pop(run_id, None)
+                    if session.asked is not None and session.asked.kind == "team" and session.asked.ref == run_id:
+                        session.asked = None  # agreed on its panel: the spoken question is over
+                    self._agreed_team_line(session, run_id)
                 session.last_wave = []
                 text = self._grouped_line(session, run_id, event) or self._line_for(run_id, event)
                 if redo and (event.type == "team.proposed" or session.last_wave):
@@ -550,6 +583,11 @@ class ConversationManager:
             self._say(session, f"{recap} {offer}".strip(), "recap", status=str(status or "done"), offer=offer)
         if status in (None, "done"):
             self._spend(session, run_id)
+        session.agreeing.pop(run_id, None)
+        place = session.exploring.pop(run_id, None)
+        if place is not None and status in (None, "done"):
+            # M7g-2a (brief item 2): an exploring question gets ONE helpful question back, after its short answer.
+            self._say(session, meet.explore_question(place), kind="explore_question")
         # Founder re-test S4: a change the founder asked for while the team worked, and never answered, is not lost
         # when the answer arrives without it. Its offer stays open on this finished run: "yes" still restarts, and
         # its card still works. Founder re-test T3: one change, one offer, one card, so the lane adds no second
@@ -699,6 +737,9 @@ class ConversationManager:
         unclear = self._unclear_number(session, running, text)
         if unclear is not None:
             return unclear
+        talk = self._talk_to(session, text)
+        if talk is not None:
+            return talk
         rerun = self._rerun(session, text)
         if rerun is not None:
             return rerun
@@ -757,6 +798,8 @@ class ConversationManager:
         asked = (session.asked or self._open_change(session, text)) if session is not None else None
         if asked is not None and asked.kind == "more":
             return False  # the voice says the risks itself, with their figures (the lane never states one)
+        if asked is not None and asked.kind == "team":
+            return meet.team_answer(text, self.agent_named) is not None
         return asked is not None and self._yes_no(asked, text) is not None
 
     def _open_change(self, session: Session, text: str) -> Asked | None:
@@ -791,6 +834,8 @@ class ConversationManager:
         asked, session.asked = session.asked or self._open_change(session, text), None
         if asked is None:
             return None
+        if asked.kind == "team":
+            return self._team_answered(session, asked, text)
         yes = self._yes_no(asked, text)
         if yes is None:
             if is_noise(text):
@@ -932,18 +977,170 @@ class ConversationManager:
         if kind == "stop":
             # Founder M6 gate D3: "Wait, stop there." said over the spoken summary stops the voice and listens; it is
             # never a change. Typed, it says nothing is running.
-            reply = "" if spoken else "Nothing is running."
+            reply = "" if spoken else NOTHING_TO_STOP
             return self._reply(session, Classified(kind=kind, by="rules"), reply, session.run_id)
-        if not (clear_request(text) or single_metric(text)):
+        intent = intent_of(text)
+        if session.talking_to:
+            return self._ask_one(session, text)  # the one agent the founder asked for answers, as itself
+        if intent == "decision" and self.agree_team:
+            # "I'm thinking of a small office" is not a question, but it is a decision on the founder's mind.
+            return self._agree(session, text)
+        if not (clear_request(text) or single_metric(text) or intent == "explore"):
             # Founder rule U0: an unclear, very short or unrecognised turn never starts a team. It is read back,
             # and only a yes runs it.
             if extract_figures(text):
                 return self._reply(session, rules, UNCLEAR, session.run_id)
-            session.asked = Asked(kind="said", text=text)
-            asking = f"Did you say: {text.strip().rstrip('.!? ')}? Say yes to look into it, or say it again."
-            return self._reply(session, Classified(kind="confirm", by="rules"), asking, session.run_id)
+            # M7g-2a (brief item 4): no routine read-back. The founder is simply asked to say it again.
+            return self._reply(session, rules, SAY_AGAIN, session.run_id)
+        if intent == "explore":
+            return self._explore(session, text)
         run = self._start_run(session, text)
         return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True)
+
+    # --- M7g-2a: explore, then intent, then agree the team; talk to one agent (brief items 2, 3) ----------------------
+    @staticmethod
+    def agent_named(said: str) -> str | None:
+        """The agent the founder named ("the Financial Analyst", "Devil's Advocate", "advisor"), or None."""
+        words = re.sub(r"^(?:the|our|my|your)\s+", "", said.strip().lower().replace("\u2019", "'")).strip(" .!?,")
+        if not words:
+            return None
+        if re.fullmatch(r"(?:the\s+)?(?:advisor|adviser|host|chair)(?:\s+again)?", words):
+            return "advisor"
+        for kind, names in AGENT_ALIASES.items():
+            if any(words == alias or words == f"{alias}s" for alias in names):
+                return kind
+        fuzzy = fuzzy_agent(words)
+        if fuzzy is not None and fuzzy[3] and fuzzy[2] >= len(words.split()):
+            return fuzzy[0]
+        return None
+
+    def _talk_to(self, session: Session, text: str) -> TurnOutcome | None:
+        """ "I just want to speak to the Financial Analyst" (brief item 3): only that agent comes, says hello in its
+        own role, and answers what the founder asks next, as itself. A talk request is never a decision."""
+        who = talk_target(text)
+        agent = self.agent_named(who) if who else None
+        if agent is None:
+            return None
+        return self.talk_to(session.id, agent)
+
+    def talk_to(self, session_id: str, agent: str) -> TurnOutcome:
+        """Talk to one agent (a face tapped, or its name said). "advisor": back to the Advisor and the whole team."""
+        session = self.session(session_id)
+        rules = Classified(kind="answerable_now", by="rules")
+        if agent == "advisor" or agent not in REGISTRY or not REGISTRY[agent].spawnable:
+            session.talking_to = None
+            outcome = self._reply(session, rules, meet.BACK_TO_ADVISOR, session.run_id)
+            return outcome.model_copy(update={"talking_to": "advisor"})
+        session.talking_to = agent
+        outcome = self._reply(session, rules, meet.talk_reply(agent), session.run_id)
+        self._say(session, meet.talk_opening(agent), kind="talk", speaker=agent)
+        return outcome.model_copy(update={"talking_to": agent})
+
+    def _ask_one(self, session: Session, text: str) -> TurnOutcome:
+        """The founder's question to the one agent they asked for: that agent alone, with its own prompt and tools."""
+        agent = session.talking_to or "advisor"
+        plan_ = Plan(intent="knowledge", team=[_instance(agent, text, self.orchestrator.router)], planner="talk to one")
+        run = self._start_run(session, text, plan_override=plan_, solo=agent)
+        return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True, talking_to=agent)
+
+    def _explore(self, session: Session, text: str) -> TurnOutcome:
+        """ "What's the situation in Dubai?": a short answer from the data and the vault, then ONE question back.
+        No team is called: the numbers and the notes only."""
+        place = meet.place_in(text)
+        session.explored = place or session.explored
+        tasks = [
+            ("financial_analyst", f"The numbers that bear on: {text}"),
+            ("librarian", f"What the notes and past decisions say about: {text}"),
+        ]
+        team = [_instance(kind, brief, self.orchestrator.router) for kind, brief in tasks]
+        plan_ = Plan(intent="knowledge", team=team, planner="explore (M7g-2a): data and vault, no team")
+        run = self._start_run(session, text, plan_override=plan_)
+        session.exploring[run.run_id] = place
+        return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True)
+
+    def _agree(self, session: Session, text: str) -> TurnOutcome:
+        """A decision (brief item 2): restated in one line, the team proposed, and agreed before it starts. The plan
+        is made now; the team waits for the founder's answer (or the approval panel)."""
+        restated = meet.restate(text, session.explored)
+        run = self._start_run(session, restated.question, agree=True)
+        session.agreeing[run.run_id] = restated.line
+        return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True)
+
+    def _propose_team(self, session: Session, run_id: str, event: AgentEvent) -> None:
+        team = [str(i.get("type") or "") for i in event.data.get("team", [])]
+        line = session.agreeing.get(run_id) or meet.restate(self.orchestrator.runs[run_id].message).line
+        text = f"{line} {meet.proposal(team)}".strip()
+        session.asked = Asked(kind="team", ref=run_id)
+        topic = self._line_kind(session, run_id, event).get("topic", "")
+        members = [
+            {"type": i.get("type"), "name": i.get("name"), "id": i.get("id")} for i in event.data.get("team", [])
+        ]
+        self._say(session, text, kind="agree", team=members, topic=topic)
+
+    def _agreed_team_line(self, session: Session, run_id: str) -> None:
+        """Once agreed, the team as it will work: the voice introduces them at the table (M7g-1 intros)."""
+        run = self.orchestrator.runs.get(run_id)
+        if run is None or run.plan is None or not run.plan.team:
+            return
+        topic = run.plan.frame.subject if run.plan.frame is not None else ""
+        team = [{"type": i.type, "name": i.name} for i in run.plan.team]
+        names = ", ".join(i.name for i in run.plan.team)
+        self._say(session, f"Team: {names}.", kind="team", team=team, topic=topic)
+
+    def _team_answered(self, session: Session, asked: Asked, text: str) -> TurnOutcome | None:
+        """The founder's answer to "Anyone else, or fewer?". Their choice wins, even a team of one."""
+        run = self.orchestrator.runs.get(asked.ref)
+        answer = meet.team_answer(text, self.agent_named)
+        if run is None or run.plan is None or run.approval.is_set() or answer is None:
+            if answer is None and run is not None and not run.approval.is_set():
+                session.asked = asked  # not about the team: the proposal is still open
+            return None
+        rules = Classified(kind="answerable_now", by="rules")
+        if answer.action == "hold":
+            self.orchestrator.approve(run.run_id, approved=False)
+            session.agreeing.pop(run.run_id, None)
+            return self._reply(session, rules, meet.HELD, run.run_id)
+        before = [i.type for i in run.plan.team]
+        after = meet.edited_team(before, answer) if answer.action == "edit" else before
+        if not after:
+            session.asked = asked
+            return self._reply(session, rules, "Who would you like on the team?", run.run_id)
+        edit = None
+        if after != before:
+            keep = set(after)
+            remove = [i.id for i in run.plan.team if i.type not in keep]
+            have = set(before) & keep
+            add = [{"type": a, "brief": f"Your part of this decision: {run.message}"} for a in after if a not in have]
+            edit = TeamEdit(remove=remove, add=add)
+        self.orchestrator.approve(run.run_id, approved=True, edit=edit)
+        outcome = self._reply(session, rules, meet.agreed_line(before, after), run.run_id)
+        return outcome.model_copy(update={"go_to": "boardroom"})
+
+    def answer_team(self, session_id: str, run_id: str, team: list[str] | None, approve: bool) -> TurnOutcome | None:
+        """The approval panel's answer (brief item 2: "by voice or in the approval panel")."""
+        session = self.sessions.get(session_id)
+        if session is None:
+            return None
+        if not approve:
+            return self._team_answered(session, Asked(kind="team", ref=run_id), "hold")
+        run = self.orchestrator.runs.get(run_id)
+        if run is None or run.plan is None:
+            return None
+        answer = meet.TeamAnswer("edit", keep=list(team)) if team else meet.TeamAnswer("go")
+        if answer.keep is not None and answer.keep == [i.type for i in run.plan.team]:
+            answer = meet.TeamAnswer("go")
+        rules = Classified(kind="answerable_now", by="rules")
+        if run.approval.is_set():
+            return self._reply(session, rules, "", run_id)
+        return self._team_answered_with(session, run, answer)
+
+    def _team_answered_with(self, session: Session, run: RunContext, answer: meet.TeamAnswer) -> TurnOutcome | None:
+        session.asked = None
+        words = {"go": "yes", "hold": "hold"}.get(answer.action)
+        if words is not None:
+            return self._team_answered(session, Asked(kind="team", ref=run.run_id), words)
+        names = " and ".join(meet.the(REGISTRY[a].title) for a in answer.keep or [] if a in REGISTRY)
+        return self._team_answered(session, Asked(kind="team", ref=run.run_id), f"just {names}")
 
     # --- follow-ups in context (founder decision D) ----------------------------------------------------------------
     @staticmethod

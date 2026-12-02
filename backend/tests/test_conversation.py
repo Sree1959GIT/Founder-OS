@@ -21,6 +21,7 @@ from app.config import Settings
 from app.conversation.classifier import Classified, TurnClassifier, by_rules
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
 from app.conversation.manager import (
+    NOTHING_TO_STOP,
     MAX_SESSIONS,
     ConversationError,
     ConversationManager,
@@ -188,7 +189,7 @@ async def test_a_run_keeps_the_context_it_started_with(finance: Any) -> None:
 async def test_an_idle_turn_starts_a_run_and_a_backchannel_does_not(finance: Any) -> None:
     manager, provider = lane(finance)
     assert (await manager.turn("s1", "thanks")).run_id is None
-    assert (await manager.turn("s1", "stop")).reply == "Nothing is running."
+    assert (await manager.turn("s1", "stop")).reply == NOTHING_TO_STOP
     outcome = await manager.turn("s1", REQUEST)
     assert outcome.run_id is not None
     provider.release.set()
@@ -239,7 +240,7 @@ async def test_stop_cancels_the_run(finance: Any) -> None:
     manager, _ = lane(finance)
     session_id, run = await started(manager)
     asked = await manager.turn(session_id, "stop", spoken=True)
-    assert asked.kind == "confirm" and asked.reply == "Stop the team? Say yes to stop."  # founder re-test R1
+    assert asked.kind == "confirm" and asked.reply == "Just to check: shall I stop the team?"  # R1; M7g-2a wording
     assert not run.task.done()
     outcome = await manager.turn(session_id, "yes", spoken=True)
     assert outcome.kind == "stop" and outcome.reply == "Stopping the team."
@@ -320,8 +321,8 @@ async def test_an_idle_turn_never_waits_for_a_model_and_old_idle_sessions_make_r
     provider.release.set()
     # Founder rule U0 (2026-11-15): an unclear turn is read back, at once, and only a yes starts the team.
     asked = await asyncio.wait_for(manager.turn("s", "The Dubai thing worries me"), timeout=2)
-    assert asked.reply.startswith("Did you say: The Dubai thing worries me?") and not asked.started_run
-    outcome = await asyncio.wait_for(manager.turn("s", "Yes."), timeout=2)
+    assert asked.reply == "Sorry, I missed that. Could you say it again?" and not asked.started_run
+    outcome = await asyncio.wait_for(manager.turn("s", "Should we open a Dubai office?"), timeout=2)
     assert outcome.started_run
     await manager.orchestrator.runs[outcome.run_id or ""].task
     for i in range(MAX_SESSIONS + 5):

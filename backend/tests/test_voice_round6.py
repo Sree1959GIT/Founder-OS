@@ -78,19 +78,16 @@ def test_the_founders_unclear_turns_are_not_requests(text: str) -> None:
 
 # Founder W4 (2026-11-16): "Okay, I will leave it as it is." now keeps things as they are (test_voice_round8).
 @pytest.mark.parametrize("text", ["Dubai office maybe.", "The Dubai thing worries me"])
-async def test_an_unclear_turn_is_read_back_and_runs_only_on_yes(finance: Any, text: str) -> None:
-    """RY4's "Okay, I will leave it as it is." started a team (Financial Analyst, Librarian, Perspective lens,
-    Devil's Advocate). Now it is read back, and nothing runs unless the founder says yes."""
+async def test_an_unclear_turn_is_never_read_back_and_never_runs(finance: Any, text: str) -> None:
+    """RY4's "Okay, I will leave it as it is." started a team. M7g-2a (brief item 4, F37): an unclear turn is not
+    read back ("Did you say …? Say yes to look into it" is gone); the founder is asked to say it again, and nothing
+    runs."""
     manager = lane(finance)
     asked = await manager.turn(None, text, spoken=True)
     assert not asked.started_run and asked.run_id is None and not manager.orchestrator.runs
-    assert asked.reply == f"Did you say: {text.rstrip('.')}? Say yes to look into it, or say it again."
-    dropped = await manager.turn(asked.session_id, "No.", spoken=True)
-    assert dropped.reply == "Okay. Say it again." and not manager.orchestrator.runs
-    await manager.turn(asked.session_id, text, spoken=True)
+    assert asked.reply == "Sorry, I missed that. Could you say it again?"
     yes = await manager.turn(asked.session_id, "Yes.", spoken=True)
-    assert yes.started_run and manager.orchestrator.runs[yes.run_id or ""].message == text
-    await finished(manager, yes.run_id)
+    assert not yes.started_run and not manager.orchestrator.runs
 
 
 # --- U2: a filler does nothing, before or after an offer --------------------------------------------------------------

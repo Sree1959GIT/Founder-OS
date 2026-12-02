@@ -63,6 +63,7 @@ def build_conversation(settings: Settings, orchestrator: AgentOrchestrator, fina
         fast_timeout_s=settings.fast_lane_timeout_s,
         global_context=global_context,
         quiet=settings.conversation_quiet,
+        agree_team=settings.conversation_agree_team,
     )
 
 

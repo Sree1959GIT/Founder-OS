@@ -26,6 +26,8 @@ class Voice:
     accent: str
     intro: str
     hello: str
+    role: str = ""  # M7g-2a: the few words in the team proposal ("for the numbers")
+    open: str = ""  # M7g-2a: the opening line when the founder asks for this agent alone
 
 
 class Cast:
@@ -42,6 +44,8 @@ class Cast:
             accent=str(entry.get("accent") or ""),
             intro=str(entry.get("intro") or f"{name_of(speaker)} joins us."),
             hello=str(entry.get("hello") or f"{name_of(speaker)} here."),
+            role=str(entry.get("role") or ""),
+            open=str(entry.get("open") or f"{name_of(speaker)} here. What would you like to ask me?"),
         )
 
     def voice(self, speaker: str | None) -> str:

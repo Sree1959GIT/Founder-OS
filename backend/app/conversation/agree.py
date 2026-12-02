@@ -1,0 +1,241 @@
+"""M7g-2a, "the conversation" (founder brief `docs/design/M7G2_BRIEF.md` items 2 and 3).
+
+Explore, then intent, then agree the team. These are plain functions over words; the conversation lane uses them.
+
+- An exploring question gets a short answer and ONE question back, and no team.
+- A decision is restated in one line, the team is proposed with a few words each, and the founder adds or removes
+  people ("Anyone else, or fewer?"). The founder's choice wins. Only then does the team start.
+- "I just want to speak to the Financial Analyst" brings only that agent, which opens in its own role.
+
+No figure is ever made here: every line is a template over the founder's own words and the agents' names.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Literal
+
+from app.conversation.classifier import plain, thinking_of
+from app.voice.cast import HOST, Cast, load_cast, name_of
+
+ANYONE_ELSE = "Anyone else, or fewer?"
+TO_BOARDROOM = "Let's take this to the boardroom."
+WORTH_IT = "That's worth a proper discussion."
+BACK_TO_ADVISOR = "Sure, I'm back. What shall we look at?"
+HELD = "Okay, I'll hold the team back. Tell me when you'd like to look at it."
+
+_GERUNDS = {
+    "opening": "open",
+    "hiring": "hire",
+    "raising": "raise",
+    "launching": "launch",
+    "cutting": "cut",
+    "expanding": "expand",
+    "entering": "enter",
+    "buying": "buy",
+    "building": "build",
+    "starting": "start",
+    "closing": "close",
+    "moving": "move",
+    "increasing": "increase",
+    "lowering": "lower",
+    "investing": "invest",
+    "signing": "sign",
+    "acquiring": "acquire",
+    "outsourcing": "outsource",
+    "relocating": "relocate",
+    "adding": "add",
+    "getting": "get",
+    "renting": "rent",
+    "taking": "take",
+    "setting up": "set up",
+    "dropping": "drop",
+    "changing": "change",
+    "selling": "sell",
+}
+_VERBS = set(_GERUNDS.values()) | {"go", "make", "do", "try", "run", "pay", "leave", "stop", "switch"}
+_OPENS = re.compile(r"\b(office|branch|store|shop|showroom|warehouse|factory|outlet|location|site|studio|cafe|hub)s?\b")
+_HIRES = re.compile(
+    r"\b(engineers?|developers?|people|persons?|salespeople|salesperson|staff|employees?|hires?|team)\b"
+)
+# A place the founder explored: the capitalised words after "in", "about", "on" ("What's the situation in Dubai?").
+_PLACE = re.compile(r"\b(?:in|about|on|for|around|with)\s+(?:the\s+)?(?P<place>[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*){0,2})")
+_SHOULD = re.compile(r"^(?:(?:so|ok|okay|and|now|then)[,\s]+)*(?:should|shall)\s+(?:we|i)\s+(?P<what>.+?)\s*\??$", re.I)
+
+
+def place_in(text: str) -> str:
+    """The place or subject an exploring question is about: "What's the situation in Dubai?" -> "Dubai"."""
+    found = [m["place"] for m in _PLACE.finditer(text.strip())]
+    return found[-1].strip() if found else ""
+
+
+def _as_action(what: str) -> str:
+    """ "a small office" -> "open a small office"; "hiring two engineers" -> "hire two engineers"."""
+    what = what.strip().rstrip(".!?")
+    low = what.lower()
+    for gerund, verb in _GERUNDS.items():
+        if low.startswith(gerund + " "):
+            return verb + what[len(gerund) :]
+    first = low.split()[0] if low.split() else ""
+    if first in _VERBS:
+        return what
+    if _OPENS.search(low):
+        return f"open {what}"
+    if _HIRES.search(low):
+        return f"hire {what}"
+    return f"go ahead with {what}"
+
+
+@dataclass(frozen=True)
+class Restated:
+    question: str  # what the team works on ("Should we open a small office in Dubai?")
+    line: str  # what the Advisor says ("So the question is whether to open a small office in Dubai. …")
+
+
+def restate(text: str, place: str = "") -> Restated:
+    """The decision in one line (brief item 2). `place`: what the founder explored just before ("Dubai"), so "I'm
+    thinking of a small office" after "What's the situation in Dubai?" is about a small office in Dubai."""
+    what = thinking_of(text)
+    if what is None:
+        should = _SHOULD.match(text.strip())
+        if should is None:
+            question = text.strip()
+            return Restated(question, f"So the question is: {question.rstrip('.!? ')}. {WORTH_IT}")
+        what = should["what"]
+    action = _as_action(what)
+    if place and place.lower() not in action.lower():
+        action = f"{action} in {place}"
+    return Restated(f"Should we {action}?", f"So the question is whether to {action}. {WORTH_IT}")
+
+
+def explore_question(place: str) -> str:
+    """The ONE question back after an exploring answer (brief item 2): something only the founder can answer."""
+    if place:
+        return f"Is there something you're weighing up in {place}, or are you keeping an eye on it for now?"
+    return "Is there a decision behind this, or are you keeping an eye on it for now?"
+
+
+def _joined(parts: list[str]) -> str:
+    if len(parts) <= 1:
+        return "".join(parts)
+    return ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def the(name: str) -> str:
+    """ "the Financial Analyst", but "Devil's Advocate" and "People & Ops" stand on their own, as the brief says."""
+    return (
+        name if name.lower().startswith(("devil", "people", "revenue", "regulatory", "market scout")) else f"the {name}"
+    )
+
+
+def proposal(team: list[str], cast: Cast | None = None) -> str:
+    """ "I'd bring in the Financial Analyst for the numbers and the Librarian for what you decided before." """
+    cast = cast or load_cast()
+    parts = []
+    for agent in dict.fromkeys(team):
+        role = cast.get(agent).role
+        parts.append(f"{the(name_of(agent))} {role}".strip())
+    if not parts:
+        return ""
+    return f"I'd bring in {_joined(parts)}. {ANYONE_ELSE}"
+
+
+def team_names(team: list[str]) -> str:
+    return _joined([the(name_of(a)) for a in dict.fromkeys(team)])
+
+
+def talk_opening(agent: str, cast: Cast | None = None) -> str:
+    """What an agent says when the founder asks for it alone (brief item 3), in its own role."""
+    return (cast or load_cast()).get(agent).open
+
+
+def talk_reply(agent: str) -> str:
+    """ "Sure, here's the Financial Analyst." (the brief's test sentence)."""
+    return f"Sure, here's {the(name_of(agent))}."
+
+
+# --- the founder's answer to "Anyone else, or fewer?" ------------------------------------------------------------
+_HOLD = re.compile(
+    r"^(?:(?:no|ok|okay|actually)[,\s]+)*(?:hold(?: it| on| off| the team(?: back)?)?|not now|never ?mind|forget it|"
+    r"cancel(?: it| that)?|don't run it|leave it for now|stop|wait)\b",
+    re.I,
+)
+_GO = re.compile(
+    r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|fine|good|great|perfect|right|no|nope|nah|all good|looks good|sounds good|"
+    r"that's fine|that is fine|that's good|that works|that's perfect|that's everyone|that's all|that's it|"
+    r"no one else|nobody else|no,? that's fine|go|go ahead|let's go|let's do it|let's start|start|start it|"
+    r"please do|do it|carry on|go on|thanks|thank you|bring them in|that's the team)\b[\s.!,]*)+$",
+    re.I,
+)
+_JUST = re.compile(r"^(?:(?:no|ok|okay|actually|then)[,\s]+)*(?:just|only)\s+(?P<who>.+?)[\s.!?]*$", re.I)
+_ADD = re.compile(
+    r"(?:\b(?:add|bring in|also|plus|include|and|with|get)\s+(?P<who>[^,.!?]+?)(?:\s+(?:too|as well))?(?=$|[,.!?]|\s+"
+    r"(?:but|and drop|and remove|without)\b))|(?:(?P<who2>[^,.!?]+?)\s+(?:too|as well))",
+    re.I,
+)
+_DROP = re.compile(
+    r"\b(?:without|drop|remove|leave out|skip|minus|not|no|no need for)\s+(?:the\s+)?(?P<who>[^,.!?]+?)(?=$|[,.!?]|"
+    r"\s+(?:but|and add|and bring|please)\b)",
+    re.I,
+)
+_SPLIT = re.compile(r"\s*(?:,|\band\b|&|\bplus\b)\s*", re.I)
+
+
+@dataclass
+class TeamAnswer:
+    action: Literal["go", "hold", "edit"]
+    keep: list[str] | None = None  # "just the Financial Analyst": exactly these
+    add: list[str] = field(default_factory=list)
+    drop: list[str] = field(default_factory=list)
+
+
+def _agents(words: str, resolve: Callable[[str], str | None]) -> list[str]:
+    found = []
+    for chunk in _SPLIT.split(words):
+        agent = resolve(chunk.strip())
+        if agent and agent != HOST and agent not in found:
+            found.append(agent)
+    return found
+
+
+def team_answer(text: str, resolve: Callable[[str], str | None]) -> TeamAnswer | None:
+    """What the founder said back to the proposed team. None: not about the team (an ordinary turn)."""
+    words = plain(text)
+    if not words:
+        return None
+    if _HOLD.match(words):
+        return TeamAnswer("hold")
+    just = _JUST.match(words)
+    if just is not None:
+        keep = _agents(just["who"], resolve)
+        if keep:
+            return TeamAnswer("edit", keep=keep)
+    drop = [a for m in _DROP.finditer(words) for a in _agents(m["who"], resolve)]
+    add = [a for m in _ADD.finditer(words) for a in _agents(m["who"] or m["who2"] or "", resolve) if a not in drop]
+    if add or drop:
+        return TeamAnswer("edit", add=add, drop=drop)
+    if _GO.match(words):
+        return TeamAnswer("go")
+    named = _agents(words, resolve)
+    if named and len(words.split()) <= 6:
+        return TeamAnswer("edit", add=named)  # "Devil's Advocate." on its own: add them
+    return None
+
+
+def edited_team(team: list[str], answer: TeamAnswer) -> list[str]:
+    """The team after the founder's answer. The founder's choice wins, even a team of one."""
+    if answer.keep is not None:
+        return list(answer.keep)
+    kept = [a for a in team if a not in answer.drop]
+    return [*kept, *(a for a in answer.add if a not in kept)]
+
+
+def agreed_line(before: list[str], after: list[str]) -> str:
+    """What the Advisor says once the team is agreed, before the meeting moves to the boardroom."""
+    if after == before:
+        return TO_BOARDROOM
+    if len(after) == 1:
+        return f"Just {the(name_of(after[0]))}, then. {TO_BOARDROOM}"
+    return f"Okay: {team_names(after)}. {TO_BOARDROOM}"

@@ -81,7 +81,7 @@ FLOOR_WAIT_S = 12  # a room that never goes quiet (a television) must not silenc
 ON_SCREEN = "I've put that on screen."
 ACK_METRIC = "Checking that now."
 ACK_TEAM = "On it."
-MISSED = "Sorry, I didn't catch that."
+MISSED = "Sorry, I missed that. Could you say it again?"  # M7g-2a (brief item 4)
 QUEUE_OFFER = "Your next question is ready. Say ask it, or drop it."
 CHANGE_REMINDER_END = "Say yes to restart with it."  # how `change_reminder` ends (founder RL2)
 QUEUED = "I'll keep that for when this run finishes."  # the lane's reply to a question asked mid-run
@@ -172,6 +172,8 @@ class VoiceConfig:
     # M7g-1 (brief item 3): the team joins one by one, each agent introduced and saying one line in its own voice.
     # Off: the one opening turn of founder decision R4 ("I've put together a team of five: …").
     intros: bool = True
+    # M7g-2a (brief item 4, F37): read an unsure turn back ("Did you say …?"). The app turns it off (VOICE_READ_BACK).
+    read_back: bool = True
 
 
 @dataclass
@@ -731,7 +733,7 @@ class VoiceSession:
                 await self._say("conversation", SAY_AGAIN, None, None, keep=True, first=True)
                 return ""
             return text
-        if confidence >= self.config.confirm_below or not self._worth_asking(text):
+        if not self.config.read_back or confidence >= self.config.confirm_below or not self._worth_asking(text):
             return text
         self._unsure = text
         await self._emit({"type": "unsure", "text": text, "confidence": confidence})
@@ -1404,6 +1406,24 @@ class VoiceSession:
                 )
                 if event.data.get("kind") == "team":
                     self._spawn(self._still_working(event.run_id))
+                continue
+            kind = event.data.get("kind") if event.type == "narration" else None
+            if kind in ("agree", "talk"):
+                # M7g-2a: the team proposal ("Anyone else, or fewer?"), and an agent the founder asked for alone,
+                # opening in its own role and voice.
+                speaker = str(event.data.get("speaker") or HOST) if kind == "talk" else HOST
+                await self._say(
+                    "conversation",
+                    str(event.data.get("text", "")),
+                    event.run_id,
+                    self.current_turn,
+                    keep=True,
+                    speaker=speaker,
+                )
+                continue
+            if kind == "explore_question":
+                await self._answers_idle.wait()  # after the short answer, never over it
+                await self._say("conversation", str(event.data.get("text", "")), event.run_id, None, keep=True)
                 continue
             text = self._spoken_line(event)
             if text:

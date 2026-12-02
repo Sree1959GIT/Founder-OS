@@ -219,3 +219,66 @@ class TurnClassifier:
             probability=decision.probability,
             decision_id=decision.id,
         )
+
+
+# --- M7g-2a (brief docs/design/M7G2_BRIEF.md item 2, 3): what an idle turn is for ---------------------------------
+# fact: a direct answer, as before. explore: a short answer from the data and the vault plus ONE question back, no
+# team. decision: restated in one line, the team proposed and agreed before it starts. talk_to: one agent, by name.
+Intent = Literal["fact", "explore", "decision", "talk_to"]
+
+_TALK_TO = re.compile(
+    _LEAD_IN + r"(?:(?:actually|well|sorry)[,\s]+)?"
+    r"(?:i(?:'d| would)?\s+(?:just\s+|really\s+|now\s+)?(?:want|like|need)\s+to|i(?:'d| would) like to|can i|could i|"
+    r"may i|let me|i want to|i wanna|put me through to|bring me|give me)\s+(?:just\s+|now\s+|quickly\s+)?"
+    r"(?:speak|talk|have a word|chat|a word)\s+(?:to|with)\s+(?:just\s+)?(?:the\s+|our\s+|my\s+|your\s+)?"
+    r"(?P<who>[^.!?]+?)[\s.!?]*$",
+    re.I,
+)
+_EXPLORE = re.compile(
+    _LEAD_IN
+    + r"(?:what(?:'s| is)\s+(?:the\s+)?(?:situation|picture|story|latest|news|scene|outlook|market|state of play)"
+    r"\s+(?:in|with|on|for|around|like in)\b"
+    r"|what(?:'s| is)\s+(?:going on|happening)\s+(?:in|with)\b"
+    r"|tell me (?:about|more about)\b|what do (?:we|you) know about\b|what have we got on\b"
+    r"|how(?:'s| is| are)\s+(?:things|business|the market|it going)\s+(?:in|with)\b"
+    r"|give me (?:a|an|the) (?:overview|picture|sense|feel) of\b|how does .{1,40}\blook\b)",
+    re.I,
+)
+_THINKING = re.compile(
+    _LEAD_IN + r"(?:i'?m|i am|we'?re|we are)\s+(?:thinking|considering|planning|looking at|toying with|weighing)"
+    r"(?:\s+(?:of|about))?\s+(?P<what>.+?)[\s.!?]*$"
+    r"|" + _LEAD_IN + r"(?:i|we)\s+(?:might|may|want to|would like to|could)\s+(?P<act>(?:open|hire|launch|raise|cut|"
+    r"expand|enter|buy|build|start|close|move|increase|lower|invest|sign|acquire|outsource|relocate)\b.+?)[\s.!?]*$",
+    re.I,
+)
+
+
+def talk_target(text: str) -> str | None:
+    """ "I just want to speak to the Financial Analyst" -> "Financial Analyst". None: not a request to talk to one."""
+    match = _TALK_TO.match(text.strip())
+    return match["who"].strip() if match else None
+
+
+def thinking_of(text: str) -> str | None:
+    """ "I'm thinking of a small office" -> "a small office": the founder states a decision on their mind."""
+    match = _THINKING.match(text.strip())
+    if match is None:
+        return None
+    return (match["what"] or match["act"] or "").strip() or None
+
+
+def intent_of(text: str) -> Intent | None:
+    """The intent step (brief item 2, 3), by rules only, so it answers at once. None: as before (a request goes to
+    the planner, which tells a fact from a decision)."""
+    t = text.strip()
+    if talk_target(t):
+        return "talk_to"
+    if thinking_of(t) or _DECIDE.search(t):
+        return "decision"
+    from app.conversation.topic import is_decision_question  # topic imports nothing from here; kept local for clarity
+
+    if is_decision_question(t):
+        return "decision"
+    if _EXPLORE.match(t):
+        return "explore"
+    return None

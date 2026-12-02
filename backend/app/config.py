@@ -206,8 +206,12 @@ class Settings(BaseSettings):
     voice_stt_vocabulary: bool = True
     # A spoken turn Whisper is less sure of than this (0 to 1) is read back before it is acted on. 0: never ask.
     voice_confirm_below: float = Field(default=0.45, ge=0, le=1)
+    # M7g-2a (brief item 4, F37): no routine read-back ("Did you say …?"). True: turns below the line are read back.
+    voice_read_back: bool = False
     # M7g-1: the team joins one by one with one-line introductions, each agent in its own voice (voices.json).
     voice_intros: bool = True
+    # M7g-2a (brief item 2): a decision's team is proposed and agreed with the founder before it starts.
+    conversation_agree_team: bool = True
     # During a team run the voice is silent after its opening turn, but for one "Still working on it." after this
     # many seconds (0: never).
     voice_still_working_s: float = Field(default=30.0, ge=0, le=600)
