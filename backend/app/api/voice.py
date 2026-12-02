@@ -5,21 +5,30 @@ Protocol, one WebSocket per browser tab:
   "quiet" | "playback_stopped" | "text"}`;
 - server to client: binary frames of 24 kHz mono int16 PCM; JSON `ready`, `state`, `vad`, `partial`, `transcript`,
   `turn`, `say`, `pause`, `resume`, `interrupt`, `metrics`, `error`.
+M7g-1 adds client `skip`, `join_in`, `skip_intro`, `meet_team`, `greet` (with the local `hour`) and server
+`join_in`, `hushed`, `meet`, `intro_skipped`, `profile`; `say` carries its `speaker`, `name`, `intro` and `about`.
 A browser may only connect from an allowed origin (CORS does not cover WebSockets).
 """
 
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import re
+import wave
 from typing import Any
 
-from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
+import numpy as np
+from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from loguru import logger
+from pydantic import BaseModel, Field
 
+from app.voice.audio import OUT_RATE, float_to_pcm16
+from app.voice.cast import load_cast
 from app.voice.service import VoiceService
 from app.voice.session import VoiceSession
+from app.voice.tts import for_speech
 
 router = APIRouter(tags=["voice"])
 MAX_FRAME_BYTES = 256 * 1024  # a browser sends about 4 KB at a time; a larger frame is dropped
@@ -40,6 +49,36 @@ async def status(request: Request) -> dict[str, Any]:
 async def voice_metrics(request: Request) -> dict[str, Any]:
     """Per-turn latency (end of speech to first audio, to first answer audio) and barge-in stop times, with p50s."""
     return _service(request.app).metrics.summary()
+
+
+class SampleRequest(BaseModel):
+    speaker: str = Field("advisor", max_length=40, pattern=r"^[a-z_]+$")
+    text: str = Field("", max_length=200)
+
+
+def wav_bytes(samples: np.ndarray) -> bytes:
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(OUT_RATE)
+        w.writeframes(float_to_pcm16(samples))
+    return out.getvalue()
+
+
+@router.post("/api/voice/sample")
+async def voice_sample(body: SampleRequest, request: Request) -> Response:
+    """M7g-1: a Play button in Settings (an agent's voice, or the member's name as the Advisor says it)."""
+    service = _service(request.app)
+    if not service.settings.voice_enabled:
+        raise HTTPException(503, "Voice is off on this PC (VOICE_ENABLED=false).")
+    engines = await service.ensure_loaded()
+    if engines.tts is None:
+        raise HTTPException(503, "; ".join(engines.notes) or "The voice is not available.")
+    voice = load_cast().get(body.speaker)
+    line = for_speech(body.text.strip() or voice.hello)
+    samples = await asyncio.to_thread(engines.tts.synthesize, line, voice.voice)
+    return Response(wav_bytes(samples), media_type="audio/wav")
 
 
 @router.websocket("/ws/voice")
@@ -82,6 +121,7 @@ async def voice_socket(websocket: WebSocket) -> None:
         session_id=_session_id(websocket.query_params.get("session_id")),
         config=config,
         metrics=service.metrics,
+        meeting=service.meeting,
     )
     await send(
         {

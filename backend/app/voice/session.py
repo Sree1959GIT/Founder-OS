@@ -12,7 +12,11 @@ The voice drives the existing conversation lane, never the agents directly:
 - a lane line with a figure in it is never spoken (the screen shows it);
 - the founder has the floor: nothing new is played while they are speaking or while their words are being
   understood, and a pause made for older speech is never resumed over newer speech (founder review V7);
-- quiet mode silences all speech; transcripts and the canvas carry on.
+- quiet mode silences all speech; transcripts and the canvas carry on;
+- M7g-1 (founder brief `docs/design/M7G_BRIEF.md`): every line has a speaker and is said in that speaker's voice
+  (`voices.json`); the Advisor greets the member by name, asks the name once, and introduces the team one by one;
+  Join in pauses the speaker politely and resumes it after the member has been answered; skip drops the current
+  line only; a bare "stop" or "quiet" stops the speech only, and only "stop the team" or "cancel" stops the work.
 
 Transport-agnostic: the WebSocket endpoint feeds `audio()` and `control()`, and `send` carries JSON dicts and
 24 kHz int16 PCM bytes back. Tests drive it with WAV fixtures and fake STT/TTS.
@@ -38,7 +42,28 @@ from app.conversation.classifier import by_rules as lane_rules
 from app.conversation.classifier import is_filler, is_noise, plain
 from app.conversation.manager import ConversationManager, change_reminder
 from app.voice.audio import FRAME_MS, IN_RATE, OUT_RATE, FrameBuffer, float_to_pcm16, pcm16_to_float, rms
+from app.voice.cast import HOST
 from app.voice.domain import corrected
+from app.voice.meeting import (
+    ASK_NAME,
+    ASK_SAY_AS,
+    GOT_IT,
+    HUSH,
+    HUSHED_NOTE,
+    JOIN_IN,
+    JOIN_WAIT_S,
+    MEET_TEAM,
+    RESUME,
+    STOP_WORK,
+    Meeting,
+    check_name,
+    join_ack,
+    named,
+    opening,
+    parse_name,
+)
+from app.voice.meeting import no as said_no
+from app.voice.meeting import yes as said_yes
 from app.voice.metrics import BargeIn, TurnMetric, VoiceMetrics
 from app.voice.spoken import Segment, metric_lead, summarise, team_line
 from app.voice.stt import STT
@@ -63,6 +88,11 @@ QUEUED = "I'll keep that for when this run finishes."  # the lane's reply to a q
 STILL_WORKING = "Still working on it."
 SAY_AGAIN = "Okay. Say it again."
 UNSURE = "I'm not sure I heard that right. If the words on screen are what you said, say yes. If not, say it again."
+APPROVAL_ASK = "This needs your approval. Say approve, or hold it."
+CUT_KEEP_S = 3.0  # lines cut by a barge-in stay available this long, for a Join in that is recognised afterwards
+NAME_ROUNDS = 3  # "Did I say it right?" is asked at most this many times
+# The first advisors met when the member asks to meet the team with no decision open (as on the Welcome screen).
+ROSTER = ["financial_analyst", "market_scout", "librarian", "people_ops", "devils_advocate", "memo_writer"]
 MAX_ONSET_AGE_S = 2.0  # speech is noticed about 0.1 s after it starts: an older "start" is a clock that went stale
 # Founder re-test S3: after an offer the voice waits, and its own voice is never the answer. Sound that begins while
 # it plays, or this soon after (the loudspeaker's tail, and the client playing a little behind this clock), and whose
@@ -139,6 +169,9 @@ class VoiceConfig:
     # Founder re-test R6: a turn the recogniser is less sure of than this is read back before it is acted on
     # ("Did you say ...?"). 0: never ask.
     confirm_below: float = 0.0
+    # M7g-1 (brief item 3): the team joins one by one, each agent introduced and saying one line in its own voice.
+    # Off: the one opening turn of founder decision R4 ("I've put together a team of five: …").
+    intros: bool = True
 
 
 @dataclass
@@ -151,6 +184,10 @@ class _Say:
     keep: bool = False  # a reply or an offer: not dropped as out-of-date narration when the answer begins
     offer: Segment | None = None  # this line is that part's offer ("Want me to go through the risks?"): said once
     change: str | None = None  # this line offers that change ("Restart with your change?"): one change, one offer
+    speaker: str = HOST  # M7g-1: who says it, and so in which voice
+    spoken: str = ""  # what the voice says when it differs from the screen (the name "said as")
+    intro: bool = False  # part of the team's introduction: "Skip intro" drops it
+    about: str | None = None  # the agent this line introduces (its face lights up)
 
 
 @dataclass
@@ -175,6 +212,7 @@ class VoiceSession:
         config: VoiceConfig | None = None,
         metrics: VoiceMetrics | None = None,
         clock: Callable[[], float] = time.perf_counter,
+        meeting: Meeting | None = None,
     ) -> None:
         self.manager = manager
         self.stt, self.tts, self.vad = stt, tts, vad
@@ -233,6 +271,17 @@ class VoiceSession:
         self._overlapped = False  # the utterance being heard began while FounderOS was speaking, or just after
         # Founder re-test T3: the changes whose offer has been said aloud. One change, one offer.
         self._changes_said: set[str] = set()
+        # M7g-1: the meeting. Its profile store, its cast of voices, and the state of this connection's meeting.
+        self.meeting = meeting or Meeting()
+        self._last_played: _Say | None = None  # the line whose audio went out last
+        self._playing: deque[tuple[float, _Say]] = deque(maxlen=32)  # (when its audio ends, line) as it went out
+        self._cut: tuple[float, list[_Say]] = (0.0, [])  # what the last interrupt dropped, and when
+        self._joined: list[_Say] | None = None  # Join in: the lines to resume once the member has been answered
+        self._join_timer: asyncio.Task[Any] | None = None
+        self._naming: str | None = None  # asking the member's name: "name", "check" or "say_as"
+        self._name_rounds = 0
+        self._hour = 12
+        self._acks_given: set[str] = set()  # the Advisor's own "go ahead" lines: never resumed
 
     # ------------------------------------------------------------------------------------------------ lifecycle
     async def start(self) -> None:
@@ -323,10 +372,23 @@ class VoiceSession:
             # Founder F27: the Stop button under the speaking face (or Esc). Only the speech stops: queued lines and
             # the audio being made go; the team, its research and its numbers carry on (no stop of the run).
             was_speaking = self.speaking()
+            self._joined = None
             await self._interrupt("hush")
             # Only a voice that was speaking goes back to listening; "thinking" or a held push-to-talk is left as is.
             if was_speaking and not self.ptt_active:
                 await self._set_state("listening" if self.config.mode == "duplex" else "idle")
+        elif kind == "skip":
+            # M7g-1: the small stop under a face, or Esc: this line only. The rest is still said; the team works on.
+            await self._skip()
+        elif kind == "join_in":
+            await self._join_in("button")
+        elif kind == "skip_intro":
+            await self._skip_intro()
+        elif kind == "meet_team":
+            await self._meet_team(None)
+        elif kind == "greet":
+            hour = message.get("hour")
+            await self._greet(int(hour) if isinstance(hour, int | float) and 0 <= hour < 24 else 12)
         elif kind == "playback_stopped" and self.barge is not None:
             flushed = message.get("flush_ms")
             if isinstance(flushed, int | float):
@@ -462,12 +524,23 @@ class VoiceSession:
         self.barge.paused_ms = 0.0
         await self._interrupt("barge-in")
 
-    async def _interrupt(self, reason: str) -> None:
+    async def _interrupt(self, reason: str) -> list[_Say]:
         """Stop speaking now: drop queued lines, drop audio being made, tell the client to flush its buffer."""
-        self.epoch += 1
-        while not self._says.empty():
-            self._says.get_nowait()
         was_speaking = self.speaking()
+        # Lines whose audio the member has not finished hearing (the client plays behind this clock), the one being
+        # made, then the ones waiting: in that order, the lines a Join in says again.
+        heard_until = self.paused_at if self.paused_at is not None else self.clock()
+        cut: list[_Say] = []
+        for end, s in self._playing:
+            if end > heard_until and s.epoch == self.epoch and not any(s is c for c in cut):
+                cut.append(s)
+        if self._current is not None and self._current.epoch == self.epoch and not any(self._current is c for c in cut):
+            cut.append(self._current)
+        cut += [s for s in _drain(self._says) if s.epoch == self.epoch]
+        self._playing.clear()
+        if cut:
+            self._cut = (self.clock(), cut)  # a Join in recognised from the words can still resume them
+        self.epoch += 1
         self._audio_end = min(self._audio_end, self.clock()) if was_speaking else self._audio_end
         self.speaking_until = 0.0
         self.paused_at = None
@@ -478,6 +551,7 @@ class VoiceSession:
         await self._emit({"type": "interrupt", "reason": reason})
         if was_speaking or reason == "barge-in":
             await self._set_state("interrupted")
+        return cut
 
     async def _resume(self, seq: int | None = None) -> None:
         # Newer speech began after the stretch this verdict is about: that speech owns the pause now. Resuming here
@@ -566,6 +640,23 @@ class VoiceSession:
                 await self._resume(seq)
             else:
                 await self._set_state("listening" if self.config.mode == "duplex" else "idle")
+            return
+        words = plain(heard.text)
+        if words and HUSH.match(words) and not self.manager.has_question(self.session_id, heard.text):
+            # M7g-1 (brief item 5): a bare "stop" or "quiet" stops the speech only, never the work.
+            if self.barge is not None and paused:
+                self.barge.verdict, self.barge.by, self.barge.text = "barge_in", "hush", heard.text
+            self._joined = None
+            await self._interrupt("hush")
+            await self._emit({"type": "hushed", "text": HUSHED_NOTE})
+            await self._set_state("listening" if self.config.mode == "duplex" else "idle")
+            return
+        if words and JOIN_IN.match(words) and self._naming is None:
+            # "Excuse me", "I have a point": the same as the Join in button.
+            if self.barge is not None and paused:
+                self.barge.verdict, self.barge.by, self.barge.text = "barge_in", "join_in", heard.text
+            await self._join_in("phrase")
+            await self._set_state("listening" if self.config.mode == "duplex" else "idle")
             return
         if paused:
             if self._answers_a_question(heard.text) or lane_rules(heard.text) not in (None, "backchannel"):
@@ -660,6 +751,14 @@ class VoiceSession:
         return not any(pattern.match(plain(text)) for pattern in simple)
 
     async def _turn(self, text: str, end_t: float, stt_ms: float | None, speech_ms: float = 0.0) -> None:
+        try:
+            await self._take_turn(text, end_t, stt_ms, speech_ms)
+        finally:
+            if self._joined is not None:
+                # Join in: the member has been answered; the speaker carries on if it was cut off.
+                await self._resume_joined()
+
+    async def _take_turn(self, text: str, end_t: float, stt_ms: float | None, speech_ms: float = 0.0) -> None:
         turn = TurnMetric(session_id=self.session_id, mode=self.config.mode, text=text, speech_ms=speech_ms)
         turn.stt_ms = stt_ms
         self.metrics.turns.append(turn)
@@ -667,10 +766,19 @@ class VoiceSession:
         self._ends[turn.id] = end_t
         if len(self._ends) > 200:
             self._ends.pop(next(iter(self._ends)))
+        if self._naming is not None and await self._name_turn(text):
+            turn.kind = "name"
+            return
+        if MEET_TEAM.match(plain(text)):
+            turn.kind = "meet_team"
+            await self._meet_team(turn)
+            return
         if await self._voice_command(text, turn):
             return
         # Typed words (the panel's box, sent over this socket) have no recogniser time: a typed "stop" stops at once.
-        outcome = await self.manager.turn(self.session_id, text, spoken=stt_ms is not None)
+        # M7g-1: so does a spoken "stop the team" or "cancel": the member named the work, not the speech.
+        spoken = stt_ms is not None and not STOP_WORK.match(plain(text))
+        outcome = await self.manager.turn(self.session_id, text, spoken=spoken)
         turn.turn_ms = (self.clock() - end_t) * 1000
         turn.kind = outcome.kind or "run"
         if outcome.answered:  # "yes" to an offer: recorded as what it did, like the offer's own words
@@ -934,6 +1042,10 @@ class VoiceSession:
         first: bool = False,
         offer: Segment | None = None,
         change: str | None = None,
+        speaker: str = HOST,
+        spoken: str = "",
+        intro: bool = False,
+        about: str | None = None,
     ) -> None:
         if self.quiet or not text.strip():
             return
@@ -942,12 +1054,14 @@ class VoiceSession:
         if offer is not None and self._offer_out(offer):
             return  # founder re-test S2: each offer is said once
         if lane == "conversation" and extract_figures(text):
-            text = ON_SCREEN  # the conversation lane never speaks a number; the screen has the checked one
+            text, spoken = ON_SCREEN, ""  # the conversation lane never speaks a number; the screen has the checked one
         waiting = _drain(self._says)
         if lane == "answer":
             # The outcome has begun: older narration still waiting to be spoken is out of date.
             waiting = [s for s in waiting if s.lane == "answer" or s.keep]
-        item = _Say(lane, text, run_id, turn, self.epoch, keep or lane == "answer", offer, change)
+        item = _Say(
+            lane, text, run_id, turn, self.epoch, keep or lane == "answer", offer, change, speaker, spoken, intro, about
+        )
         # A reply to what the founder just said comes before narration that was waiting for them to finish.
         for s in [item, *waiting] if first else [*waiting, item]:
             self._says.put_nowait(s)
@@ -965,7 +1079,7 @@ class VoiceSession:
                 item = self._says.get_nowait()  # waited long enough: speak
             if item.epoch != self.epoch or self.quiet or self._dropped(item):
                 continue
-            spoken = for_speech(item.text)
+            spoken = for_speech(item.spoken or item.text)
             if not spoken:
                 continue
             self._current = item
@@ -986,7 +1100,7 @@ class VoiceSession:
         for chunk in speech_chunks(spoken):
             started = self.clock()
             try:
-                audio = await asyncio.to_thread(self.tts.synthesize, chunk)
+                audio = await asyncio.to_thread(self.tts.synthesize, chunk, self.meeting.cast.voice(item.speaker))
             except Exception as exc:
                 logger.warning("TTS failed: {}", exc)
                 await self._emit({"type": "error", "message": f"speech failed: {exc}"})
@@ -999,6 +1113,8 @@ class VoiceSession:
                 await self._first_audio(item, started)
             await self._set_state("speaking")
             await self._play(audio, item.epoch)
+            if item.epoch == self.epoch:
+                self._playing.append((self.speaking_until, item))
 
     async def _floor_free(self) -> bool:
         """Waits until the founder has finished and been answered. False: still not free after `FLOOR_WAIT_S`."""
@@ -1019,7 +1135,8 @@ class VoiceSession:
             self._offers_said.append(item.offer)
         if item.change is not None:
             self._changes_said.add(item.change)
-        self._own_words.append((now, item.text))
+        self._own_words.append((now, item.spoken or item.text))
+        self._last_played = item
         turn = item.turn
         if turn is not None:
             end_t = self._ends.get(turn.id, now)
@@ -1030,7 +1147,20 @@ class VoiceSession:
             if item.lane == "answer" and turn.first_answer_audio_ms is None:
                 turn.first_answer_audio_ms = (now - end_t) * 1000
             await self._emit({"type": "metrics", "turn": turn.as_dict()})
-        await self._emit({"type": "say", "lane": item.lane, "text": item.text, "run_id": item.run_id})
+        voice = self.meeting.cast.get(item.speaker)
+        await self._emit(
+            {
+                "type": "say",
+                "lane": item.lane,
+                "text": item.text,
+                "run_id": item.run_id,
+                # M7g-1: the caption names the speaker; an introduction lights up the face it is about.
+                "speaker": item.speaker,
+                "name": voice.name,
+                "intro": item.intro,
+                "about": item.about or (item.speaker if item.intro and item.speaker != HOST else None),
+            }
+        )
 
     async def _play(self, audio: np.ndarray, epoch: int) -> None:
         now = self.clock()
@@ -1053,6 +1183,181 @@ class VoiceSession:
             and self._says.empty()
         ):
             await self._set_state("listening" if self.config.mode == "duplex" else "idle")
+
+    # ------------------------------------------------------------------------------------------------ the meeting
+    def _idle_state(self) -> str:
+        return "listening" if self.config.mode == "duplex" else "idle"
+
+    async def _skip(self) -> None:
+        """M7g-1: skip the line being said. What was waiting after it is still said; the team works on."""
+        was_speaking = self.speaking() or self._current is not None
+        cut = await self._interrupt("skip")
+        self._cut = (0.0, [])
+        waiting = cut[1:] if was_speaking else cut  # the first is the line being heard: that one goes
+        for s in waiting:
+            s.epoch = self.epoch
+            self._says.put_nowait(s)
+        if was_speaking and not waiting and not self.ptt_active:
+            await self._set_state(self._idle_state())
+
+    async def _join_in(self, by: str) -> None:
+        """M7g-1 (brief item 5): the member asks for the floor. The speaker stops politely, the Advisor gives the
+        floor ("Yes, Sreedhar, go ahead."), and what was cut off is said again once the member has been answered.
+        The team's research and number work are never touched."""
+        if self.speaking() or self._current is not None or not self._says.empty():
+            await self._interrupt("join_in")
+        at, cut = self._cut
+        resume = cut if self.clock() - at <= CUT_KEEP_S else []
+        self._cut = (0.0, [])
+        # Lines of a run the member stopped, and the Advisor's own "go ahead", are never resumed.
+        resume = [s for s in resume if not self._dropped(s) and s.text not in self._acks_given]
+        self._joined = [*(self._joined or []), *resume]
+        line = join_ack(self.meeting.profiles.load())
+        self._acks_given.add(line.text)
+        await self._say("conversation", line.text, None, None, keep=True, first=True, spoken=line.spoken)
+        await self._emit({"type": "join_in", "by": by, "resume": len(self._joined)})
+        if self._join_timer is not None:
+            self._join_timer.cancel()
+        self._join_timer = self._spawn(self._join_wait())
+
+    async def _join_wait(self) -> None:
+        """Join in with nothing said: the speaker carries on after a while."""
+        await asyncio.sleep(JOIN_WAIT_S)
+        # The member is speaking, or being answered: their turn resumes it. Bounded, like the speaker's own wait.
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(FLOOR_WAIT_S):
+                await self._floor.wait()
+        if self._joined is not None:
+            self._join_timer = None
+            await self._resume_joined()
+
+    async def _resume_joined(self) -> None:
+        items, self._joined = self._joined or [], None
+        if self._join_timer is not None and self._join_timer is not asyncio.current_task():
+            self._join_timer.cancel()
+        self._join_timer = None
+        first = True
+        for s in items:
+            if self._dropped(s):
+                continue
+            s.epoch = self.epoch
+            if first:
+                s.text = f"{RESUME}{s.text}"
+                s.spoken = f"{RESUME}{s.spoken}" if s.spoken else ""
+                first = False
+            self._says.put_nowait(s)
+
+    async def _skip_intro(self) -> None:
+        """M7g-1: "Skip intro". The introduction's lines go; anything else waiting is still said."""
+        heard = self.speaking() or self._current is not None
+        cut = await self._interrupt("skip") if heard else [s for s in _drain(self._says) if s.epoch == self.epoch]
+        self._cut = (0.0, [])
+        for s in [s for s in cut if not s.intro]:
+            s.epoch = self.epoch
+            self._says.put_nowait(s)
+        await self._emit({"type": "intro_skipped"})
+
+    async def _introduce(
+        self,
+        team: list[str],
+        run_id: str | None,
+        *,
+        topic: str = "",
+        approval: bool = False,
+        full: bool = False,
+        turn: TurnMetric | None = None,
+    ) -> None:
+        """M7g-1 (brief item 3): the team joins one by one. The Advisor introduces each agent in one line and the
+        agent says one line in its own voice; after the first time in this workspace, an agent says only its name.
+        These lines are narration: the team is already working, and an answer that is ready drops what is left."""
+        cast = self.meeting.cast
+        seats = [a for a in dict.fromkeys(team) if a and a not in (HOST, "planner", "verifier")][:8]
+        turn = turn or self.current_turn
+        if len(seats) < 2 and not full:
+            if approval:
+                await self._say("conversation", APPROVAL_ASK, run_id, turn, keep=True)
+            return
+        profile = self.meeting.profiles.load()
+        known = set(profile.introduced)
+        lead = f"Let me bring in the team on {topic}." if topic else "Let me bring in the team."
+        await self._say("conversation", lead, run_id, turn, intro=True)
+        for agent in seats:
+            voice = cast.get(agent)
+            if full or agent not in known:
+                await self._say("conversation", voice.intro, run_id, turn, intro=True, about=agent)
+                await self._say("conversation", voice.hello, run_id, turn, intro=True, speaker=agent)
+            else:
+                await self._say("conversation", f"{voice.name} here.", run_id, turn, intro=True, speaker=agent)
+        if any(a not in known for a in seats):
+            self.meeting.profiles.update(introduced=sorted(known | set(seats)))
+        await self._emit({"type": "meet", "team": seats, "run_id": run_id})
+        if approval:
+            await self._say("conversation", APPROVAL_ASK, run_id, turn, keep=True)
+
+    async def _meet_team(self, turn: TurnMetric | None) -> None:
+        """ "Meet the team (again)": the full introduction of the team at the table, or of the first advisors when no
+        decision is open."""
+        session = self.manager.sessions.get(self.session_id)
+        run = self.manager.orchestrator.runs.get(session.run_id) if session and session.run_id else None
+        plan = run.plan if run is not None else None
+        team = [m.type for m in plan.team] if plan is not None and len(plan.team) >= 2 else ROSTER
+        await self._introduce(team, run.run_id if run is not None else None, full=True, turn=turn)
+
+    async def _greet(self, hour: int) -> None:
+        """M7g-1 (brief items 1, 2): entering the Boardroom with nothing open. Once per conversation."""
+        self._hour = hour
+        if self.session_id in self.meeting.greeted:
+            return
+        self.meeting.greeted.add(self.session_id)
+        profile = self.meeting.profiles.load()
+        if not profile.first_name and not profile.asked:
+            self.meeting.profiles.update(asked=True)  # asked once, whatever the answer
+            self._naming = "name"
+            await self._say("conversation", ASK_NAME, None, None, keep=True)
+            return
+        line = opening(profile, hour)
+        await self._say("conversation", line.text, None, None, keep=True, spoken=line.spoken)
+
+    async def _name_turn(self, text: str) -> bool:
+        """The answers to "What should I call you?" and "Did I say it right?". False: not an answer, so the words
+        are an ordinary turn (and the naming is over)."""
+        stage, store = self._naming, self.meeting.profiles
+        if stage in ("name", "say_as"):
+            name = parse_name(text)
+            if not name:
+                self._naming = None
+                return False
+            try:
+                profile = store.update(first_name=name, say_as="") if stage == "name" else store.update(say_as=name)
+            except ValueError:
+                self._naming = None
+                return False
+            self._name_rounds += stage == "say_as"
+            await self._emit({"type": "profile", "first_name": profile.first_name, "say_as": profile.say_as})
+            if self._name_rounds >= NAME_ROUNDS:
+                self._naming = None
+                await self._say("conversation", GOT_IT, None, None, keep=True, first=True)
+                return True
+            self._naming = "check"
+            line = check_name(profile)
+            await self._say("conversation", line.text, None, None, keep=True, first=True, spoken=line.spoken)
+            return True
+        if stage == "check":
+            words = plain(text)
+            if said_yes(words):
+                self._naming = None
+                line = named(
+                    "Thank you, {name}. Would you like to meet the team, or shall we get started on a decision?",
+                    store.load(),
+                )
+                await self._say("conversation", line.text, None, None, keep=True, first=True, spoken=line.spoken)
+                return True
+            if said_no(words):
+                self._naming = "say_as"
+                await self._say("conversation", ASK_SAY_AS, None, None, keep=True, first=True)
+                return True
+        self._naming = None
+        return False
 
     # ------------------------------------------------------------------------------------------------ lane events
     async def _listen_to_lane(self) -> None:
@@ -1088,6 +1393,17 @@ class VoiceSession:
             if event.type == "slow.offered" and event.data.get("text"):
                 # Founder F8: a slow cloud agent is said at once; the choice is on the card.
                 await self._say("conversation", str(event.data["text"]), event.run_id, self.current_turn, keep=True)
+                continue
+            if self.config.intros and event.type == "narration" and event.data.get("kind") in ("team", "approval"):
+                team = [str(m.get("type") or "") for m in event.data.get("team") or []]
+                await self._introduce(
+                    team,
+                    event.run_id,
+                    topic=str(event.data.get("topic") or ""),
+                    approval=event.data["kind"] == "approval",
+                )
+                if event.data.get("kind") == "team":
+                    self._spawn(self._still_working(event.run_id))
                 continue
             text = self._spoken_line(event)
             if text:

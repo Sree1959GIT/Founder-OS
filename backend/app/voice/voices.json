@@ -1,0 +1,16 @@
+{
+  "_note": "M7g-1: one Kokoro voice per agent (founder brief, item 4). Data, not agent logic: change a voice here. Kokoro v1.0 voices: a = US, b = UK; f = female, m = male. 'intro' is the Advisor's one line; 'hello' is the agent's own line, in its own voice.",
+  "advisor": {"voice": "af_heart", "accent": "US, female", "intro": "", "hello": "Hello. I'm your Advisor. I run the meeting and give you the answer."},
+  "planner": {"voice": "am_liam", "accent": "US, male", "intro": "Our Planner picks who joins the meeting.", "hello": "I'll pick the right people for each question."},
+  "financial_analyst": {"voice": "bm_george", "accent": "UK, male", "intro": "First, our Financial Analyst, who checks every number against your own books.", "hello": "Hello. I'll keep the numbers honest."},
+  "market_scout": {"voice": "am_fenrir", "accent": "US, male", "intro": "Market Scout looks at the market, prices and competitors.", "hello": "Hi. I'll see who else is out there and what they charge."},
+  "librarian": {"voice": "bf_emma", "accent": "UK, female", "intro": "The Librarian finds what you wrote and decided before.", "hello": "Hello. I'll bring back what you've already learnt."},
+  "people_ops": {"voice": "af_bella", "accent": "US, female", "intro": "People and Ops looks at hiring, the team and what people cost.", "hello": "Hi. I'll think about the people side."},
+  "revenue_customer": {"voice": "am_puck", "accent": "US, male", "intro": "Revenue and Customer looks at customers, pricing and where revenue comes from.", "hello": "Hey. I'll follow the money from your customers."},
+  "regulatory_tax": {"voice": "bm_lewis", "accent": "UK, male", "intro": "Regulatory and Tax explains the rules, licences and tax in plain words.", "hello": "Good day. I'll keep you on the right side of the rules."},
+  "prioritiser": {"voice": "af_nicole", "accent": "US, female", "intro": "The Prioritiser weighs the options against your goals.", "hello": "Hi. I'll rank what matters most."},
+  "perspective_lens": {"voice": "bf_isabella", "accent": "UK, female", "intro": "Perspective Lens looks at it from another angle.", "hello": "Hello. I'll look at it the way someone else would."},
+  "devils_advocate": {"voice": "am_onyx", "accent": "US, male", "intro": "And our Devil's Advocate argues against it, to find the risks.", "hello": "I'll argue the other side, so nothing surprises you."},
+  "memo_writer": {"voice": "bf_alice", "accent": "UK, female", "intro": "The Memo Writer writes it up as a clear decision memo.", "hello": "Hello. I'll write it all down clearly."},
+  "verifier": {"voice": "am_echo", "accent": "US, male", "intro": "The Verifier checks each claim against a source.", "hello": "I'll check every claim."}
+}

@@ -696,3 +696,54 @@ export const fetchMemoVersion = (path: string, id: string) =>
   request<{ id: string; frontmatter: Record<string, unknown>; body: string }>(
     `/api/memos/versions/${encodeURIComponent(id)}?path=${encodeURIComponent(path)}`,
   );
+
+// --- M7g-1: the member's name, the Advisor's opening and the agents' voices -----------------------------------------
+export interface ProfileView {
+  first_name: string;
+  say_as: string;
+  /** The name as the voice says it ("say it as", else the spelling). */
+  spoken: string;
+  asked: boolean;
+  introduced: string[];
+}
+
+export interface AgentVoice {
+  speaker: string;
+  name: string;
+  voice: string;
+  accent: string;
+  sample: string;
+}
+
+export const fetchProfile = () => request<ProfileView>("/api/profile");
+export const putProfile = (update: { first_name?: string; say_as?: string }) => send<ProfileView>("/api/profile", "PUT", update);
+export const fetchOpening = (hour: number) => request<{ text: string; ask_name: boolean }>(`/api/profile/opening?hour=${hour}`);
+export const fetchVoices = () => request<{ voices: AgentVoice[] }>("/api/voices");
+
+/** Plays a line in an agent's voice (Settings → Look & voice, and the "You" card's Play button). */
+export async function playSample(speaker: string, text = ""): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch("/api/voice/sample", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ speaker, text }),
+    });
+  } catch {
+    throw new ApiError("Backend not reachable");
+  }
+  if (!response.ok) {
+    let detail = `Backend answered ${response.status}`;
+    try {
+      const body = (await response.json()) as { detail?: unknown };
+      if (typeof body.detail === "string") detail = body.detail;
+    } catch {
+      // keep the status line
+    }
+    throw new ApiError(detail, response.status);
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const audio = new Audio(url);
+  audio.onended = () => URL.revokeObjectURL(url);
+  await audio.play();
+}

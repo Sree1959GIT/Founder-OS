@@ -29,8 +29,9 @@ class TTS(Protocol):
     model: str
     note: str
 
-    def synthesize(self, text: str) -> np.ndarray:
-        """float32 samples at OUT_RATE. Blocking: callers run it in a thread."""
+    def synthesize(self, text: str, voice: str | None = None) -> np.ndarray:
+        """float32 samples at OUT_RATE. Blocking: callers run it in a thread. `voice`: a Kokoro voice id (M7g-1, one
+        per agent); None is the engine's own voice (the Advisor's)."""
         ...
 
 
@@ -45,11 +46,13 @@ class FakeTTS:
     model: str = "fake"
     note: str = ""
     spoken: list[str] = field(default_factory=list)
+    voices: list[str | None] = field(default_factory=list)  # the voice of each line in `spoken`
 
-    def synthesize(self, text: str) -> np.ndarray:
+    def synthesize(self, text: str, voice: str | None = None) -> np.ndarray:
         if self.delay_s:
             time.sleep(self.delay_s)
         self.spoken.append(text)
+        self.voices.append(voice)
         words = max(1, len(text.split()))
         n = int(OUT_RATE * words * self.ms_per_word / 1000)
         t = np.arange(n, dtype=np.float32) / OUT_RATE
@@ -127,8 +130,11 @@ class KokoroTTS:
             "TTS Kokoro {} on {} ready in {:.0f} ms", self.model, self.device, (time.perf_counter() - started) * 1000
         )
 
-    def synthesize(self, text: str) -> np.ndarray:
-        samples, rate = self._kokoro.create(text, voice=self.voice, speed=self.speed, lang="en-us")
+    def synthesize(self, text: str, voice: str | None = None) -> np.ndarray:
+        chosen = voice or self.voice
+        # Kokoro's British voices start with "b": their words are phonemised as British English.
+        lang = "en-gb" if chosen.startswith("b") else "en-us"
+        samples, rate = self._kokoro.create(text, voice=chosen, speed=self.speed, lang=lang)
         return resample(np.asarray(samples, dtype=np.float32), int(rate), OUT_RATE)
 
 
@@ -137,7 +143,7 @@ class CachedTTS:
 
     def __init__(self, inner: TTS) -> None:
         self.inner = inner
-        self._cache: OrderedDict[str, np.ndarray] = OrderedDict()
+        self._cache: OrderedDict[tuple[str | None, str], np.ndarray] = OrderedDict()
 
     @property
     def name(self) -> str:
@@ -155,13 +161,14 @@ class CachedTTS:
     def note(self) -> str:
         return self.inner.note
 
-    def synthesize(self, text: str) -> np.ndarray:
-        key = text.strip()
+    def synthesize(self, text: str, voice: str | None = None) -> np.ndarray:
+        line = text.strip()
+        key = (voice, line)
         if key in self._cache:
             self._cache.move_to_end(key)
             return self._cache[key]
-        audio = self.inner.synthesize(key)
-        if len(key) <= CACHE_CHARS:
+        audio = self.inner.synthesize(line, voice) if voice else self.inner.synthesize(line)
+        if len(line) <= CACHE_CHARS:
             self._cache[key] = audio
             while len(self._cache) > CACHE_SIZE:
                 self._cache.popitem(last=False)

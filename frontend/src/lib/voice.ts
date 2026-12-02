@@ -27,6 +27,16 @@ export interface VoiceBargeIn {
   by: string;
 }
 
+/** M7g-1: one spoken line, with who says it (the caption names the speaker) and the face an introduction is about. */
+export interface VoiceLine {
+  lane: string;
+  text: string;
+  speaker: string;
+  name: string;
+  intro: boolean;
+  about: string | null;
+}
+
 export interface VoiceHandlers {
   onState: (state: VoiceState) => void;
   onReady: (sessionId: string, status: Record<string, unknown>) => void;
@@ -37,7 +47,14 @@ export interface VoiceHandlers {
   /** The recogniser was unsure of these words: they are read back ("Did you say ...?") before anything is done. */
   onUnsure: (text: string) => void;
   onTurn: (text: string, outcome: TurnOutcome) => void;
-  onSay: (lane: string, text: string) => void;
+  onSay: (lane: string, text: string, line?: VoiceLine) => void;
+  /** M7g-1: the Advisor gave the member the floor ("Yes, Sreedhar, go ahead."). */
+  onJoinIn?: () => void;
+  /** M7g-1: a bare "stop" or "quiet" stopped the speech (never the work). */
+  onHushed?: (note: string) => void;
+  /** M7g-1: the team being introduced, in order. */
+  onMeet?: (team: string[]) => void;
+  onIntroSkipped?: () => void;
   onTurnMetric: (metric: VoiceTurnMetric) => void;
   onBargeIn: (metric: VoiceBargeIn) => void;
   onLevel: (level: number) => void;
@@ -171,6 +188,31 @@ export class VoiceClient {
     this.control({ type: "hush" });
   }
 
+  /** M7g-1: skip the line being said (the small stop under a face, or Esc). The rest is still said. */
+  skip(): void {
+    this.flush();
+    this.control({ type: "skip" });
+  }
+
+  /** M7g-1: ✋ Join in. The speaker pauses politely, the mic opens, and it carries on after the member is answered. */
+  joinIn(): void {
+    this.flush();
+    this.control({ type: "join_in" });
+  }
+
+  skipIntro(): void {
+    this.control({ type: "skip_intro" });
+  }
+
+  meetTeam(): void {
+    this.control({ type: "meet_team" });
+  }
+
+  /** M7g-1: the Advisor's opening, once per conversation, with the member's local time of day. */
+  greet(hour: number = new Date().getHours()): void {
+    this.control({ type: "greet", hour });
+  }
+
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (muted && this.holding) this.pttEnd();
@@ -181,8 +223,15 @@ export class VoiceClient {
     this.control({ type: "quiet", quiet });
   }
 
+  /** Sent while the socket is still opening (M7g-1: Join in, Meet the team or the greeting right after voice on). */
+  private pending: string[] = [];
+  private ready = false;
+
   private control(message: Record<string, unknown>): void {
-    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+    const text = JSON.stringify(message);
+    if (this.ready && this.socket?.readyState === WebSocket.OPEN) this.socket.send(text);
+    else if (this.socket && this.socket.readyState === WebSocket.CONNECTING) this.pending.push(text);
+    else if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(text); // open, before "ready"
   }
 
   private fail(message: string): void {
@@ -193,7 +242,9 @@ export class VoiceClient {
   private message(m: Record<string, unknown>): void {
     switch (m.type) {
       case "ready":
+        this.ready = true;
         this.on.onReady(String(m.session_id), (m.status as Record<string, unknown>) ?? {});
+        for (const text of this.pending.splice(0)) this.socket?.send(text);
         break;
       case "state":
         this.on.onState(m.state as VoiceState);
@@ -216,7 +267,26 @@ export class VoiceClient {
         this.on.onTurn(typeof m.text === "string" ? m.text : this.lastTranscript, m.outcome as TurnOutcome);
         break;
       case "say":
-        this.on.onSay(String(m.lane), String(m.text));
+        this.on.onSay(String(m.lane), String(m.text), {
+          lane: String(m.lane),
+          text: String(m.text),
+          speaker: typeof m.speaker === "string" ? m.speaker : "advisor",
+          name: typeof m.name === "string" ? m.name : "Advisor",
+          intro: m.intro === true,
+          about: typeof m.about === "string" ? m.about : null,
+        });
+        break;
+      case "join_in":
+        this.on.onJoinIn?.();
+        break;
+      case "hushed":
+        this.on.onHushed?.(String(m.text ?? ""));
+        break;
+      case "meet":
+        this.on.onMeet?.(Array.isArray(m.team) ? m.team.map(String) : []);
+        break;
+      case "intro_skipped":
+        this.on.onIntroSkipped?.();
         break;
       case "pause":
         void this.playCtx?.suspend();

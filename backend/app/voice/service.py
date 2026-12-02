@@ -18,7 +18,9 @@ from typing import Any
 from loguru import logger
 
 from app.config import Settings
+from app.profile import ProfileStore
 from app.voice.domain import HOTWORDS, PROMPT
+from app.voice.meeting import Meeting
 from app.voice.metrics import VoiceMetrics
 from app.voice.session import VoiceConfig
 from app.voice.stt import STT, FakeSTT, FasterWhisperSTT
@@ -64,6 +66,8 @@ class VoiceService:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.metrics = VoiceMetrics()
+        # M7g-1: the member's name and the introductions heard, per workspace; the cast of voices.
+        self.meeting = Meeting(ProfileStore(settings.workspace_data_dir()))
         self.engines: VoiceEngines | None = None
         self.loading = False
         self.load_ms: float | None = None
@@ -84,6 +88,7 @@ class VoiceService:
             echo_gate=s.voice_echo_gate,
             still_working_s=s.voice_still_working_s,
             confirm_below=s.voice_confirm_below,
+            intros=s.voice_intros,
         )
 
     # ---------------------------------------------------------------------------------------------------- loading

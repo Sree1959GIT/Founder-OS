@@ -93,6 +93,8 @@ def make(
     )
     manager = ConversationManager(orch)
     wire, stt, tts = Wire(), FakeSTT(script=script), FakeTTS()
+    # The M5-M7b voice tests check the R4 opening turn; tests/test_m7g1.py turns the M7g-1 introductions on.
+    config.setdefault("intros", False)
     session = VoiceSession(
         manager, stt, tts, EnergyVAD(), wire.send, config=VoiceConfig(mode=mode, **config), metrics=VoiceMetrics()
     )
@@ -181,7 +183,16 @@ async def test_push_to_talk_metric_question_is_acknowledged_then_answered(financ
     await _until(lambda: session.metrics.turns and session.metrics.turns[-1].first_answer_audio_ms is not None)
     assert wire.of("transcript")[0]["text"] == "What is our runway?"
     says = wire.of("say")
-    assert says[0] == {"type": "say", "lane": "conversation", "text": "Checking that now.", "run_id": None}
+    assert says[0] == {
+        "type": "say",
+        "lane": "conversation",
+        "text": "Checking that now.",
+        "run_id": None,
+        "speaker": "advisor",
+        "name": "Advisor",
+        "intro": False,
+        "about": None,
+    }
     assert any("runway" in m["text"].lower() and m["lane"] == "answer" for m in says)
     assert wire.audio and stt.heard[0] > IN_RATE  # the whole fixture reached the STT
     turn = session.metrics.turns[-1]

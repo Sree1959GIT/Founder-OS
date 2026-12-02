@@ -101,7 +101,7 @@ async def test_stop_and_yes_by_voice_and_the_summary_is_never_spoken(finance: An
     """The founder's case: "stop", "yes", "Stopping the team.", and then the summary was spoken anyway. Here the
     cancel is made to miss on purpose (the run finishes "done"): the voice still says nothing of its answer."""
     session, wire, _, _tts, manager = make(
-        finance, ["Stop.", "Yes."], mode="duplex", approval_policy="never", still_working_s=0
+        finance, ["Stop it.", "Yes."], mode="duplex", approval_policy="never", still_working_s=0
     )
     orchestrator = manager.orchestrator
     orchestrator.cancel = lambda run_id: True  # type: ignore[method-assign]
@@ -121,7 +121,7 @@ async def test_stop_and_yes_by_voice_and_the_summary_is_never_spoken(finance: An
     await wait_for(lambda: any(t.startswith("I've put together") for t in said(wire)))
     await asyncio.sleep(0.2)
     session.speaking_until = 0.0
-    await stream(session, wav_bytes("okay"))  # heard as "Stop."
+    await stream(session, wav_bytes("okay"))  # heard as "Stop it." (M7g-1: a bare "stop" stops the speech only)
     await wait_for(lambda: STOP_QUESTION in said(wire))
     await asyncio.sleep(0.2)
     session.speaking_until = 0.0
