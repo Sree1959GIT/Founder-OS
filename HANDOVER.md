@@ -176,6 +176,7 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - Join in resumes the whole cut line (prefixed "As I was saying, "), not the exact word it stopped on.
 
 ## Open questions for founder
+- **(M7g-2a, blocker) CI did not start for PR #20.** GitHub Actions created no run for the PR (opened 16:58 UTC) or for the three pushes after it (last checked 17:12 UTC: 0 runs, 0 checks); PR #19's run started within seconds. The session cannot start or re-run a workflow, and an empty commit or closing and reopening the PR is not allowed. Options: (a) check Settings → Actions (Actions enabled, fork/approval rules) and the Actions minutes and billing for this private repo, then push or re-run; (b) run CI from the Actions tab by hand. All the same checks pass locally (backend 1700 passed, ruff clean, frontend lint, tsc, build, vitest 133, Playwright 17/17).
 - **(M7g-2a) While talking to one agent,** a decision question goes back to the Advisor and the team. Should it stay with that agent instead? (Current: back to the team.)
 - **(M7g-2a) Explore team.** Explore asks the Financial Analyst and the Librarian. Add Market Scout for places (it would use the web when cloud is on)?
 - **(F8) Answering the slow-agent offer by voice.** The offer is spoken, but the answer is by button only ("Continue on Qwen on our server" / "Keep waiting"). Saying "continue on Qwen" would need a new turn type in the lane's classifier; worth it in M7b with the Boardroom, or now?
