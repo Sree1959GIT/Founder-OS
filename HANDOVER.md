@@ -7,7 +7,7 @@
 
 ## Quick status
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
-- **Next milestone:** M7g-2 (docs/design/M7G_BRIEF.md §M7g-2), after the founder's Medium gate on **M7g-1** (PR on `claude/gifted-brahmagupta-0o09aa`, checklist G1–G10 below). Then M7c. M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
+- **Next milestone:** M7g-2 (docs/design/M7G_BRIEF.md §M7g-2), after the founder's Medium gate on **M7g-1** ([Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19), checklist G1–G10 below). Then M7c. M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
 - **Last updated:** 2026-12-02 (M7g-1 built: name and greeting, intros, a voice per agent, Join in, skip, face strip, F35, F40; awaiting the Medium gate)
 
@@ -207,3 +207,4 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | M7a fix round 3 (F4b, F7b, F8b, F12b, F13) | [Sree1959GIT/Founder-OS#15](https://github.com/Sree1959GIT/Founder-OS/pull/15) | Light | MERGED; re-test 2026-11-26 (main, Edge, Groq key): AM-R2 pass; AM-R3 Groq pass, **Gemini fail** (now F7c); **AM-R4 fail** (now F8c); AM-R5 pass (memo "about ₹11: Groq 7 calls (Estimated: US$0.12)", Activity "Run cost about ₹35"); **AM-R6 fail** (now F13b). Voice stopping when Activity opens is F9 (M7b). New findings F14–F17 fixed in fix round 4 below |
 | M7a fix round 4 (F7c, F8c, F13b, F14–F17) | [Sree1959GIT/Founder-OS#16](https://github.com/Sree1959GIT/Founder-OS/pull/16) | Light | MERGED; re-test 2026-11-26: AM-S1, AM-S4, AM-S6, AM-S7 pass; **AM-S3 partly**: the backend logs "Slow check: People & Ops 5.3 s of 3 s -> offer sent" but no offer appears on screen (now F8d, M7b); AM-S5 and AM-S8 to re-test in M7b |
 | M7b Decision Room UI redesign | [Sree1959GIT/Founder-OS#17](https://github.com/Sree1959GIT/Founder-OS/pull/17) | **Major** | ACCEPTED (SM, 2026-12-02), Major; MD1–MD8, MC1–MC8, MC10, MB2, AM-S5, AM-S8 pass on Windows (Edge) and phone; MD9 partly (F36 → M7c); MC9 partly (F40 → M7g); F35, F37–F41 carried to M7g |
+| M7g-1 The meeting comes alive | [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) | Medium | AWAITING FOUNDER (checklist G1–G10) |
