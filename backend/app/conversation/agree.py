@@ -166,7 +166,8 @@ _GO = re.compile(
     r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|fine|good|great|perfect|right|no|nope|nah|all good|looks good|sounds good|"
     r"that's fine|that is fine|that's good|that works|that's perfect|that's everyone|that's all|that's it|"
     r"no one else|nobody else|no,? that's fine|go|go ahead|let's go|let's do it|let's start|start|start it|"
-    r"please do|do it|carry on|go on|thanks|thank you|bring them in|that's the team)\b[\s.!,]*)+$",
+    r"please do|do it|carry on|go on|thanks|thank you|bring them in|that's the team|approve|approved|run it)\b"
+    r"[\s.!,]*)+$",
     re.I,
 )
 _JUST = re.compile(r"^(?:(?:no|ok|okay|actually|then)[,\s]+)*(?:just|only)\s+(?P<who>.+?)[\s.!?]*$", re.I)

@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from app.agents.events import EventBus
-from app.agents.graph import AgentOrchestrator
+from app.agents.graph import AgentOrchestrator, TeamEdit
 from app.agents.tools import ToolContext
 from app.conversation import agree as meet
 from app.conversation.classifier import intent_of, talk_target
@@ -156,6 +156,7 @@ def test_the_team_is_proposed_with_a_few_words_each() -> None:
         ("Market Scout as well", "edit", ["financial_analyst", "librarian", "market_scout"]),
         ("Without the Librarian", "edit", ["financial_analyst"]),
         ("Drop the Librarian and add Market Scout", "edit", ["financial_analyst", "market_scout"]),
+        ("Approve", "go", ["financial_analyst", "librarian"]),
         ("Hold it", "hold", None),
         ("Not now", "hold", None),
     ],
@@ -230,14 +231,20 @@ async def test_adding_and_holding_the_team(finance: Any) -> None:
 
 
 async def test_the_approval_panel_can_agree_the_team(finance: Any) -> None:
+    """The panel calls /api/runs/{id}/approve with its edit, as before; the lane closes its spoken question."""
     manager = lane(finance)
     outcome = await manager.turn("s", "Should we open a Dubai office?")
     await proposed(manager, "s")
-    answered = manager.answer_team("s", outcome.run_id or "", ["librarian"], True)
-    assert answered is not None and answered.go_to == "boardroom"
-    await finished(manager, outcome.run_id)
     run = manager.orchestrator.runs[outcome.run_id or ""]
-    assert run.plan is not None and [i.type for i in run.plan.team] == ["librarian"]
+    assert run.plan is not None
+    keep = next(i for i in run.plan.team if i.type == "librarian")
+    remove = [i.id for i in run.plan.team if i.id != keep.id]
+    assert manager.orchestrator.approve(run.run_id, True, TeamEdit(remove=remove))
+    await finished(manager, outcome.run_id)
+    assert [i.type for i in run.plan.team] == ["librarian"]
+    asked = manager.session("s").asked
+    assert asked is None or asked.kind != "team"  # the spoken question about the team is over
+    assert lines(manager, "s", "team")
 
 
 async def test_with_agree_team_off_a_decision_starts_at_once(finance: Any) -> None:

@@ -1116,32 +1116,6 @@ class ConversationManager:
         outcome = self._reply(session, rules, meet.agreed_line(before, after), run.run_id)
         return outcome.model_copy(update={"go_to": "boardroom"})
 
-    def answer_team(self, session_id: str, run_id: str, team: list[str] | None, approve: bool) -> TurnOutcome | None:
-        """The approval panel's answer (brief item 2: "by voice or in the approval panel")."""
-        session = self.sessions.get(session_id)
-        if session is None:
-            return None
-        if not approve:
-            return self._team_answered(session, Asked(kind="team", ref=run_id), "hold")
-        run = self.orchestrator.runs.get(run_id)
-        if run is None or run.plan is None:
-            return None
-        answer = meet.TeamAnswer("edit", keep=list(team)) if team else meet.TeamAnswer("go")
-        if answer.keep is not None and answer.keep == [i.type for i in run.plan.team]:
-            answer = meet.TeamAnswer("go")
-        rules = Classified(kind="answerable_now", by="rules")
-        if run.approval.is_set():
-            return self._reply(session, rules, "", run_id)
-        return self._team_answered_with(session, run, answer)
-
-    def _team_answered_with(self, session: Session, run: RunContext, answer: meet.TeamAnswer) -> TurnOutcome | None:
-        session.asked = None
-        words = {"go": "yes", "hold": "hold"}.get(answer.action)
-        if words is not None:
-            return self._team_answered(session, Asked(kind="team", ref=run.run_id), words)
-        names = " and ".join(meet.the(REGISTRY[a].title) for a in answer.keep or [] if a in REGISTRY)
-        return self._team_answered(session, Asked(kind="team", ref=run.run_id), f"just {names}")
-
     # --- follow-ups in context (founder decision D) ----------------------------------------------------------------
     @staticmethod
     def _in_context(text: str) -> str:

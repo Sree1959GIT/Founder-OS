@@ -21,6 +21,9 @@ function statusTone(status: string): string {
 }
 
 /** The team the Planner proposes: nothing runs until the founder has seen it. */
+/** On Home (#/ or no hash): the only place a team is agreed before the boardroom opens. */
+const onHome = () => ["", "#", "#/"].includes(window.location.hash);
+
 export function Proposal({ run, catalog }: { run: RunView; catalog: AgentCatalog | null }) {
   const [briefs, setBriefs] = useState<Record<string, string>>({});
   const [removed, setRemoved] = useState<string[]>([]);
@@ -50,7 +53,7 @@ export function Proposal({ run, catalog }: { run: RunView; catalog: AgentCatalog
     try {
       await approveRun(run.id, approved, approved && Object.keys(edit).length ? edit : undefined);
       // M7g-2a (brief item 1): a team agreed on Home takes the discussion to the boardroom.
-      if (approved && run.agree && window.location.hash !== "#/boardroom") window.location.hash = "#/boardroom";
+      if (approved && run.agree && onHome()) window.location.hash = "#/boardroom";
     } catch (err) {
       setError(err instanceof Error ? err.message : "The approval did not go through");
       setBusy(false);

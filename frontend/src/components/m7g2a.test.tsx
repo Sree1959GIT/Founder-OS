@@ -101,8 +101,8 @@ describe("the workspace state", () => {
     const started = reducer(initialState, { type: "run", runId: "r1", message: "Should we open a Dubai office?" });
     const event = { seq: 1, type: "team.proposed", run_id: "r1", agent_id: null, at: "2026-12-02T16:00:00Z", data: { intent: "decision", team: [], needs_approval: true, agree: true } };
     const next = reducer(started, { type: "event", event: event as never });
-    expect(next.runs.r1.agree).toBe(true);
-    expect(next.runs.r1.awaitingApproval).toBe(true);
+    expect(next.runs.r1?.agree).toBe(true);
+    expect(next.runs.r1?.awaitingApproval).toBe(true);
     expect(reducer(next, { type: "talking", agent: "financial_analyst" }).talkingTo).toBe("financial_analyst");
   });
 });
