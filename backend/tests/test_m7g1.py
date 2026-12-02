@@ -213,9 +213,10 @@ async def test_a_question_instead_of_a_name_is_answered_as_a_question(finance: A
 
 
 # --- intros and voices (items 3, 4) ------------------------------------------------------------------------------
-async def _team_run(finance: Any, m: Meeting) -> tuple[Any, ...]:
+async def _team_run(finance: Any, m: Meeting, tts_delay_s: float = 0.0) -> tuple[Any, ...]:
     provider = slow_provider()
     session, wire, _stt, tts, manager = with_meeting(finance, m, provider=provider, approval_policy="never")
+    tts.delay_s = tts_delay_s  # like Kokoro: each line takes a moment to make, so later lines are still waiting
     await session.start()
     await session.control({"type": "text", "text": "Should we expand the team this year?"})
     await wait_for(lambda: bool(wire.of("turn")))
@@ -264,7 +265,7 @@ async def test_after_the_first_time_an_agent_says_only_its_name(finance: Any) ->
 
 async def test_skip_intro_drops_the_intro_and_nothing_else(finance: Any) -> None:
     m = meeting(SREEDHAR)
-    provider, session, wire, _tts, manager = await _team_run(finance, m)
+    provider, session, wire, _tts, manager = await _team_run(finance, m, tts_delay_s=0.2)
     await wait_for(lambda: len(wire.of("meet")) == 1)
     await session.control({"type": "skip_intro"})
     await wait_for(lambda: bool(wire.of("intro_skipped")))
