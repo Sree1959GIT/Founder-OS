@@ -11,19 +11,19 @@
 - **Review:** every PR must pass the 4 gates in "Review gates" below
 - **Last updated:** 2026-12-02 (M7g-1 PASSED; M7g-2 brief written and split into 2a/2b, M7g-3 parked; docs only)
 
-## Current session (M7g-1, started 2026-12-02 10:44 UTC, branch `claude/gifted-brahmagupta-0o09aa`)
-Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
-- [x] Backend: per-workspace profile (first name, "say it as", introduced agents) + `/api/profile`; voices data file `backend/app/voice/voices.json` (one Kokoro voice per agent, Advisor af_heart) + `/api/voice/sample`
-- [x] Backend voice: every line carries its speaker and voice; greeting by name and time of day; ask the name once; one-by-one intros (full first time per workspace, name only after) with Skip intro and Meet the team again; Join in (control, phrases) with polite pause and "As I was saying…"; skip the current line; bare "stop"/"quiet" stops speech only, "stop the team"/"cancel" stops the work
-- [x] Frontend: Settings "You" card and "Look & voice" (Play per agent); Boardroom opening (Advisor alone), intros on screen, ✋ Join in and the face strip in the LIVE bar (desktop and phone), caption names the speaker, Space = Join in while speaking (Boardroom only), Esc / stop under a face = skip; F35, F40
-- [x] `scripts/voice_scenarios.py`: Join in, skip, bare "stop", greeting; tests with fakes
-- [x] Wrap-up: full checks, self-review, HANDOVER, PR
+## Current session (M7g-2a, started 2026-12-02 16:16 UTC, branch `claude/fervent-hawking-1y6uwi`)
+Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
+- [ ] Lane classifier: intent step (fact / explore / decision / talk_to) with labelled test sentences
+- [ ] Manager: explore = short answer + ONE question back; decision = restate in one line, propose the team with a few words each, "Anyone else, or fewer?", edits by voice or panel (the founder's choice wins), only then the team starts; "Let's take this to the boardroom"
+- [ ] Talk to one agent (F46): by name or tapping a face; only that agent, hello in its own voice, answers with its own prompt and tools
+- [ ] Natural speech (F37): no "Did you say …"; "Sorry, I missed that. Could you say it again?"; "Just to check: shall I stop the team?"; "The team has already finished, so there's nothing to stop."; rounded figures aloud
+- [ ] One voice at a time (F48); ask the name once (F44); reset_demo keeps profile.json and ai_model.json (F42); Join in restores the mic mode
+- [ ] Frontend: Home first (F45: the Advisor's face, Talk/typing talk to her on Home, move to Workspace when agreed); boardroom welcome line; team proposal panel
+- [ ] `scripts/voice_scenarios.py` for items 2, 3, 5, 6; tests with fakes
+- [ ] Wrap-up: full checks, self-review, HANDOVER, PR
 
 ### Progress log
-- 10:44 Oriented; plan written.
-- Backend: `app/profile.py` + `/api/profile` (+ `/opening`), `/api/voices`, `/api/voice/sample`; `app/voice/voices.json` + `cast.py`; `app/voice/meeting.py`; session: speaker per line, greeting, name flow, intros, Join in, skip, skip intro, meet the team, bare stop = speech only, "stop the team"/"cancel" = stop at once. `VOICE_INTROS` (default true; false = the R4 opening line). Tests `tests/test_m7g1.py` (fakes).
-- Frontend: Settings → You and Look & voice (`panels/YouCard.tsx`); LIVE bar on desktop and phone with the face strip, ✋ Join in, Skip intro / Meet the team again, speaker's name in the caption; intros on the table; empty Boardroom = Advisor alone + opening; Esc/stop under a face = skip; Space only in the Boardroom (F40), Join in while speaking; F35 chip removed. Tests `m7g1.test.tsx`, `lib/voiceKeys.test.tsx`.
-- `scripts/voice_scenarios.py`: G1 greeting, J1 Join in, J2 "Excuse me", K1 skip, H1 bare stop.
+- 16:16 Oriented; plan written.
 
 ## Milestones
 | # | Milestone | Status | Notes |
