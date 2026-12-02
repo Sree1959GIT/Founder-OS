@@ -18,4 +18,12 @@ M7g-2 is split: M7g-2a "the conversation" (Medium gate), then M7g-2b "the meetin
 1. Agents report their own findings, 1–2 sentences each in their own voice; the Advisor no longer narrates everyone's work.
 2. The Advisor moderates: calls on people; one speaker at a time; after about 4 one-to-one turns or an off-topic turn: "Let's stay focused on <topic>. Anything else you'd like to ask <agent> before we move on?"; the founder's interruptions go to her first, she answers or hands over ("That's one for the Financial Analyst").
 3. One challenge round per decision: Devil's Advocate challenges a finding, the owning agent replies once, the Advisor sums up.
-4. Closing the meeting (F50): "Let's end the discussion", "Let's conclude this", "Wrap up" or a Close meeting button. If work is running: "Market Scout is still working. Shall I stop and close with what we have?". Then a 2–3
+4. Closing the meeting (F50): "Let's end the discussion", "Let's conclude this", "Wrap up" or a Close meeting button. If work is running: "Market Scout is still working. Shall I stop and close with what we have?". Then a 2–3 sentence summary (findings, leading option, what is open), "Shall I write the memo, or keep this open for later?", she thanks the team and the agents leave the table. Nothing found is lost; an unfinished decision can be continued.
+5. Resume: after Skip intro the button becomes "Continue the intros" (a smaller "From the beginning"); by voice "introduce the rest of the team" / "introduce the whole team again" (F47). After answering a Join in she resumes "As I was saying, …"; if the subject changed: "Shall I finish the summary, or move on?" (F49).
+6. Fixes: F38 option-card figures never split inside a number; F39 double-click a panel edge resets its size; F41 remove an entry from the Prioritisation Matrix and unscored bubbles never hide each other; F43 after a backend restart an open tab reloads the meeting instead of showing the old one.
+
+## Parked (M7g-3, may move after the beta)
+Richer multi-turn agent-to-agent debate; short interjections; Quick/Thorough with a time estimate; Geopolitical Analyst.
+
+## Scope rule
+Once a brief is locked, new founder ideas go to "Parking lot" in HANDOVER.md unless they block the gate.

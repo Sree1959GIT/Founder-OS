@@ -7,9 +7,9 @@
 
 ## Quick status
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
-- **Next milestone:** M7g-2 (docs/design/M7G_BRIEF.md §M7g-2), after the founder's Medium gate on **M7g-1** ([Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19), checklist G1–G10 below). Then M7c. M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
+- **Next milestone:** M7g-2a "the conversation" (docs/design/M7G2_BRIEF.md §M7g-2a, Medium gate), then M7g-2b "the meeting" (Major gate), then M7c. M7g-1 PASSED its Medium gate (2026-12-02, [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) merged). M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-12-02 (M7g-1 built: name and greeting, intros, a voice per agent, Join in, skip, face strip, F35, F40; awaiting the Medium gate)
+- **Last updated:** 2026-12-02 (M7g-1 PASSED; M7g-2 brief written and split into 2a/2b, M7g-3 parked; docs only)
 
 ## Current session (M7g-1, started 2026-12-02 10:44 UTC, branch `claude/gifted-brahmagupta-0o09aa`)
 Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
@@ -39,8 +39,10 @@ Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
 | M6 | Windows packaging, polish & demo | DONE (merged, PR #12; Major gate ACCEPTED 2026-11-19; tagged `v1.0-local`) | **M6a** (merged, PR #11; PK1–PK8 pass): `run.bat`/`setup.bat` from a fresh clone, `scripts/download_models.py`, README fresh install, `docs/DEMO_SCRIPT.md`, `reset_demo.bat`, M5 carry-overs X1–X5 and Y1–Y3. **M6b** (2026-11-18): F resizable and foldable panels (remembered per viewer), G movable agent window, Kokoro on the GPU (metric answer p50 2.38 s → 1.66 s on this PC), a re-run with a change already in the answer re-runs only that agent |
 | M7a | AI model settings | DONE (merged, PR #13; Medium gate 2026-11-26: AM1–AM7 pass, AM8 partly). Fix round 2 (F4–F8, F12) merged (PR #14). Fix round 3 (F4b, F7b, F8b, F12b, F13) merged (PR #15). Fix round 4 (F7c, F8c, F13b, F14–F17) on `claude/bold-tesla-cibyyq`, awaiting re-test AM-S1–AM-S8 | Settings → AI model card (8 presets, Test key with a 15 s limit, green chip, plain-English errors), Fernet keys per workspace, deep-work routing with Qwen fallback, `scripts/ensure_secret.py`, arm64 CI job, `docs/ARM64.md` |
 | M7b | Decision Room UI redesign: Welcome screen and Glass Boardroom, desktop and phone | DONE (merged, PR #17; Major gate ACCEPTED 2026-12-02) | Brief `docs/design/M7B_DESIGN_BRIEF.md`. F8d, F19, F9, F18 fixed; Welcome (cream), Boardroom (navy glass, table, faces, options, live caption), phone layout at 390 px, Lite mode, model card polish |
-| M7g-1 | The meeting comes alive: name and pronunciation, opening greeting, one-by-one intros, a voice per agent, Join in, face strip in the LIVE bar, F35, F40 | DONE on `claude/gifted-brahmagupta-0o09aa`, awaiting the Medium gate (G1–G10) | Brief `docs/design/M7G_BRIEF.md`. Medium gate. Before M7c (founder, 2026-12-02) |
-| M7g-2 | Talk to anyone, sound human: talk by name, conversational tone (F37), Quick/Thorough with time estimate, Geopolitical Analyst, one interjection, F38, F39, F41 | NOT STARTED | Brief `docs/design/M7G_BRIEF.md`. Major gate; the Members Beta sign-off moves to after M7f |
+| M7g-1 | The meeting comes alive: name and pronunciation, opening greeting, one-by-one intros, a voice per agent, Join in, face strip in the LIVE bar, F35, F40 | DONE (merged, PR #19; Medium gate PASSED 2026-12-02) | Brief `docs/design/M7G_BRIEF.md`. G3 partly (F44 → M7g-2a), G7 partly (F49 → M7g-2b) |
+| M7g-2a | The conversation: start from Home (F45), explore → intent → agree the team, talk to one agent (F46), natural speech (F37), one voice at a time (F48), ask the name once (F44), reset_demo keeps profile and AI model (F42), Join in restores the mic mode | NOT STARTED (next) | Brief `docs/design/M7G2_BRIEF.md` §M7g-2a. Medium gate |
+| M7g-2b | The meeting: agents report their own findings, the Advisor moderates, one challenge round, closing the meeting (F50), resume (F47, F49), F38, F39, F41, F43 | NOT STARTED | Brief `docs/design/M7G2_BRIEF.md` §M7g-2b. Major gate; the Members Beta sign-off moves to after M7f |
+| M7g-3 | Parked: richer agent-to-agent debate, short interjections, Quick/Thorough with time estimate, Geopolitical Analyst | PARKED (may move after the beta) | See "Parking lot" |
 | M7c | Invite login and per-member encrypted workspaces | NOT STARTED | |
 | M7d | Oracle Cloud Always Free Arm VM deploy behind Cloudflare HTTPS | NOT STARTED | |
 | M7e | Data lifecycle: 30-day auto-delete, reminders day 23 and 29, Download/Delete, Decision Pack export and revive, India DPDP privacy and consent | NOT STARTED | |
@@ -78,7 +80,9 @@ Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
 | M7e Data lifecycle, DPDP | Medium |
 | M7f Onboarding | Medium |
 | M7g-1 The meeting comes alive | Medium |
-| M7g-2 Talk to anyone, sound human | **Major** |
+| M7g-2a The conversation | Medium |
+| M7g-2b The meeting | **Major** |
+| M7g-3 (parked) | to be set when scheduled |
 | M7h Key ring & smart routing | Medium (proposed, founder to confirm) |
 | Partial-milestone PRs and bug-fix PRs | Light |
 
@@ -119,13 +123,32 @@ Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
 ### New (2026-12-02), with target milestone
 - **F35.** Remove the "Workspace default" chip from the top bar. → **M7g-1**
 - **F36.** The header fits on one row at 390 px, also with large phone fonts. → **M7c**
-- **F37.** Conversational tone: the short answer sounds like a person talking (no "$0.00 up front", no run-on sentences, rounded figures when spoken, exact on screen); ask back only about something the founder can decide; reword "Did you say … Say yes to look into it". → **M7g-2**
-- **F38.** Option-card figures never split inside a number (step down a size or wrap the whole figure). → **M7g-2**
-- **F39.** Double-click a panel edge resets its size. → **M7g-2**
+- **F37.** Conversational tone: the short answer sounds like a person talking (no "$0.00 up front", no run-on sentences, rounded figures when spoken, exact on screen); ask back only about something the founder can decide; reword "Did you say … Say yes to look into it". → **M7g-2a**
+- **F38.** Option-card figures never split inside a number (step down a size or wrap the whole figure). → **M7g-2b**
+- **F39.** Double-click a panel edge resets its size. → **M7g-2b**
 - **F40.** Space never touches the mic outside the Boardroom; on memo pages it scrolls. → **M7g-1**
-- **F41.** Remove an entry from the Prioritisation Matrix; unscored bubbles never hide each other. → **M7g-2**
+- **F41.** Remove an entry from the Prioritisation Matrix; unscored bubbles never hide each other. → **M7g-2b**
+
+### New from the M7g-1 gate (2026-12-02), with target milestone
+- **F42.** reset_demo keeps profile.json and ai_model.json, like ui_settings.json. → **M7g-2a**
+- **F43.** After a backend restart an open tab reloads the meeting instead of showing the old one. → **M7g-2b**
+- **F44.** Ask the name once: "What should I call you?" → "Did I say it right?" → "How do you say it?" works; while she waits for the name, an answer never counts as Join in (G3 partly). → **M7g-2a**
+- **F45.** Start from Home: the Advisor's face is on Home and "Talk" or typing talks to her there; an agreed discussion moves to Workspace with her seated. → **M7g-2a**
+- **F46.** Talk to one agent: by name or tapping a face, only that agent joins, in its own voice and role. → **M7g-2a**
+- **F47.** After Skip intro: "Continue the intros" (a smaller "From the beginning"); by voice "introduce the rest of the team" / "introduce the whole team again". → **M7g-2b**
+- **F48.** One voice at a time: a second Play stops the first, the same Play again stops it, "Meet the team" never starts a second copy. → **M7g-2a**
+- **F49.** After a Join in she resumes "As I was saying, …"; if the subject changed: "Shall I finish the summary, or move on?" (G7 partly). → **M7g-2b**
+- **F50.** Closing the meeting: "Let's end the discussion" / "Wrap up" / Close meeting; a 2–3 sentence summary, memo or keep open, the agents leave. → **M7g-2b**
+
+## Parking lot
+Once a brief is locked, new founder ideas go here unless they block the gate.
+- (M7g-3) Richer multi-turn agent-to-agent debate.
+- (M7g-3) Short interjections.
+- (M7g-3) Quick/Thorough with a time estimate.
+- (M7g-3) Geopolitical Analyst.
 
 ## Decisions made this session (M7g-1, 2026-12-02)
+- **Join in on the phone** (was an open question from M7g-1): answered by brief M7g-2a item 8 (founder, 2 Dec). After the answer, Join in returns to the mic mode the founder had before (push-to-talk stays push-to-talk).
 - **A bare "stop" while the voice is speaking** (was an open question since M7b): answered by brief item 5. A bare spoken "stop" or "quiet" stops the speech only; only "stop the team" or "cancel" stops the work (spoken: at once, no "Stop the team?" question). Other spoken stop words ("stop it", "hold on") still ask "Stop the team? Say yes to stop." first, and a typed "stop" still stops at once, as decided in M5/M6.
 - The stop under the speaking face and Esc **skip the current line** (brief item 5); "hush" (all speech) stays for a bare "stop" and quiet mode.
 - Intros sit behind `VOICE_INTROS` (default true). The M5–M7b voice tests run with it off, so they keep testing the R4 summary path; `tests/test_m7g1.py` covers the intros.
@@ -133,7 +156,6 @@ Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
 - Join in resumes the whole cut line (prefixed "As I was saying, "), not the exact word it stopped on.
 
 ## Open questions for founder
-- **(M7g-1) Join in on the phone.** The button turns the mic on hands-free (like tapping a face). Push-to-talk users get hands-free from then on until they tap the face again. Fine, or should Join in go back to push-to-talk after the answer?
 - **(F8) Answering the slow-agent offer by voice.** The offer is spoken, but the answer is by button only ("Continue on Qwen on our server" / "Keep waiting"). Saying "continue on Qwen" would need a new turn type in the lane's classifier; worth it in M7b with the Boardroom, or now?
 - **(F12) "Cost nothing" aloud.** An all-Qwen decision shows "This decision cost nothing…" but does not say it, so the spoken flow stays short. Say if you want it spoken too.
 - **(M7h) Gate tier.** Recorded as Medium (proposed). Confirm.
@@ -141,8 +163,8 @@ Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
 - **(M7a) Prices for members' models.** A model with no known price is counted at $15/$75 per million tokens so the cap still protects the member, which overstates cheap models (Groq, OpenRouter). Should M7f/M7c let members type the price, or should we keep a fuller price table?
 
 ## Next steps (2026-12-02)
-1. **Gate:** the founder runs G1–G10 below (Medium) and merges the M7g-1 PR. Optional on the PC: `python scripts/voice_scenarios.py --only G1 J1 J2 K1 H1 --spoken`.
-2. **M7g-2** (Major gate): talk to anyone, sound human. Brief §M7g-2 (F37, F38, F39, F41). Hooks ready: every line has a `speaker`; `cast.get(agent).voice`; the Quick/Thorough toggle on Welcome (`components/welcome/Welcome.tsx`, `depth` state); "talk to" (`voice.talkingTo`) still reaches the Advisor only.
+1. **M7g-2a** (Medium gate): the conversation. Brief `docs/design/M7G2_BRIEF.md` §M7g-2a (F37, F42, F44, F45, F46, F48; Join in restores the mic mode). M7g-1 PASSED and merged (PR #19).
+2. **M7g-2b** (Major gate): the meeting. Brief §M7g-2b (F38, F39, F41, F43, F47, F49, F50). Hooks ready: every line has a `speaker`; `cast.get(agent).voice`; the Quick/Thorough toggle on Welcome (`components/welcome/Welcome.tsx`, `depth` state); "talk to" (`voice.talkingTo`) still reaches the Advisor only.
 3. **M7c** (invite login, per-member workspaces), then M7d, M7e, M7f; the Members Beta sign-off at the end (after M7f). F36 goes with M7c. The memo versions folder is already per workspace.
 4. Possible follow-ups: send Reject to the team as a constraint ("rule out X"); mark a memo decided from the memo page; calibration should replace a rewritten memo's predictions instead of adding them again.
 
@@ -207,4 +229,4 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | M7a fix round 3 (F4b, F7b, F8b, F12b, F13) | [Sree1959GIT/Founder-OS#15](https://github.com/Sree1959GIT/Founder-OS/pull/15) | Light | MERGED; re-test 2026-11-26 (main, Edge, Groq key): AM-R2 pass; AM-R3 Groq pass, **Gemini fail** (now F7c); **AM-R4 fail** (now F8c); AM-R5 pass (memo "about ₹11: Groq 7 calls (Estimated: US$0.12)", Activity "Run cost about ₹35"); **AM-R6 fail** (now F13b). Voice stopping when Activity opens is F9 (M7b). New findings F14–F17 fixed in fix round 4 below |
 | M7a fix round 4 (F7c, F8c, F13b, F14–F17) | [Sree1959GIT/Founder-OS#16](https://github.com/Sree1959GIT/Founder-OS/pull/16) | Light | MERGED; re-test 2026-11-26: AM-S1, AM-S4, AM-S6, AM-S7 pass; **AM-S3 partly**: the backend logs "Slow check: People & Ops 5.3 s of 3 s -> offer sent" but no offer appears on screen (now F8d, M7b); AM-S5 and AM-S8 to re-test in M7b |
 | M7b Decision Room UI redesign | [Sree1959GIT/Founder-OS#17](https://github.com/Sree1959GIT/Founder-OS/pull/17) | **Major** | ACCEPTED (SM, 2026-12-02), Major; MD1–MD8, MC1–MC8, MC10, MB2, AM-S5, AM-S8 pass on Windows (Edge) and phone; MD9 partly (F36 → M7c); MC9 partly (F40 → M7g); F35, F37–F41 carried to M7g |
-| M7g-1 The meeting comes alive | [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) | Medium | AWAITING FOUNDER (checklist G1–G10) |
+| M7g-1 The meeting comes alive | [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) | Medium | PASSED (SM, 2026-12-02), Medium; G1, G2, G4–G6, G8–G10 pass; G3 partly (F44), G7 partly (F49); merged PR #19 |
