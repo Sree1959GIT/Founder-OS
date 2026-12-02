@@ -38,6 +38,7 @@ from loguru import logger
 
 from app.agents.runtime import single_metric
 from app.agents.verifier import extract_figures
+from app.conversation.agree import talk_opening
 from app.conversation.classifier import by_rules as lane_rules
 from app.conversation.classifier import is_filler, is_noise, plain
 from app.conversation.manager import ConversationManager, change_reminder
@@ -393,6 +394,7 @@ class VoiceSession:
             outcome = self.manager.talk_to(self.session_id, str(message["agent"]))
             await self._emit({"type": "turn", "text": "", "outcome": outcome.model_dump(mode="json")})
             await self._say("conversation", outcome.reply, None, None, keep=True, first=True)
+            await self._talk_opening(outcome.talking_to, None)
         elif kind == "greet":
             hour = message.get("hour")
             place = "boardroom" if message.get("place") == "boardroom" else "home"
@@ -837,6 +839,8 @@ class VoiceSession:
                 )
         elif outcome.reply:
             await self._say("conversation", outcome.reply, outcome.run_id, turn, keep=True, first=True)
+            if not outcome.started_run:
+                await self._talk_opening(outcome.talking_to, turn)
         elif (
             outcome.kind == "backchannel"
             and self.offers.more
@@ -1323,6 +1327,12 @@ class VoiceSession:
         team = [m.type for m in plan.team] if plan is not None and len(plan.team) >= 2 else ROSTER
         await self._introduce(team, run.run_id if run is not None else None, full=True, turn=turn)
 
+    async def _talk_opening(self, agent: str | None, turn: TurnMetric | None) -> None:
+        """M7g-2a (brief item 3): the agent the founder asked for opens in its own role and voice, after the Advisor's
+        "Sure, here's the Financial Analyst." (the code review found the opening could come first)."""
+        if agent and agent != HOST and agent != "advisor":
+            await self._say("conversation", talk_opening(agent), None, turn, keep=True, speaker=agent)
+
     def _intro_playing(self) -> bool:
         """An introduction is being said or waits to be said."""
         if self._current is not None and self._current.intro:
@@ -1435,18 +1445,12 @@ class VoiceSession:
                     self._spawn(self._still_working(event.run_id))
                 continue
             kind = event.data.get("kind") if event.type == "narration" else None
-            if kind in ("agree", "talk"):
-                # M7g-2a: the team proposal ("Anyone else, or fewer?"), and an agent the founder asked for alone,
-                # opening in its own role and voice.
-                speaker = str(event.data.get("speaker") or HOST) if kind == "talk" else HOST
-                await self._say(
-                    "conversation",
-                    str(event.data.get("text", "")),
-                    event.run_id,
-                    self.current_turn,
-                    keep=True,
-                    speaker=speaker,
-                )
+            if kind == "talk":
+                continue  # said right after the Advisor's hand-over line (`_talk_opening`), never before it
+            if kind == "agree":
+                # M7g-2a: the team proposal ("Anyone else, or fewer?").
+                text = str(event.data.get("text", ""))
+                await self._say("conversation", text, event.run_id, self.current_turn, keep=True, speaker=HOST)
                 continue
             if kind == "explore_question":
                 await self._answers_idle.wait()  # after the short answer, never over it

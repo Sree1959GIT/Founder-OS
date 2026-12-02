@@ -513,6 +513,7 @@ class AgentOrchestrator:
             await run.deltas.put(text)
             run.timings["advise"] = _ms(started)
             return {"answer": text, "advisor": {"provider": results[0].provider, "model": results[0].model}}
+        run.solo = None  # the agent gave no answer of its own: the Advisor's answer is said in her own voice
         exists = vault_checker(self.ctx_factory(""))
         earlier = _earlier_turns(run.context)
         async for chunk in advise(

@@ -420,6 +420,9 @@ function openChangeLast(turns: Turn[], runId: string): Turn[] {
   return open.length ? [...turns.filter((t) => !open.includes(t)), ...open] : turns;
 }
 
+/** On Home (#/ or no hash): the only place a team is agreed before the boardroom opens (M7g-2a). */
+export const onHome = () => ["", "#", "#/"].includes(window.location.hash);
+
 export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
   switch (action.type) {
     case "talking":
@@ -658,7 +661,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         dispatch({ type: "session", id: outcome.session_id });
         if (outcome.talking_to) dispatch({ type: "talking", agent: outcome.talking_to === "advisor" ? null : outcome.talking_to });
         // M7g-2a (brief item 1): an agreed discussion moves from Home to the boardroom, with the Advisor seated.
-        if (outcome.go_to === "boardroom" && window.location.hash !== "#/boardroom") window.location.hash = "#/boardroom";
+        if (outcome.go_to === "boardroom" && onHome()) window.location.hash = "#/boardroom";
         if (isNewSession && stateRef.current.quiet) {
           await setQuiet(outcome.session_id, true).catch(() => dispatch({ type: "quiet", quiet: false }));
         }

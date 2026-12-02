@@ -259,12 +259,28 @@ def talk_target(text: str) -> str | None:
     return match["who"].strip() if match else None
 
 
+# What a "thinking of" turn must name to be a decision: an act or a thing one opens, hires, prices or buys. "I'm looking
+# at the dashboard" or "I'm thinking about what you said" are not decisions (code review of M7g-2a).
+_DECISION_OBJECT = re.compile(
+    r"\b(?:open(?:ing)?|hir(?:e|es|ing)|launch(?:ing)?|rais(?:e|ing)|cut(?:ting)?|expan(?:d|ding|sion)|enter(?:ing)?|"
+    r"buy(?:ing)?|build(?:ing)?|start(?:ing)?|clos(?:e|ing)|mov(?:e|ing)|increas(?:e|ing)|lower(?:ing)?|"
+    r"invest(?:ing|ment)?|sign(?:ing)?|acquir(?:e|ing)|outsourc(?:e|ing)|relocat(?:e|ing)|pric(?:e|es|ing)|"
+    r"office|branch|store|shop|showroom|warehouse|factory|outlet|location|site|studio|cafe|hub|"
+    r"engineers?|developers?|people|staff|employees?|salespeople|team|loan|round|product|market|"
+    r"subscription|plan|tier|discount|partnership|contract|deal|vehicle|equipment)s?\b",
+    re.I,
+)
+
+
 def thinking_of(text: str) -> str | None:
     """ "I'm thinking of a small office" -> "a small office": the founder states a decision on their mind."""
     match = _THINKING.match(text.strip())
     if match is None:
         return None
-    return (match["what"] or match["act"] or "").strip() or None
+    if match["act"]:
+        return match["act"].strip() or None
+    what = (match["what"] or "").strip()
+    return what if _DECISION_OBJECT.search(what) else None
 
 
 def intent_of(text: str) -> Intent | None:

@@ -98,6 +98,9 @@ async def proposed(manager: ConversationManager, session_id: str) -> dict[str, A
         ("What's our burn rate?", None),
         ("Hello", None),
         ("Stop the team", None),
+        # code review: "thinking of" must name something one decides on
+        ("I'm looking at the dashboard", None),
+        ("I'm thinking about what you said", None),
     ],
 )
 def test_the_intent_step(text: str, intent: str | None) -> None:
@@ -277,6 +280,15 @@ async def test_talk_to_one_agent_and_it_answers_as_itself(finance: Any) -> None:
     assert back.talking_to == "advisor" and manager.session("s").talking_to is None
 
 
+async def test_a_decision_while_talking_to_one_goes_back_to_the_team(finance: Any) -> None:
+    manager = lane(finance)
+    await manager.turn("s", "I want to speak to Devil's Advocate")
+    decide = await manager.turn("s", "Should we open a Dubai office?")
+    assert decide.talking_to == "advisor" and manager.session("s").talking_to is None
+    run = manager.orchestrator.runs[decide.run_id or ""]
+    assert run.solo is None and run.agree  # the team is proposed and agreed, as for any decision
+
+
 # --- item 4: natural speech ---------------------------------------------------------------------------------------
 async def test_natural_speech(finance: Any) -> None:
     manager = lane(finance)
@@ -337,7 +349,9 @@ async def test_a_tapped_face_brings_only_that_agent_in_its_own_voice(finance: An
         await wait_for(lambda: "Devil's Advocate here. What would you like me to challenge?" in said(wire), 10)
         line = next(m for m in wire.of("say") if m["text"].startswith("Devil's Advocate here."))
         assert line.get("speaker") == "devils_advocate"
-        assert "Sure, here's Devil's Advocate." in said(wire)
+        words = said(wire)
+        opening = "Devil's Advocate here. What would you like me to challenge?"
+        assert words.index("Sure, here's Devil's Advocate.") < words.index(opening)  # the hand-over comes first
     finally:
         await session.close()
 

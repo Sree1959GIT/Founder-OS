@@ -41,6 +41,7 @@ from app.conversation.classifier import (
     is_noise,
     plain,
     talk_target,
+    thinking_of,
 )
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
 from app.conversation.topic import is_decision_question
@@ -981,7 +982,13 @@ class ConversationManager:
             return self._reply(session, Classified(kind=kind, by="rules"), reply, session.run_id)
         intent = intent_of(text)
         if session.talking_to:
-            return self._ask_one(session, text)  # the one agent the founder asked for answers, as itself
+            if not (thinking_of(text) or is_decision_question(text)):
+                # The one agent the founder asked for answers, as itself ("What should I watch this quarter?" too).
+                return self._ask_one(session, text)
+            # A decision ("Should we open a Dubai office?") goes back to the Advisor and the team (code review).
+            session.talking_to = None
+            outcome = self._turn_when_idle_decision(session, text)
+            return outcome.model_copy(update={"talking_to": "advisor"})
         if intent == "decision" and self.agree_team:
             # "I'm thinking of a small office" is not a question, but it is a decision on the founder's mind.
             return self._agree(session, text)
@@ -994,6 +1001,13 @@ class ConversationManager:
             return self._reply(session, rules, SAY_AGAIN, session.run_id)
         if intent == "explore":
             return self._explore(session, text)
+        run = self._start_run(session, text)
+        return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True)
+
+    def _turn_when_idle_decision(self, session: Session, text: str) -> TurnOutcome:
+        """A decision asked while the founder was talking to one agent: agreed with the team, or run as before."""
+        if self.agree_team:
+            return self._agree(session, text)
         run = self._start_run(session, text)
         return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True)
 

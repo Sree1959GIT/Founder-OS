@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { approveRun, cancelAgent, cancelRun, rerunAgent, type AgentInstance, type TeamEdit } from "@/lib/api";
 import { agentKind, runTitle, seconds, stepWords, STATUS_PROGRESS, STATUS_WORDS } from "@/lib/format";
 import { cloudOn, slotsInUse, useCatalog, type AgentCatalog } from "@/hooks/useCatalog";
-import { teamOf, useWorkspace, type AgentView, type RunView } from "@/lib/workspace";
+import { onHome, teamOf, useWorkspace, type AgentView, type RunView } from "@/lib/workspace";
 import { usdText } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 
@@ -21,9 +21,6 @@ function statusTone(status: string): string {
 }
 
 /** The team the Planner proposes: nothing runs until the founder has seen it. */
-/** On Home (#/ or no hash): the only place a team is agreed before the boardroom opens. */
-const onHome = () => ["", "#", "#/"].includes(window.location.hash);
-
 export function Proposal({ run, catalog }: { run: RunView; catalog: AgentCatalog | null }) {
   const [briefs, setBriefs] = useState<Record<string, string>>({});
   const [removed, setRemoved] = useState<string[]>([]);
