@@ -58,6 +58,8 @@ export interface RunView {
   reversibility: string | null;
   needsApproval: boolean;
   awaitingApproval: boolean;
+  /** M7g-2a (brief item 2): the founder agrees this team ("Anyone else, or fewer?") before it starts. */
+  agree?: boolean;
   proposedTeam: AgentInstance[];
   questions: string[];
   frame: DecisionFrame | null;
@@ -137,6 +139,8 @@ export interface WorkspaceState {
   error: string | null;
   /** Events that arrived before this window knew their run or session: the POST returns after the run has started. */
   held: AgentEvent[];
+  /** M7g-2a (brief item 3): the one agent the founder is talking to; null: the Advisor and the whole team. */
+  talkingTo?: string | null;
 }
 
 type Action =
@@ -153,7 +157,8 @@ type Action =
   | { type: "amendment"; id: string; status: "accepted" | "declined" }
   | { type: "card-last"; id: string }
   | { type: "queue"; id: string; status: "accepted" | "declined" }
-  | { type: "slow"; id: string; status: "local" | "waiting" };
+  | { type: "slow"; id: string; status: "local" | "waiting" }
+  | { type: "talking"; agent: string | null };
 
 export const initialState: WorkspaceState = {
   sessionId: null,
@@ -234,6 +239,7 @@ function withRunEvent(run: RunView, event: AgentEvent): RunView {
       next.proposedTeam = (data.team as AgentInstance[]) ?? [];
       next.needsApproval = Boolean(data.needs_approval);
       next.awaitingApproval = Boolean(data.needs_approval);
+      next.agree = Boolean(data.agree);
       next.questions = (data.questions as string[]) ?? [];
       next.frame = (data.decision_frame as DecisionFrame | null) ?? null;
       break;
@@ -416,6 +422,8 @@ function openChangeLast(turns: Turn[], runId: string): Turn[] {
 
 export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
   switch (action.type) {
+    case "talking":
+      return { ...state, talkingTo: action.agent };
     case "session": {
       let next: WorkspaceState = { ...state, sessionId: action.id };
       for (const event of state.held) {
@@ -648,6 +656,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         // not open a second one (and a second run) of its own.
         stateRef.current = { ...stateRef.current, sessionId: outcome.session_id };
         dispatch({ type: "session", id: outcome.session_id });
+        if (outcome.talking_to) dispatch({ type: "talking", agent: outcome.talking_to === "advisor" ? null : outcome.talking_to });
+        // M7g-2a (brief item 1): an agreed discussion moves from Home to the boardroom, with the Advisor seated.
+        if (outcome.go_to === "boardroom" && window.location.hash !== "#/boardroom") window.location.hash = "#/boardroom";
         if (isNewSession && stateRef.current.quiet) {
           await setQuiet(outcome.session_id, true).catch(() => dispatch({ type: "quiet", quiet: false }));
         }

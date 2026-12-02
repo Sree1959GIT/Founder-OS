@@ -395,7 +395,8 @@ class VoiceSession:
             await self._say("conversation", outcome.reply, None, None, keep=True, first=True)
         elif kind == "greet":
             hour = message.get("hour")
-            await self._greet(int(hour) if isinstance(hour, int | float) and 0 <= hour < 24 else 12)
+            place = "boardroom" if message.get("place") == "boardroom" else "home"
+            await self._greet(int(hour) if isinstance(hour, int | float) and 0 <= hour < 24 else 12, place)
         elif kind == "playback_stopped" and self.barge is not None:
             flushed = message.get("flush_ms")
             if isinstance(flushed, int | float):
@@ -1331,7 +1332,7 @@ class VoiceSession:
             self._says.put_nowait(s)
         return any(s.intro and s.epoch == self.epoch for s in waiting)
 
-    async def _greet(self, hour: int) -> None:
+    async def _greet(self, hour: int, place: str = "home") -> None:
         """M7g-1 (brief items 1, 2): entering the Boardroom with nothing open. Once per conversation."""
         self._hour = hour
         if self.session_id in self.meeting.greeted:
@@ -1343,7 +1344,7 @@ class VoiceSession:
             self._naming = "name"
             await self._say("conversation", ASK_NAME, None, None, keep=True)
             return
-        line = opening(profile, hour)
+        line = opening(profile, hour, place)
         await self._say("conversation", line.text, None, None, keep=True, spoken=line.spoken)
 
     async def _name_turn(self, text: str) -> bool:

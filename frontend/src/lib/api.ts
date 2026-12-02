@@ -243,6 +243,10 @@ export interface TurnOutcome {
   started_run?: boolean;
   /** This turn answered an offer on screen in words ("yes", "restart", "ask it"): its card and the canvas follow. */
   answered?: { what: "amendment" | "queue"; id: string; accept: boolean } | null;
+  /** M7g-2a: "boardroom" once a discussion is agreed: the app moves to Workspace with the Advisor seated. */
+  go_to?: string | null;
+  /** M7g-2a: the one agent the founder asked for ("advisor": back to the Advisor and the whole team). */
+  talking_to?: string | null;
 }
 
 export interface TeamEdit {
@@ -717,7 +721,8 @@ export interface AgentVoice {
 
 export const fetchProfile = () => request<ProfileView>("/api/profile");
 export const putProfile = (update: { first_name?: string; say_as?: string }) => send<ProfileView>("/api/profile", "PUT", update);
-export const fetchOpening = (hour: number) => request<{ text: string; ask_name: boolean }>(`/api/profile/opening?hour=${hour}`);
+export const fetchOpening = (hour: number, place: "home" | "boardroom" = "home") =>
+  request<{ text: string; ask_name: boolean }>(`/api/profile/opening?hour=${hour}&place=${place}`);
 export const fetchVoices = () => request<{ voices: AgentVoice[] }>("/api/voices");
 
 /** Plays a line in an agent's voice (Settings → Look & voice, and the "You" card's Play button). */

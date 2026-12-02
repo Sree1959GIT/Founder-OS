@@ -21,7 +21,7 @@ function statusTone(status: string): string {
 }
 
 /** The team the Planner proposes: nothing runs until the founder has seen it. */
-function Proposal({ run, catalog }: { run: RunView; catalog: AgentCatalog | null }) {
+export function Proposal({ run, catalog }: { run: RunView; catalog: AgentCatalog | null }) {
   const [briefs, setBriefs] = useState<Record<string, string>>({});
   const [removed, setRemoved] = useState<string[]>([]);
   const [added, setAdded] = useState<{ type: string; brief: string }[]>([]);
@@ -49,6 +49,8 @@ function Proposal({ run, catalog }: { run: RunView; catalog: AgentCatalog | null
     };
     try {
       await approveRun(run.id, approved, approved && Object.keys(edit).length ? edit : undefined);
+      // M7g-2a (brief item 1): a team agreed on Home takes the discussion to the boardroom.
+      if (approved && run.agree && window.location.hash !== "#/boardroom") window.location.hash = "#/boardroom";
     } catch (err) {
       setError(err instanceof Error ? err.message : "The approval did not go through");
       setBusy(false);
@@ -60,7 +62,7 @@ function Proposal({ run, catalog }: { run: RunView; catalog: AgentCatalog | null
       <div className="mb-3 flex items-start gap-2">
         <TriangleAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-signal" />
         <div>
-          <h2 className="text-[15px] font-semibold">Approval needed: the proposed team</h2>
+          <h2 className="text-[15px] font-semibold">{run.agree ? "The proposed team: anyone else, or fewer?" : "Approval needed: the proposed team"}</h2>
           <p className="text-[13px] text-muted-foreground">
             {anyCloud
               ? "Approval needed: cloud agents only see summarised metrics, never raw rows."

@@ -114,7 +114,7 @@ describe("the LIVE bar", () => {
     render(<BoardroomStage>{null}</BoardroomStage>);
     expect(within(screen.getByTestId("boardroom-table")).getAllByTestId("seat")).toHaveLength(1);
     await waitFor(() => expect(screen.getByTestId("caption-bar")).toHaveTextContent("Good afternoon, Sreedhar."));
-    expect(api.fetchOpening).toHaveBeenCalledWith(new Date().getHours());
+    expect(api.fetchOpening).toHaveBeenCalledWith(new Date().getHours(), "boardroom");
     expect(voice.greet).toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("meet-team-again"));
     expect(voice.meetTeam).toHaveBeenCalled();

@@ -1,11 +1,14 @@
 import { ArrowRight, Check, Lock } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
+import { Proposal } from "@/components/activity/AgentActivity";
 import { Face, memberOf, TEAM, WELCOME_TEAM } from "@/components/boardroom/faces";
 import { KpiRow } from "@/components/canvas/Canvas";
 import { MicButton } from "@/components/chat/VoiceControls";
 import { Button } from "@/components/ui/button";
+import { useCatalog } from "@/hooks/useCatalog";
 import type { HealthState } from "@/hooks/useHealth";
+import { fetchOpening } from "@/lib/api";
 import { unlockAudio } from "@/lib/audioUnlock";
 import { useVoice } from "@/lib/voiceContext";
 import { tableTopic } from "@/lib/format";
@@ -39,6 +42,57 @@ export function KeyChip({ health }: { health: HealthState }) {
 
 const openTopic = (run: RunView, question: string | null) => tableTopic({ message: question ?? run.message, subject: run.frame?.subject }, null);
 
+/** The first sentences of an answer: Home shows her short answer; the full one is in the boardroom. */
+const short = (text: string, sentences = 3) => (text.match(/[^.!?]+[.!?]+(\s|$)/g) ?? [text]).slice(0, sentences).join("").trim();
+
+/** M7g-2a (brief item 1, F45): Home is where the member meets the Advisor. Her face, her last words, and Talk. */
+function AdvisorOnHome() {
+  const { state } = useWorkspace();
+  const voice = useVoice();
+  const catalog = useCatalog();
+  const [opening, setOpening] = useState("");
+  const run = state.currentRunId ? state.runs[state.currentRunId] : undefined;
+  const who = state.talkingTo ?? "advisor";
+  useEffect(() => {
+    let live = true;
+    fetchOpening(new Date().getHours(), "home")
+      .then((o) => live && setOpening(o.ask_name ? `${o.text} Tap Talk to tell me, or add your name in Settings → You.` : o.text))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+  const { on: voiceOn, greet } = voice;
+  useEffect(() => {
+    if (voiceOn) greet("home");
+  }, [voiceOn, greet]);
+  const lane = [...state.turns].reverse().find((t) => t.role === "lane");
+  const answer = run && run.status === "done" && !run.agree && run.intent !== "decision" ? short(run.answer) : "";
+  const line = voice.saying || answer || (lane && lane.role === "lane" ? lane.text : "") || opening;
+  const waiting = run?.awaitingApproval && run.agree;
+  return (
+    <section className="flex flex-col gap-4" aria-label="Your Advisor" data-testid="advisor-home">
+      <div className="flex items-start gap-4 rounded-[22px] border border-border bg-card p-4 sm:p-5">
+        <button
+          type="button"
+          onClick={() => void voice.talkTo(who, memberOf(who).name)}
+          className="shrink-0 rounded-full bg-ink p-2"
+          aria-label={`Talk to ${memberOf(who).name}`}
+        >
+          <Face type={who} size={64} />
+        </button>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold">{memberOf(who).name}</p>
+          <p className="mt-1 text-[16px] leading-relaxed" aria-live="polite" data-testid="advisor-line">
+            {line || "Hello. What would you like to look at?"}
+          </p>
+        </div>
+      </div>
+      {waiting && run ? <Proposal key={run.id} run={run} catalog={catalog} /> : null}
+    </section>
+  );
+}
+
 export function Welcome({ health }: { health: HealthState }) {
   const { send, state, decisionRun } = useWorkspace();
   const voice = useVoice();
@@ -50,8 +104,8 @@ export function Welcome({ health }: { health: HealthState }) {
     if (!q) return;
     unlockAudio(); // iPhone Safari: the first tap unlocks sound for the Advisor's voice
     setText("");
+    // M7g-2a (brief item 1): typing talks to the Advisor here, on Home. An agreed discussion moves to the boardroom.
     void send(q);
-    window.location.hash = "#/boardroom"; // the question opens the Boardroom (Home stays Welcome, F31)
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -110,11 +164,12 @@ export function Welcome({ health }: { health: HealthState }) {
             <div className="flex items-center gap-2">
               <MicButton big label={voice.on ? undefined : "Talk"} />
               <Button type="submit" disabled={!text.trim() || state.sending} className="h-14 flex-1 gap-2 rounded-full px-6 text-base font-semibold sm:flex-none">
-                Call the team
+                Ask
                 <ArrowRight aria-hidden="true" className="h-4 w-4" />
               </Button>
             </div>
           </form>
+          <AdvisorOnHome />
           {voice.error ? (
             <p role="alert" className="text-sm text-danger">
               {voice.error}

@@ -7,6 +7,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { VoiceClient, type VoiceBargeIn, type VoiceLine, type VoiceMode, type VoiceState, type VoiceTurnMetric } from "@/lib/voice";
+import { memberOf } from "@/components/boardroom/faces";
 import { useWorkspace } from "@/lib/workspace";
 
 export const STATE_WORDS: Record<VoiceState, string> = {
@@ -57,7 +58,8 @@ export interface VoiceApi {
   skipIntro: () => void;
   meetTeam: () => Promise<void>;
   /** The Advisor's opening (once per conversation; the backend keeps count). */
-  greet: () => void;
+  /** The Advisor's opening, once per conversation: on Home, or "Welcome to the boardroom" (M7g-2a). */
+  greet: (place?: "home" | "boardroom") => void;
   /** A short note from the voice ("Speech stopped. The team keeps working…"), or "". */
   note: string;
   muted: boolean;
@@ -116,6 +118,17 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   sessionRef.current = state.sessionId;
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  // M7g-2a (brief item 8): the mic mode before Join in, put back once the member has been answered.
+  const beforeJoin = useRef<VoiceMode | null>(null);
+  const restoreMode = useCallback(() => {
+    const before = beforeJoin.current;
+    beforeJoin.current = null;
+    if (before && before !== modeRef.current) {
+      setMode(before);
+      modeRef.current = before;
+      client.current?.setMode(before);
+    }
+  }, []);
 
   const connect = useCallback(async () => {
     if (client.current) return; // already on: a second tap never opens a second socket
@@ -137,6 +150,8 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         setUnsure(text);
       },
       onTurn: (text, outcome) => {
+        if (text.trim()) restoreMode(); // Join in: the member has spoken
+        if (outcome.talking_to) setTalkingTo(outcome.talking_to === "advisor" ? null : { id: outcome.talking_to, name: memberOf(outcome.talking_to).name });
         setHeard("");
         setMissed(false);
         setUnsure("");
@@ -145,6 +160,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       onSay: (_lane, text, line?: VoiceLine) => {
         setSaying(text);
         setNote("");
+        if (text.startsWith("As I was saying")) restoreMode(); // Join in with nothing said: she carries on
         setSpeaker({ id: line?.speaker ?? "advisor", name: line?.name ?? "Advisor" });
         if (line?.intro) {
           const face = line.about ?? (line.speaker !== "advisor" ? line.speaker : null);
@@ -173,7 +189,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       client.current = null;
       setError(micProblem(err instanceof Error ? err.message : String(err)));
     }
-  }, []);
+  }, [restoreMode]);
 
   const disconnect = useCallback(() => {
     client.current?.stop();
@@ -207,7 +223,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     client.current?.skipIntro();
     setIntroducing(false);
   }, []);
-  const greet = useCallback(() => client.current?.greet(), []);
+  const greet = useCallback((place: "home" | "boardroom" = "home") => client.current?.greet(undefined, place), []);
   const toggleMute = useCallback(() => {
     setMuted((m) => {
       client.current?.setMuted(!m);
@@ -222,15 +238,21 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         switchMode("ptt");
         return;
       }
+      const before = talkingRef.current;
       setTalkingTo({ id, name });
+      // M7g-2a (brief item 3): another agent's face brings only that agent; the Advisor's face brings her back.
+      const ask = id !== "advisor" || (before !== null && before.id !== "advisor");
       if (client.current) {
         switchMode("duplex");
+        if (ask) client.current.talkTo(id);
         return;
       }
       setMode("duplex");
       modeRef.current = "duplex";
       await connect();
-      if (!client.current) setTalkingTo(null); // the mic or the socket failed: nobody is being talked to
+      const opened = client.current as VoiceClient | null; // set by connect()
+      if (!opened) setTalkingTo(null); // the mic or the socket failed: nobody is being talked to
+      else if (ask) opened.talkTo(id);
     },
     [connect, switchMode],
   );
@@ -247,7 +269,11 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     return true;
   }, [connect, switchMode]);
   const joinIn = useCallback(async () => {
-    if (await ensureHandsFree()) client.current?.joinIn();
+    const before = modeRef.current;
+    if (await ensureHandsFree()) {
+      if (client.current && beforeJoin.current === null) beforeJoin.current = before;
+      client.current?.joinIn();
+    }
   }, [ensureHandsFree]);
   const meetTeam = useCallback(async () => {
     if (await ensureHandsFree()) client.current?.meetTeam();

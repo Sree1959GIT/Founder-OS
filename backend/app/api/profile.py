@@ -65,11 +65,15 @@ async def put_profile(body: ProfileUpdate, request: Request) -> dict[str, Any]:
 
 
 @router.get("/profile/opening")
-async def get_opening(request: Request, hour: int = Query(12, ge=0, le=23)) -> dict[str, Any]:
+async def get_opening(
+    request: Request,
+    hour: int = Query(12, ge=0, le=23),
+    place: str = Query("home", pattern="^(home|boardroom)$"),
+) -> dict[str, Any]:
     profile = store_of(request).load()
     if not profile.first_name and not profile.asked:
         return {"text": ASK_NAME, "ask_name": True}
-    return {"text": opening(profile, hour).text, "ask_name": False}
+    return {"text": opening(profile, hour, place).text, "ask_name": False}
 
 
 @router.get("/voices")

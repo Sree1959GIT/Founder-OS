@@ -349,3 +349,14 @@ def test_reset_demo_keeps_profile_and_ai_model(tmp_path: Path) -> None:
         (data / name).write_text("{}", encoding="utf-8")
     reset_demo.reset(settings, "default")
     assert sorted(p.name for p in data.iterdir()) == ["ai_model.json", "profile.json", "ui_settings.json"]
+
+
+# --- item 1: Home first; opening Workspace directly ----------------------------------------------------------------
+def test_the_boardroom_welcome_when_workspace_is_opened_directly() -> None:
+    from app.voice.meeting import opening
+
+    profile = Profile(first_name="Sreedhar", say_as="Shreedhar")
+    line = opening(profile, 15, "boardroom")
+    assert line.text == "Welcome to the boardroom, Sreedhar. What shall we look at?"
+    assert line.said == "Welcome to the boardroom, Shreedhar. What shall we look at?"
+    assert opening(profile, 15).text.startswith("Good afternoon, Sreedhar.")  # Home: where she meets the member

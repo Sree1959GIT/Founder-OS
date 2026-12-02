@@ -62,7 +62,8 @@ def ollama_up(url: str = "http://127.0.0.1:11434") -> bool:
 
 
 class Backend:
-    def __init__(self, data_dir: Path, log: Path) -> None:
+    def __init__(self, data_dir: Path, log: Path, *, agree: bool = False) -> None:
+        self.agree = agree  # M7g-2a: the team is agreed first (the earlier scenarios expect it to start at once)
         self.port = free_port()
         self.base = f"http://127.0.0.1:{self.port}"
         self.data_dir, self.log = data_dir, log
@@ -74,6 +75,7 @@ class Backend:
             DATA_DIR=str(self.data_dir),
             VOICE_MODELS_DIR=str(ROOT / "data" / "models"),
             TEAM_APPROVAL="never",
+            CONVERSATION_AGREE_TEAM="true" if self.agree else "false",
             # Founder RL2: a short pause before each stage, so a step can be said while a chosen stage runs.
             FOUNDEROS_STAGE_DELAY_S=os.environ.get("FOUNDEROS_STAGE_DELAY_S", "2"),
             PYTHONUTF8="1",
@@ -508,15 +510,12 @@ async def s3(ch: Channel, r: Result) -> None:
 
 async def s4(ch: Channel, r: Result) -> None:
     # Founder W4 (2026-11-16): "Okay, I will leave it as it is." now keeps things as they are (scenario W4); an
-    # unclear turn is still read back.
+    # unclear turn is never read back (M7g-2a, brief item 4): the founder is asked to say it again.
     s = await ch.say("Dubai office maybe.", settle=4)
     r.steps.append(s)
     s.check("no team started", s.run_started is None)
-    s.check('"Did you say: …? Say yes to look into it, or say it again."', _has(s.lines, "did you say") >= 1)
-    n = await ch.say("no", settle=3)
-    r.steps.append(n)
-    n.check('"Okay. Say it again."', _has(n.lines, "say it again") >= 1)
-    n.check("no team started", n.run_started is None)
+    s.check('no "Did you say"', _has(s.lines, "did you say") == 0)
+    s.check('"Sorry, I missed that. Could you say it again?"', _has(s.lines, "could you say it again") >= 1)
 
 
 async def s5(ch: Channel, r: Result) -> None:
@@ -1150,6 +1149,144 @@ async def h1(ch: Channel, r: Result) -> None:
     w.check("the work stopped", bool(ch.events.since(0, type="recap", status="cancelled", run_id=run_id)))
 
 
+# --- M7g-2a: the conversation (founder brief docs/design/M7G2_BRIEF.md items 2, 3, 5, 6) --------------------------
+ANYONE_ELSE = "Anyone else, or fewer?"
+TO_BOARDROOM = "Let's take this to the boardroom."
+
+
+def _lane_kind(ch: Channel, kind: str, mark: int = 0) -> list[dict[str, Any]]:
+    return [
+        e["data"]
+        for e in ch.events.items[mark:]
+        if e.get("type") == "narration"
+        and e["data"].get("kind") == kind
+        and e["data"].get("session_id") == ch.session_id
+    ]
+
+
+async def _until_lane(ch: Channel, kind: str, mark: int, timeout: float = 120) -> list[dict[str, Any]]:
+    deadline = time.time() + timeout
+    while time.time() < deadline and not _lane_kind(ch, kind, mark):
+        await asyncio.sleep(0.2)
+    return _lane_kind(ch, kind, mark)
+
+
+async def a2(ch: Channel, r: Result) -> None:
+    """Item 2: explore (a short answer and ONE question back, no team), then a decision restated in one line, the
+    team proposed ("Anyone else, or fewer?"), and the founder's choice wins ("Just the Financial Analyst")."""
+    mark = ch.events.mark()
+    e = await ch.say("What's the situation in Dubai?", settle=2)
+    r.steps.append(e)
+    e.check("no team proposal", _has(e.lines, ANYONE_ELSE) == 0)
+    if not e.check("the data and the vault were read", e.run_started) or e.run_started is None:
+        return
+    await ch.wait_finished(e.run_started)
+    asked = await _until_lane(ch, "explore_question", mark, 30)
+    e.notes.append(f"asked back: {[a.get('text') for a in asked]}")
+    e.check("ONE question back", len(asked) == 1 and str(asked[0].get("text", "")).endswith("?"))
+    team = [x["data"].get("name") for x in ch.events.since(0, type="agent.spawned", run_id=e.run_started)]
+    e.notes.append(f"who read: {team}")
+    await ch.wait_quiet()
+    mark = ch.events.mark()
+    d = await ch.say("I'm thinking of a small office", settle=2)
+    r.steps.append(d)
+    proposed = await _until_lane(ch, "agree", mark, 120)
+    line = str(proposed[0].get("text", "")) if proposed else ""
+    d.notes.append(f"proposal: {line}")
+    d.check(
+        'restated: "So the question is whether to open a small office in Dubai."',
+        line.startswith("So the question is whether to open a small office in Dubai."),
+    )
+    d.check(f'"{ANYONE_ELSE}"', line.endswith(ANYONE_ELSE))
+    run_id = d.run_started
+    early = ch.events.since(0, type="agent.spawned", run_id=run_id) if run_id else []
+    d.check("nothing runs before it is agreed", run_id is not None and not early)
+    await ch.wait_quiet()
+    j = await ch.say("Just the Financial Analyst", settle=3)
+    r.steps.append(j)
+    just = "Just the Financial Analyst, then."
+    j.check(f'"{just} {TO_BOARDROOM}"', _has(j.lines, just) >= 1)
+    if run_id is None:
+        return
+    await ch.wait_finished(run_id)
+    team = [x["data"].get("name") for x in ch.events.since(0, type="agent.spawned", run_id=run_id)]
+    j.notes.append(f"team: {team}")
+    j.check("only the Financial Analyst worked (the founder's choice)", team == ["Financial Analyst"])
+
+
+async def a3(ch: Channel, r: Result) -> None:
+    """Item 3: talk to one agent. Only that agent comes, opens in its own role and voice; not a decision."""
+    s = await ch.say("I just want to speak to the Financial Analyst", settle=3)
+    r.steps.append(s)
+    s.check('"Sure, here\'s the Financial Analyst."', _has(s.lines, "Sure, here's the Financial Analyst.") >= 1)
+    s.check("not a decision: no team", s.run_started is None)
+    if isinstance(ch, Spoken):
+        own = any(m.get("speaker") == "financial_analyst" for m in ch.of("say"))
+        s.check("the Analyst spoke in its own voice", own)
+    await ch.wait_quiet()
+    mark = len(ch.inbox) if isinstance(ch, Spoken) else 0
+    d = await ch.say("I want to speak to Devil's Advocate", settle=3)
+    r.steps.append(d)
+    d.check(
+        '"Devil\'s Advocate here. What would you like me to challenge?"',
+        _has(d.lines, "What would you like me to challenge?") >= 1,
+    )
+    d.check("no team", d.run_started is None)
+    if isinstance(ch, Spoken):
+        d.check("in its own voice", any(m.get("speaker") == "devils_advocate" for m in ch.of("say", mark)))
+    await ch.wait_quiet()
+    q = await ch.say("Is a Dubai office a good idea?", settle=2)
+    r.steps.append(q)
+    if q.check("Devil's Advocate answers", q.run_started) and q.run_started:
+        await ch.wait_finished(q.run_started)
+        team = [x["data"].get("name") for x in ch.events.since(0, type="agent.spawned", run_id=q.run_started)]
+        q.check("only Devil's Advocate worked", team == ["Devil's Advocate"])
+
+
+async def a5(ch: Channel, r: Result) -> None:
+    """Item 5: one voice at a time. "Meet the team" twice while the intro plays never starts a second copy."""
+    if not isinstance(ch, Spoken):
+        r.steps.append(Step(said="(spoken only)"))
+        return
+    s = Step(said="(Meet the team, twice)")
+    r.steps.append(s)
+    mark = len(ch.inbox)
+    await ch.control({"type": "meet_team"})
+    await asyncio.sleep(1.5)
+    await ch.control({"type": "meet_team"})
+    await ch.wait_quiet()
+    s.lines = ch.said_since(mark)
+    s.check("one introduction", sum(ln.startswith("Let me bring in the team") for ln in s.lines) == 1)
+
+
+async def a6(ch: Channel, r: Result) -> None:
+    """Item 6: ask the name once; a Join in while she waits for it is never Join in. Run on a fresh backend."""
+    if not isinstance(ch, Spoken):
+        r.steps.append(Step(said="(spoken only)"))
+        return
+    s = Step(said="(enters with no name stored)")
+    r.steps.append(s)
+    mark = len(ch.inbox)
+    await ch.control({"type": "greet", "hour": 10})
+    if not s.check('"What should I call you?"', await ch.until_said(mark, "What should I call you?")):
+        return
+    await ch.control({"type": "join_in"})  # the member presses Join in (or Space) while she waits
+    n = await ch.say(f"Call me {NAME}.", settle=3)
+    r.steps.append(n)
+    n.check('"Did I say it right, …?"', await ch.until_said(mark, "Did I say it right"))
+    n.check(f'never "{GO_AHEAD}"', GO_AHEAD not in ch.said_since(mark))
+    no = await ch.say("No.", settle=3)
+    r.steps.append(no)
+    no.check('"How do you say it?"', await ch.until_said(mark, "Sorry. How do you say it?"))
+    say_as = await ch.say(SAY_AS, settle=3)
+    r.steps.append(say_as)
+    yes = await ch.say("Yes.", settle=3)
+    r.steps.append(yes)
+    profile = (await ch.http.get("/api/profile")).json()
+    yes.notes.append(f"profile: {profile}")
+    yes.check("the name is stored", bool(profile.get("first_name")))
+
+
 SCENARIOS = {
     "D2": d2,
     "D3": d3,
@@ -1179,7 +1316,12 @@ SCENARIOS = {
     "J2": j2,  # M7g-1: "Excuse me." over the voice
     "K1": k1,  # M7g-1: skip the line being said
     "H1": h1,  # M7g-1: a bare "stop" stops the speech only
+    "A6": a6,  # M7g-2a item 6: the name, asked once (first: before anything else greets on that backend)
+    "A2": a2,  # M7g-2a item 2: explore, then decide, then agree the team
+    "A3": a3,  # M7g-2a item 3: talk to one agent
+    "A5": a5,  # M7g-2a item 5: one voice at a time
 }
+AGREE = {"A2", "A3", "A5", "A6"}  # run on a backend with CONVERSATION_AGREE_TEAM=true (and no name stored)
 
 
 # --- report ---------------------------------------------------------------------------------------------------------
@@ -1264,19 +1406,26 @@ def main() -> int:
         tts = KokoroTTS(model, folder / "voices-v1.0.bin", voice=FOUNDER_VOICE)
     started = time.time()
     work = Path(tempfile.mkdtemp(prefix="founderos_scenarios_"))
-    backend = None
-    if args.backend:
-        base = args.backend.rstrip("/")
-    else:
-        backend = Backend(work / "data", work / "backend.log")
-        print(f"Starting the backend on {backend.base} (log: {backend.log}) ...", flush=True)
-        backend.start()
-        base = backend.base
-    try:
-        results = asyncio.run(run_all(base, names, kinds, tts))
-    finally:
-        if backend is not None:
-            backend.stop()
+    results: list[Result] = []
+    # M7g-2a: the earlier scenarios run with the team starting at once; the M7g-2a ones on their own fresh backend.
+    groups = [(False, [n for n in names if n not in AGREE]), (True, [n for n in names if n in AGREE])]
+    for agree, group in groups:
+        if not group:
+            continue
+        backend = None
+        if args.backend:
+            base = args.backend.rstrip("/")
+        else:
+            folder = work / ("agree" if agree else "earlier")
+            backend = Backend(folder / "data", folder / "backend.log", agree=agree)
+            print(f"Starting the backend on {backend.base} (log: {backend.log}) ...", flush=True)
+            backend.start()
+            base = backend.base
+        try:
+            results += asyncio.run(run_all(base, group, kinds, tts))
+        finally:
+            if backend is not None:
+                backend.stop()
     table = report(results, args.report, started)
     print(table)
     print(f"Report: {args.report}")

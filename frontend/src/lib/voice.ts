@@ -209,8 +209,13 @@ export class VoiceClient {
   }
 
   /** M7g-1: the Advisor's opening, once per conversation, with the member's local time of day. */
-  greet(hour: number = new Date().getHours()): void {
-    this.control({ type: "greet", hour });
+  greet(hour: number = new Date().getHours(), place: "home" | "boardroom" = "home"): void {
+    this.control({ type: "greet", hour, place });
+  }
+
+  /** M7g-2a (brief item 3): a face tapped: only that agent comes ("advisor": back to the Advisor). */
+  talkTo(agent: string): void {
+    this.control({ type: "talk_to", agent });
   }
 
   setMuted(muted: boolean): void {

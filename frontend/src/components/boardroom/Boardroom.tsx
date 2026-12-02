@@ -330,7 +330,7 @@ function useOpening(empty: boolean): string {
   useEffect(() => {
     if (!empty) return;
     let live = true;
-    fetchOpening(new Date().getHours())
+    fetchOpening(new Date().getHours(), "boardroom")
       .then((o) => live && setText(o.ask_name ? `${o.text} Tap my face to tell me, or add your name in Settings → You.` : o.text))
       .catch(() => undefined); // the backend is down: the caption keeps its own placeholder
     return () => {
@@ -375,7 +375,7 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
   const opening = useOpening(!run);
   const { on: voiceOn, greet } = voice;
   useEffect(() => {
-    if (!run && voiceOn) greet();
+    if (!run && voiceOn) greet("boardroom"); // M7g-2a: once per conversation; met on Home, she is already seated
   }, [run, voiceOn, greet]);
   const shown = decision ?? run;
   // Founder F24, F28: the topic of the newest decision question ("Dubai office"); small talk never changes it.

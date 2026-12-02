@@ -75,7 +75,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--workspace", default=None, help="workspace id (default: WORKSPACE_ID, normally 'default')")
     parser.add_argument("--yes", action="store_true", help="do not ask")
-    parser.add_argument("--settings", action="store_true", help="also reset Settings, your name and AI model (ui_settings.json, profile.json, ai_model.json)")
+    parser.add_argument(
+        "--settings",
+        action="store_true",
+        help="also reset Settings, your name and AI model (ui_settings.json, profile.json, ai_model.json)",
+    )
     parser.add_argument("--port", type=int, default=8000, help="the backend port to check (default 8000)")
     args = parser.parse_args()
     settings = Settings()
