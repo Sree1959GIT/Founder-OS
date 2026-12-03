@@ -7,23 +7,35 @@
 
 ## Quick status
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
-- **Next milestone:** M7g-2 (docs/design/M7G_BRIEF.md §M7g-2), after the founder's Medium gate on **M7g-1** ([Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19), checklist G1–G10 below). Then M7c. M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
+- **Next milestone:** M7g-2a "the conversation" is DONE on `claude/fervent-hawking-1y6uwi` ([Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20), AWAITING the founder's Medium gate: checklist "Windows verification checklist (M7g-2a)" below). Then M7g-2b "the meeting" (Major gate), then M7c. M7g-1 PASSED its Medium gate (2026-12-02, [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) merged). M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-12-02 (M7g-1 built: name and greeting, intros, a voice per agent, Join in, skip, face strip, F35, F40; awaiting the Medium gate)
+- **Last updated:** 2026-12-03 07:25 UTC (M7g-2a fix round after the founder's re-test of 3 Dec: F51, F52, F53, F48 and answers 1–2; awaiting re-test R1–R6 plus A5, A8, A9, A10)
 
-## Current session (M7g-1, started 2026-12-02 10:44 UTC, branch `claude/gifted-brahmagupta-0o09aa`)
-Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
-- [x] Backend: per-workspace profile (first name, "say it as", introduced agents) + `/api/profile`; voices data file `backend/app/voice/voices.json` (one Kokoro voice per agent, Advisor af_heart) + `/api/voice/sample`
-- [x] Backend voice: every line carries its speaker and voice; greeting by name and time of day; ask the name once; one-by-one intros (full first time per workspace, name only after) with Skip intro and Meet the team again; Join in (control, phrases) with polite pause and "As I was saying…"; skip the current line; bare "stop"/"quiet" stops speech only, "stop the team"/"cancel" stops the work
-- [x] Frontend: Settings "You" card and "Look & voice" (Play per agent); Boardroom opening (Advisor alone), intros on screen, ✋ Join in and the face strip in the LIVE bar (desktop and phone), caption names the speaker, Space = Join in while speaking (Boardroom only), Esc / stop under a face = skip; F35, F40
-- [x] `scripts/voice_scenarios.py`: Join in, skip, bare "stop", greeting; tests with fakes
+## Current session (M7g-2a fix round, 2026-12-03 06:50 UTC, same branch; M7g-2b NOT started)
+Founder re-test of 3 Dec: A3, A6, A7 pass; Meet the team no longer starts twice. Fixed, each with tests:
+- [x] **F51** Home greeting not spoken: the greeting was sent while the browser was still asking for the mic (no socket yet) and was dropped. `VoiceClient.control` now queues it until the socket is ready (`lib/voice.ts`; `lib/voiceGreet.test.ts`).
+- [x] **F52** Explore announced a team: the explore run's "Team: …" line set off the intros (and, with an approval policy, "This needs your approval"). An exploring lookup now says only "Let me check the numbers.", then the short answer and one question back (`manager._narrate`, kind `check`).
+- [x] **F53** "Just the Financial Analyst" did not work: on the PC (`TEAM_APPROVAL=cloud_only` with a key, or `always`) the explore lookup itself waited for approval, so the session stayed busy and the decision was queued instead of proposed. Explore now runs on the local model and never waits for approval (`RunContext.lookup`); a decision said while a lookup still runs takes over (the lookup ends silently); a decision that waited in the queue is agreed like any other. Tests cover typed and spoken input with the approval policy on.
+- [x] **F48** Play buttons all at once: there was no shared player. `lib/player.ts` is now the one player: a new Play stops what plays and cancels a sample still loading; the same Play again stops it (the button shows Stop); meeting speech and samples stop each other (`lib/player.test.ts`).
+- [x] **Answer 1:** a decision asked while talking to one agent goes to the Advisor; that agent stays and is in her proposal: "Let's make this a proper discussion. The Financial Analyst stays; shall I add Market Scout?" ("No." keeps just that agent; `RunContext.include`).
+- [x] **Answer 2:** a place adds Market Scout: to the explore lookup (behind the scenes) and to the proposed team; the founder can still drop it.
+- Tests: backend 1710 passed, 1 skipped; ruff clean; vitest 139; lint, tsc, build clean; Playwright 17/17.
+
+## Previous session (M7g-2a, started 2026-12-02 16:16 UTC, branch `claude/fervent-hawking-1y6uwi`)
+Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
+- [x] Lane classifier: intent step (fact / explore / decision / talk_to) with labelled test sentences
+- [x] Manager: explore = short answer + ONE question back; decision = restate in one line, propose the team with a few words each, "Anyone else, or fewer?", edits by voice or panel (the founder's choice wins), only then the team starts; "Let's take this to the boardroom"
+- [x] Talk to one agent (F46): by name or tapping a face; only that agent, hello in its own voice, answers with its own prompt and tools
+- [x] Natural speech (F37): no "Did you say …"; "Sorry, I missed that. Could you say it again?"; "Just to check: shall I stop the team?"; "The team has already finished, so there's nothing to stop."; rounded figures aloud
+- [x] One voice at a time (F48); ask the name once (F44); reset_demo keeps profile.json and ai_model.json (F42); Join in restores the mic mode
+- [x] Frontend: Home first (F45: the Advisor's face, Talk/typing talk to her on Home, move to Workspace when agreed); boardroom welcome line; team proposal panel
+- [x] `scripts/voice_scenarios.py` for items 2, 3, 5, 6; tests with fakes
 - [x] Wrap-up: full checks, self-review, HANDOVER, PR
 
 ### Progress log
-- 10:44 Oriented; plan written.
-- Backend: `app/profile.py` + `/api/profile` (+ `/opening`), `/api/voices`, `/api/voice/sample`; `app/voice/voices.json` + `cast.py`; `app/voice/meeting.py`; session: speaker per line, greeting, name flow, intros, Join in, skip, skip intro, meet the team, bare stop = speech only, "stop the team"/"cancel" = stop at once. `VOICE_INTROS` (default true; false = the R4 opening line). Tests `tests/test_m7g1.py` (fakes).
-- Frontend: Settings → You and Look & voice (`panels/YouCard.tsx`); LIVE bar on desktop and phone with the face strip, ✋ Join in, Skip intro / Meet the team again, speaker's name in the caption; intros on the table; empty Boardroom = Advisor alone + opening; Esc/stop under a face = skip; Space only in the Boardroom (F40), Join in while speaking; F35 chip removed. Tests `m7g1.test.tsx`, `lib/voiceKeys.test.tsx`.
-- `scripts/voice_scenarios.py`: G1 greeting, J1 Join in, J2 "Excuse me", K1 skip, H1 bare stop.
+- 16:16 Oriented; plan written.
+- 16:20–16:45 Backend: intent step, `app/conversation/agree.py`, manager flows (explore, agree, talk to one), natural speech, F42, F44, F48, boardroom welcome; frontend Home (F45), proposal on Home, talk_to, Join in mode; voice scenarios A2, A3, A5, A6.
+- 16:45–16:58 Full checks; GATE 2 self-review (`/code-review`): 5 findings, all fixed (see the PR). Backend 1700 passed, 1 skipped; vitest 133; Playwright 17/17; ruff, lint, tsc, build clean.
 
 ## Milestones
 | # | Milestone | Status | Notes |
@@ -39,8 +51,10 @@ Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
 | M6 | Windows packaging, polish & demo | DONE (merged, PR #12; Major gate ACCEPTED 2026-11-19; tagged `v1.0-local`) | **M6a** (merged, PR #11; PK1–PK8 pass): `run.bat`/`setup.bat` from a fresh clone, `scripts/download_models.py`, README fresh install, `docs/DEMO_SCRIPT.md`, `reset_demo.bat`, M5 carry-overs X1–X5 and Y1–Y3. **M6b** (2026-11-18): F resizable and foldable panels (remembered per viewer), G movable agent window, Kokoro on the GPU (metric answer p50 2.38 s → 1.66 s on this PC), a re-run with a change already in the answer re-runs only that agent |
 | M7a | AI model settings | DONE (merged, PR #13; Medium gate 2026-11-26: AM1–AM7 pass, AM8 partly). Fix round 2 (F4–F8, F12) merged (PR #14). Fix round 3 (F4b, F7b, F8b, F12b, F13) merged (PR #15). Fix round 4 (F7c, F8c, F13b, F14–F17) on `claude/bold-tesla-cibyyq`, awaiting re-test AM-S1–AM-S8 | Settings → AI model card (8 presets, Test key with a 15 s limit, green chip, plain-English errors), Fernet keys per workspace, deep-work routing with Qwen fallback, `scripts/ensure_secret.py`, arm64 CI job, `docs/ARM64.md` |
 | M7b | Decision Room UI redesign: Welcome screen and Glass Boardroom, desktop and phone | DONE (merged, PR #17; Major gate ACCEPTED 2026-12-02) | Brief `docs/design/M7B_DESIGN_BRIEF.md`. F8d, F19, F9, F18 fixed; Welcome (cream), Boardroom (navy glass, table, faces, options, live caption), phone layout at 390 px, Lite mode, model card polish |
-| M7g-1 | The meeting comes alive: name and pronunciation, opening greeting, one-by-one intros, a voice per agent, Join in, face strip in the LIVE bar, F35, F40 | DONE on `claude/gifted-brahmagupta-0o09aa`, awaiting the Medium gate (G1–G10) | Brief `docs/design/M7G_BRIEF.md`. Medium gate. Before M7c (founder, 2026-12-02) |
-| M7g-2 | Talk to anyone, sound human: talk by name, conversational tone (F37), Quick/Thorough with time estimate, Geopolitical Analyst, one interjection, F38, F39, F41 | NOT STARTED | Brief `docs/design/M7G_BRIEF.md`. Major gate; the Members Beta sign-off moves to after M7f |
+| M7g-1 | The meeting comes alive: name and pronunciation, opening greeting, one-by-one intros, a voice per agent, Join in, face strip in the LIVE bar, F35, F40 | DONE (merged, PR #19; Medium gate PASSED 2026-12-02) | Brief `docs/design/M7G_BRIEF.md`. G3 partly (F44 → M7g-2a), G7 partly (F49 → M7g-2b) |
+| M7g-2a | The conversation: start from Home (F45), explore → intent → agree the team, talk to one agent (F46), natural speech (F37), one voice at a time (F48), ask the name once (F44), reset_demo keeps profile and AI model (F42), Join in restores the mic mode | DONE (PR open, AWAITING the Medium gate) | Brief `docs/design/M7G2_BRIEF.md` §M7g-2a. Medium gate. Checklist A1–A10 below |
+| M7g-2b | The meeting: agents report their own findings, the Advisor moderates, one challenge round, closing the meeting (F50), resume (F47, F49), F38, F39, F41, F43 | NOT STARTED | Brief `docs/design/M7G2_BRIEF.md` §M7g-2b. Major gate; the Members Beta sign-off moves to after M7f |
+| M7g-3 | Parked: richer agent-to-agent debate, short interjections, Quick/Thorough with time estimate, Geopolitical Analyst | PARKED (may move after the beta) | See "Parking lot" |
 | M7c | Invite login and per-member encrypted workspaces | NOT STARTED | |
 | M7d | Oracle Cloud Always Free Arm VM deploy behind Cloudflare HTTPS | NOT STARTED | |
 | M7e | Data lifecycle: 30-day auto-delete, reminders day 23 and 29, Download/Delete, Decision Pack export and revive, India DPDP privacy and consent | NOT STARTED | |
@@ -78,12 +92,23 @@ Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
 | M7e Data lifecycle, DPDP | Medium |
 | M7f Onboarding | Medium |
 | M7g-1 The meeting comes alive | Medium |
-| M7g-2 Talk to anyone, sound human | **Major** |
+| M7g-2a The conversation | Medium |
+| M7g-2b The meeting | **Major** |
+| M7g-3 (parked) | to be set when scheduled |
 | M7h Key ring & smart routing | Medium (proposed, founder to confirm) |
 | Partial-milestone PRs and bug-fix PRs | Light |
 
 ## Current state (2026-12-02)
-- **M7g-1 (this branch, awaiting the Medium gate):**
+- **M7g-2a (branch `claude/fervent-hawking-1y6uwi`, PR open, awaiting the Medium gate):**
+  - **Home first (F45):** Home shows the Advisor's face, her opening ("Good afternoon, Sreedhar. Would you like to meet the team, or shall we get started on a decision?") and her last words; typing (button **Ask**) or tapping her face talks to her on Home. Nothing jumps to Workspace on a question any more (the old auto-move in `App.tsx` is gone).
+  - **Intent step** (`app/conversation/classifier.py` `intent_of`, rules only, so it answers at once): talk_to → decision → explore → None (a fact, as before). Labelled sentences in `tests/test_m7g2a.py`.
+  - **Explore** ("What's the situation in Dubai?"): Financial Analyst and Librarian only (knowledge plan, no team), a short answer, then ONE question back ("Is there something you're weighing up in Dubai, or are you keeping an eye on it for now?").
+  - **Decide and agree** (`app/conversation/agree.py`): "I'm thinking of a small office" is restated in one line ("So the question is whether to open a small office in Dubai. That's worth a proper discussion."), the team is proposed with a few words each, "Anyone else, or fewer?". The founder answers by voice or text ("go ahead", "just the Financial Analyst", "add the Prioritiser", "drop Market Scout", "hold it") or on the panel; their choice wins, even a team of one. Then "Let's take this to the boardroom." and the boardroom opens. Built on the orchestrator's approval wait (`RunContext.agree`), behind `CONVERSATION_AGREE_TEAM` (default true).
+  - **Talk to one agent (F46):** "I just want to speak to the Financial Analyst" or tapping its face: "Sure, here's the Financial Analyst.", then the agent says hello in its own role and voice (`voices.json` `open`), and answers what is asked next with its own prompt and tools (a solo run; the Advisor does not rewrite it; the Verifier still checks it). "Talk to the Advisor" or her face brings her back; a decision question also goes back to the team.
+  - **Natural speech (F37):** no "Did you say …? Say yes" read-back (`VOICE_READ_BACK=false`); "Sorry, I missed that. Could you say it again?"; "Just to check: shall I stop the team?"; "The team has already finished, so there's nothing to stop."; costs with no zero part ("US$40 a month", not "US$0 up front and US$40 a month").
+  - **F48** Meet the team never starts a second intro over one that plays. **F44** while she waits for the name, speech or Join in counts as the name. **F42** `reset_demo` keeps `profile.json` and `ai_model.json`. **Join in** returns to the mic mode the founder had (push-to-talk stays push-to-talk). Boardroom welcome: "Welcome to the boardroom, Sreedhar. What shall we look at?".
+  - Tests (2026-12-02): backend `pytest -q` 1700 passed, 1 skipped (`tests/test_m7g2a.py` 52, all fakes); ruff clean; frontend lint, tsc, build clean; vitest 133 (`m7g2a.test.tsx`); Playwright 17/17. `scripts/voice_scenarios.py` A6, A2, A3, A5 added (need Ollama: run them on Windows).
+- **M7g-1 (merged, PR #19, Medium gate PASSED):**
   - **You** (Settings, top): first name, optional "Say it as", Play (the Advisor says "Hello, <say it as>."), Save name. Stored in `data/<workspace>/profile.json` (`app/profile.py`, `/api/profile`), not a secret. Speech uses "say it as", text the spelling; a line uses the name at most once.
   - **Opening:** an empty Boardroom shows only the Advisor and her greeting ("Good afternoon, Sreedhar. Would you like to meet the team, or shall we get started on a decision?", the browser's local hour, `/api/profile/opening`); with voice on she says it, once per conversation. No name stored: she asks once ("What should I call you?", then "Did I say it right, …?"; "no" → "How do you say it?") and saves it (`app/voice/meeting.py`).
   - **Intros:** when the planner picks a team, faces join one by one; the Advisor says one line per agent and the agent says its own line in its own voice; after the first time in a workspace an agent says only "<Name> here." (`profile.json` `introduced`). Skip intro and Meet the team again in the LIVE bar; "meet the team" also by voice. Intros are narration: the work never waits, and a ready answer drops what is left. `VOICE_INTROS=false` restores the single R4 opening line.
@@ -119,13 +144,47 @@ Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
 ### New (2026-12-02), with target milestone
 - **F35.** Remove the "Workspace default" chip from the top bar. → **M7g-1**
 - **F36.** The header fits on one row at 390 px, also with large phone fonts. → **M7c**
-- **F37.** Conversational tone: the short answer sounds like a person talking (no "$0.00 up front", no run-on sentences, rounded figures when spoken, exact on screen); ask back only about something the founder can decide; reword "Did you say … Say yes to look into it". → **M7g-2**
-- **F38.** Option-card figures never split inside a number (step down a size or wrap the whole figure). → **M7g-2**
-- **F39.** Double-click a panel edge resets its size. → **M7g-2**
+- **F37.** Conversational tone: the short answer sounds like a person talking (no "$0.00 up front", no run-on sentences, rounded figures when spoken, exact on screen); ask back only about something the founder can decide; reword "Did you say … Say yes to look into it". → **M7g-2a**
+- **F38.** Option-card figures never split inside a number (step down a size or wrap the whole figure). → **M7g-2b**
+- **F39.** Double-click a panel edge resets its size. → **M7g-2b**
 - **F40.** Space never touches the mic outside the Boardroom; on memo pages it scrolls. → **M7g-1**
-- **F41.** Remove an entry from the Prioritisation Matrix; unscored bubbles never hide each other. → **M7g-2**
+- **F41.** Remove an entry from the Prioritisation Matrix; unscored bubbles never hide each other. → **M7g-2b**
 
-## Decisions made this session (M7g-1, 2026-12-02)
+### New from the M7g-1 gate (2026-12-02), with target milestone
+- **F42.** reset_demo keeps profile.json and ai_model.json, like ui_settings.json. → **M7g-2a**
+- **F43.** After a backend restart an open tab reloads the meeting instead of showing the old one. → **M7g-2b**
+- **F44.** Ask the name once: "What should I call you?" → "Did I say it right?" → "How do you say it?" works; while she waits for the name, an answer never counts as Join in (G3 partly). → **M7g-2a**
+- **F45.** Start from Home: the Advisor's face is on Home and "Talk" or typing talks to her there; an agreed discussion moves to Workspace with her seated. → **M7g-2a**
+- **F46.** Talk to one agent: by name or tapping a face, only that agent joins, in its own voice and role. → **M7g-2a**
+- **F47.** After Skip intro: "Continue the intros" (a smaller "From the beginning"); by voice "introduce the rest of the team" / "introduce the whole team again". → **M7g-2b**
+- **F48.** One voice at a time: a second Play stops the first, the same Play again stops it, "Meet the team" never starts a second copy. → **M7g-2a**
+- **F49.** After a Join in she resumes "As I was saying, …"; if the subject changed: "Shall I finish the summary, or move on?" (G7 partly). → **M7g-2b**
+- **F50.** Closing the meeting: "Let's end the discussion" / "Wrap up" / Close meeting; a 2–3 sentence summary, memo or keep open, the agents leave. → **M7g-2b**
+
+## Parking lot
+Once a brief is locked, new founder ideas go here unless they block the gate.
+- (M7g-3) Richer multi-turn agent-to-agent debate.
+- (M7g-3) Short interjections.
+- (M7g-3) Quick/Thorough with a time estimate.
+- (M7g-3) Geopolitical Analyst.
+
+## Decisions made in the fix round (M7g-2a, 2026-12-03)
+- **Founder answer 1:** while talking to one agent, a decision goes to the Advisor (she chairs a decision); that agent stays at the table and is in her proposed team.
+- **Founder answer 2:** a place brings Market Scout too, in explore and in the proposal; the founder can remove anyone.
+- **Explore is a local lookup:** its agents run on the local model, so it never needs an approval and nothing leaves the PC (F53).
+- **One player:** a sample started while the meeting speaks hushes the meeting's speech (like Stop), never the team's work (F48).
+
+## Decisions made this session (M7g-2a, 2026-12-02)
+- **Agree the team = the approval wait.** A decision's team is proposed and waits, whatever `TEAM_APPROVAL` says, until the founder agrees by voice, text or the panel (`RunContext.agree`). Off with `CONVERSATION_AGREE_TEAM=false` (the old behaviour: the team starts at once unless the policy asks).
+- **Explore** uses the Financial Analyst and the Librarian on a knowledge plan (data and vault, no full team), then one question back.
+- **Talk to one** is a solo run: that agent alone, its own prompt and tools, its answer said as itself (the Verifier still checks figures). If its answer fails, the Advisor answers in her own voice.
+- **Read-back off** (`VOICE_READ_BACK=false` in the app; the M5 voice tests keep it on through `VoiceConfig.read_back`). `VOICE_CONFIRM_BELOW` stays 0.45.
+- **Costs aloud and in the frame** leave out a zero part (`cost_phrase`); the option card line on screen keeps "up front" (the eval reads it).
+- **Moving to the boardroom** happens only when the team is agreed on Home; approving from the Activity panel keeps the founder there.
+- "I'm thinking of …" is a decision only when it names something one decides on (an office, hiring, a price, …), so "I'm looking at the dashboard" is not.
+
+## Decisions made earlier (M7g-1, 2026-12-02)
+- **Join in on the phone** (was an open question from M7g-1): answered by brief M7g-2a item 8 (founder, 2 Dec). After the answer, Join in returns to the mic mode the founder had before (push-to-talk stays push-to-talk).
 - **A bare "stop" while the voice is speaking** (was an open question since M7b): answered by brief item 5. A bare spoken "stop" or "quiet" stops the speech only; only "stop the team" or "cancel" stops the work (spoken: at once, no "Stop the team?" question). Other spoken stop words ("stop it", "hold on") still ask "Stop the team? Say yes to stop." first, and a typed "stop" still stops at once, as decided in M5/M6.
 - The stop under the speaking face and Esc **skip the current line** (brief item 5); "hush" (all speech) stays for a bare "stop" and quiet mode.
 - Intros sit behind `VOICE_INTROS` (default true). The M5–M7b voice tests run with it off, so they keep testing the R4 summary path; `tests/test_m7g1.py` covers the intros.
@@ -133,7 +192,6 @@ Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
 - Join in resumes the whole cut line (prefixed "As I was saying, "), not the exact word it stopped on.
 
 ## Open questions for founder
-- **(M7g-1) Join in on the phone.** The button turns the mic on hands-free (like tapping a face). Push-to-talk users get hands-free from then on until they tap the face again. Fine, or should Join in go back to push-to-talk after the answer?
 - **(F8) Answering the slow-agent offer by voice.** The offer is spoken, but the answer is by button only ("Continue on Qwen on our server" / "Keep waiting"). Saying "continue on Qwen" would need a new turn type in the lane's classifier; worth it in M7b with the Boardroom, or now?
 - **(F12) "Cost nothing" aloud.** An all-Qwen decision shows "This decision cost nothing…" but does not say it, so the spoken flow stays short. Say if you want it spoken too.
 - **(M7h) Gate tier.** Recorded as Medium (proposed). Confirm.
@@ -141,12 +199,35 @@ Plan (brief `docs/design/M7G_BRIEF.md` §M7g-1 only):
 - **(M7a) Prices for members' models.** A model with no known price is counted at $15/$75 per million tokens so the cap still protects the member, which overstates cheap models (Groq, OpenRouter). Should M7f/M7c let members type the price, or should we keep a fuller price table?
 
 ## Next steps (2026-12-02)
-1. **Gate:** the founder runs G1–G10 below (Medium) and merges the M7g-1 PR. Optional on the PC: `python scripts/voice_scenarios.py --only G1 J1 J2 K1 H1 --spoken`.
-2. **M7g-2** (Major gate): talk to anyone, sound human. Brief §M7g-2 (F37, F38, F39, F41). Hooks ready: every line has a `speaker`; `cast.get(agent).voice`; the Quick/Thorough toggle on Welcome (`components/welcome/Welcome.tsx`, `depth` state); "talk to" (`voice.talkingTo`) still reaches the Advisor only.
+1. **M7g-2a** (Medium gate): founder runs the re-test "Re-test after the fix round (M7g-2a, 3 Dec)" below (R1–R6, then A5, A8, A9, A10), then merges or sends findings.
+2. **M7g-2b** (Major gate): the meeting. Brief §M7g-2b (F38, F39, F41, F43, F47, F49, F50). Hooks ready: every line has a `speaker`; `cast.get(agent).voice`; the Quick/Thorough toggle on Welcome (`components/welcome/Welcome.tsx`, `depth` state); "talk to" (`voice.talkingTo`) still reaches the Advisor only.
 3. **M7c** (invite login, per-member workspaces), then M7d, M7e, M7f; the Members Beta sign-off at the end (after M7f). F36 goes with M7c. The memo versions folder is already per workspace.
 4. Possible follow-ups: send Reject to the team as a constraint ("rule out X"); mark a memo decided from the memo page; calibration should replace a rewritten memo's predictions instead of adding them again.
 
-## Windows verification checklist (M7g-1, Medium gate, about 15 minutes)
+## Re-test after the fix round (M7g-2a, 3 Dec, about 15 minutes)
+Clean start as below (close every tab, stop `run.bat`, `git pull`, `.\reset_demo.bat`, `.\run.bat`, new InPrivate window), start from **Home**.
+- **R1 (F51).** Tap the Advisor's face on Home and allow the mic. **Expect** she says once, aloud: "Good morning, Shreedhar. Would you like to meet the team, or shall we get started on a decision?" (afternoon/evening by your clock).
+- **R2 (F52).** Type "What's the situation in Dubai?" and press **Ask**. **Expect** at most "Let me check the numbers.", then a short answer and ONE question back ("Is there something you're weighing up in Dubai, …?"); no mention of a team, no introductions; you stay on Home.
+- **R3 (F53).** Then say "I'm thinking of a small office" (also try it while she is still answering R2). **Expect** the proposal ("… Anyone else, or fewer?", Market Scout among them) and the box "The proposed team: anyone else, or fewer?". Say "Just the Financial Analyst". **Expect** "Just the Financial Analyst, then. Let's take this to the boardroom." and the Boardroom opens by itself with only the Financial Analyst at work. Repeat R2–R3 **typing** "Just the Financial Analyst" in the box.
+- **R4 (F48).** Settings → Look & voice: click several **Play** buttons quickly. **Expect** only the last one speaks; the playing button reads **Stop**, and pressing it stops it. Start a meeting line (e.g. tap her face on Home), then press a Play: the meeting voice stops and only the sample is heard.
+- **R5 (answer 1).** Say "I just want to speak to the Financial Analyst", then "Should we open an office in Dubai?". **Expect** "Let's make this a proper discussion. The Financial Analyst stays; shall I add Market Scout?" (maybe more names). "Yes" keeps everyone; "No" keeps just the Financial Analyst.
+- **R6 (answer 2).** In R3 the proposal includes Market Scout; say "drop Market Scout": **expect** the team without it.
+- Still untested from the first run: **A5** (boardroom welcome), **A8** (the name asked once: the second half of A8), **A9** (Join in keeps push-to-talk), **A10** (scenarios script) below.
+
+## Windows verification checklist (M7g-2a, Medium gate, about 20 minutes)
+**Clean start (do this first):** close every FounderOS tab; stop `run.bat` (Ctrl+C in its window); `git pull`; run `.\reset_demo.bat` (it now keeps your name and AI model, F42); start `.\run.bat`; open a **new InPrivate window** in Edge at the app's address. Sample data, a headset if you have one. **Start from Home** (the logo), not Workspace.
+- **A1. Home first (F45).** **Expect** Home to show the Advisor's face and her line "Good <morning/afternoon/evening>, Sreedhar. Would you like to meet the team, or shall we get started on a decision?". Tap her face: the mic turns on and she says it aloud. Nothing moves to Workspace by itself.
+- **A2. Explore.** Say (or type in the box and press **Ask**) "What's the situation in Dubai?". **Expect** a short answer from the numbers and notes (no team of five), on Home, then ONE question back: "Is there something you're weighing up in Dubai, or are you keeping an eye on it for now?".
+- **A3. Decide and agree.** Say "I'm thinking of a small office". **Expect** "So the question is whether to open a small office in Dubai. That's worth a proper discussion.", then the team with a few words each ("I'd bring in the Financial Analyst for the numbers, …") and "Anyone else, or fewer?". The panel on Home reads "The proposed team: anyone else, or fewer?". Nothing runs yet.
+- **A4. Your choice wins.** Say "Just the Financial Analyst". **Expect** "Just the Financial Analyst, then. Let's take this to the boardroom." and the Boardroom opens with only the Financial Analyst at work. (Repeat A3 and instead take an agent off on the panel and press **Approve and run**: the Boardroom opens with that team. Say "hold it": "Okay, I'll hold the team back…".)
+- **A5. Boardroom welcome.** Fresh start again (clean start above), open **Workspace** directly: **expect** "Welcome to the boardroom, Sreedhar. What shall we look at?".
+- **A6. Talk to one (F46).** Say "I just want to speak to the Financial Analyst". **Expect** the Advisor: "Sure, here's the Financial Analyst.", then the Financial Analyst in **his own voice**: "Financial Analyst here. Which numbers shall we look at?". Ask "What is our runway?": he answers, in his voice. Say "I want to speak to Devil's Advocate": "Devil's Advocate here. What would you like me to challenge?". Tap a face in the Boardroom: the same, for that agent. Say "I want to talk to the Advisor": "Sure, I'm back. What shall we look at?".
+- **A7. Natural speech (F37).** Mumble something short: **expect** "Sorry, I missed that. Could you say it again?" (never "Did you say …? Say yes"). During a run say "stop the team": "Just to check: shall I stop the team?". Type "stop" when nothing runs: "The team has already finished, so there's nothing to stop.". A cost is said without a zero part ("US$40 a month").
+- **A8. One voice, the name once (F48, F44).** Press **Meet the team again** twice quickly: **expect** one introduction, never two voices at once. Delete `data\default\profile.json`, clean start, tap her face: "What should I call you?"; press ✋ **Join in** while she asks, then say "Sreedhar": **expect** it is taken as your name (asked once only).
+- **A9. Join in keeps your mic mode.** Switch to push-to-talk, press ✋ **Join in** during a summary, ask a question: after her answer **expect** the mic back on push-to-talk.
+- **A10. Scenarios script (Ollama running).** From the repo folder: `.venv\Scripts\python scripts\voice_scenarios.py --only A6 A2 A3 A5`. **Expect** each PASS in the report it prints the path of.
+
+## Windows verification checklist (M7g-1, PASSED 2026-12-02; kept for reference)
 Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one. Screenshots: `docs/design/screens/m7g1/`.
 - **G1. Your name (Settings).** Click the gear (Settings) at the top right. In the first card, **You**: in **First name** type `Sreedhar`; in **Say it as (optional)** type `Shreedhar`; press **Save name** (expect "Saved."); press **Play**: **expect** the Advisor's voice saying "Hello, Shreedhar." (F5 keeps both fields.)
 - **G2. The opening.** Open **Workspace** with no decision open (fresh start: `.\reset_demo.bat`, or a new InPrivate window after reset). **Expect** only the Advisor at the table and the LIVE bar reading "Advisor: Good afternoon, Sreedhar. Would you like to meet the team, or shall we get started on a decision?" (morning/evening by your clock). Tap the Advisor's face: **expect** her to say it, saying "Shreedhar", once.
@@ -207,4 +288,5 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | M7a fix round 3 (F4b, F7b, F8b, F12b, F13) | [Sree1959GIT/Founder-OS#15](https://github.com/Sree1959GIT/Founder-OS/pull/15) | Light | MERGED; re-test 2026-11-26 (main, Edge, Groq key): AM-R2 pass; AM-R3 Groq pass, **Gemini fail** (now F7c); **AM-R4 fail** (now F8c); AM-R5 pass (memo "about ₹11: Groq 7 calls (Estimated: US$0.12)", Activity "Run cost about ₹35"); **AM-R6 fail** (now F13b). Voice stopping when Activity opens is F9 (M7b). New findings F14–F17 fixed in fix round 4 below |
 | M7a fix round 4 (F7c, F8c, F13b, F14–F17) | [Sree1959GIT/Founder-OS#16](https://github.com/Sree1959GIT/Founder-OS/pull/16) | Light | MERGED; re-test 2026-11-26: AM-S1, AM-S4, AM-S6, AM-S7 pass; **AM-S3 partly**: the backend logs "Slow check: People & Ops 5.3 s of 3 s -> offer sent" but no offer appears on screen (now F8d, M7b); AM-S5 and AM-S8 to re-test in M7b |
 | M7b Decision Room UI redesign | [Sree1959GIT/Founder-OS#17](https://github.com/Sree1959GIT/Founder-OS/pull/17) | **Major** | ACCEPTED (SM, 2026-12-02), Major; MD1–MD8, MC1–MC8, MC10, MB2, AM-S5, AM-S8 pass on Windows (Edge) and phone; MD9 partly (F36 → M7c); MC9 partly (F40 → M7g); F35, F37–F41 carried to M7g |
-| M7g-1 The meeting comes alive | [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) | Medium | AWAITING FOUNDER (checklist G1–G10) |
+| M7g-1 The meeting comes alive | [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) | Medium | PASSED (SM, 2026-12-02), Medium; G1, G2, G4–G6, G8–G10 pass; G3 partly (F44), G7 partly (F49); merged PR #19 |
+| M7g-2a The conversation | [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) | Medium | Founder re-test 2026-12-03: A3, A6, A7 pass, Meet the team once passes; F51, F52, F53, F48 failed and are fixed in the fix round of 3 Dec. AWAITING re-test R1–R6, then A5, A8, A9, A10 |

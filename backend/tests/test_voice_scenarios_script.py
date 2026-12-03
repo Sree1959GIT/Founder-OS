@@ -63,4 +63,8 @@ def test_every_founder_scenario_is_scripted() -> None:
         "J2",
         "K1",
         "H1",
+        "A6",
+        "A2",
+        "A3",
+        "A5",
     ]

@@ -38,6 +38,7 @@ from loguru import logger
 
 from app.agents.runtime import single_metric
 from app.agents.verifier import extract_figures
+from app.conversation.agree import talk_opening
 from app.conversation.classifier import by_rules as lane_rules
 from app.conversation.classifier import is_filler, is_noise, plain
 from app.conversation.manager import ConversationManager, change_reminder
@@ -81,7 +82,7 @@ FLOOR_WAIT_S = 12  # a room that never goes quiet (a television) must not silenc
 ON_SCREEN = "I've put that on screen."
 ACK_METRIC = "Checking that now."
 ACK_TEAM = "On it."
-MISSED = "Sorry, I didn't catch that."
+MISSED = "Sorry, I missed that. Could you say it again?"  # M7g-2a (brief item 4)
 QUEUE_OFFER = "Your next question is ready. Say ask it, or drop it."
 CHANGE_REMINDER_END = "Say yes to restart with it."  # how `change_reminder` ends (founder RL2)
 QUEUED = "I'll keep that for when this run finishes."  # the lane's reply to a question asked mid-run
@@ -172,6 +173,8 @@ class VoiceConfig:
     # M7g-1 (brief item 3): the team joins one by one, each agent introduced and saying one line in its own voice.
     # Off: the one opening turn of founder decision R4 ("I've put together a team of five: …").
     intros: bool = True
+    # M7g-2a (brief item 4, F37): read an unsure turn back ("Did you say …?"). The app turns it off (VOICE_READ_BACK).
+    read_back: bool = True
 
 
 @dataclass
@@ -386,9 +389,16 @@ class VoiceSession:
             await self._skip_intro()
         elif kind == "meet_team":
             await self._meet_team(None)
+        elif kind == "talk_to" and isinstance(message.get("agent"), str):
+            # M7g-2a (brief item 3): a face tapped. Only that agent comes; the Advisor's face brings her back.
+            outcome = self.manager.talk_to(self.session_id, str(message["agent"]))
+            await self._emit({"type": "turn", "text": "", "outcome": outcome.model_dump(mode="json")})
+            await self._say("conversation", outcome.reply, None, None, keep=True, first=True)
+            await self._talk_opening(outcome.talking_to, None)
         elif kind == "greet":
             hour = message.get("hour")
-            await self._greet(int(hour) if isinstance(hour, int | float) and 0 <= hour < 24 else 12)
+            place = "boardroom" if message.get("place") == "boardroom" else "home"
+            await self._greet(int(hour) if isinstance(hour, int | float) and 0 <= hour < 24 else 12, place)
         elif kind == "playback_stopped" and self.barge is not None:
             flushed = message.get("flush_ms")
             if isinstance(flushed, int | float):
@@ -659,7 +669,9 @@ class VoiceSession:
             await self._set_state("listening" if self.config.mode == "duplex" else "idle")
             return
         if paused:
-            if self._answers_a_question(heard.text) or lane_rules(heard.text) not in (None, "backchannel"):
+            # M7g-2a (F44): while she waits for the name, what the member says is the answer, never a listening noise.
+            naming = self._naming is not None
+            if naming or self._answers_a_question(heard.text) or lane_rules(heard.text) not in (None, "backchannel"):
                 # "Yes" said over the last words of "Stop the team? Say yes to stop." is an answer, not a listening
                 # noise: it must reach the lane, not just resume the speech. So must a change, a question or a
                 # stop that the lane's own rules recognise (founder re-test S4): no model is asked about those.
@@ -731,7 +743,7 @@ class VoiceSession:
                 await self._say("conversation", SAY_AGAIN, None, None, keep=True, first=True)
                 return ""
             return text
-        if confidence >= self.config.confirm_below or not self._worth_asking(text):
+        if not self.config.read_back or confidence >= self.config.confirm_below or not self._worth_asking(text):
             return text
         self._unsure = text
         await self._emit({"type": "unsure", "text": text, "confidence": confidence})
@@ -827,6 +839,8 @@ class VoiceSession:
                 )
         elif outcome.reply:
             await self._say("conversation", outcome.reply, outcome.run_id, turn, keep=True, first=True)
+            if not outcome.started_run:
+                await self._talk_opening(outcome.talking_to, turn)
         elif (
             outcome.kind == "backchannel"
             and self.offers.more
@@ -1004,9 +1018,10 @@ class VoiceSession:
         if run_id in self._stopped or run.cancel_requested:
             return  # founder re-test S1: a run the founder stopped is never summarised
         spoken = summarise(result)
+        voice_of = run.solo or HOST  # M7g-2a: the agent the founder asked for alone answers in its own voice
         for line in spoken.lead:
             if line != said_early:
-                await self._say("answer", line, run_id, turn)
+                await self._say("answer", line, run_id, turn, speaker=voice_of)
         if run_id != self.manager.session(self.session_id).run_id:
             return  # the founder has moved on to another run: its summary owns the offers
         self.offers.more = spoken.more
@@ -1204,6 +1219,13 @@ class VoiceSession:
         """M7g-1 (brief item 5): the member asks for the floor. The speaker stops politely, the Advisor gives the
         floor ("Yes, Sreedhar, go ahead."), and what was cut off is said again once the member has been answered.
         The team's research and number work are never touched."""
+        if self._naming is not None:
+            # M7g-2a (F44): she is waiting for the member's name. Join in only quietens her and listens: there is no
+            # "go ahead" and nothing to resume, and the answer still counts as the name.
+            if self.speaking() or self._current is not None:
+                await self._interrupt("join_in")
+            await self._emit({"type": "join_in", "by": by, "resume": 0, "naming": True})
+            return
         if self.speaking() or self._current is not None or not self._says.empty():
             await self._interrupt("join_in")
         at, cut = self._cut
@@ -1297,13 +1319,30 @@ class VoiceSession:
     async def _meet_team(self, turn: TurnMetric | None) -> None:
         """ "Meet the team (again)": the full introduction of the team at the table, or of the first advisors when no
         decision is open."""
+        if self._intro_playing():
+            return  # M7g-2a (F48): "Meet the team" while an introduction plays never starts a second copy
         session = self.manager.sessions.get(self.session_id)
         run = self.manager.orchestrator.runs.get(session.run_id) if session and session.run_id else None
         plan = run.plan if run is not None else None
         team = [m.type for m in plan.team] if plan is not None and len(plan.team) >= 2 else ROSTER
         await self._introduce(team, run.run_id if run is not None else None, full=True, turn=turn)
 
-    async def _greet(self, hour: int) -> None:
+    async def _talk_opening(self, agent: str | None, turn: TurnMetric | None) -> None:
+        """M7g-2a (brief item 3): the agent the founder asked for opens in its own role and voice, after the Advisor's
+        "Sure, here's the Financial Analyst." (the code review found the opening could come first)."""
+        if agent and agent != HOST and agent != "advisor":
+            await self._say("conversation", talk_opening(agent), None, turn, keep=True, speaker=agent)
+
+    def _intro_playing(self) -> bool:
+        """An introduction is being said or waits to be said."""
+        if self._current is not None and self._current.intro:
+            return True
+        waiting = _drain(self._says)
+        for s in waiting:
+            self._says.put_nowait(s)
+        return any(s.intro and s.epoch == self.epoch for s in waiting)
+
+    async def _greet(self, hour: int, place: str = "home") -> None:
         """M7g-1 (brief items 1, 2): entering the Boardroom with nothing open. Once per conversation."""
         self._hour = hour
         if self.session_id in self.meeting.greeted:
@@ -1315,7 +1354,7 @@ class VoiceSession:
             self._naming = "name"
             await self._say("conversation", ASK_NAME, None, None, keep=True)
             return
-        line = opening(profile, hour)
+        line = opening(profile, hour, place)
         await self._say("conversation", line.text, None, None, keep=True, spoken=line.spoken)
 
     async def _name_turn(self, text: str) -> bool:
@@ -1405,6 +1444,18 @@ class VoiceSession:
                 if event.data.get("kind") == "team":
                     self._spawn(self._still_working(event.run_id))
                 continue
+            kind = event.data.get("kind") if event.type == "narration" else None
+            if kind == "talk":
+                continue  # said right after the Advisor's hand-over line (`_talk_opening`), never before it
+            if kind == "agree":
+                # M7g-2a: the team proposal ("Anyone else, or fewer?").
+                text = str(event.data.get("text", ""))
+                await self._say("conversation", text, event.run_id, self.current_turn, keep=True, speaker=HOST)
+                continue
+            if kind == "explore_question":
+                await self._answers_idle.wait()  # after the short answer, never over it
+                await self._say("conversation", str(event.data.get("text", "")), event.run_id, None, keep=True)
+                continue
             text = self._spoken_line(event)
             if text:
                 keep = event.type == "recap" or event.data.get("kind") in ("approval", "held", "team")
@@ -1433,8 +1484,8 @@ class VoiceSession:
         if kind == "approval":
             team = team_line(list(data.get("team") or []), topic) or str(data.get("text", ""))
             return f"{team} This needs your approval. Say approve, or hold it."
-        if kind == "held":
-            return str(data.get("text", ""))
+        if kind in ("held", "check"):
+            return str(data.get("text", ""))  # "check": F52, the one line said while an exploring lookup runs
         return ""
 
 

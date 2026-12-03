@@ -80,8 +80,11 @@ def named(template: str, profile: Profile) -> Line:
     return Line(template.format(name=profile.first_name), template.format(name=profile.spoken))
 
 
-def opening(profile: Profile, hour: int) -> Line:
-    """The Advisor's greeting when the member enters the Boardroom with nothing open (brief item 2)."""
+def opening(profile: Profile, hour: int, place: str = "home") -> Line:
+    """The Advisor's greeting. On Home, where the member meets her (M7g-2a, F45); opening Workspace directly with
+    nothing open: "Welcome to the boardroom, Shreedhar. What shall we look at?" """
+    if place == "boardroom":
+        return named("Welcome to the boardroom, {name}. What shall we look at?", profile)
     return named(
         f"Good {part_of_day(hour)}, {{name}}. Would you like to meet the team, or shall we get started on a decision?",
         profile,

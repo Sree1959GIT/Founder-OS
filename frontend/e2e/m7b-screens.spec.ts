@@ -35,7 +35,9 @@ for (const [name, width, height] of [
     if (shots) await page.screenshot({ path: `${shots}/m7b-welcome-${name}.png` });
 
     await page.getByLabel("What are you deciding?").fill("Should we open a Dubai office?");
-    await page.getByRole("button", { name: /Call the team/ }).click();
+    await page.getByRole("button", { name: /^Ask/ }).click();
+    // M7g-2a: the team is agreed on Home first ("Anyone else, or fewer?"), then the boardroom opens.
+    await page.getByTestId("team-approval").getByRole("button", { name: /Approve and run/ }).click();
     await expect(page.getByTestId("boardroom")).toBeVisible();
     const options = page.getByTestId(name === "phone" ? "options-phone" : "options-panel");
     await expect(options.getByTestId("option-leading")).toBeVisible({ timeout: 30_000 });

@@ -21,7 +21,7 @@ from typing import Any, Literal
 from loguru import logger
 from pydantic import BaseModel, Field
 
-from app.agents.decision_frame import DecisionFrame, OptionCost, build_frame, names_goal
+from app.agents.decision_frame import DecisionFrame, OptionCost, build_frame, cost_phrase, names_goal
 from app.agents.dedupe import near_duplicate, without_repeats
 from app.agents.events import Artifact, Citation, EventBus
 from app.agents.guards import guarded, in_role, role_problems
@@ -1714,8 +1714,9 @@ def decision_lead(
         # Said once: the clause on why the proposal wins may already name this goal (founder re-test 54).
         goal = f', which moves you away from your goal "{away}"' if away and away not in why else ""
         parts.append(
-            f"The full model, {name}{asked}{',' if asked else ''} is {model.money(base.one_off)} up front and "
-            f"{model.money(base.monthly)} a month{runway}{goal}; all of these are assumptions to confirm."
+            f"The full model, {name}{asked}{',' if asked else ''} is "
+            f"{cost_phrase(base.one_off, base.monthly, model.money)}{runway}{goal}; all of these are assumptions "
+            "to confirm."
         )
     elif parts:
         parts.append("These are assumptions to confirm.")

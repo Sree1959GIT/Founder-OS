@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { AgentActivity } from "@/components/activity/AgentActivity";
 import { AgentWindow } from "@/components/activity/AgentWindow";
@@ -17,10 +17,9 @@ import { useRoute } from "@/hooks/useRoute";
 import { fetchSettings, putSettings } from "@/lib/api";
 import { browserCurrency, currencyMissing } from "@/lib/currency";
 import { LEFT, maxWidth, railShown, RIGHT, shownWidths, usePanelLayout, useViewportWidth } from "@/lib/layout";
-import { isDecisionQuestion } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { VoiceProvider } from "@/lib/voiceContext";
-import { useWorkspace, WorkspaceProvider } from "@/lib/workspace";
+import { WorkspaceProvider } from "@/lib/workspace";
 
 /** The Boardroom (M7b): the Advisor on the left, the table and the decision's cards in the middle, the options on
  * the right. On a phone the table comes first, then the options, then the conversation. */
@@ -75,20 +74,10 @@ function Workspace({ agentsOpen, toggleAgents }: { agentsOpen: boolean; toggleAg
 
 /** Founder F22, F31: Home ("#/") is always Welcome; the Boardroom is "#/boardroom" (Workspace, "Continue it?"). */
 function Home({ health, agentsOpen, toggleAgents }: { health: HealthState; agentsOpen: boolean; toggleAgents: () => void }) {
-  const { state } = useWorkspace();
   const route = useRoute();
   const boardroom = route.path === "boardroom";
-  // A decision question spoken on Welcome opens the Boardroom (typed ones and chips go there themselves); small talk
-  // picked up by an open mic does not move the page. Home always shows Welcome (F31).
-  const yours = state.turns.filter((t) => t.role === "you");
-  const asked = yours.length;
-  const last = yours[yours.length - 1];
-  const lastText = last && last.role === "you" ? last.text : "";
-  const seen = useRef(asked);
-  useEffect(() => {
-    if (asked > seen.current && !boardroom && isDecisionQuestion(lastText)) window.location.hash = "#/boardroom";
-    seen.current = asked;
-  }, [asked, boardroom, lastText]);
+  // M7g-2a (brief item 1, F45): a decision stays on Home with the Advisor until its team is agreed; then the lane says
+  // "Let's take this to the boardroom" and the page moves (workspace `go_to`, or the team panel's approval).
   if (!boardroom) return <Welcome health={health} />;
   return <Workspace agentsOpen={agentsOpen} toggleAgents={toggleAgents} />;
 }

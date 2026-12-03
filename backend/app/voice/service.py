@@ -89,6 +89,7 @@ class VoiceService:
             still_working_s=s.voice_still_working_s,
             confirm_below=s.voice_confirm_below,
             intros=s.voice_intros,
+            read_back=s.voice_read_back,
         )
 
     # ---------------------------------------------------------------------------------------------------- loading

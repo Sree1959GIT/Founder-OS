@@ -136,7 +136,7 @@ async def test_stop_is_asked_about_and_only_yes_stops_the_team(finance: Any) -> 
     run = manager.orchestrator.runs[first.run_id or ""]
     # Spoken turns (founder decision 2026-11-14: a typed "stop" stops at once, see test_voice_round4).
     asked = await manager.turn(first.session_id, "Stop the team.", spoken=True)
-    assert (asked.kind, asked.reply) == ("confirm", "Stop the team? Say yes to stop.")
+    assert (asked.kind, asked.reply) == ("confirm", "Just to check: shall I stop the team?")
     kept = await manager.turn(first.session_id, "No, keep going.", spoken=True)
     assert kept.reply == "Okay, the team carries on." and not run.task.done()  # type: ignore[union-attr]
     # A question that was not answered lapses: a later "yes" stops nothing.

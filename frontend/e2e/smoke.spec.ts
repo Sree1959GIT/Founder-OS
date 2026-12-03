@@ -43,7 +43,7 @@ test("the canvas shows lineage, a decision goes through approval, and no removed
 
   await page.getByRole("link", { name: "Review the team" }).click();
   const approval = page.getByTestId("team-approval");
-  await expect(approval).toContainText("Approval needed");
+  await expect(approval).toContainText(/Approval needed|anyone else, or fewer\?/); // M7g-2a: an agreed team
   await approval.getByRole("textbox").first().fill("Check the cash impact only.");
   await approval.getByRole("button", { name: "Approve and run" }).click();
   await expect(page.getByTestId("agent-card").first()).toBeVisible({ timeout: 30_000 });

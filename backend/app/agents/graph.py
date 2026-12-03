@@ -215,6 +215,15 @@ class RunContext:
     progress: str = ""  # founder RL2: the stage line the panel shows ("Step 1 of 3: Librarian working…")
     # Founder F8: agent id -> set when the member says "Continue on Qwen" for a slow cloud agent.
     go_local: dict[str, asyncio.Event] = field(default_factory=dict)
+    # M7g-2a (brief item 2): a decision's team is agreed with the founder before it starts, whatever the policy.
+    agree: bool = False
+    # M7g-2a (brief item 3): the founder asked for this one agent; it answers as itself, not through the Advisor.
+    solo: str | None = None
+    # Founder answers (3 Dec): agents a proposed team always has (the agent the founder was talking to; Market
+    # Scout for a place). The founder can still take anyone off.
+    include: list[str] = field(default_factory=list)
+    # F53: an exploring lookup (data and vault, all on the local model). Not a team, so never waits for approval.
+    lookup: bool = False
 
 
 class TeamEdit(BaseModel):
@@ -310,7 +319,20 @@ class AgentOrchestrator:
         run.plan = the_plan
         run.timings["plan"] = _ms(started)
         team = [i.model_dump() for i in the_plan.team]
-        needs = self.needs_approval(the_plan.team)
+        agree = run.agree and the_plan.intent == "decision" and bool(the_plan.team)
+        if agree and run.include:
+            have = {i.type for i in the_plan.team}
+            missing = [t for t in dict.fromkeys(run.include) if t not in have and t in REGISTRY]
+            missing = [t for t in missing if REGISTRY[t].spawnable][: max(0, 8 - len(the_plan.team))]
+            if missing:
+                extra = _team([(t, f"Your part of this decision: {run.message}") for t in missing], self.router)
+                # The agent the founder was talking to sits first: "The Financial Analyst stays; …".
+                first = [i for i in extra if run.include and i.type == run.include[0]]
+                rest = [i for i in extra if i not in first]
+                the_plan = the_plan.model_copy(update={"team": [*first, *the_plan.team, *rest]})
+                run.plan = the_plan
+        local_lookup = run.lookup and not any(i.is_cloud for i in the_plan.team)
+        needs = (self.needs_approval(the_plan.team) and not local_lookup) or agree
         self.bus.emit(
             "team.proposed",
             run.run_id,
@@ -320,6 +342,7 @@ class AgentOrchestrator:
             planner=the_plan.planner,
             team=team,
             needs_approval=needs,
+            agree=agree,
             questions=the_plan.frame.questions if the_plan.frame is not None else [],
             decision_frame=the_plan.frame.model_dump(mode="json") if the_plan.frame is not None else None,
         )
@@ -500,6 +523,14 @@ class AgentOrchestrator:
         parts: list[str] = []
         meta: dict[str, Any] = {"provider": "", "model": "", "usage": Usage()}
         claim_issues: list[str] = []
+        if run.solo and len(results) == 1 and results[0].status == "done" and results[0].text.strip():
+            # M7g-2a: the agent the founder asked for answers in its own words (its own prompt and tools, checked by
+            # the Verifier like any agent's answer); the Advisor does not rewrite it.
+            text = results[0].text.strip()
+            await run.deltas.put(text)
+            run.timings["advise"] = _ms(started)
+            return {"answer": text, "advisor": {"provider": results[0].provider, "model": results[0].model}}
+        run.solo = None  # the agent gave no answer of its own: the Advisor's answer is said in her own voice
         exists = vault_checker(self.ctx_factory(""))
         earlier = _earlier_turns(run.context)
         async for chunk in advise(
@@ -536,6 +567,10 @@ class AgentOrchestrator:
         plan_override: Plan | None = None,
         context: Any = None,
         reuse: dict[str, AgentResult] | None = None,
+        agree: bool = False,
+        solo: str | None = None,
+        include: list[str] | None = None,
+        lookup: bool = False,
     ) -> RunContext:
         run = RunContext(
             run_id=f"run_{uuid.uuid4().hex[:10]}",
@@ -543,6 +578,10 @@ class AgentOrchestrator:
             plan_override=plan_override,
             context=context,
             reuse=dict(reuse or {}),
+            agree=agree,
+            solo=solo,
+            include=list(include or []),
+            lookup=lookup,
         )
         self.runs[run.run_id] = run
         self._trim()

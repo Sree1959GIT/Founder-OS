@@ -362,7 +362,7 @@ async def test_a_bare_spoken_stop_stops_the_speech_never_the_team(finance: Any) 
     await wait_for(lambda: bool(wire.of("hushed")))
     assert any(i["reason"] == "hush" for i in wire.of("interrupt"))
     assert not run.cancel_requested
-    assert "Stop the team? Say yes to stop." not in said(wire)
+    assert "Just to check: shall I stop the team?" not in said(wire)
     assert len(wire.of("turn")) == 1  # the stop never reached the lane
     provider.release.set()
     result = await run.task
