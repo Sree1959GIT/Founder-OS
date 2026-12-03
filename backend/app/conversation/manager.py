@@ -240,6 +240,8 @@ class Session:
         # M7g-2a (brief items 2, 3)
         self.explored = ""  # the place or subject the founder explored last ("Dubai")
         self.exploring: dict[str, str] = {}  # run -> the place it explored: its one question back comes after it
+        self.superseded: set[str] = set()  # F53: lookups a decision took over from; they end without a word
+        self.staying: dict[str, str] = {}  # run -> the agent the founder was talking to, kept in its proposed team
         self.agreeing: dict[str, str] = {}  # run -> the restated decision, while its team waits to be agreed
         self.talking_to: str | None = None  # the one agent the founder asked for
 
@@ -384,6 +386,8 @@ class ConversationManager:
         *,
         agree: bool = False,
         solo: str | None = None,
+        include: list[str] | None = None,
+        lookup: bool = False,
     ) -> RunContext:
         session.asked = None  # a new run: whatever was being asked about the old one is over
         session.more = None
@@ -394,9 +398,16 @@ class ConversationManager:
             recent_turns=session.local.recent(),
             amendment_of=amendment_of,
         )
-        if agree or solo:
+        if agree or solo or lookup:
             run = self.orchestrator.start(
-                message, context=snapshot, plan_override=plan_override, reuse=reuse, agree=agree, solo=solo
+                message,
+                context=snapshot,
+                plan_override=plan_override,
+                reuse=reuse,
+                agree=agree,
+                solo=solo,
+                include=include,
+                lookup=lookup,
             )
         else:
             run = self.orchestrator.start(message, context=snapshot, plan_override=plan_override, reuse=reuse)
@@ -426,6 +437,12 @@ class ConversationManager:
                         self._say(session, await self._assumption_question(session, run_id), kind="question")
                 if event.type == "agent.slow":
                     self._slow_offer(session, run_id, event)
+                    continue
+                if run_id in session.exploring:
+                    # F52 (brief 2a item 2): an exploring question never announces a team. The lookup behind it
+                    # stays silent but for one "Let me check the numbers."; then the short answer and one question.
+                    if event.type == "team.proposed":
+                        self._say(session, meet.CHECKING, kind="check")
                     continue
                 if event.type == "team.proposed" and event.data.get("agree"):
                     self._propose_team(session, run_id, event)
@@ -570,6 +587,10 @@ class ConversationManager:
 
     def _finished(self, session: Session, run_id: str, event: AgentEvent) -> None:
         status = event.data.get("status")
+        if run_id in session.superseded:
+            session.superseded.discard(run_id)
+            session.exploring.pop(run_id, None)
+            return  # F53: an exploring lookup a decision took over from ends without "That run was cancelled."
         recap = {
             "cancelled": "That run was cancelled.",
             "failed": "That run failed.",
@@ -585,6 +606,7 @@ class ConversationManager:
         if status in (None, "done"):
             self._spend(session, run_id)
         session.agreeing.pop(run_id, None)
+        session.staying.pop(run_id, None)
         place = session.exploring.pop(run_id, None)
         if place is not None and status in (None, "done"):
             # M7g-2a (brief item 2): an exploring question gets ONE helpful question back, after its short answer.
@@ -744,6 +766,13 @@ class ConversationManager:
         rerun = self._rerun(session, text)
         if rerun is not None:
             return rerun
+        exploring = running is not None and running.run_id in session.exploring and self.agree_team
+        if running is not None and exploring and (intent_of(text) == "decision" or is_decision_question(text)):
+            # F53: a decision said while an exploring lookup is still answering takes over at once (the lookup is
+            # dropped quietly) and its team is proposed; it is never queued behind the lookup.
+            session.superseded.add(running.run_id)
+            self.orchestrator.cancel(running.run_id)
+            return self._agree(session, text)
         if running is None:
             return await self._turn_when_idle(session, text, spoken)
         if self._gives_inputs(running, text):
@@ -907,7 +936,7 @@ class ConversationManager:
                 reply = "Restarting with your change." if accept else LEAVE
             else:
                 answer = self.answer_queue(session.id, ref, accept)
-                reply = "Running it now." if accept else "Dropped."
+                reply = ("" if answer.get("agree") else "Running it now.") if accept else "Dropped."
         except ConversationError:
             return None  # the offer has closed: the turn is taken as itself
         kind: TurnKind = "amendment" if what == "amendment" else "new_question"
@@ -985,9 +1014,10 @@ class ConversationManager:
             if not (thinking_of(text) or is_decision_question(text)):
                 # The one agent the founder asked for answers, as itself ("What should I watch this quarter?" too).
                 return self._ask_one(session, text)
-            # A decision ("Should we open a Dubai office?") goes back to the Advisor and the team (code review).
-            session.talking_to = None
-            outcome = self._turn_when_idle_decision(session, text)
+            # Founder answer (3 Dec): a decision is a team matter and the Advisor chairs it, so it goes to her; the
+            # agent the founder was talking to stays at the table and is in her proposed team.
+            staying, session.talking_to = session.talking_to, None
+            outcome = self._turn_when_idle_decision(session, text, staying=staying)
             return outcome.model_copy(update={"talking_to": "advisor"})
         if intent == "decision" and self.agree_team:
             # "I'm thinking of a small office" is not a question, but it is a decision on the founder's mind.
@@ -1004,10 +1034,10 @@ class ConversationManager:
         run = self._start_run(session, text)
         return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True)
 
-    def _turn_when_idle_decision(self, session: Session, text: str) -> TurnOutcome:
+    def _turn_when_idle_decision(self, session: Session, text: str, staying: str | None = None) -> TurnOutcome:
         """A decision asked while the founder was talking to one agent: agreed with the team, or run as before."""
         if self.agree_team:
-            return self._agree(session, text)
+            return self._agree(session, text, staying=staying)
         run = self._start_run(session, text)
         return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True)
 
@@ -1066,24 +1096,43 @@ class ConversationManager:
             ("financial_analyst", f"The numbers that bear on: {text}"),
             ("librarian", f"What the notes and past decisions say about: {text}"),
         ]
-        team = [_instance(kind, brief, self.orchestrator.router) for kind, brief in tasks]
+        if place:
+            # Founder answer (3 Dec): a place also gets Market Scout, behind the scenes like the others.
+            tasks.append(("market_scout", f"What is known about the market in {place}, briefly: {text}"))
+        # F53 (founder re-test, 3 Dec): a lookup is not a team, so it never waits for an approval. It runs on the
+        # local model: nothing leaves this PC, and with `TEAM_APPROVAL=cloud_only` it no longer held the session
+        # busy, which queued the founder's next decision instead of proposing its team.
+        local = self.orchestrator.router.local
+        here = {"local_only": True, "is_cloud": False, "provider": local.name, "model": local.model}
+        team = [_instance(kind, brief, self.orchestrator.router).model_copy(update=here) for kind, brief in tasks]
         plan_ = Plan(intent="knowledge", team=team, planner="explore (M7g-2a): data and vault, no team")
-        run = self._start_run(session, text, plan_override=plan_)
+        run = self._start_run(session, text, plan_override=plan_, lookup=True)
         session.exploring[run.run_id] = place
         return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True)
 
-    def _agree(self, session: Session, text: str) -> TurnOutcome:
+    def _agree(self, session: Session, text: str, staying: str | None = None) -> TurnOutcome:
         """A decision (brief item 2): restated in one line, the team proposed, and agreed before it starts. The plan
-        is made now; the team waits for the founder's answer (or the approval panel)."""
+        is made now; the team waits for the founder's answer (or the approval panel).
+
+        `staying`: the agent the founder was talking to; it stays at the table and is in the proposal. A decision
+        about a place ("… in Dubai") always proposes Market Scout too (founder answers, 3 Dec)."""
         restated = meet.restate(text, session.explored)
-        run = self._start_run(session, restated.question, agree=True)
+        place = meet.place_in(text) or session.explored
+        include = [a for a in (staying, "market_scout" if place else None) if a]
+        run = self._start_run(session, restated.question, agree=True, include=include)
         session.agreeing[run.run_id] = restated.line
+        if staying:
+            session.staying[run.run_id] = staying
         return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True)
 
     def _propose_team(self, session: Session, run_id: str, event: AgentEvent) -> None:
         team = [str(i.get("type") or "") for i in event.data.get("team", [])]
-        line = session.agreeing.get(run_id) or meet.restate(self.orchestrator.runs[run_id].message).line
-        text = f"{line} {meet.proposal(team)}".strip()
+        staying = session.staying.get(run_id)
+        if staying:
+            text = meet.staying_proposal(staying, team)
+        else:
+            line = session.agreeing.get(run_id) or meet.restate(self.orchestrator.runs[run_id].message).line
+            text = f"{line} {meet.proposal(team)}".strip()
         session.asked = Asked(kind="team", ref=run_id)
         topic = self._line_kind(session, run_id, event).get("topic", "")
         members = [
@@ -1115,6 +1164,9 @@ class ConversationManager:
             session.agreeing.pop(run.run_id, None)
             return self._reply(session, rules, meet.HELD, run.run_id)
         before = [i.type for i in run.plan.team]
+        staying = session.staying.get(run.run_id)
+        if staying and answer.action == "go" and meet.is_plain_no(text):
+            answer = meet.TeamAnswer("edit", keep=[staying])  # "shall I add Market Scout?" "No.": just that agent
         after = meet.edited_team(before, answer) if answer.action == "edit" else before
         if not after:
             session.asked = asked
@@ -1507,4 +1559,8 @@ class ConversationManager:
         if not accept:
             self._offer_next(session)
             return {"accepted": False, "run_id": None}
-        return {"accepted": True, "run_id": self._start_run(session, self._in_context(item.text)).run_id}
+        text = self._in_context(item.text)
+        if self.agree_team and (intent_of(text) == "decision" or is_decision_question(text)):
+            # F53: a decision that waited in the queue is agreed with the founder like any other decision.
+            return {"accepted": True, "run_id": self._agree(session, text).run_id, "agree": True}
+        return {"accepted": True, "run_id": self._start_run(session, text).run_id}

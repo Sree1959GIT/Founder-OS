@@ -3,6 +3,8 @@
  * backend's 24 kHz int16 PCM played back gap-free. `pause` suspends playback at once, `interrupt` flushes it and
  * reports how long the flush took. Voice never blocks the canvas: everything here is optional and fails quietly.
  */
+
+import { meetingQuiet, meetingSpeaks } from "@/lib/player";
 import type { TurnOutcome } from "@/lib/api";
 
 export type VoiceMode = "ptt" | "duplex";
@@ -123,6 +125,8 @@ export class VoiceClient {
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
     } catch {
+      this.stopped = true;
+      this.pending = [];
       this.fail("Microphone not available: allow it in the browser and try again.");
       return;
     }
@@ -150,6 +154,8 @@ export class VoiceClient {
   }
 
   stop(): void {
+    this.stopped = true;
+    this.pending = [];
     this.flush();
     this.socket?.close();
     this.mic?.getTracks().forEach((t) => t.stop());
@@ -231,12 +237,14 @@ export class VoiceClient {
   /** Sent while the socket is still opening (M7g-1: Join in, Meet the team or the greeting right after voice on). */
   private pending: string[] = [];
   private ready = false;
+  private stopped = false;
 
   private control(message: Record<string, unknown>): void {
     const text = JSON.stringify(message);
     if (this.ready && this.socket?.readyState === WebSocket.OPEN) this.socket.send(text);
-    else if (this.socket && this.socket.readyState === WebSocket.CONNECTING) this.pending.push(text);
-    else if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(text); // open, before "ready"
+    // F51: while the mic permission is asked there is no socket yet; the greeting (or Join in) waits for "ready"
+    // instead of being dropped, and goes out in order. Nothing is kept once the client has stopped.
+    else if (!this.stopped && (!this.socket || this.socket.readyState <= WebSocket.OPEN)) this.pending.push(text);
   }
 
   private fail(message: string): void {
@@ -330,7 +338,11 @@ export class VoiceClient {
     source.start(at);
     this.nextTime = at + audio.duration;
     this.sources.add(source);
-    source.onended = () => this.sources.delete(source);
+    meetingSpeaks(() => this.hush()); // F48: one voice in the app; a sample playing stops, and a new one hushes this
+    source.onended = () => {
+      this.sources.delete(source);
+      if (this.sources.size === 0) meetingQuiet();
+    };
   }
 
   /** Silence now. Returns how long it took, in ms (reported to the backend as the client's flush time). */
@@ -345,6 +357,7 @@ export class VoiceClient {
     });
     this.sources.clear();
     this.nextTime = 0;
+    meetingQuiet();
     if (this.playCtx?.state === "suspended") void this.playCtx.resume();
     return Math.round((performance.now() - started) * 10) / 10;
   }

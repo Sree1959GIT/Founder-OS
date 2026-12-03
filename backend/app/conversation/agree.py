@@ -110,6 +110,9 @@ def restate(text: str, place: str = "") -> Restated:
     return Restated(f"Should we {action}?", f"So the question is whether to {action}. {WORTH_IT}")
 
 
+CHECKING = "Let me check the numbers."  # F52: the only line while an exploring lookup runs (no team is announced)
+
+
 def explore_question(place: str) -> str:
     """The ONE question back after an exploring answer (brief item 2): something only the founder can answer."""
     if place:
@@ -140,6 +143,28 @@ def proposal(team: list[str], cast: Cast | None = None) -> str:
     if not parts:
         return ""
     return f"I'd bring in {_joined(parts)}. {ANYONE_ELSE}"
+
+
+PROPER = "Let's make this a proper discussion."
+
+
+def staying_proposal(staying: str, team: list[str]) -> str:
+    """Founder answer (3 Dec): a decision asked while talking to one agent. "Let's make this a proper discussion.
+    The Financial Analyst stays; shall I add Market Scout?" """
+    others = [a for a in dict.fromkeys(team) if a != staying]
+    stays = the(name_of(staying))
+    stays = stays[0].upper() + stays[1:]
+    if not others:
+        return f"{PROPER} {stays} stays. {ANYONE_ELSE}"
+    return f"{PROPER} {stays} stays; shall I add {team_names(others)}?"
+
+
+_PLAIN_NO = re.compile(r"^(?:no|nope|nah|no thanks|no thank you|not needed|no need)[\s.!,]*$", re.I)
+
+
+def is_plain_no(text: str) -> bool:
+    """A bare "no" to "shall I add …?": nobody is added."""
+    return bool(_PLAIN_NO.match(plain(text)))
 
 
 def team_names(team: list[str]) -> str:

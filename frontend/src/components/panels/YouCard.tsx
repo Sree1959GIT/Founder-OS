@@ -3,13 +3,21 @@
  * secret). Speech uses "Say it as"; text uses the spelling. Play says the greeting in the Advisor's voice.
  * Item 4: Settings → Look & voice lists each agent with its voice and a Play sample.
  */
-import { Play } from "lucide-react";
+import { Play, Square } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { ErrorNote, Section } from "@/components/common";
 import { Face } from "@/components/boardroom/faces";
 import { Button } from "@/components/ui/button";
 import { fetchProfile, fetchVoices, playSample, putProfile, type AgentVoice } from "@/lib/api";
+import { onPlaying, playingKey } from "@/lib/player";
+
+/** F48: what the app's one player is playing or loading, so the button that plays shows Stop. */
+function usePlayingKey(): string | null {
+  const [key, setKey] = useState<string | null>(playingKey());
+  useEffect(() => onPlaying(setKey), []);
+  return key;
+}
 
 const fieldClass = "h-11 w-full rounded-lg border border-border-strong bg-background px-3 text-[14px]";
 
@@ -110,6 +118,7 @@ export function YouCard() {
 }
 
 export function AgentVoices() {
+  const playing = usePlayingKey();
   const [voices, setVoices] = useState<AgentVoice[]>([]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -137,8 +146,8 @@ export function AgentVoices() {
               <p className="truncate text-xs text-muted-foreground">{v.accent || v.voice}</p>
             </div>
             <Button type="button" variant="outline" size="sm" className="min-h-[44px] gap-1 rounded-full" aria-label={`Play ${v.name}'s voice`} onClick={() => void play(v.speaker)}>
-              <Play aria-hidden="true" className="h-3.5 w-3.5" />
-              Play
+              {playing === `sample:${v.speaker}:` ? <Square aria-hidden="true" className="h-3.5 w-3.5" /> : <Play aria-hidden="true" className="h-3.5 w-3.5" />}
+              {playing === `sample:${v.speaker}:` ? "Stop" : "Play"}
             </Button>
           </li>
         ))}

@@ -1484,8 +1484,8 @@ class VoiceSession:
         if kind == "approval":
             team = team_line(list(data.get("team") or []), topic) or str(data.get("text", ""))
             return f"{team} This needs your approval. Say approve, or hold it."
-        if kind == "held":
-            return str(data.get("text", ""))
+        if kind in ("held", "check"):
+            return str(data.get("text", ""))  # "check": F52, the one line said while an exploring lookup runs
         return ""
 
 

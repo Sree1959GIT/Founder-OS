@@ -1,5 +1,7 @@
 // Typed client for the FounderOS backend. All calls go through the Vite proxy (/api -> :8000).
 
+import { playClip } from "@/lib/player";
+
 export type DependencyState = "ok" | "degraded" | "unavailable" | "not_configured";
 
 export interface DependencyStatus {
@@ -725,30 +727,34 @@ export const fetchOpening = (hour: number, place: "home" | "boardroom" = "home")
   request<{ text: string; ask_name: boolean }>(`/api/profile/opening?hour=${hour}&place=${place}`);
 export const fetchVoices = () => request<{ voices: AgentVoice[] }>("/api/voices");
 
-/** Plays a line in an agent's voice (Settings → Look & voice, and the "You" card's Play button). */
+/**
+ * Plays a line in an agent's voice (Settings → Look & voice, and the "You" card's Play button), through the app's
+ * one shared player (F48): a new Play stops whatever plays or loads, and the same Play again stops it.
+ */
 export async function playSample(speaker: string, text = ""): Promise<void> {
-  let response: Response;
-  try {
-    response = await fetch("/api/voice/sample", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ speaker, text }),
-    });
-  } catch {
-    throw new ApiError("Backend not reachable");
-  }
-  if (!response.ok) {
-    let detail = `Backend answered ${response.status}`;
+  await playClip(`sample:${speaker}:${text}`, async (signal) => {
+    let response: Response;
     try {
-      const body = (await response.json()) as { detail?: unknown };
-      if (typeof body.detail === "string") detail = body.detail;
-    } catch {
-      // keep the status line
+      response = await fetch("/api/voice/sample", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ speaker, text }),
+        signal,
+      });
+    } catch (err) {
+      if (signal.aborted) throw err;
+      throw new ApiError("Backend not reachable");
     }
-    throw new ApiError(detail, response.status);
-  }
-  const url = URL.createObjectURL(await response.blob());
-  const audio = new Audio(url);
-  audio.onended = () => URL.revokeObjectURL(url);
-  await audio.play();
+    if (!response.ok) {
+      let detail = `Backend answered ${response.status}`;
+      try {
+        const body = (await response.json()) as { detail?: unknown };
+        if (typeof body.detail === "string") detail = body.detail;
+      } catch {
+        // keep the status line
+      }
+      throw new ApiError(detail, response.status);
+    }
+    return response.blob();
+  });
 }

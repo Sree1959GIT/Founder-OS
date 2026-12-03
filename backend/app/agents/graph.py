@@ -219,6 +219,11 @@ class RunContext:
     agree: bool = False
     # M7g-2a (brief item 3): the founder asked for this one agent; it answers as itself, not through the Advisor.
     solo: str | None = None
+    # Founder answers (3 Dec): agents a proposed team always has (the agent the founder was talking to; Market
+    # Scout for a place). The founder can still take anyone off.
+    include: list[str] = field(default_factory=list)
+    # F53: an exploring lookup (data and vault, all on the local model). Not a team, so never waits for approval.
+    lookup: bool = False
 
 
 class TeamEdit(BaseModel):
@@ -315,7 +320,19 @@ class AgentOrchestrator:
         run.timings["plan"] = _ms(started)
         team = [i.model_dump() for i in the_plan.team]
         agree = run.agree and the_plan.intent == "decision" and bool(the_plan.team)
-        needs = self.needs_approval(the_plan.team) or agree
+        if agree and run.include:
+            have = {i.type for i in the_plan.team}
+            missing = [t for t in dict.fromkeys(run.include) if t not in have and t in REGISTRY]
+            missing = [t for t in missing if REGISTRY[t].spawnable][: max(0, 8 - len(the_plan.team))]
+            if missing:
+                extra = _team([(t, f"Your part of this decision: {run.message}") for t in missing], self.router)
+                # The agent the founder was talking to sits first: "The Financial Analyst stays; …".
+                first = [i for i in extra if run.include and i.type == run.include[0]]
+                rest = [i for i in extra if i not in first]
+                the_plan = the_plan.model_copy(update={"team": [*first, *the_plan.team, *rest]})
+                run.plan = the_plan
+        local_lookup = run.lookup and not any(i.is_cloud for i in the_plan.team)
+        needs = (self.needs_approval(the_plan.team) and not local_lookup) or agree
         self.bus.emit(
             "team.proposed",
             run.run_id,
@@ -552,6 +569,8 @@ class AgentOrchestrator:
         reuse: dict[str, AgentResult] | None = None,
         agree: bool = False,
         solo: str | None = None,
+        include: list[str] | None = None,
+        lookup: bool = False,
     ) -> RunContext:
         run = RunContext(
             run_id=f"run_{uuid.uuid4().hex[:10]}",
@@ -561,6 +580,8 @@ class AgentOrchestrator:
             reuse=dict(reuse or {}),
             agree=agree,
             solo=solo,
+            include=list(include or []),
+            lookup=lookup,
         )
         self.runs[run.run_id] = run
         self._trim()
