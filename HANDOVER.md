@@ -9,9 +9,19 @@
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
 - **Next milestone:** M7g-2a "the conversation" is DONE on `claude/fervent-hawking-1y6uwi` ([Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20), AWAITING the founder's Medium gate: checklist "Windows verification checklist (M7g-2a)" below). Then M7g-2b "the meeting" (Major gate), then M7c. M7g-1 PASSED its Medium gate (2026-12-02, [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) merged). M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-12-02 17:00 UTC (M7g-2a done, PR open, awaiting the Medium gate)
+- **Last updated:** 2026-12-03 07:25 UTC (M7g-2a fix round after the founder's re-test of 3 Dec: F51, F52, F53, F48 and answers 1–2; awaiting re-test R1–R6 plus A5, A8, A9, A10)
 
-## Current session (M7g-2a, started 2026-12-02 16:16 UTC, branch `claude/fervent-hawking-1y6uwi`)
+## Current session (M7g-2a fix round, 2026-12-03 06:50 UTC, same branch; M7g-2b NOT started)
+Founder re-test of 3 Dec: A3, A6, A7 pass; Meet the team no longer starts twice. Fixed, each with tests:
+- [x] **F51** Home greeting not spoken: the greeting was sent while the browser was still asking for the mic (no socket yet) and was dropped. `VoiceClient.control` now queues it until the socket is ready (`lib/voice.ts`; `lib/voiceGreet.test.ts`).
+- [x] **F52** Explore announced a team: the explore run's "Team: …" line set off the intros (and, with an approval policy, "This needs your approval"). An exploring lookup now says only "Let me check the numbers.", then the short answer and one question back (`manager._narrate`, kind `check`).
+- [x] **F53** "Just the Financial Analyst" did not work: on the PC (`TEAM_APPROVAL=cloud_only` with a key, or `always`) the explore lookup itself waited for approval, so the session stayed busy and the decision was queued instead of proposed. Explore now runs on the local model and never waits for approval (`RunContext.lookup`); a decision said while a lookup still runs takes over (the lookup ends silently); a decision that waited in the queue is agreed like any other. Tests cover typed and spoken input with the approval policy on.
+- [x] **F48** Play buttons all at once: there was no shared player. `lib/player.ts` is now the one player: a new Play stops what plays and cancels a sample still loading; the same Play again stops it (the button shows Stop); meeting speech and samples stop each other (`lib/player.test.ts`).
+- [x] **Answer 1:** a decision asked while talking to one agent goes to the Advisor; that agent stays and is in her proposal: "Let's make this a proper discussion. The Financial Analyst stays; shall I add Market Scout?" ("No." keeps just that agent; `RunContext.include`).
+- [x] **Answer 2:** a place adds Market Scout: to the explore lookup (behind the scenes) and to the proposed team; the founder can still drop it.
+- Tests: backend 1710 passed, 1 skipped; ruff clean; vitest 139; lint, tsc, build clean; Playwright 17/17.
+
+## Previous session (M7g-2a, started 2026-12-02 16:16 UTC, branch `claude/fervent-hawking-1y6uwi`)
 Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 - [x] Lane classifier: intent step (fact / explore / decision / talk_to) with labelled test sentences
 - [x] Manager: explore = short answer + ONE question back; decision = restate in one line, propose the team with a few words each, "Anyone else, or fewer?", edits by voice or panel (the founder's choice wins), only then the team starts; "Let's take this to the boardroom"
@@ -158,6 +168,12 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - (M7g-3) Quick/Thorough with a time estimate.
 - (M7g-3) Geopolitical Analyst.
 
+## Decisions made in the fix round (M7g-2a, 2026-12-03)
+- **Founder answer 1:** while talking to one agent, a decision goes to the Advisor (she chairs a decision); that agent stays at the table and is in her proposed team.
+- **Founder answer 2:** a place brings Market Scout too, in explore and in the proposal; the founder can remove anyone.
+- **Explore is a local lookup:** its agents run on the local model, so it never needs an approval and nothing leaves the PC (F53).
+- **One player:** a sample started while the meeting speaks hushes the meeting's speech (like Stop), never the team's work (F48).
+
 ## Decisions made this session (M7g-2a, 2026-12-02)
 - **Agree the team = the approval wait.** A decision's team is proposed and waits, whatever `TEAM_APPROVAL` says, until the founder agrees by voice, text or the panel (`RunContext.agree`). Off with `CONVERSATION_AGREE_TEAM=false` (the old behaviour: the team starts at once unless the policy asks).
 - **Explore** uses the Financial Analyst and the Librarian on a knowledge plan (data and vault, no full team), then one question back.
@@ -176,8 +192,6 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - Join in resumes the whole cut line (prefixed "As I was saying, "), not the exact word it stopped on.
 
 ## Open questions for founder
-- **(M7g-2a) While talking to one agent,** a decision question goes back to the Advisor and the team. Should it stay with that agent instead? (Current: back to the team.)
-- **(M7g-2a) Explore team.** Explore asks the Financial Analyst and the Librarian. Add Market Scout for places (it would use the web when cloud is on)?
 - **(F8) Answering the slow-agent offer by voice.** The offer is spoken, but the answer is by button only ("Continue on Qwen on our server" / "Keep waiting"). Saying "continue on Qwen" would need a new turn type in the lane's classifier; worth it in M7b with the Boardroom, or now?
 - **(F12) "Cost nothing" aloud.** An all-Qwen decision shows "This decision cost nothing…" but does not say it, so the spoken flow stays short. Say if you want it spoken too.
 - **(M7h) Gate tier.** Recorded as Medium (proposed). Confirm.
@@ -185,10 +199,20 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - **(M7a) Prices for members' models.** A model with no known price is counted at $15/$75 per million tokens so the cap still protects the member, which overstates cheap models (Groq, OpenRouter). Should M7f/M7c let members type the price, or should we keep a fuller price table?
 
 ## Next steps (2026-12-02)
-1. **M7g-2a** (Medium gate): founder runs the checklist "Windows verification checklist (M7g-2a)" below, then merges or sends findings.
+1. **M7g-2a** (Medium gate): founder runs the re-test "Re-test after the fix round (M7g-2a, 3 Dec)" below (R1–R6, then A5, A8, A9, A10), then merges or sends findings.
 2. **M7g-2b** (Major gate): the meeting. Brief §M7g-2b (F38, F39, F41, F43, F47, F49, F50). Hooks ready: every line has a `speaker`; `cast.get(agent).voice`; the Quick/Thorough toggle on Welcome (`components/welcome/Welcome.tsx`, `depth` state); "talk to" (`voice.talkingTo`) still reaches the Advisor only.
 3. **M7c** (invite login, per-member workspaces), then M7d, M7e, M7f; the Members Beta sign-off at the end (after M7f). F36 goes with M7c. The memo versions folder is already per workspace.
 4. Possible follow-ups: send Reject to the team as a constraint ("rule out X"); mark a memo decided from the memo page; calibration should replace a rewritten memo's predictions instead of adding them again.
+
+## Re-test after the fix round (M7g-2a, 3 Dec, about 15 minutes)
+Clean start as below (close every tab, stop `run.bat`, `git pull`, `.\reset_demo.bat`, `.\run.bat`, new InPrivate window), start from **Home**.
+- **R1 (F51).** Tap the Advisor's face on Home and allow the mic. **Expect** she says once, aloud: "Good morning, Shreedhar. Would you like to meet the team, or shall we get started on a decision?" (afternoon/evening by your clock).
+- **R2 (F52).** Type "What's the situation in Dubai?" and press **Ask**. **Expect** at most "Let me check the numbers.", then a short answer and ONE question back ("Is there something you're weighing up in Dubai, …?"); no mention of a team, no introductions; you stay on Home.
+- **R3 (F53).** Then say "I'm thinking of a small office" (also try it while she is still answering R2). **Expect** the proposal ("… Anyone else, or fewer?", Market Scout among them) and the box "The proposed team: anyone else, or fewer?". Say "Just the Financial Analyst". **Expect** "Just the Financial Analyst, then. Let's take this to the boardroom." and the Boardroom opens by itself with only the Financial Analyst at work. Repeat R2–R3 **typing** "Just the Financial Analyst" in the box.
+- **R4 (F48).** Settings → Look & voice: click several **Play** buttons quickly. **Expect** only the last one speaks; the playing button reads **Stop**, and pressing it stops it. Start a meeting line (e.g. tap her face on Home), then press a Play: the meeting voice stops and only the sample is heard.
+- **R5 (answer 1).** Say "I just want to speak to the Financial Analyst", then "Should we open an office in Dubai?". **Expect** "Let's make this a proper discussion. The Financial Analyst stays; shall I add Market Scout?" (maybe more names). "Yes" keeps everyone; "No" keeps just the Financial Analyst.
+- **R6 (answer 2).** In R3 the proposal includes Market Scout; say "drop Market Scout": **expect** the team without it.
+- Still untested from the first run: **A5** (boardroom welcome), **A8** (the name asked once: the second half of A8), **A9** (Join in keeps push-to-talk), **A10** (scenarios script) below.
 
 ## Windows verification checklist (M7g-2a, Medium gate, about 20 minutes)
 **Clean start (do this first):** close every FounderOS tab; stop `run.bat` (Ctrl+C in its window); `git pull`; run `.\reset_demo.bat` (it now keeps your name and AI model, F42); start `.\run.bat`; open a **new InPrivate window** in Edge at the app's address. Sample data, a headset if you have one. **Start from Home** (the logo), not Workspace.
@@ -265,4 +289,4 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | M7a fix round 4 (F7c, F8c, F13b, F14–F17) | [Sree1959GIT/Founder-OS#16](https://github.com/Sree1959GIT/Founder-OS/pull/16) | Light | MERGED; re-test 2026-11-26: AM-S1, AM-S4, AM-S6, AM-S7 pass; **AM-S3 partly**: the backend logs "Slow check: People & Ops 5.3 s of 3 s -> offer sent" but no offer appears on screen (now F8d, M7b); AM-S5 and AM-S8 to re-test in M7b |
 | M7b Decision Room UI redesign | [Sree1959GIT/Founder-OS#17](https://github.com/Sree1959GIT/Founder-OS/pull/17) | **Major** | ACCEPTED (SM, 2026-12-02), Major; MD1–MD8, MC1–MC8, MC10, MB2, AM-S5, AM-S8 pass on Windows (Edge) and phone; MD9 partly (F36 → M7c); MC9 partly (F40 → M7g); F35, F37–F41 carried to M7g |
 | M7g-1 The meeting comes alive | [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) | Medium | PASSED (SM, 2026-12-02), Medium; G1, G2, G4–G6, G8–G10 pass; G3 partly (F44), G7 partly (F49); merged PR #19 |
-| M7g-2a The conversation | [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) | Medium | AWAITING FOUNDER (Windows checklist A1–A10). CI green on 972ab0f (2026-12-03, first run after the PR was reopened) |
+| M7g-2a The conversation | [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) | Medium | Founder re-test 2026-12-03: A3, A6, A7 pass, Meet the team once passes; F51, F52, F53, F48 failed and are fixed in the fix round of 3 Dec. AWAITING re-test R1–R6, then A5, A8, A9, A10 |
