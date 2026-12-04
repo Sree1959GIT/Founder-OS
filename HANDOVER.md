@@ -11,7 +11,20 @@
 - **Review:** every PR must pass the 4 gates in "Review gates" below
 - **Last updated:** 2026-12-04 09:55 UTC (M7g-2b fix round for the founder re-test F55–F58; PR #21 updated)
 
-## Current session (M7g-2b, started 2026-12-04 03:04 UTC, branch `claude/sweet-bell-2u1i4m`)
+## Current session (M7g-2b rebuild to MEETING_SPEC, started 2026-12-04 14:27 UTC, branch `claude/sweet-bell-2u1i4m`)
+Scope: `docs/design/MEETING_SPEC.md` §1–7 and §9 (founder, 4 Dec), F59–F63. §8 (memory across days) and G11 are the NEXT session (a seam is left). Golden conversations G1–G10, G12 with team approval ON.
+- [ ] 1. Role cards as data (`app/agents/role_cards.json`), read into every agent turn (§3)
+- [ ] 2. ONE floor state machine (`app/conversation/floor.py`: ADVISOR, AGENT(x), ROUND, CLOSING, CLOSED) owns who speaks; the ad-hoc session flags it replaces are removed (§5)
+- [ ] 3. Charter (objective, decision type, done when, time box, constraints) on screen and the one time-box offer (§2)
+- [ ] 4. Agenda phases: open, findings (Librarian, Financial Analyst, Market Scout, others), challenge, options incl. wait, pre-mortem (Thorough), recommendation with confidence, decide (§4)
+- [ ] 5. Close: "finish or stop now", one summary, up to 3 next actions, one reminder; no loops; no filler (§5, §7; F59, F60, F62)
+- [ ] 6. Models and privacy: one-to-one and explore follow the member's setting; at most one approval per meeting (§9; F63)
+- [ ] 7. Golden tests G1–G10, G12; frontend charter; full checks; self-review; HANDOVER; PR; CI
+
+### Progress log
+- 14:27 Oriented (HANDOVER, GOAL_PROMPT, spec, meeting code); plan written.
+
+## Previous session (M7g-2b, started 2026-12-04 03:04 UTC, branch `claude/sweet-bell-2u1i4m`)
 Scope: brief `docs/design/M7G2_BRIEF.md` §M7g-2b items 1–6, plus F54. Tested with team approval ON (`cloud_only` with a key, as on the founder's PC) as well as `never`.
 - [x] 1. Agents speak their own findings (1–2 sentences, own voice, numbers only from the engine); the Advisor chairs (R5: after "No", the Financial Analyst answers, not the Advisor)
 - [x] 2. Moderation: one speaker at a time, interruptions to the Advisor first ("That's one for the Financial Analyst"), stay on topic after ~4 one-to-one turns or an off-topic turn
