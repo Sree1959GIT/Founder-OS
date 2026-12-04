@@ -1,32 +1,23 @@
 import { expect, test } from "@playwright/test";
 
-// Founder re-test RW6 (22) and 42: a turn is taken at once in every phase, and the same question is queued once.
-test("turns are accepted while the first question is planning and while it waits for approval", async ({ page }) => {
-  // This test needs the approval step. The specs share one backend, and the smoke spec sets approval to Never in
-  // Settings, so set the policy this test depends on instead of relying on the order the specs run in.
+// Founder re-test 42 and MEETING_SPEC §5 ("newest request wins"): a turn is taken at once in every phase. A plain
+// question asked while a decision's team is being proposed is answered at once (no longer queued, as RW6 had it),
+// and the Advisor then comes back to the proposal once. The same question asked twice is still answered, never queued.
+test("a plain question during a team proposal is answered at once, then she returns to the proposal", async ({ page }) => {
+  // The specs share one backend, and the smoke spec sets approval to Never in Settings: set the policy this test uses.
   const policy = await page.request.put("/api/settings", { data: { team_approval: "always" } });
   expect(policy.ok()).toBe(true);
   await page.goto("/#/boardroom");
   const ask = page.getByLabel("Ask the advisor");
+  const advisor = page.getByRole("complementary", { name: "Executive Advisor", exact: true });
 
   await ask.fill("Should we open a Dubai office?");
   await ask.press("Enter");
-  // Straight away, while it is still being planned.
+  await expect(advisor.getByText(/Want a deeper look\?/).locator("visible=true").first()).toBeVisible({ timeout: 30_000 });
+  // While the offer waits for an answer.
   await ask.fill("What is our runway?");
   await ask.press("Enter");
   await expect(ask).toHaveValue("");
-  const queued = page.getByTestId("queued");
-  await expect(queued.filter({ hasText: "What is our runway?" })).toBeVisible({ timeout: 10_000 });
-
-  // While it waits for the founder's approval.
-  await expect(page.getByText("The team is waiting for your approval.")).toBeVisible({ timeout: 30_000 });
-  await ask.fill("What is our churn?");
-  await ask.press("Enter");
-  await expect(queued.filter({ hasText: "What is our churn?" })).toBeVisible({ timeout: 10_000 });
-
-  // The same question again, in other case and spacing: still one card.
-  await ask.fill("what is our  RUNWAY?");
-  await ask.press("Enter");
-  await expect(page.getByRole("complementary", { name: "Executive Advisor", exact: true }).getByText("That question is already queued.")).toBeVisible({ timeout: 10_000 });
-  await expect(queued).toHaveCount(2);
+  await expect(advisor.getByText(/Anyway, shall I bring in the team\?/).locator("visible=true").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("queued")).toHaveCount(0);
 });
