@@ -28,6 +28,7 @@ Scope: brief `docs/design/M7G2_BRIEF.md` §M7g-2b items 1–6, plus F54. Tested 
 - 03:22 Frontend: Close meeting and the empty table, Continue the intros, F38, F39, F41, F43; 9 tests in `src/components/m7g2b.test.tsx`.
 - 03:27 F54 and scenarios B1–B5 (team approval on).
 - 03:35 Full checks green (backend 1751 passed, 1 skipped; vitest 149; Playwright 17; lint, tsc, build). Self-review: 3 findings (finish-or-move-on asked after closing; "no memo" read as memo; closed meeting not kept over F5), all fixed with tests.
+- 03:50 PR #21 open. Windows CI: Continue the intros pressed right after Skip intro was ignored while the cut line wound down; it now waits up to 2 s for it.
 
 ## Previous session (M7g-2a fix round, 2026-12-03 06:50 UTC, same branch; M7g-2b NOT started)
 Founder re-test of 3 Dec: A3, A6, A7 pass; Meet the team no longer starts twice. Fixed, each with tests:

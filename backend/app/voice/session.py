@@ -1374,7 +1374,12 @@ class VoiceSession:
     async def _continue_intros(self, turn: TurnMetric | None) -> None:
         """M7g-2b (F47): "Continue the intros" / "introduce the rest of the team": the agents a skipped introduction
         did not reach. With nobody left, the whole team again ("From the beginning")."""
-        if self._intro_playing():
+        # Pressed right after Skip intro, the cut line may still be winding down (slow machines): give it a moment.
+        for _ in range(100):
+            if not self._intro_playing():
+                break
+            await asyncio.sleep(0.02)
+        else:
             return
         left, self._intro_left = self._intro_left, []
         if not left:
