@@ -1371,6 +1371,12 @@ class ConversationManager:
         (The voice asks "Shall I let <speaker> finish the point, or stop now?" before it sends the close.)"""
         running = self._running(session)
         researching = False
+        for beside in session.beside.values():  # §5: a one-to-one answer beside the team goes quiet too
+            run = self.orchestrator.runs.get(beside)
+            if run is not None and run.task is not None and not run.task.done():
+                session.superseded.add(beside)
+                self.orchestrator.cancel(beside)
+        session.beside.clear()
         if running is not None:
             session.superseded.add(running.run_id)
             if running.solo or running.run_id in session.exploring or self._pending_agreement(running):

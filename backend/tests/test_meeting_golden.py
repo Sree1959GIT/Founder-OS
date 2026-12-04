@@ -476,5 +476,10 @@ async def test_while_the_team_works_the_agent_answers_at_once_or_says_it_is_busy
     await manager.turn("s", "Can I speak to the Financial Analyst?")
     busy = await manager.turn("s", "What are you finding?")
     assert busy.talking_to == "financial_analyst" and BUSY in manager.session("s").narration
+    await manager.turn("s", "Can I speak to Market Scout?")
+    beside = await manager.turn("s", "Are rents going up there?")
+    await manager.turn("s", "Close the meeting.")  # stop now: the answer beside the team goes quiet too
+    side = manager.orchestrator.runs[beside.run_id]
+    assert beside.run_id in manager.session("s").superseded and (side.cancel_requested or side.task.done())
     gate.set()
-    assert (await finished(manager, team.run_id)).status == "done"
+    await finished(manager, team.run_id)
