@@ -7,11 +7,25 @@
 
 ## Quick status
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
-- **Next milestone:** M7g-2a "the conversation" is DONE on `claude/fervent-hawking-1y6uwi` ([Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20), AWAITING the founder's Medium gate: checklist "Windows verification checklist (M7g-2a)" below). Then M7g-2b "the meeting" (Major gate), then M7c. M7g-1 PASSED its Medium gate (2026-12-02, [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) merged). M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
+- **Next milestone:** **M7g-2b "the meeting"** (Major gate), IN PROGRESS on `claude/sweet-bell-2u1i4m`. M7g-2a PASSED its Medium gate (SM, 2026-12-03, [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) merged). Then M7c. M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-12-03 07:25 UTC (M7g-2a fix round after the founder's re-test of 3 Dec: F51, F52, F53, F48 and answers 1–2; awaiting re-test R1–R6 plus A5, A8, A9, A10)
+- **Last updated:** 2026-12-04 03:05 UTC (M7g-2b session started)
 
-## Current session (M7g-2a fix round, 2026-12-03 06:50 UTC, same branch; M7g-2b NOT started)
+## Current session (M7g-2b, started 2026-12-04 03:04 UTC, branch `claude/sweet-bell-2u1i4m`)
+Scope: brief `docs/design/M7G2_BRIEF.md` §M7g-2b items 1–6, plus F54. Tested with team approval ON (`cloud_only` with a key, as on the founder's PC) as well as `never`.
+- [ ] 1. Agents speak their own findings (1–2 sentences, own voice, numbers only from the engine); the Advisor chairs (R5: after "No", the Financial Analyst answers, not the Advisor)
+- [ ] 2. Moderation: one speaker at a time, interruptions to the Advisor first ("That's one for the Financial Analyst"), stay on topic after ~4 one-to-one turns or an off-topic turn
+- [ ] 3. One challenge round per decision (Devil's Advocate challenges, the owner replies once, the Advisor sums up)
+- [ ] 4. Closing the meeting (F50): phrases + Close meeting button, "still working" check, 2–3 sentence summary, memo or keep open, the team leaves
+- [ ] 5. Resume (F47 Continue the intros / From the beginning / by voice; F49 "As I was saying" or "Shall I finish the summary, or move on?")
+- [ ] 6. Fixes F38, F39, F41, F43
+- [ ] F54 `scripts/voice_scenarios.py` creates its log subfolder; scenarios for items 1–4
+- [ ] Wrap-up: full checks, self-review, HANDOVER, PR, CI
+
+### Progress log
+- 03:04 Oriented; M7g-2a gate recorded; plan written.
+
+## Previous session (M7g-2a fix round, 2026-12-03 06:50 UTC, same branch; M7g-2b NOT started)
 Founder re-test of 3 Dec: A3, A6, A7 pass; Meet the team no longer starts twice. Fixed, each with tests:
 - [x] **F51** Home greeting not spoken: the greeting was sent while the browser was still asking for the mic (no socket yet) and was dropped. `VoiceClient.control` now queues it until the socket is ready (`lib/voice.ts`; `lib/voiceGreet.test.ts`).
 - [x] **F52** Explore announced a team: the explore run's "Team: …" line set off the intros (and, with an approval policy, "This needs your approval"). An exploring lookup now says only "Let me check the numbers.", then the short answer and one question back (`manager._narrate`, kind `check`).
@@ -52,8 +66,8 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 | M7a | AI model settings | DONE (merged, PR #13; Medium gate 2026-11-26: AM1–AM7 pass, AM8 partly). Fix round 2 (F4–F8, F12) merged (PR #14). Fix round 3 (F4b, F7b, F8b, F12b, F13) merged (PR #15). Fix round 4 (F7c, F8c, F13b, F14–F17) on `claude/bold-tesla-cibyyq`, awaiting re-test AM-S1–AM-S8 | Settings → AI model card (8 presets, Test key with a 15 s limit, green chip, plain-English errors), Fernet keys per workspace, deep-work routing with Qwen fallback, `scripts/ensure_secret.py`, arm64 CI job, `docs/ARM64.md` |
 | M7b | Decision Room UI redesign: Welcome screen and Glass Boardroom, desktop and phone | DONE (merged, PR #17; Major gate ACCEPTED 2026-12-02) | Brief `docs/design/M7B_DESIGN_BRIEF.md`. F8d, F19, F9, F18 fixed; Welcome (cream), Boardroom (navy glass, table, faces, options, live caption), phone layout at 390 px, Lite mode, model card polish |
 | M7g-1 | The meeting comes alive: name and pronunciation, opening greeting, one-by-one intros, a voice per agent, Join in, face strip in the LIVE bar, F35, F40 | DONE (merged, PR #19; Medium gate PASSED 2026-12-02) | Brief `docs/design/M7G_BRIEF.md`. G3 partly (F44 → M7g-2a), G7 partly (F49 → M7g-2b) |
-| M7g-2a | The conversation: start from Home (F45), explore → intent → agree the team, talk to one agent (F46), natural speech (F37), one voice at a time (F48), ask the name once (F44), reset_demo keeps profile and AI model (F42), Join in restores the mic mode | DONE (PR open, AWAITING the Medium gate) | Brief `docs/design/M7G2_BRIEF.md` §M7g-2a. Medium gate. Checklist A1–A10 below |
-| M7g-2b | The meeting: agents report their own findings, the Advisor moderates, one challenge round, closing the meeting (F50), resume (F47, F49), F38, F39, F41, F43 | NOT STARTED | Brief `docs/design/M7G2_BRIEF.md` §M7g-2b. Major gate; the Members Beta sign-off moves to after M7f |
+| M7g-2a | The conversation: start from Home (F45), explore → intent → agree the team, talk to one agent (F46), natural speech (F37), one voice at a time (F48), ask the name once (F44), reset_demo keeps profile and AI model (F42), Join in restores the mic mode | DONE (merged, PR #20; Medium gate PASSED 2026-12-03) | Brief `docs/design/M7G2_BRIEF.md` §M7g-2a. Medium gate. Checklist A1–A10 below |
+| M7g-2b | The meeting: agents report their own findings, the Advisor moderates, one challenge round, closing the meeting (F50), resume (F47, F49), F38, F39, F41, F43, F54 | IN PROGRESS | Brief `docs/design/M7G2_BRIEF.md` §M7g-2b. Major gate; the Members Beta sign-off moves to after M7f |
 | M7g-3 | Parked: richer agent-to-agent debate, short interjections, Quick/Thorough with time estimate, Geopolitical Analyst | PARKED (may move after the beta) | See "Parking lot" |
 | M7c | Invite login and per-member encrypted workspaces | NOT STARTED | |
 | M7d | Oracle Cloud Always Free Arm VM deploy behind Cloudflare HTTPS | NOT STARTED | |
@@ -92,7 +106,7 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 | M7e Data lifecycle, DPDP | Medium |
 | M7f Onboarding | Medium |
 | M7g-1 The meeting comes alive | Medium |
-| M7g-2a The conversation | Medium |
+| M7g-2a The conversation | [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) | Medium | PASSED (SM, 2026-12-03), Medium; A1–A7, A9, R1–R6 pass; merged PR #20; carried: F54, A8 name flow re-check |
 | M7g-2b The meeting | **Major** |
 | M7g-3 (parked) | to be set when scheduled |
 | M7h Key ring & smart routing | Medium (proposed, founder to confirm) |
@@ -149,6 +163,10 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 - **F39.** Double-click a panel edge resets its size. → **M7g-2b**
 - **F40.** Space never touches the mic outside the Boardroom; on memo pages it scrolls. → **M7g-1**
 - **F41.** Remove an entry from the Prioritisation Matrix; unscored bubbles never hide each other. → **M7g-2b**
+
+### New from the M7g-2a gate (2026-12-03), with target milestone
+- **F54.** `scripts/voice_scenarios.py` fails when its log subfolder does not exist; it must create it. → **M7g-2b**
+- **A8 re-check.** The name asked once (second half of A8) was not confirmed; re-check in the M7g-2b checklist. → **M7g-2b**
 
 ### New from the M7g-1 gate (2026-12-02), with target milestone
 - **F42.** reset_demo keeps profile.json and ai_model.json, like ui_settings.json. → **M7g-2a**
