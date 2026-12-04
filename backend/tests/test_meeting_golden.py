@@ -462,8 +462,9 @@ async def test_while_the_team_works_the_agent_answers_at_once_or_says_it_is_busy
     await proposed(manager, "s")
     await manager.turn("s", "Go ahead")
     team = manager.orchestrator.runs[decide.run_id]
-    for _ in range(200):
-        if "financial_analyst" in manager._working_in(team):
+    for _ in range(500):
+        working = manager._working_in(team)
+        if "financial_analyst" in working and "market_scout" not in working:  # she has done her part; he has not
             break
         await asyncio.sleep(0.02)
     await manager.turn("s", "Can I speak to Market Scout?")
