@@ -66,6 +66,7 @@ DEEPER = "Want a deeper look? I can have the team work on it."  # §1.2: the tea
 RETURN_TO_PROPOSAL = "Anyway, shall I bring in the team?"  # §5: after a plain question asked during a proposal
 LEFT_THERE = "Okay, we'll leave it there."
 KEEP_DELIBERATING = "Of course. Let's keep going."
+BUSY = "I'm in the middle of the numbers; give me a moment."  # §5: asked one-to-one while busy in the team's work
 NOTHING_TO_STOP = "The team has already finished, so there's nothing to stop."
 _CHANGE_WORDS = re.compile(
     r"^(?:(?:actually|also|and|so|wait|ok|okay|please|sorry)[,\s]+)*(?:assume|assuming|make it|change it to|use)\s+",
@@ -262,6 +263,7 @@ class Session:
         self.offering: dict[str, str] = {}  # run -> "offer" | "resume": ask before proposing its team (§1.2, §5)
         self.deeper: dict[str, AgentEvent] = {}  # run -> its planned team, proposed once the owner says yes
         self.return_after: dict[str, str] = {}  # run -> the paused decision: "Anyway, shall I bring in the team?"
+        self.beside: dict[str, str] = {}  # agent -> its one-to-one answer running beside the team's work (§5)
 
     @property
     def talking_to(self) -> str | None:
@@ -859,6 +861,16 @@ class ConversationManager:
             session.superseded.add(running.run_id)
             self.orchestrator.cancel(running.run_id)
             running = None
+        if (
+            session.talking_to
+            and running is not None
+            and not busy
+            and self._for_the_agent(text)
+            and not (self._gives_inputs(running, text))
+        ):
+            # §5: while the team works, a one-to-one question is answered at once by that agent (beside the team, which
+            # carries on), or, if that agent is busy in the team's work, "I'm in the middle of the numbers; …".
+            return self._beside_team(session, running, text)
         exploring = running is not None and running.run_id in session.exploring and self.agree_team
         if running is not None and exploring and (intent_of(text) == "decision" or is_decision_question(text)):
             # F53: a decision said while an exploring lookup is still answering takes over at once (the lookup is
@@ -1200,6 +1212,35 @@ class ConversationManager:
         outcome = self._reply(session, rules, reply, session.run_id)
         self._say(session, meet.talk_opening(agent), kind="talk", speaker=agent)
         return outcome.model_copy(update={"talking_to": agent})
+
+    def _working_in(self, run: RunContext) -> set[str]:
+        """The agent types of `run`'s team that have started and not yet finished."""
+        kinds = {i.id: i.type for i in (run.plan.team if run.plan is not None else [])}
+        history = self.bus.history(run.run_id)
+        started = {e.agent_id for e in history if e.type == "agent.spawned"}
+        ended = {e.agent_id for e in history if e.type == "agent.done"}
+        return {kinds.get(a or "", "") for a in started - ended} - {""}
+
+    def _beside_team(self, session: Session, team: RunContext, text: str) -> TurnOutcome:
+        """§5: the one agent answers now, beside the team's run, which stays the session's run (the queue, the
+        stop question and the team's own answer are unchanged). Its earlier answer still going is replaced."""
+        agent = session.floor.agent or "advisor"
+        rules = Classified(kind="answerable_now", by="rules")
+        if agent in self._working_in(team):
+            self._say(session, BUSY, kind="busy", speaker=agent)
+            outcome = self._reply(session, rules, "", team.run_id)
+            return outcome.model_copy(update={"talking_to": agent})
+        earlier = session.beside.pop(agent, None)
+        run = self.orchestrator.runs.get(earlier) if earlier else None
+        if run is not None and run.task is not None and not run.task.done():
+            session.superseded.add(run.run_id)
+            self.orchestrator.cancel(run.run_id)
+        asked, more = session.asked, session.more
+        outcome = self._ask_one(session, text)
+        session.run_id, session.asked, session.more = team.run_id, asked, more  # the team's run stays the session's
+        if outcome.run_id:
+            session.beside[agent] = outcome.run_id
+        return outcome
 
     def _ask_one(self, session: Session, text: str) -> TurnOutcome:
         """The founder's question to the one agent they asked for: that agent alone, with its own prompt and tools."""

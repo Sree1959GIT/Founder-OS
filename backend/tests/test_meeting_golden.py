@@ -437,3 +437,43 @@ async def test_g10_close_mid_speech_finish_lets_that_one_point_end(finance: Any)
         no_loops(wire, voices)
     finally:
         await session.close()
+
+
+# --- §5: while the team works, a one-to-one question is answered at once ----------------------------------------------
+async def test_while_the_team_works_the_agent_answers_at_once_or_says_it_is_busy(finance: Any) -> None:
+    from app.conversation.manager import BUSY
+    from tests.test_m7g2a import proposed
+    from tests.test_m7g2b import lane as plain_lane
+    from tests.test_voice_round2 import finished
+
+    manager = plain_lane(finance)
+    gate = asyncio.Event()
+    provider = manager.orchestrator.router.local
+    complete = provider._complete
+
+    async def held(*args: Any, **kwargs: Any) -> Any:
+        system = str(args[0][0].content) if args and args[0] else ""
+        if "You are the Financial Analyst" in system and not gate.is_set():
+            await asyncio.wait_for(gate.wait(), 10)  # the team's numbers take a while
+        return await complete(*args, **kwargs)
+
+    provider._complete = held  # type: ignore[method-assign]
+    decide = await manager.turn("s", "Should we open an office in Dubai?")
+    await proposed(manager, "s")
+    await manager.turn("s", "Go ahead")
+    team = manager.orchestrator.runs[decide.run_id]
+    for _ in range(200):
+        if "financial_analyst" in manager._working_in(team):
+            break
+        await asyncio.sleep(0.02)
+    await manager.turn("s", "Can I speak to Market Scout?")
+    asked = await manager.turn("s", "Who are our rivals there?")
+    assert asked.run_id != team.run_id and manager.orchestrator.runs[asked.run_id].solo == "market_scout"
+    assert manager.session("s").run_id == team.run_id  # the team carries on as the session's run
+    await finished(manager, asked.run_id)
+    assert not team.task.done()  # answered at once, beside the team
+    await manager.turn("s", "Can I speak to the Financial Analyst?")
+    busy = await manager.turn("s", "What are you finding?")
+    assert busy.talking_to == "financial_analyst" and BUSY in manager.session("s").narration
+    gate.set()
+    assert (await finished(manager, team.run_id)).status == "done"

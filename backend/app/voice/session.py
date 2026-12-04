@@ -1708,6 +1708,18 @@ class VoiceSession:
             kind = event.data.get("kind") if event.type == "narration" else None
             if kind == "talk":
                 continue  # said right after the Advisor's hand-over line (`_talk_opening`), never before it
+            if kind == "busy":
+                # §5: the agent itself says it is busy in the team's work, in its own voice.
+                speaker = str(event.data.get("speaker") or HOST)
+                await self._say(
+                    "conversation",
+                    str(event.data.get("text", "")),
+                    event.run_id,
+                    self.current_turn,
+                    keep=True,
+                    speaker=speaker,
+                )
+                continue
             if kind in ("agree", "deeper"):
                 # M7g-2a: the team proposal ("Anyone else, or fewer?"); MEETING_SPEC §1.2: "Want a deeper look?".
                 text = str(event.data.get("text", ""))
