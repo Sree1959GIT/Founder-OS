@@ -40,6 +40,7 @@ from app.agents.runtime import (
     AgentResult,
     AgentRunner,
     Plan,
+    _plan_decision,
     _team,
     advise,
     honest_status,
@@ -312,6 +313,11 @@ class AgentOrchestrator:
         run = self.runs[state["run_id"]]
         started = time.perf_counter()
         the_plan = run.plan_override or await plan(state["message"], self.router, self.decisions)
+        if run.agree and run.plan_override is None and the_plan.intent != "decision":
+            # F55 (founder re-test, 4 Dec): the lane heard a decision ("Can we open dubai office?") and the team
+            # must be agreed first. The intent model may still call it "finance", which skipped the agreement and,
+            # with a local team and `cloud_only`, ran it at once. A decision to agree is planned as a decision.
+            the_plan = await _plan_decision(state["message"], self.router, "lane: a decision to agree", None)
         if the_plan.intent == "decision" and the_plan.frame is None:
             ctx = self.ctx_factory("")
             frame = await asyncio.to_thread(build_frame, state["message"], ctx, the_plan.decision_type)

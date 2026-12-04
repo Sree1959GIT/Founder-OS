@@ -182,6 +182,7 @@ class VoiceConfig:
     # M7g-2b (brief items 1, 3): a decision is reported at the table, each agent in its own voice, with one challenge
     # round and the Advisor's sum-up. Off: the Advisor's single summary (the M5 to M7g-2a voice tests keep it off).
     meeting: bool = False
+    close_remind_s: float = 20.0  # F58: one reminder when "memo or keep open?" goes unanswered this long
 
 
 @dataclass
@@ -296,6 +297,7 @@ class VoiceSession:
         self._challenged: set[str] = set()  # decisions (their topic) that have had their one challenge round
         self._intro_left: list[str] = []  # F47: the agents a skipped introduction did not reach
         self._intro_run: str | None = None
+        self._close_remind: asyncio.Task[Any] | None = None  # F58: the one reminder of the closing question
         self._finish_or_move: list[_Say] | None = None  # F49: the cut summary, while she asks "finish, or move on?"
         self._last_outcome: Any = None  # the lane's outcome of the turn being taken
 
@@ -779,6 +781,11 @@ class VoiceSession:
 
     async def _turn(self, text: str, end_t: float, stt_ms: float | None, speech_ms: float = 0.0) -> None:
         self._last_outcome = None
+        if self._close_remind is not None and boardroom.meeting_command(text) != "close":
+            # F58: the founder said something: no reminder after it (it is at most one, and only into silence).
+            # Close pressed again is ignored by the lane, so it leaves the reminder as it is.
+            self._close_remind.cancel()
+            self._close_remind = None
         try:
             await self._take_turn(text, end_t, stt_ms, speech_ms)
         finally:
@@ -810,6 +817,17 @@ class VoiceSession:
         if outcome is not None and (outcome.go_to or (outcome.talking_to and outcome.talking_to != "advisor")):
             return True
         return intent_of(text) in ("decision", "explore", "talk_to")
+
+    async def _remind_close(self, ref: str) -> None:
+        """F58: "Memo, or keep it open for later?" once, after a silence; then she waits without a word."""
+        await asyncio.sleep(0)
+        await self._answers_idle.wait()  # the summary and its question are said first
+        await asyncio.sleep(self.config.close_remind_s)
+        await self._answers_idle.wait()
+        asked = self.manager.session(self.session_id).asked
+        if asked is not None and asked.kind == "close_next" and asked.ref == ref:
+            await self._say("conversation", boardroom.CLOSE_REMIND, None, None, keep=True)
+        self._close_remind = None
 
     async def _ask_finish_or_move(self) -> None:
         await asyncio.sleep(0)
@@ -905,6 +923,9 @@ class VoiceSession:
         elif outcome.reply and outcome.spoken:
             # M7g-2b (F50): the closing summary. Its figures are code's, from the decision frame, said the spoken way.
             await self._say("answer", outcome.reply, None, turn, keep=True, first=True, spoken=outcome.spoken)
+            asked = self.manager.session(self.session_id).asked
+            if asked is not None and asked.kind == "close_next":
+                self._close_remind = self._spawn(self._remind_close(asked.ref))
         elif outcome.reply:
             await self._say("conversation", outcome.reply, outcome.run_id, turn, keep=True, first=True)
             if not outcome.started_run:

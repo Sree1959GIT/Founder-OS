@@ -62,13 +62,26 @@ _HIRES = re.compile(
 )
 # A place the founder explored: the capitalised words after "in", "about", "on" ("What's the situation in Dubai?").
 _PLACE = re.compile(r"\b(?:in|about|on|for|around|with)\s+(?:the\s+)?(?P<place>[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*){0,2})")
-_SHOULD = re.compile(r"^(?:(?:so|ok|okay|and|now|then)[,\s]+)*(?:should|shall)\s+(?:we|i)\s+(?P<what>.+?)\s*\??$", re.I)
+_SHOULD = re.compile(
+    r"^(?:(?:so|ok|okay|and|now|then)[,\s]+)*(?:should|shall|can|could)\s+(?:we|i)\s+(?P<what>.+?)\s*\??$", re.I
+)
+# F55: typed in lower case, "Can we open dubai office?" still names a place: the word before "office".
+_OFFICE_WORD = re.compile(
+    r"\bopen(?:ing)?\s+(?:an?\s+|the\s+|our\s+)?(?:(?:small|new|big|first|second)\s+)?(?P<place>[a-z][\w'-]+)\s+office\b",
+    re.I,
+)
+_NOT_PLACES = {"an", "a", "the", "our", "small", "new", "big", "local", "sales", "regional", "satellite", "branch"}
 
 
 def place_in(text: str) -> str:
     """The place or subject an exploring question is about: "What's the situation in Dubai?" -> "Dubai"."""
     found = [m["place"] for m in _PLACE.finditer(text.strip())]
-    return found[-1].strip() if found else ""
+    if found:
+        return found[-1].strip()
+    office = _OFFICE_WORD.search(text)
+    if office is not None and office["place"].lower() not in _NOT_PLACES:
+        return office["place"][:1].upper() + office["place"][1:]
+    return ""
 
 
 def _as_action(what: str) -> str:
@@ -105,6 +118,10 @@ def restate(text: str, place: str = "") -> Restated:
             return Restated(question, f"So the question is: {question.rstrip('.!? ')}. {WORTH_IT}")
         what = should["what"]
     action = _as_action(what)
+    place = place or place_in(text)
+    if place and place.lower() in action.lower() and place not in action:
+        action = re.sub(rf"\b{re.escape(place.lower())}\b", place, action, flags=re.I)  # "dubai" -> "Dubai"
+        action = re.sub(rf"^open {re.escape(place)} office$", f"open an office in {place}", action)
     if place and place.lower() not in action.lower():
         action = f"{action} in {place}"
     return Restated(f"Should we {action}?", f"So the question is whether to {action}. {WORTH_IT}")

@@ -9,7 +9,7 @@
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
 - **Next milestone:** **M7g-2b "the meeting"** (Major gate), DONE on `claude/sweet-bell-2u1i4m`, PR [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21) open, AWAITING the founder's Major gate (checklist "Windows verification checklist (M7g-2b)" below). M7g-2a PASSED its Medium gate (SM, 2026-12-03, [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) merged). Then M7c. M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-12-04 03:40 UTC (M7g-2b wrapped up; PR open)
+- **Last updated:** 2026-12-04 09:55 UTC (M7g-2b fix round for the founder re-test F55–F58; PR #21 updated)
 
 ## Current session (M7g-2b, started 2026-12-04 03:04 UTC, branch `claude/sweet-bell-2u1i4m`)
 Scope: brief `docs/design/M7G2_BRIEF.md` §M7g-2b items 1–6, plus F54. Tested with team approval ON (`cloud_only` with a key, as on the founder's PC) as well as `never`.
@@ -21,6 +21,7 @@ Scope: brief `docs/design/M7G2_BRIEF.md` §M7g-2b items 1–6, plus F54. Tested 
 - [x] 6. Fixes F38, F39, F41, F43
 - [x] F54 `scripts/voice_scenarios.py` creates its log subfolder; scenarios for items 1–4
 - [x] Wrap-up: full checks, self-review, HANDOVER, PR, CI
+- [x] Fix round (founder re-test 4 Dec): F55, F56, F57, F58, each with a test of the founder's sequence (approval ON) and a rapid repeated-input test
 
 ### Progress log
 - 03:04 Oriented; M7g-2a gate recorded; plan written.
@@ -29,6 +30,8 @@ Scope: brief `docs/design/M7G2_BRIEF.md` §M7g-2b items 1–6, plus F54. Tested 
 - 03:27 F54 and scenarios B1–B5 (team approval on).
 - 03:35 Full checks green (backend 1751 passed, 1 skipped; vitest 149; Playwright 17; lint, tsc, build). Self-review: 3 findings (finish-or-move-on asked after closing; "no memo" read as memo; closed meeting not kept over F5), all fixed with tests.
 - 03:50 PR #21 open. Windows CI: Continue the intros pressed right after Skip intro was ignored while the cut line wound down; it now waits up to 2 s for it.
+- 09:20 Founder re-test (4 Dec): F55–F58 blocking. Fix round started on the same branch.
+- 09:50 Fixed, with `backend/tests/test_m7g2b_retest.py` (29 tests, `always` and `cloud_only`) and 2 frontend tests: F55 a decision to agree is always planned as a decision (the intent model called "Can we open dubai office?" a finance question, which skipped the agreement); lower-case "dubai office" names its place; a talk request (said or a face tapped) pauses a pending proposal, which is proposed again when you are back with the Advisor; a new decision replaces a pending one; a paused proposal never runs. F56 while talking to one agent, that agent answers every question (its own earlier answer still going is replaced); "Advisor, …" goes to her. F57 memo, close and "keep it open" go to the Advisor, whoever you talk to. F58 one closing summary; more presses or close words are ignored; one reminder after 20 s of silence, then silence; the Close meeting button ignores presses for 15 s; Voice off pressed while the voice is starting no longer lets it start.
 
 ## Previous session (M7g-2a fix round, 2026-12-03 06:50 UTC, same branch; M7g-2b NOT started)
 Founder re-test of 3 Dec: A3, A6, A7 pass; Meet the team no longer starts twice. Fixed, each with tests:
@@ -111,8 +114,7 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 | M7e Data lifecycle, DPDP | Medium |
 | M7f Onboarding | Medium |
 | M7g-1 The meeting comes alive | Medium |
-| M7g-2a The conversation | [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) | Medium | PASSED (SM, 2026-12-03), Medium; A1–A7, A9, R1–R6 pass; merged PR #20; carried: F54, A8 name flow re-check (→ M7g-2b) |
-| M7g-2b The meeting | [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21) | **Major** | AWAITING FOUNDER |
+| M7g-2a The conversation | Medium |
 | M7g-2b The meeting | **Major** |
 | M7g-3 (parked) | to be set when scheduled |
 | M7h Key ring & smart routing | Medium (proposed, founder to confirm) |
@@ -177,6 +179,12 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 - **F40.** Space never touches the mic outside the Boardroom; on memo pages it scrolls. → **M7g-1**
 - **F41.** Remove an entry from the Prioritisation Matrix; unscored bubbles never hide each other. → **M7g-2b**
 
+### New from the M7g-2b re-test (2026-12-04): fixed in the fix round, to re-test (R1–R4 below)
+- **F55.** Overlapping requests: a talk request during the proposal; later the team ran without agreement. → fixed, re-test R1
+- **F56.** The Advisor barged into a one-to-one ("You're asking for the Market Scout, but there are no findings…"). → fixed, re-test R2
+- **F57.** Memo, close, stop and "keep it open" went to the agent being talked to. → fixed, re-test R3
+- **F58.** Closing looped: the summary repeated on every Close press. → fixed, re-test R4
+
 ### New from the M7g-2a gate (2026-12-03), with target milestone
 - **F54.** `scripts/voice_scenarios.py` fails when its log subfolder does not exist; it must create it. → **M7g-2b**
 - **A8 re-check.** The name asked once (second half of A8) was not confirmed; re-check in the M7g-2b checklist. → **M7g-2b**
@@ -200,6 +208,9 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - (M7g-3) Geopolitical Analyst.
 
 ## Decisions made this session (M7g-2b, 2026-12-04)
+- **F55 scope:** while a team waits for your yes, a new decision replaces it, and a talk request (said, or a face tapped) pauses it ("I'll hold the decision until you're back with me."). Back with the Advisor ("Back to the Advisor", or a decision), it is proposed again and waits for a yes. A plain question asked during the proposal is still queued as before (founder rule RW6, kept by the e2e test); it never agrees the team.
+- **F56:** while you talk to one agent, it answers everything except a decision, a stop, a meeting command, or a turn that starts with "Advisor". A question over its unfinished answer replaces that answer. While a whole team is still working, a question still goes to the Advisor (left as it was; see Open questions).
+- **F58:** after the closing question, any turn that is not memo or keep leaves it open, and close words or presses are ignored until the next meeting. One reminder after `close_remind_s` (20 s) of silence; none after you speak.
 - **One-to-one questions run locally** (talk to one, hand-over): like the exploring lookup (F53) they are not a team, so they run on the local model and never wait for an approval. With `TEAM_APPROVAL=always` (or `cloud_only` and a cloud model) each one waited before.
 - **The meeting is only for a team agreed at the table** (`RunContext.agree`): hand-over and focus apply then, never to an old-style run.
 - **One challenge round per decision topic per voice session**; a reused or solo run has no meeting.
@@ -232,6 +243,8 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - Join in resumes the whole cut line (prefixed "As I was saying, "), not the exact word it stopped on.
 
 ## Open questions for founder
+- **(F56) Talking to one agent while the whole team is still working.** Today the Advisor answers, or queues the question, until the team finishes; the agent answers once it has. Should the agent answer at once, alongside the team?
+- **(F55) A plain question during the team proposal** is queued as before (RW6), not answered at once. Say if the newest question should win there too.
 - **(F8) Answering the slow-agent offer by voice.** The offer is spoken, but the answer is by button only ("Continue on Qwen on our server" / "Keep waiting"). Saying "continue on Qwen" would need a new turn type in the lane's classifier; worth it in M7b with the Boardroom, or now?
 - **(F12) "Cost nothing" aloud.** An all-Qwen decision shows "This decision cost nothing…" but does not say it, so the spoken flow stays short. Say if you want it spoken too.
 - **(M7h) Gate tier.** Recorded as Medium (proposed). Confirm.
@@ -246,6 +259,12 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 
 ## Windows verification checklist (M7g-2b, Major gate, about 35 minutes)
 Team approval stays ON as on your PC (`TEAM_APPROVAL=cloud_only` with your key). One voice at a time throughout.
+**Re-test of the fix round first (F55–F58), after the clean start in step 1**
+- **R1 (F55).** On Home type "Can we open dubai office?". Expected: "So the question is whether to open an office in Dubai…", a team with Market Scout, "Anyone else, or fewer?". While she says it, say "Can I speak to Market Scout?". Expected: "Sure, here's Market Scout. I'll hold the decision until you're back with me." and Market Scout greets you. Ask "What's the situation in Dubai?": Market Scout answers. Say "Okay" and "Yes": nothing moves to the boardroom and no team starts (the Activity panel shows no agents working). Say "Back to the Advisor": she proposes the team again and waits. Also: during a proposal, type a different decision ("Should we hire a sales lead in Pune?"): the new one is proposed, the old one never runs.
+- **R2 (F56).** Tap Market Scout's face. Ask "What's the situation in Dubai?", then at once "Who are our rivals there?". Expected: Market Scout answers in its own voice, the newest question; the Advisor says nothing. Say "Advisor, what is our runway?": she answers. A decision question goes to her too.
+- **R3 (F57).** After an agreed Dubai meeting finishes, tap Devil's Advocate, ask him something, then say "Can you create the memo?". Expected: the Advisor: "Writing the memo…" (Devil's Advocate does not answer). Repeat with "Close the meeting" and "Keep it open" while talking to him: the Advisor takes each. Say "Stop" while an agent answers: the Advisor stops it.
+- **R4 (F58).** In a finished meeting press **Close meeting** three times quickly. Expected: one summary and "Shall I write the memo, or keep this open for later?"; the button greys out; more presses or "Wrap up" say nothing. Stay silent: after about 20 s, one "Memo, or keep it open for later?", then silence. Say "keep it open": the agents leave. Press Voice off at any time: she stops at once, also if pressed just after turning voice on.
+
 **Clean start**
 1. Close every FounderOS tab. Stop `run.bat` (Ctrl+C). Then `git pull`, `python scripts/reset_demo.py`, start `run.bat` again, and open Edge **InPrivate** at the app. Expected: **Home** with the Advisor's face and her opening.
 **A full Dubai meeting**
@@ -355,4 +374,5 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | M7a fix round 4 (F7c, F8c, F13b, F14–F17) | [Sree1959GIT/Founder-OS#16](https://github.com/Sree1959GIT/Founder-OS/pull/16) | Light | MERGED; re-test 2026-11-26: AM-S1, AM-S4, AM-S6, AM-S7 pass; **AM-S3 partly**: the backend logs "Slow check: People & Ops 5.3 s of 3 s -> offer sent" but no offer appears on screen (now F8d, M7b); AM-S5 and AM-S8 to re-test in M7b |
 | M7b Decision Room UI redesign | [Sree1959GIT/Founder-OS#17](https://github.com/Sree1959GIT/Founder-OS/pull/17) | **Major** | ACCEPTED (SM, 2026-12-02), Major; MD1–MD8, MC1–MC8, MC10, MB2, AM-S5, AM-S8 pass on Windows (Edge) and phone; MD9 partly (F36 → M7c); MC9 partly (F40 → M7g); F35, F37–F41 carried to M7g |
 | M7g-1 The meeting comes alive | [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) | Medium | PASSED (SM, 2026-12-02), Medium; G1, G2, G4–G6, G8–G10 pass; G3 partly (F44), G7 partly (F49); merged PR #19 |
-| M7g-2a The conversation | [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) | Medium | Founder re-test 2026-12-03: A3, A6, A7 pass, Meet the team once passes; F51, F52, F53, F48 failed and are fixed in the fix round of 3 Dec. AWAITING re-test R1–R6, then A5, A8, A9, A10 |
+| M7g-2a The conversation | [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) | Medium | PASSED (SM, 2026-12-03), Medium; A1–A7, A9, R1–R6 pass; merged PR #20; carried: F54, A8 name flow re-check (→ M7g-2b) |
+| M7g-2b The meeting | [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21) | **Major** | Founder re-test 2026-12-04: F55–F58 blocking, fixed in the fix round of 4 Dec. AWAITING FOUNDER: re-test R1–R4, then the M7g-2b checklist |

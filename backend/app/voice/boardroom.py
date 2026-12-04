@@ -78,6 +78,52 @@ def wants_to_close(text: str) -> bool:
     return bool(CLOSE_MEETING.match(text.strip()))
 
 
+# --- F57: meeting commands are the Advisor's, whoever the founder is talking to ------------------------------------
+CLOSE_REMIND = "Memo, or keep it open for later?"  # F58: the one reminder when the closing question goes unanswered
+NO_MEMO_YET = "There's no finished decision to write up yet."
+PAUSED = "I'll hold the decision until you're back with me."  # F55: a talk request pauses a pending proposal
+MEMO_REQUEST = re.compile(
+    rf"^{_LEAD}(?:"
+    r"(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
+    r"(?:create|write(?:\s+up)?|draft|make|prepare|produce|generate|do|record|start)\b.{0,40}\bmemo\b"
+    r"|(?:the\s+)?memo(?:\s+please)?"
+    r"|(?:i'd like|i want|give me|let's have|let us have)\b.{0,20}\bmemo\b"
+    r")[\s.!?]*$",
+    re.I,
+)
+KEEP_OPEN = re.compile(
+    rf"^{_LEAD}(?:just\s+)?keep\s+(?:it|this|that|the\s+(?:decision|discussion|meeting))\s+open\b.*$", re.I
+)
+BACK_TO_ADVISOR = re.compile(
+    r"^(?:(?:ok|okay|so|right|thanks|thank you)[,.!\s]+)*(?:(?:let's|let us|can we|take me|bring me)\s+)?(?:go\s+)?"
+    r"back\s+to\s+(?:the\s+)?(?:advisor|adviser|whole team|team)\b[\s.,!?]*(?:please[\s.!?]*)?$",
+    re.I,
+)
+ADDRESS_ADVISOR = re.compile(
+    r"^(?:(?:hey|hi|ok|okay|so)[,\s]+)?(?:the\s+)?(?:advisor|adviser)\b[,.:!?\s]*(?P<rest>.*)$", re.I
+)
+
+
+def meeting_command(text: str) -> str | None:
+    """F57: "close" | "memo" | "keep": always the Advisor's, whoever the founder is talking to."""
+    said = text.strip().replace("\u2019", "'")
+    if wants_to_close(said):
+        return "close"
+    if MEMO_REQUEST.match(said):
+        return "memo"
+    if KEEP_OPEN.match(said):
+        return "keep"
+    return None
+
+
+def to_advisor(text: str) -> str | None:
+    """F56 (c): "Advisor, what's our runway?" addresses her by name: the rest of the turn ("" for her name alone)."""
+    if BACK_TO_ADVISOR.match(text.strip()):
+        return ""
+    match = ADDRESS_ADVISOR.match(text.strip())
+    return match["rest"].strip() if match else None
+
+
 def owner_of(text: str, team: list[str]) -> str | None:
     """The agent at the table whose part `text` is about, or None."""
     for agent, pattern in _OWNERS:

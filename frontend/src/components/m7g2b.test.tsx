@@ -83,6 +83,16 @@ describe("F50: closing the meeting", () => {
     expect(ws.send).not.toHaveBeenCalled();
   });
 
+  it("F58: a double click (or more) closes once", () => {
+    render(<BoardroomStage>{null}</BoardroomStage>);
+    const button = screen.getByTestId("close-meeting");
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(voice.sendText).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("close-meeting")).toBeDisabled();
+  });
+
   it("with voice off, Close meeting is sent as a typed turn", () => {
     voice.sendText.mockImplementation(() => false);
     render(<BoardroomStage>{null}</BoardroomStage>);

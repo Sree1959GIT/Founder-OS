@@ -130,10 +130,12 @@ export class VoiceClient {
       this.fail("Microphone not available: allow it in the browser and try again.");
       return;
     }
+    if (this.abandoned()) return; // F58: Voice off pressed while the mic was asked for: no socket, no voice
     this.captureCtx = new AudioContext();
     const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
     await this.captureCtx.audioWorklet.addModule(url);
     URL.revokeObjectURL(url);
+    if (this.abandoned()) return;
     const node = new AudioWorkletNode(this.captureCtx, "founderos-capture");
     node.port.onmessage = (e: MessageEvent<{ pcm: ArrayBuffer; level: number }>) => {
       this.on.onLevel(e.data.level);
@@ -151,6 +153,16 @@ export class VoiceClient {
     socket.onerror = () => this.fail("Voice connection failed: is the backend running?");
     socket.onclose = () => this.on.onState("off");
     this.socket = socket;
+  }
+
+  /** F58: Voice off always silences her, even pressed while the voice was still starting. */
+  private abandoned(): boolean {
+    if (!this.stopped) return false;
+    this.mic?.getTracks().forEach((t) => t.stop());
+    void this.captureCtx?.close();
+    this.mic = null;
+    this.captureCtx = null;
+    return true;
   }
 
   stop(): void {
@@ -336,7 +348,7 @@ export class VoiceClient {
 
   private play(buffer: ArrayBuffer): void {
     const ctx = this.playCtx;
-    if (!ctx) return;
+    if (!ctx || this.stopped) return; // F58: nothing is played once Voice off was pressed
     const samples = pcm16ToFloat(buffer);
     if (samples.length === 0) return;
     const audio = ctx.createBuffer(1, samples.length, OUT_RATE);

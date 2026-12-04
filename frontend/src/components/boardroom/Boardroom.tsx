@@ -255,11 +255,26 @@ function FigureCell({ text }: { text: string }) {
 
 /** M7g-2b (F50): the button says what the founder would say. With voice on, the answer is spoken too. */
 export const CLOSE_WORDS = "Close the meeting.";
+/** F58: how long Close meeting ignores another press. */
+export const CLOSE_HOLD_MS = 15000;
 
 function CaptionBar({ line, who, seats, speaking, canClose }: { line: string; who: "you" | "advisor"; seats: Seat[]; speaking: string | null; canClose: boolean }) {
   const voice = useVoice();
   const { send } = useWorkspace();
+  // F58 (founder re-test 4 Dec): one press closes. Pressed again while she sums up, it is ignored (here, and by the
+  // lane while it waits for "memo or keep open").
+  const closedAt = useRef(0);
+  const [closing, setClosing] = useState(false);
+  useEffect(() => {
+    if (!closing) return;
+    const timer = window.setTimeout(() => setClosing(false), CLOSE_HOLD_MS);
+    return () => window.clearTimeout(timer);
+  }, [closing]);
   const closeMeeting = () => {
+    const now = Date.now();
+    if (now - closedAt.current < CLOSE_HOLD_MS) return;
+    closedAt.current = now;
+    setClosing(true);
     if (!voice.sendText(CLOSE_WORDS)) void send(CLOSE_WORDS);
   };
   const notice = voiceNotice(voice) || voice.note;
@@ -328,7 +343,7 @@ function CaptionBar({ line, who, seats, speaking, canClose }: { line: string; wh
           </Button>
         )}
         {canClose ? (
-          <Button type="button" variant="ghost" className="h-11 gap-1.5 rounded-full" title="Sum up, then the memo or keep it open for later" onClick={closeMeeting} data-testid="close-meeting">
+          <Button type="button" variant="ghost" className="h-11 gap-1.5 rounded-full" title="Sum up, then the memo or keep it open for later" onClick={closeMeeting} disabled={closing} aria-disabled={closing} data-testid="close-meeting">
             <DoorOpen aria-hidden="true" className="h-4 w-4" />
             Close meeting
           </Button>
