@@ -66,3 +66,17 @@ Summary (2–3 sentences: found, leading option, still open), then decide/memo/k
 
 ## 9. Models and privacy (founder, 4 Dec)
 Every agent turn, including one-to-one answers, follows the member's privacy setting: the cloud API key where the setting allows it (so Market Scout can research), otherwise the local LLM (Qwen on our server). At most one approval per meeting. Explore lookups follow the same rule. Replaces the M7g-2a/2b "one-to-one always local" choice.
+
+## 10. Golden conversations (automated, team approval ON, fakes; all must pass before the founder tests)
+G1 Explore: "What's the situation in Dubai?" → short answer + one question; no team.
+G2 Intent → offer: "I'm thinking of a small office" → restate + "Want a deeper look?" → "yes" → proposal → "That's fine" → boardroom, intros.
+G3 Full agenda: open → findings round (each agent, own voice) → challenge → options incl. wait → recommendation with confidence → decide.
+G4 Founder bug 3 Dec: "Can we open dubai office?" then during her answer "Can I speak to Market Scout?" → Market Scout answers; no team runs; "back to the Advisor" → proposal waits for yes.
+G5 One-to-one: talking to Market Scout, three questions in a row → all answered by Market Scout in her voice; no Advisor lines, no filler.
+G6 Switch: in AGENT(Market Scout) say "Can I speak to the Financial Analyst?" → the Financial Analyst answers next (founder bug F61).
+G7 Drift: four off-topic one-to-one questions → one focus line from the Advisor.
+G8 Join in during findings → the Advisor takes it, hands over if needed, agenda resumes.
+G9 Commands while in AGENT(Devil's Advocate): "Create the memo" → the Advisor handles it (F57).
+G10 Close mid-speech: "Close the meeting" → "Shall I let <x> finish, or stop now?" → "stop now" → silence at once, one summary, one question, one reminder max, then silence; Close pressed 5 times → no repeats (F58, F62).
+G11 Next day: new process, "What's happening with Dubai?" → recap from the record; "Can I hire two people instead?" → only new work, Market Scout does not repeat earlier research.
+G12 No loops: run G3–G10 and assert no line is spoken twice in a row and every line's voice matches its speaker (F60).
