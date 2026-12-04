@@ -51,7 +51,10 @@ TO_OPTIONS = re.compile(r"\b(options?|move on|let's move)\b", re.I)
 
 # §5 close: "Shall I let <speaker> finish the point, or stop now?"
 FINISH = re.compile(r"\b(finish|let (?:him|her|them|it) finish|let .{1,30} finish|go ahead and finish)\b", re.I)
-STOP_NOW = re.compile(r"\b(stop(?: now)?|now|cut|end it)\b", re.I)
+# A short reply only: "What do we know now?" is a question, not "stop now".
+STOP_NOW = re.compile(
+    r"^\W*(?:(?:no|ok(?:ay)?|just|please)[,\s]+)*(?:stop(?: now)?|now|cut it|end it)\b[\W\s]*(?:please)?\W*$", re.I
+)
 COVERED = "I covered that earlier: {recap}"
 DRIFT_TURNS = 4  # §6: after about four one-to-one turns off the charter
 
@@ -138,6 +141,7 @@ class Floor:
         self.time_offered = self.keep_going = False
         self.closing_asked = None
         self.one_to_one = 0
+        self.said, self.answers = [], {}  # "covered earlier" counts within one meeting: a new one reports afresh
 
     def closing(self) -> None:
         self.state, self.agent, self.handed, self.closing_asked = FloorState.CLOSING, None, False, None

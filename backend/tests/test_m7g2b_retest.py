@@ -243,6 +243,15 @@ async def test_f58_close_pressed_many_times_gives_one_summary(finance: Any, poli
     assert after.reply == ""
 
 
+async def stop_now(session: Any, wire: Any) -> None:
+    """§5: pressed while an agent's line is still heard, she asks "finish the point, or stop now?" first."""
+    asks = "finish the point, or stop now?"
+    await wait_for(lambda: any(t.endswith((boardroom.CLOSE_ASK, asks)) for t in said(wire)), 10)
+    if not any(t.endswith(boardroom.CLOSE_ASK) for t in said(wire)):
+        await session.control({"type": "text", "text": "Stop now"})
+    await wait_for(lambda: any(t.endswith(boardroom.CLOSE_ASK) for t in said(wire)), 10)
+
+
 async def test_f58_voice_one_summary_one_reminder_then_silence(finance: Any) -> None:
     session, wire, *_ = voiced(finance, close_remind_s=0.3)
     await session.start()
@@ -254,7 +263,7 @@ async def test_f58_voice_one_summary_one_reminder_then_silence(finance: Any) -> 
         await wait_for(lambda: boardroom.DECIDE_ASK in said(wire), 20)
         for _ in range(4):  # the button pressed four times in a row
             await session.control({"type": "text", "text": "Close the meeting."})
-        await wait_for(lambda: any(t.endswith(boardroom.CLOSE_ASK) for t in said(wire)), 10)
+        await stop_now(session, wire)
         await wait_for(lambda: boardroom.CLOSE_REMIND in said(wire), 10)
         await asyncio.sleep(1.5)
         assert sum(t.endswith(boardroom.CLOSE_ASK) for t in said(wire)) == 1  # one summary
@@ -272,7 +281,7 @@ async def test_f58_voice_off_silences_her(finance: Any) -> None:
     await session.control({"type": "text", "text": "Go ahead"})
     await wait_for(lambda: boardroom.DECIDE_ASK in said(wire), 20)
     await session.control({"type": "text", "text": "Close the meeting."})
-    await wait_for(lambda: any(t.endswith(boardroom.CLOSE_ASK) for t in said(wire)), 10)
+    await stop_now(session, wire)
     await session.close()  # Voice off: the socket closes
     count = len(said(wire))
     await asyncio.sleep(1.0)

@@ -1325,7 +1325,10 @@ class VoiceSession:
             # §5 "nothing ever loops": the floor decides whether the line may be said (never the same line twice in
             # a row; a word-for-word repeat of an earlier answer becomes "I covered that earlier: …"; once the
             # meeting is CLOSED no agent speaks).
-            answer = item.lane == "answer" and not item.script and not item.intro
+            # "Covered earlier" is for a question asked again of one agent (a one-to-one answer); a restarted or
+            # re-run summary is said in full.
+            run = self.manager.orchestrator.runs.get(item.run_id) if item.run_id else None
+            answer = item.lane == "answer" and not item.script and not item.intro and bool(getattr(run, "solo", None))
             allowed = self.manager.session(self.session_id).floor.guard(item.speaker, item.text, answer=answer)
             if allowed is None:
                 continue
@@ -1710,7 +1713,7 @@ class VoiceSession:
                 text = str(event.data.get("text", ""))
                 await self._say("conversation", text, event.run_id, self.current_turn, keep=True, speaker=HOST)
                 continue
-            if kind in ("explore_question", "focus", "time"):
+            if kind in ("explore_question", "focus", "time", "resume"):
                 await self._answers_idle.wait()  # after the short answer, never over it
                 await self._say("conversation", str(event.data.get("text", "")), event.run_id, None, keep=True)
                 continue

@@ -151,3 +151,15 @@ def test_a_damaged_card_file_never_stops_a_run(tmp_path: Path) -> None:
     assert role_cards.cards(bad) == {}
     assert role_cards.card("market_scout", bad).purpose == ""
     assert role_cards.owner_of("tax", ["regulatory_tax"], bad) is None
+
+
+def test_a_new_meeting_reports_afresh_and_now_in_a_question_is_not_stop() -> None:
+    floor = Floor()
+    line = "Demand for our product in Dubai is still unproven. Enquiries are growing."
+    floor.open_round("r1", "Dubai office")
+    assert floor.guard("market_scout", line, answer=True) == line
+    floor.closed()
+    floor.open_round("r2", "Dubai office")  # the same question again: never "I covered that earlier"
+    assert floor.guard("market_scout", line, answer=True) == line
+    assert finish_answer("What do we know now about rents?") is None
+    assert finish_answer("Okay, stop now please.") == "stop"

@@ -649,10 +649,13 @@ class ConversationManager:
         pending = session.floor.pending
         if paused and pending is not None and pending.paused and pending.question == paused:
             # §5: the plain question has been answered; she returns to the proposal once.
-            self._say(session, RETURN_TO_PROPOSAL, kind="deeper")
+            self._say(session, RETURN_TO_PROPOSAL, kind="resume")  # spoken after the answer, never before it
             session.asked = Asked(kind="resume", text=paused)
             place = None
-        if status in (None, "done") and session.floor.time_offer_due():
+        finished_run = self.orchestrator.runs.get(run_id)
+        one_to_one = finished_run is not None and bool(finished_run.solo) and run_id != session.floor.meeting
+        # §2: only after a one-to-one answer during the meeting, never when the meeting's own research finishes.
+        if status in (None, "done") and one_to_one and session.floor.time_offer_due():
             # §2: near the end of the time box she offers once; the box is a guide, never a limit.
             self._say(session, TIME_OFFER, kind="time")
             session.asked = Asked(kind="time", ref=session.floor.meeting or run_id)
