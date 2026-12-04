@@ -267,8 +267,9 @@ async def test_g5_three_questions_in_a_row_all_answered_by_market_scout(finance:
 
 
 # --- G6 switch --------------------------------------------------------------------------------------------------------
-async def test_g6_switch_from_market_scout_to_the_financial_analyst(finance: Any) -> None:
-    session, wire, manager, voices = golden(finance)
+@pytest.mark.parametrize("policy", ["always", "cloud_only"])
+async def test_g6_switch_from_market_scout_to_the_financial_analyst(finance: Any, policy: str) -> None:
+    session, wire, manager, voices = golden(finance, policy)
     await session.start()
     try:
         await asyncio.sleep(0.05)
@@ -287,8 +288,9 @@ async def test_g6_switch_from_market_scout_to_the_financial_analyst(finance: Any
 
 
 # --- G7 drift ---------------------------------------------------------------------------------------------------------
-async def test_g7_four_off_topic_questions_bring_one_focus_line(finance: Any) -> None:
-    session, wire, manager, voices = golden(finance)
+@pytest.mark.parametrize("policy", ["always", "cloud_only"])
+async def test_g7_four_off_topic_questions_bring_one_focus_line(finance: Any, policy: str) -> None:
+    session, wire, manager, voices = golden(finance, policy)
     await session.start()
     try:
         await asyncio.sleep(0.05)
@@ -317,8 +319,9 @@ async def test_g7_four_off_topic_questions_bring_one_focus_line(finance: Any) ->
 
 
 # --- G8 join in during findings ---------------------------------------------------------------------------------------
-async def test_g8_join_in_during_findings_then_the_agenda_resumes(finance: Any) -> None:
-    session, wire, _manager, voices = golden(finance)
+@pytest.mark.parametrize("policy", ["always", "cloud_only"])
+async def test_g8_join_in_during_findings_then_the_agenda_resumes(finance: Any, policy: str) -> None:
+    session, wire, _manager, voices = golden(finance, policy)
     await session.start()
     session.tts.ms_per_word = 250.0  # spoken at a pace, so Join in lands in the findings round
     try:
@@ -345,8 +348,9 @@ async def test_g8_join_in_during_findings_then_the_agenda_resumes(finance: Any) 
 
 
 # --- G9 commands go to the Advisor ------------------------------------------------------------------------------------
-async def test_g9_create_the_memo_while_talking_to_the_devils_advocate(finance: Any) -> None:
-    session, wire, manager, voices = golden(finance)
+@pytest.mark.parametrize("policy", ["always", "cloud_only"])
+async def test_g9_create_the_memo_while_talking_to_the_devils_advocate(finance: Any, policy: str) -> None:
+    session, wire, manager, voices = golden(finance, policy)
     await session.start()
     try:
         await asyncio.sleep(0.05)
@@ -369,8 +373,9 @@ async def test_g9_create_the_memo_while_talking_to_the_devils_advocate(finance: 
 
 
 # --- G10 close mid-speech ---------------------------------------------------------------------------------------------
-async def test_g10_close_mid_speech_finish_or_stop_then_one_summary(finance: Any) -> None:
-    session, wire, _manager, voices = golden(finance, close_remind_s=0.4)
+@pytest.mark.parametrize("policy", ["always", "cloud_only"])
+async def test_g10_close_mid_speech_finish_or_stop_then_one_summary(finance: Any, policy: str) -> None:
+    session, wire, _manager, voices = golden(finance, policy, close_remind_s=0.4)
     session.tts.ms_per_word = 400.0  # long lines, so the close lands mid-speech
     await session.start()
     try:
@@ -411,8 +416,9 @@ def heard(session: Any) -> str | None:
     return playing[0] if playing else None
 
 
-async def test_g10_close_mid_speech_finish_lets_that_one_point_end(finance: Any) -> None:
-    session, wire, _manager, voices = golden(finance, close_remind_s=5)
+@pytest.mark.parametrize("policy", ["always", "cloud_only"])
+async def test_g10_close_mid_speech_finish_lets_that_one_point_end(finance: Any, policy: str) -> None:
+    session, wire, _manager, voices = golden(finance, policy, close_remind_s=5)
     session.tts.ms_per_word = 400.0
     await session.start()
     try:
