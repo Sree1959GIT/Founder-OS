@@ -223,7 +223,7 @@ class RunContext:
     # Founder answers (3 Dec): agents a proposed team always has (the agent the founder was talking to; Market
     # Scout for a place). The founder can still take anyone off.
     include: list[str] = field(default_factory=list)
-    # F53: an exploring lookup (data and vault, all on the local model). Not a team, so never waits for approval.
+    # F53, MEETING_SPEC §9: an exploring lookup or a one-to-one question. Not a team, so never waits for approval.
     lookup: bool = False
 
 
@@ -337,8 +337,9 @@ class AgentOrchestrator:
                 rest = [i for i in extra if i not in first]
                 the_plan = the_plan.model_copy(update={"team": [*first, *the_plan.team, *rest]})
                 run.plan = the_plan
-        local_lookup = run.lookup and not any(i.is_cloud for i in the_plan.team)
-        needs = (self.needs_approval(the_plan.team) and not local_lookup) or agree
+        # MEETING_SPEC §9: a lookup (explore, or the owner's own one-to-one question) follows the privacy setting and
+        # never waits: the owner asked for it. The meeting's one approval is the agreement of its team.
+        needs = (self.needs_approval(the_plan.team) and not run.lookup) or agree
         self.bus.emit(
             "team.proposed",
             run.run_id,

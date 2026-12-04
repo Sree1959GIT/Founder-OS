@@ -27,6 +27,7 @@ from app.llm.fake import FakeProvider
 from app.llm.router import LLMRouter
 from app.profile import Profile
 from app.voice import boardroom
+from app.conversation.floor import FloorState
 from app.voice.cast import HOST
 from app.voice.meeting import INTRO_REST, MEET_TEAM, RESUME
 from app.voice.session import _Say
@@ -133,27 +134,60 @@ def result(*agents: Any, **extra: Any) -> Any:
 
 
 def test_agents_report_their_own_findings_and_the_advisor_chairs() -> None:
+    """MEETING_SPEC §4: open, findings round (seat order from the role cards), challenge, options, recommendation,
+    decide. Each agent's lines are its own; the Advisor's are code's."""
+    fa = agent("financial_analyst", "Financial Analyst", FINDINGS["Financial Analyst"])
+    ms = agent("market_scout", "Market Scout", FINDINGS["Market Scout"])
+    lib = agent("librarian", "Librarian", FINDINGS["Librarian"])
+    da = agent("devils_advocate", "Devil's Advocate", FINDINGS["Devil's Advocate"])
+    memo = agent("memo_writer", "Memo Writer", "Memo written.")
+    table = boardroom.meeting_lines(result(fa, ms, lib, da, memo), owner="Sreedhar", objective=DUBAI)
+    who = [(x.speaker, x.kind) for x in table]
+    assert who[0] == (HOST, "open")
+    assert table[0].text.endswith("Sreedhar has this question. Let's hear from each of you.")
+    assert "Our objective: Should we open an office in Dubai?" in table[0].text
+    reports = [x.speaker for x in table if x.kind == "report"]
+    assert reports == ["librarian", "financial_analyst", "market_scout"]  # Librarian, FA, Market Scout, others
+    assert table[1].text == "Librarian, what do we know?"
+    assert table[2].text == FINDINGS["Librarian"]  # its own words, in its own voice: 1-2 sentences
+    kinds = [k for _, k in who]
+    assert kinds.index("challenge") < kinds.index("options") < kinds.index("recommendation") < kinds.index("decide")
+    challenge = who[kinds.index("challenge") - 1 : kinds.index("challenge") + 4]
+    assert challenge == [
+        (HOST, "call"),
+        ("devils_advocate", "challenge"),
+        (HOST, "call"),
+        ("financial_analyst", "reply"),  # the owning agent (costs) replies once
+        (HOST, "note"),  # the Advisor notes it
+    ]
+    options = next(x for x in table if x.kind == "options")
+    assert options.speaker == HOST and "Small office" in options.text and "Wait, or do nothing" in options.text
+    assert "runway down 0.5 months" in options.text  # cost and runway effect, engine figures
+    recommendation = next(x for x in table if x.kind == "recommendation")
+    assert recommendation.text.startswith("My recommendation is Small office, with ")
+    assert table[-1].text == boardroom.DECIDE_ASK
+    assert "pre_mortem" not in kinds  # Quick: no pre-mortem
+    assert "Memo written." not in " ".join(x.text for x in table)  # the Memo Writer does not report
+    assert not any(x.speaker == HOST and x.kind == "report" for x in table)  # never another agent's findings
+
+
+def test_thorough_adds_the_pre_mortem_from_the_agents_own_words() -> None:
     fa = agent("financial_analyst", "Financial Analyst", FINDINGS["Financial Analyst"])
     ms = agent("market_scout", "Market Scout", FINDINGS["Market Scout"])
     da = agent("devils_advocate", "Devil's Advocate", FINDINGS["Devil's Advocate"])
-    memo = agent("memo_writer", "Memo Writer", "Memo written.")
-    table = boardroom.meeting_lines(result(fa, ms, da, memo))
-    who = [(x.speaker, x.kind) for x in table]
-    assert who[:4] == [(HOST, "call"), ("financial_analyst", "report"), (HOST, "call"), ("market_scout", "report")]
-    assert table[0].text == "Let's hear what the team found. Financial Analyst, you first."
-    assert table[1].text == FINDINGS["Financial Analyst"]  # its own words, in its own voice: 1-2 sentences
-    assert table[2].text == "Market Scout?"
-    # one challenge round: Devil's Advocate challenges, the owner (costs: the Financial Analyst) replies once
-    challenge = [(HOST, "call"), ("devils_advocate", "challenge"), (HOST, "call"), ("financial_analyst", "reply")]
-    assert who[4:8] == challenge
-    assert table[7].text == boardroom.CHALLENGE_REPLY  # nothing left unsaid to reply with: code's line
-    # the Advisor sums up with the proposal (code's figures, said the spoken way)
-    sums = [x for x in table if x.kind == "sum_up"]
-    assert sums and all(x.speaker == HOST for x in sums)
-    assert sums[0].text.startswith("To sum up: my proposal is Small office")
-    assert "Memo written." not in " ".join(x.text for x in table)  # the Memo Writer does not report
-    # The Advisor no longer narrates the team's work: no report is in her voice.
-    assert not any(x.speaker == HOST and x.kind == "report" for x in table)
+    table = boardroom.meeting_lines(result(fa, ms, da), depth="thorough")
+    kinds = [x.kind for x in table]
+    assert "phase" in kinds and kinds.index("options") < kinds.index("phase") < kinds.index("recommendation")
+    lines = [x for x in table if x.kind == "pre_mortem"]
+    assert 1 <= len(lines) <= 2 and all(x.speaker != HOST for x in lines)
+
+
+def test_the_charter() -> None:
+    plan = SimpleNamespace(reversibility="one_way")
+    c = boardroom.charter(DUBAI, plan, frame(), "thorough")
+    assert c.decision_type == "one-way door" and c.depth == "thorough" and "15 minutes" in c.time_box
+    assert c.as_dict()["objective"] == DUBAI
+    assert boardroom.charter("Should we raise prices?", None, None).decision_type == "two-way door"
 
 
 def test_a_finding_says_only_figures_the_engine_gave() -> None:
@@ -206,9 +240,6 @@ def test_moderation_lines() -> None:
         "Let's stay focused on the Dubai office. Anything else you'd like to ask the Financial Analyst before we "
         "move on?"
     )
-    assert boardroom.still_working(["Market Scout"]) == (
-        "Market Scout is still working. Shall I stop and close with what we have?"
-    )
 
 
 # --- item 4: closing the meeting (F50) ------------------------------------------------------------------------------
@@ -235,9 +266,10 @@ def test_close_phrases(text: str, closes: bool) -> None:
 def test_the_closing_summary_is_two_or_three_sentences_from_code() -> None:
     fa = agent("financial_analyst", "Financial Analyst", FINDINGS["Financial Analyst"])
     summary = boardroom.closing_summary(result(fa, assumptions_to_confirm=2))
-    assert 2 <= len(summary) <= 3
+    assert 2 <= len(summary[:-1]) <= 3  # §7: 2-3 sentences, then the next actions
     assert "The leading option is Small office." in summary
-    assert summary[-1] == boardroom.STILL_OPEN_ASSUMED
+    assert summary[-2] == boardroom.STILL_OPEN_ASSUMED
+    assert summary[-1].startswith("Next: ") and summary[-1].endswith("review in 30 days: me.")
 
 
 @pytest.mark.parametrize("policy", ["always", "never"])
@@ -252,7 +284,8 @@ async def test_closing_keeps_the_decision_open(finance: Any, policy: str) -> Non
     assert keep.reply == f"{boardroom.KEPT_OPEN} {boardroom.THANKS}"
     assert keep.meeting == "closed"
     session = manager.session("s")
-    assert session.decision_run_id == run_id and session.meeting_open is None  # nothing found is lost
+    assert session.decision_run_id == run_id  # nothing found is lost
+    assert session.floor.state is FloorState.CLOSED and session.floor.meeting is None
 
 
 async def test_closing_with_the_memo(finance: Any) -> None:
@@ -276,6 +309,7 @@ async def test_closing_a_no_to_the_memo_keeps_it_open(finance: Any, answer: str)
 
 
 async def test_closing_while_the_team_works(finance: Any) -> None:
+    """§5: research may finish quietly in the background; nothing of it is said, and the closing question comes."""
     from tests.test_specialists import slow_provider
 
     provider = slow_provider()
@@ -290,20 +324,19 @@ async def test_closing_while_the_team_works(finance: Any) -> None:
     manager = ConversationManager(orch, agree_team=False)
     run = await manager.turn("s", "Should we open an office in Dubai?")
     await wait_for(lambda: any(e.type == "agent.spawned" for e in manager.bus.history(run.run_id)), 10)
-    ask = await manager.turn("s", "Let's end the discussion")
-    assert ask.reply.endswith("still working. Shall I stop and close with what we have?")
-    no = await manager.turn("s", "No")
-    assert no.reply == boardroom.NOT_CLOSED
-    assert manager.state("s")["running"]  # the team carries on
-    await manager.turn("s", "Wrap up")
-    yes = await manager.turn("s", "Yes")
-    assert yes.meeting == "closed" and "stopped the team" in yes.reply
+    close = await manager.turn("s", "Let's end the discussion")
+    assert close.reply == f"{boardroom.STILL_RESEARCHING} {boardroom.CLOSE_ASK}"
+    assert manager.state("s")["running"]  # the research carries on, quietly
+    again = await manager.turn("s", "Wrap up")
+    assert again.reply == ""  # pressed again: ignored
+    keep = await manager.turn("s", "Keep it open")
+    assert keep.meeting == "closed"
     provider.release.set()
     task = manager.orchestrator.runs[run.run_id or ""].task
     await wait_for(lambda: task is not None and task.done(), 10)
     await asyncio.sleep(0.1)
     recaps = [e.data for e in manager.bus.history(run.run_id) if e.type == "recap"]
-    assert not recaps  # stopped to close: no "That run was cancelled." after it
+    assert not recaps  # finished quietly: nothing said after the close
 
 
 async def test_nothing_to_close(finance: Any) -> None:
@@ -379,9 +412,9 @@ async def test_the_meeting_is_said_in_each_agents_own_voice(finance: Any) -> Non
         await session.control({"type": "text", "text": "Should we open an office in Dubai?"})
         await wait_for(lambda: any(t.endswith("Anyone else, or fewer?") for t in said(wire)), 15)
         await session.control({"type": "text", "text": "Go ahead"})
-        await wait_for(lambda: any(t.startswith("To sum up:") for t in said(wire)), 20)
+        await wait_for(lambda: boardroom.DECIDE_ASK in said(wire), 20)
         spoken = says(wire)
-        start = next(i for i, (_, t) in enumerate(spoken) if t.startswith("Let's hear what the team found."))
+        start = next(i for i, (_, t) in enumerate(spoken) if t.startswith("Our objective:"))
         table = spoken[start:]
         reporters = {
             who
@@ -391,7 +424,7 @@ async def test_the_meeting_is_said_in_each_agents_own_voice(finance: Any) -> Non
         assert len({w for w in reporters if w != HOST}) >= 2  # at least two agents spoke their own findings
         assert all(who != HOST for who, t in table if t in FINDINGS.values())  # never the Advisor reading them
         assert any(who == "devils_advocate" for who, _ in table)  # the challenge round
-        assert next(who for who, t in table if t.startswith("To sum up:")) == HOST
+        assert next(who for who, t in table if t.startswith("My recommendation is")) == HOST
         assert wire.of("meeting")
     finally:
         await session.close()

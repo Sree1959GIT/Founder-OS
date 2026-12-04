@@ -76,7 +76,9 @@ async def test_f55_a_talk_request_pauses_the_decision_and_the_team_never_runs(
     assert talk.talking_to == "market_scout" and talk.go_to is None
     assert talk.reply.endswith(boardroom.PAUSED)
     session = manager.session("s")
-    assert session.asked is None and session.paused == "Should we open an office in Dubai?"
+    pending = session.floor.pending
+    assert session.asked is None and pending is not None and pending.paused
+    assert pending.question == "Should we open an office in Dubai?"
     answer = await manager.turn("s", "What's the situation in Dubai?")
     solo = manager.orchestrator.runs[answer.run_id]
     assert solo.solo == "market_scout" and answer.reply == ""  # Market Scout answers, not the Advisor
@@ -249,7 +251,7 @@ async def test_f58_voice_one_summary_one_reminder_then_silence(finance: Any) -> 
         await session.control({"type": "text", "text": DUBAI})
         await wait_for(lambda: any(t.endswith("Anyone else, or fewer?") for t in said(wire)), 15)
         await session.control({"type": "text", "text": "Go ahead"})
-        await wait_for(lambda: any(t.startswith("To sum up:") for t in said(wire)), 20)
+        await wait_for(lambda: boardroom.DECIDE_ASK in said(wire), 20)
         for _ in range(4):  # the button pressed four times in a row
             await session.control({"type": "text", "text": "Close the meeting."})
         await wait_for(lambda: any(t.endswith(boardroom.CLOSE_ASK) for t in said(wire)), 10)
@@ -268,7 +270,7 @@ async def test_f58_voice_off_silences_her(finance: Any) -> None:
     await session.control({"type": "text", "text": DUBAI})
     await wait_for(lambda: any(t.endswith("Anyone else, or fewer?") for t in said(wire)), 15)
     await session.control({"type": "text", "text": "Go ahead"})
-    await wait_for(lambda: any(t.startswith("To sum up:") for t in said(wire)), 20)
+    await wait_for(lambda: boardroom.DECIDE_ASK in said(wire), 20)
     await session.control({"type": "text", "text": "Close the meeting."})
     await wait_for(lambda: any(t.endswith(boardroom.CLOSE_ASK) for t in said(wire)), 10)
     await session.close()  # Voice off: the socket closes

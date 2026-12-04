@@ -21,6 +21,7 @@ from typing import Any, Literal
 from loguru import logger
 from pydantic import BaseModel, Field
 
+from app.agents import role_cards
 from app.agents.decision_frame import DecisionFrame, OptionCost, build_frame, cost_phrase, names_goal
 from app.agents.dedupe import near_duplicate, without_repeats
 from app.agents.events import Artifact, Citation, EventBus
@@ -642,7 +643,14 @@ class AgentRunner:
         findings = f"\nTeam findings so far:\n{findings_for_advisor(upstream)}" if upstream else ""
         framed = frame.for_agents() if frame is not None else ""
         messages = [
-            Message.system(spec.prompt() + await self._data_context(spec) + _decisions_context(result) + framed),
+            Message.system(
+                # MEETING_SPEC §3: the role card is read at every turn (data, `role_cards.json`).
+                spec.prompt()
+                + role_cards.prompt_block(spec.name)
+                + await self._data_context(spec)
+                + _decisions_context(result)
+                + framed
+            ),
             Message.user(f"Brief: {inst.brief}\nFounder's message: {user_message}{findings}"),
         ]
         if spec.name == "memo_writer":

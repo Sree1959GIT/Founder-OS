@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import re
 import time
 from collections import deque
@@ -41,6 +42,7 @@ from app.agents.verifier import extract_figures
 from app.conversation.agree import talk_opening
 from app.conversation.classifier import by_rules as lane_rules
 from app.conversation.classifier import intent_of, is_filler, is_noise, plain
+from app.conversation.floor import finish_answer, finish_or_stop
 from app.conversation.manager import ConversationManager, change_reminder
 from app.voice import boardroom
 from app.voice.audio import FRAME_MS, IN_RATE, OUT_RATE, FrameBuffer, float_to_pcm16, pcm16_to_float, rms
@@ -86,6 +88,7 @@ FLOOR_WAIT_S = 12  # a room that never goes quiet (a television) must not silenc
 ON_SCREEN = "I've put that on screen."
 ACK_METRIC = "Checking that now."
 ACK_TEAM = "On it."
+CLOSE_WORDS = "Close the meeting."  # §5: what the close choice sends on, as the button does
 MISSED = "Sorry, I missed that. Could you say it again?"  # M7g-2a (brief item 4)
 QUEUE_OFFER = "Your next question is ready. Say ask it, or drop it."
 CHANGE_REMINDER_END = "Say yes to restart with it."  # how `change_reminder` ends (founder RL2)
@@ -199,6 +202,7 @@ class _Say:
     spoken: str = ""  # what the voice says when it differs from the screen (the name "said as")
     intro: bool = False  # part of the team's introduction: "Skip intro" drops it
     about: str | None = None  # the agent this line introduces (its face lights up)
+    script: bool = False  # a fixed line of the agenda ("Market Scout?"): never taken for a repeated answer
 
 
 @dataclass
@@ -298,6 +302,7 @@ class VoiceSession:
         self._intro_left: list[str] = []  # F47: the agents a skipped introduction did not reach
         self._intro_run: str | None = None
         self._close_remind: asyncio.Task[Any] | None = None  # F58: the one reminder of the closing question
+        self._closing_choice: str | None = None  # §5: "finish the point, or stop now?" asked about this speaker
         self._finish_or_move: list[_Say] | None = None  # F49: the cut summary, while she asks "finish, or move on?"
         self._last_outcome: Any = None  # the lane's outcome of the turn being taken
 
@@ -400,6 +405,8 @@ class VoiceSession:
             await self._skip()
         elif kind == "join_in":
             await self._join_in("button")
+        elif kind == "depth" and message.get("depth") in ("quick", "thorough"):
+            self.manager.set_depth(self.session_id, str(message["depth"]))  # §2: Quick or Thorough
         elif kind == "skip_intro":
             await self._skip_intro()
         elif kind == "meet_team":
@@ -808,6 +815,50 @@ class VoiceSession:
                     # Join in: the member has been answered; the speaker carries on if it was cut off.
                     await self._resume_joined()
 
+    async def _close_choice_turn(
+        self, text: str, end_t: float, stt_ms: float | None, speech_ms: float, turn: TurnMetric
+    ) -> bool:
+        """§5 close: "Close the meeting" while someone speaks asks "Shall I let <speaker> finish the point, or stop
+        now?". "Finish": that one line ends, then CLOSING. "Stop now": all speech and queued turns end at once, then
+        CLOSING. Repeated presses while she waits for the answer are ignored. True: the turn was handled here."""
+        command = boardroom.meeting_command(text)
+        floor = self.manager.session(self.session_id).floor
+        if self._closing_choice is not None:
+            if command == "close":
+                turn.kind = "ignored"
+                return True  # pressed again while she waits: nothing new is said
+            choice, speaker = finish_answer(plain(text)), self._closing_choice
+            self._closing_choice = None
+            if choice is None:
+                return False  # not an answer: the turn is taken as itself, and the meeting carries on
+            turn.kind = f"close_{choice}"
+            if choice == "finish":
+                _drain(self._says)  # queued turns end; the line being said finishes
+                await self._line_done(speaker)
+            else:
+                await self._interrupt("stop")  # every voice stops at once; research may finish quietly
+            await self._take_turn(CLOSE_WORDS, end_t, stt_ms, speech_ms)
+            return True
+        if command != "close" or floor.state.value in ("closing", "closed"):
+            return False
+        current = self._current
+        if current is None or current.lane != "answer":
+            return False  # nobody is mid-point: the meeting closes at once
+        self._closing_choice = current.speaker
+        turn.kind = "close_ask"
+        name = self.meeting.cast.get(current.speaker).name
+        who = "me" if current.speaker == HOST else (name if "advocate" in current.speaker else f"the {name}")
+        await self._say("conversation", finish_or_stop(who), None, turn, keep=True, first=True, script=True)
+        return True
+
+    async def _line_done(self, speaker: str, limit_s: float = 15.0) -> None:
+        """Waits for the line being said (by `speaker`) to end."""
+        waited = 0.0
+        while self._current is not None and self._current.speaker == speaker and waited < limit_s:
+            await asyncio.sleep(0.02)
+            waited += 0.02
+        await asyncio.sleep(0)
+
     def _moved_on(self, text: str) -> bool:
         """Did the member's Join in turn change the subject (a new decision, an exploring question, another agent)?
         A plain question ("What is our runway?") does not: the speaker resumes "As I was saying, …"."""
@@ -845,6 +896,8 @@ class VoiceSession:
             self._ends.pop(next(iter(self._ends)))
         if self._naming is not None and await self._name_turn(text):
             turn.kind = "name"
+            return
+        if await self._close_choice_turn(text, end_t, stt_ms, speech_ms, turn):
             return
         if self._finish_or_move is not None:
             # M7g-2b (F49): the answer to "Shall I finish the summary, or move on?". Anything else moves on.
@@ -892,7 +945,9 @@ class VoiceSession:
             self.offers.amendment_id = None  # a new run: a change offered for the old one is over
             run = self.manager.orchestrator.runs.get(outcome.run_id)
             lookup = single_metric(run.message if run is not None else text)
-            ack = outcome.reply or (ACK_METRIC if lookup else ACK_TEAM)
+            one_to_one = run is not None and bool(run.solo)
+            # §5 (F59): never filler ("On it") in a one-to-one: the agent simply answers.
+            ack = outcome.reply or ("" if one_to_one else (ACK_METRIC if lookup else ACK_TEAM))
             await self._say("conversation", ack, None, turn, keep=True, first=True)
             self._answer(outcome.run_id, turn)
         elif outcome.reply and outcome.amendment_id:
@@ -1112,9 +1167,17 @@ class VoiceSession:
         voice_of = run.solo or (boardroom.solo_speaker(result) if self.config.meeting else None) or HOST
         table = self._meeting_lines(run, result)
         if table:
-            await self._emit({"type": "meeting", "run_id": run_id, "speakers": [x.speaker for x in table]})
+            await self._emit(
+                {
+                    "type": "meeting",
+                    "run_id": run_id,
+                    "speakers": [x.speaker for x in table],
+                    "charter": self._charter(run, result).as_dict(),
+                }
+            )
         for item in table:
-            await self._say("answer", item.text, run_id, turn, speaker=item.speaker, spoken=item.spoken)
+            fixed = item.speaker == HOST and item.kind in ("open", "call", "note", "phase", "decide", "options")
+            await self._say("answer", item.text, run_id, turn, speaker=item.speaker, spoken=item.spoken, script=fixed)
         for line in [] if table else spoken.lead:
             if line != said_early:
                 await self._say("answer", line, run_id, turn, speaker=voice_of)
@@ -1139,7 +1202,9 @@ class VoiceSession:
             reminder = f"{change.id}:reminder"
             if not self._change_out(reminder):
                 await self._say("answer", change_reminder(change.text), run_id, turn, change=reminder)
-        elif spoken.more and not waiting:  # one question at a time: a queued question's offer comes first
+        elif spoken.more and not waiting and not run.solo:
+            # One question at a time: a queued question's offer comes first. §5 (F59): a one-to-one answer never ends
+            # on "Want me to go on?"; the owner simply asks the agent the next thing.
             await self._say("answer", spoken.more[0].offer, run_id, turn, offer=spoken.more[0])
 
     def _meeting_lines(self, run: Any, result: Any) -> list[boardroom.Line]:
@@ -1150,10 +1215,24 @@ class VoiceSession:
         frame = getattr(result, "decision_frame", None)
         topic = (getattr(frame, "subject", "") or run.message or "").strip().lower()
         first = topic not in self._challenged
-        lines = boardroom.meeting_lines(result, challenge=first)
+        floor = self.manager.session(self.session_id).floor
+        profile = self.meeting.profiles.load()
+        lines = boardroom.meeting_lines(
+            result,
+            challenge=first,
+            owner=getattr(profile, "first_name", "") or "",
+            objective=run.message,
+            depth=floor.depth,
+            plan=run.plan,
+        )
         if lines and any(x.kind == "challenge" for x in lines):
             self._challenged.add(topic)
         return lines
+
+    def _charter(self, run: Any, result: Any) -> boardroom.Charter:
+        floor = self.manager.session(self.session_id).floor
+        frame = getattr(result, "decision_frame", None)
+        return boardroom.charter(run.message, run.plan, frame, floor.depth)
 
     async def _say(
         self,
@@ -1170,6 +1249,7 @@ class VoiceSession:
         spoken: str = "",
         intro: bool = False,
         about: str | None = None,
+        script: bool = False,
     ) -> None:
         if self.quiet or not text.strip():
             return
@@ -1184,7 +1264,19 @@ class VoiceSession:
             # The outcome has begun: older narration still waiting to be spoken is out of date.
             waiting = [s for s in waiting if s.lane == "answer" or s.keep]
         item = _Say(
-            lane, text, run_id, turn, self.epoch, keep or lane == "answer", offer, change, speaker, spoken, intro, about
+            lane,
+            text,
+            run_id,
+            turn,
+            self.epoch,
+            keep or lane == "answer",
+            offer,
+            change,
+            speaker,
+            spoken,
+            intro,
+            about,
+            script,
         )
         # A reply to what the founder just said comes before narration that was waiting for them to finish.
         for s in [item, *waiting] if first else [*waiting, item]:
@@ -1206,6 +1298,16 @@ class VoiceSession:
             spoken = for_speech(item.spoken or item.text)
             if not spoken:
                 continue
+            # §5 "nothing ever loops": the floor decides whether the line may be said (never the same line twice in
+            # a row; a word-for-word repeat of an earlier answer becomes "I covered that earlier: …"; once the
+            # meeting is CLOSED no agent speaks).
+            answer = item.lane == "answer" and not item.script and not item.intro
+            allowed = self.manager.session(self.session_id).floor.guard(item.speaker, item.text, answer=answer)
+            if allowed is None:
+                continue
+            if allowed != item.text:
+                item = dataclasses.replace(item, text=allowed, spoken="")
+                spoken = for_speech(allowed)
             self._current = item
             try:
                 await self._speak(item, spoken)
