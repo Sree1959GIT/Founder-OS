@@ -17,6 +17,7 @@ from app.agents.events import EventBus
 from app.agents.graph import AgentOrchestrator
 from app.agents.tools import ToolContext
 from app.agents.verifier import fact_for
+from app.conversation.floor import FloorState
 from app.conversation.manager import ConversationManager, TurnOutcome
 from app.decision.base import DecisionService, FakeDecisionProvider
 from app.engine.calibration import CalibrationStore
@@ -27,7 +28,6 @@ from app.llm.fake import FakeProvider
 from app.llm.router import LLMRouter
 from app.profile import Profile
 from app.voice import boardroom
-from app.conversation.floor import FloorState
 from app.voice.cast import HOST
 from app.voice.meeting import INTRO_REST, MEET_TEAM, RESUME
 from app.voice.session import _Say

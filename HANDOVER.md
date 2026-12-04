@@ -7,22 +7,24 @@
 
 ## Quick status
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
-- **Next milestone:** **M7g-2b "the meeting"** (Major gate), DONE on `claude/sweet-bell-2u1i4m`, PR [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21) open, AWAITING the founder's Major gate (checklist "Windows verification checklist (M7g-2b)" below). M7g-2a PASSED its Medium gate (SM, 2026-12-03, [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) merged). Then M7c. M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
+- **Next milestone:** **M7g-2b "the meeting"** (Major gate), rebuilt on 4 Dec to `docs/design/MEETING_SPEC.md` §1–7 and §9 on `claude/sweet-bell-2u1i4m`, PR [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21) open, AWAITING the founder's Major gate (checklist "Windows verification checklist (M7g-2b rebuild)" below: G1–G10). Next session: MEETING_SPEC §8 (memory across days) and G11. Then M7c. M7g-2a PASSED (2026-12-03). M7b ACCEPTED. v1 (M0–M6) ACCEPTED, tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-12-04 09:55 UTC (M7g-2b fix round for the founder re-test F55–F58; PR #21 updated)
+- **Last updated:** 2026-12-04 (M7g-2b rebuilt to MEETING_SPEC; PR #21 updated)
 
 ## Current session (M7g-2b rebuild to MEETING_SPEC, started 2026-12-04 14:27 UTC, branch `claude/sweet-bell-2u1i4m`)
 Scope: `docs/design/MEETING_SPEC.md` §1–7 and §9 (founder, 4 Dec), F59–F63. §8 (memory across days) and G11 are the NEXT session (a seam is left). Golden conversations G1–G10, G12 with team approval ON.
-- [ ] 1. Role cards as data (`app/agents/role_cards.json`), read into every agent turn (§3)
-- [ ] 2. ONE floor state machine (`app/conversation/floor.py`: ADVISOR, AGENT(x), ROUND, CLOSING, CLOSED) owns who speaks; the ad-hoc session flags it replaces are removed (§5)
-- [ ] 3. Charter (objective, decision type, done when, time box, constraints) on screen and the one time-box offer (§2)
-- [ ] 4. Agenda phases: open, findings (Librarian, Financial Analyst, Market Scout, others), challenge, options incl. wait, pre-mortem (Thorough), recommendation with confidence, decide (§4)
-- [ ] 5. Close: "finish or stop now", one summary, up to 3 next actions, one reminder; no loops; no filler (§5, §7; F59, F60, F62)
-- [ ] 6. Models and privacy: one-to-one and explore follow the member's setting; at most one approval per meeting (§9; F63)
+- [x] 1. Role cards as data (`app/agents/role_cards.json`), read into every agent turn (§3)
+- [x] 2. ONE floor state machine (`app/conversation/floor.py`: ADVISOR, AGENT(x), ROUND, CLOSING, CLOSED) owns who speaks; the ad-hoc session flags it replaces are removed (§5)
+- [x] 3. Charter (objective, decision type, done when, time box, constraints) on screen and the one time-box offer (§2)
+- [x] 4. Agenda phases: open, findings (Librarian, Financial Analyst, Market Scout, others), challenge, options incl. wait, pre-mortem (Thorough), recommendation with confidence, decide (§4)
+- [x] 5. Close: "finish or stop now", one summary, up to 3 next actions, one reminder; no loops; no filler (§5, §7; F59, F60, F62)
+- [x] 6. Models and privacy: one-to-one and explore follow the member's setting; at most one approval per meeting (§9; F63)
 - [ ] 7. Golden tests G1–G10, G12; frontend charter; full checks; self-review; HANDOVER; PR; CI
 
 ### Progress log
 - 14:27 Oriented (HANDOVER, GOAL_PROMPT, spec, meeting code); plan written.
+- 14:40 Backend: role cards (`app/agents/role_cards.json`, read into every agent prompt); the floor state machine (`app/conversation/floor.py`) replaces the session's loose flags (talking_to, handed_to, paused, meeting_open, meeting_closed, one_to_one); agenda phases and charter (`app/voice/boardroom.py`); quiet close with next actions; one-to-one and explore follow the privacy setting (no forced local, never an approval wait). Old tests moved to the spec.
+- 14:55 "Want a deeper look?" before the team (§1.2); a plain question during a proposal is answered now, then "Anyway, shall I bring in the team?" (§5); the time-box offer (§2); close asks "finish the point, or stop now?" about the line being heard; no filler; the anti-loop guard; charter card and Quick/Thorough sent from Welcome. `tests/test_meeting_golden.py` G1–G10 + G12 (16 tests, approval `always` and `cloud_only`), `tests/test_floor.py` (12), `frontend/src/components/meetingSpec.test.tsx` (3).
 
 ## Previous session (M7g-2b, started 2026-12-04 03:04 UTC, branch `claude/sweet-bell-2u1i4m`)
 Scope: brief `docs/design/M7G2_BRIEF.md` §M7g-2b items 1–6, plus F54. Tested with team approval ON (`cloud_only` with a key, as on the founder's PC) as well as `never`.
@@ -134,6 +136,17 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 | Partial-milestone PRs and bug-fix PRs | Light |
 
 ## Current state (2026-12-04)
+- **M7g-2b rebuilt to `docs/design/MEETING_SPEC.md` (branch `claude/sweet-bell-2u1i4m`, PR #21, awaiting the Major gate):**
+  - **Floor control (§5)** is ONE state machine, `app/conversation/floor.py` (`Floor`, states ADVISOR, AGENT(x), ROUND, CLOSING, CLOSED), one per conversation session (`session.floor`). It owns who holds the floor, the pending proposal (paused or not, offer accepted or not), the meeting at the table, the drift count, the time box, the meeting's one approval and the no-loop memory. The old flags on `Session` are gone; `session.talking_to` is a read-only view of the floor. The voice asks `floor.guard` before every line: never the same line twice in a row, a word-for-word repeat of an earlier answer becomes "I covered that earlier: <recap>", no agent speaks once CLOSED.
+  - **Role cards (§3)** in `app/agents/role_cards.json` (purpose, may / must not speak about, sources, how it reports, when it says "I don't know" and what it needs, `topics`, `order`), read at every agent turn into its system prompt (`role_cards.prompt_block`), and used for "whose question is it" (hand-over) and the findings order.
+  - **Journey (§1):** a decision is restated with "Want a deeper look? I can have the team work on it."; only a clear yes proposes the team ("Anyone else, or fewer?"); agreed, the boardroom opens (ROUND). A talk request pauses it; a plain question is answered at once, then "Anyway, shall I bring in the team?"; a new decision replaces it.
+  - **Charter (§2)** on screen (`CharterCard` in the boardroom; objective, one-way / two-way door, done when, time box as a guide, goals). Quick (~5 min) / Thorough (~15 min) from the Welcome toggle (sent over the voice socket as `depth`). Near 80% of the box, after a one-to-one answer, she offers once: "We're near our time. Shall we move to options, or keep deliberating?"; "keep going" means no limit and no second ask.
+  - **Agenda (§4)**, code's words, each agent's lines its own: the charter in two sentences + "Sreedhar has this question. Let's hear from each of you."; findings in seat order (Librarian "what do we know?", Financial Analyst, Market Scout, others); "Now the challenge. Devil's Advocate?", the owning agent replies once, "Noted. That risk goes on the open points."; "The options." 2–4 with cost and runway effect, always "Wait, or do nothing"; pre-mortem (Thorough only, two agents' own risk sentences); "My recommendation is X, with low/medium/high confidence. Assumptions to confirm: …"; "Would you like to decide, ask more, or park it?" ("park it" keeps it open).
+  - **Close (§5, §7):** while an agent is mid-point, "Close the meeting" pauses the speech and asks "Shall I let <agent> finish the point, or stop now?". Finish: that one line, then CLOSING; stop now: silence at once (a team still researching finishes quietly; nothing of it is said). CLOSING: one summary (found, leading option, still open), "Next: confirm the …: you; review in 30 days: me.", "Shall I write the memo, or keep this open for later?", one reminder after 20 s, then silence. Repeated presses are ignored. CLOSED: the agents leave the table.
+  - **No filler (F59):** no "On it." before a one-to-one answer or a decision's offer, no "Want me to go on?" after a one-to-one answer, no "Want me to go through the risks?" after the agenda's own question.
+  - **Models and privacy (§9, F63):** one-to-one answers and explore lookups are no longer forced onto the local model; they follow the member's privacy setting like every agent turn, and never wait for an approval (the owner asked). The meeting's one approval is the agreement of its team.
+  - **Seam for §8 (next session):** `Floor.snapshot()` (state, objective, depth, pending), `boardroom.Charter.as_dict()`, and the role cards' per-agent sections are what the decision record will store; nothing is written to the vault yet.
+  - Tests: backend goldens `tests/test_meeting_golden.py` (G1–G10, G12; approval `always` and `cloud_only`), `tests/test_floor.py`; older suites moved to the spec (`test_m7g2b*.py`, `test_m7g2a.py`; they set `offer_deeper=False` to test the proposal step itself).
 - **M7g-2b (branch `claude/sweet-bell-2u1i4m`, PR #21 open, awaiting the Major gate):**
   - **The meeting** (`app/voice/boardroom.py`, words and order in code): once an agreed team finishes, the Advisor says "Let's hear what the team found. Financial Analyst, you first." and each agent says 1–2 of its own sentences in its own voice (a sentence with a figure only if every figure is the engine's). Then one challenge round per topic: "Devil's Advocate, what would you challenge?", the challenge, "<owner>, your reply?", one reply; then she sums up ("To sum up: …"). `VOICE_MEETING=true` (VoiceConfig default false keeps the older voice tests on the old path).
   - **R5:** a single-metric question to an agent's area during a meeting is said by that agent (the Financial Analyst answers runway, not the Advisor).
@@ -192,6 +205,13 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 - **F40.** Space never touches the mic outside the Boardroom; on memo pages it scrolls. → **M7g-1**
 - **F41.** Remove an entry from the Prioritisation Matrix; unscored bubbles never hide each other. → **M7g-2b**
 
+### New from the founder (4 Dec, afternoon): covered by MEETING_SPEC, built in the rebuild
+- **F59** filler lines ("On it", "Want me to go on?") → removed (§5). Checklist G5.
+- **F60** wrong voice → every line through the one player in its speaker's voice; G12 checks it. Checklist G3, G5.
+- **F61** wrong agent after a switch → the floor switches at once. Checklist G6.
+- **F62** Close not stopping → "finish or stop now?", silence at once, one summary. Checklist G10.
+- **F63** one-to-one locked to local → follows the privacy setting (§9). Checklist G5.
+
 ### New from the M7g-2b re-test (2026-12-04): fixed in the fix round, to re-test (R1–R4 below)
 - **F55.** Overlapping requests: a talk request during the proposal; later the team ran without agreement. → fixed, re-test R1
 - **F56.** The Advisor barged into a one-to-one ("You're asking for the Market Scout, but there are no findings…"). → fixed, re-test R2
@@ -219,6 +239,15 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - (M7g-3) Short interjections.
 - (M7g-3) Quick/Thorough with a time estimate.
 - (M7g-3) Geopolitical Analyst.
+
+## Decisions made in the rebuild (MEETING_SPEC, 2026-12-04 afternoon)
+- **The spec wins** over the earlier M7g-2b rules where they differ: the "still working, shall I stop?" close question is gone (research finishes quietly); "To sum up" is replaced by the options, the recommendation and the decide question; a plain question during a proposal is answered now (was queued, RW6); one-to-one is no longer forced local.
+- **Drift (§6)** counts one-to-one turns *off the charter* (no shared word with the objective); the fourth brings one focus line (G7). Turns on the objective never count. An off-topic *exploring* question to the Advisor still brings the focus line at once, as before.
+- **"Finish or stop now?"** is asked about the line the owner is *hearing* (audio plays behind the lines being made). If that line is the Advisor's own, she simply stops and closes. A turn that is not an answer puts the paused lines back.
+- **The offer step** keeps the planner's work: the run is planned at once and waits; only the narration differs ("Want a deeper look?" first). Nothing is spawned before the team is agreed.
+- **Confidence** is code's: unverified figures → low; open assumptions → medium; else high.
+- **Next actions** (§7) are code's: confirm the first assumption (you), check unverified figures (you), review in 30 days (me); at most three.
+- **Explore** still uses the Financial Analyst and the Librarian (and Market Scout for a place), now on the member's privacy setting.
 
 ## Decisions made this session (M7g-2b, 2026-12-04)
 - **F55 scope:** while a team waits for your yes, a new decision replaces it, and a talk request (said, or a face tapped) pauses it ("I'll hold the decision until you're back with me."). Back with the Advisor ("Back to the Advisor", or a decision), it is proposed again and waits for a yes. A plain question asked during the proposal is still queued as before (founder rule RW6, kept by the e2e test); it never agrees the team.
@@ -256,8 +285,8 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - Join in resumes the whole cut line (prefixed "As I was saying, "), not the exact word it stopped on.
 
 ## Open questions for founder
-- **(F56) Talking to one agent while the whole team is still working.** Today the Advisor answers, or queues the question, until the team finishes; the agent answers once it has. Should the agent answer at once, alongside the team?
-- **(F55) A plain question during the team proposal** is queued as before (RW6), not answered at once. Say if the newest question should win there too.
+- **(§5, not built yet) A one-to-one question while the whole team works:** the spec says the agent answers at once ("I'm in the middle of the numbers; give me a moment." if busy). Today a question while a team runs still goes to the Advisor's queue. Next session, or now?
+- **(§8 seam)** The decision record will live in the vault per workspace; confirm the folder name (`vault/<workspace>/decisions/<topic>/record.md` proposed).
 - **(F8) Answering the slow-agent offer by voice.** The offer is spoken, but the answer is by button only ("Continue on Qwen on our server" / "Keep waiting"). Saying "continue on Qwen" would need a new turn type in the lane's classifier; worth it in M7b with the Boardroom, or now?
 - **(F12) "Cost nothing" aloud.** An all-Qwen decision shows "This decision cost nothing…" but does not say it, so the spoken flow stays short. Say if you want it spoken too.
 - **(M7h) Gate tier.** Recorded as Medium (proposed). Confirm.
@@ -265,42 +294,35 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - **(M7a) Prices for members' models.** A model with no known price is counted at $15/$75 per million tokens so the cap still protects the member, which overstates cheap models (Groq, OpenRouter). Should M7f/M7c let members type the price, or should we keep a fuller price table?
 
 ## Next steps (2026-12-04)
-1. **M7g-2b** (Major gate): founder runs "Windows verification checklist (M7g-2b)" below, then merges PR #21 or sends findings.
-2. (done) **M7g-2b**: the meeting. Brief §M7g-2b (F38, F39, F41, F43, F47, F49, F50). Hooks ready: every line has a `speaker`; `cast.get(agent).voice`; the Quick/Thorough toggle on Welcome (`components/welcome/Welcome.tsx`, `depth` state); "talk to" (`voice.talkingTo`) still reaches the Advisor only.
-3. **M7c** (invite login, per-member workspaces), then M7d, M7e, M7f; the Members Beta sign-off at the end (after M7f). F36 goes with M7c. The memo versions folder is already per workspace.
-4. Possible follow-ups: send Reject to the team as a constraint ("rule out X"); mark a memo decided from the memo page; calibration should replace a rewritten memo's predictions instead of adding them again.
+1. **M7g-2b** (Major gate): founder runs "Windows verification checklist (M7g-2b rebuild)" below (G1–G10), then merges PR #21 or sends findings.
+2. **Next session: MEETING_SPEC §8 and G11** (memory across days): one decision record per decision in the vault (charter from `Charter.as_dict()`, agenda state from `Floor.snapshot()`, findings, challenge and reply, options, decision, open points, actions, transcript summary); each agent's own section (found with sources and date, still missing), read before it works so it does only the new part; cross-day recap ("Last time we leaned towards …"). Seams: `session.floor`, `boardroom.charter`, `role_cards`.
+3. §5 remainder: a one-to-one question while the whole team works is answered at once by that agent (see Open questions).
+4. **M7c** (invite login, per-member workspaces), then M7d, M7e, M7f; F36 goes with M7c.
 
-## Windows verification checklist (M7g-2b, Major gate, about 35 minutes)
-Team approval stays ON as on your PC (`TEAM_APPROVAL=cloud_only` with your key). One voice at a time throughout.
-**Re-test of the fix round first (F55–F58), after the clean start in step 1**
-- **R1 (F55).** On Home type "Can we open dubai office?". Expected: "So the question is whether to open an office in Dubai…", a team with Market Scout, "Anyone else, or fewer?". While she says it, say "Can I speak to Market Scout?". Expected: "Sure, here's Market Scout. I'll hold the decision until you're back with me." and Market Scout greets you. Ask "What's the situation in Dubai?": Market Scout answers. Say "Okay" and "Yes": nothing moves to the boardroom and no team starts (the Activity panel shows no agents working). Say "Back to the Advisor": she proposes the team again and waits. Also: during a proposal, type a different decision ("Should we hire a sales lead in Pune?"): the new one is proposed, the old one never runs.
-- **R2 (F56).** Tap Market Scout's face. Ask "What's the situation in Dubai?", then at once "Who are our rivals there?". Expected: Market Scout answers in its own voice, the newest question; the Advisor says nothing. Say "Advisor, what is our runway?": she answers. A decision question goes to her too.
-- **R3 (F57).** After an agreed Dubai meeting finishes, tap Devil's Advocate, ask him something, then say "Can you create the memo?". Expected: the Advisor: "Writing the memo…" (Devil's Advocate does not answer). Repeat with "Close the meeting" and "Keep it open" while talking to him: the Advisor takes each. Say "Stop" while an agent answers: the Advisor stops it.
-- **R4 (F58).** In a finished meeting press **Close meeting** three times quickly. Expected: one summary and "Shall I write the memo, or keep this open for later?"; the button greys out; more presses or "Wrap up" say nothing. Stay silent: after about 20 s, one "Memo, or keep it open for later?", then silence. Say "keep it open": the agents leave. Press Voice off at any time: she stops at once, also if pressed just after turning voice on.
-
+## Windows verification checklist (M7g-2b rebuild, Major gate, about 35 minutes)
+Team approval stays ON as on your PC (`TEAM_APPROVAL=cloud_only` with your key). One voice at a time throughout; every line in its speaker's own voice (G12: no line twice in a row, no wrong voice, all through).
 **Clean start**
-1. Close every FounderOS tab. Stop `run.bat` (Ctrl+C). Then `git pull`, `python scripts/reset_demo.py`, start `run.bat` again, and open Edge **InPrivate** at the app. Expected: **Home** with the Advisor's face and her opening.
-**A full Dubai meeting**
-2. Say "What's the situation in Dubai?". Expected: a short answer, then one question back; no team starts and no approval appears.
-3. Say "I'm thinking of a small office there". Expected: the question restated in one line, the team proposed ("Anyone else, or fewer?"). Say "That's fine". Expected: the boardroom opens with the Advisor seated; the team is introduced one by one.
-4. During the intros press **Skip intro**. Expected: **Continue the intros** and a smaller **From the beginning**. Press Continue the intros: only the ones not yet introduced are introduced. (Also try saying "introduce the rest of the team".)
-5. Approve the team if asked. When it finishes, expected: "Let's hear what the team found. <agent>, you first." and each agent speaks 1–2 sentences **in its own voice** (its face highlighted); every figure said matches the screen.
-6. Expected next: "Devil's Advocate, what would you challenge?", one challenge, "<owner>, your reply?", one reply, then the Advisor: "To sum up: …".
-7. During the sum-up press **✋ Join in** and ask "What is our runway?". Expected: answered by the **Financial Analyst** in his voice (R5), then "As I was saying, …" and the sum-up carries on.
-8. Join in again and say "Should we hire a sales lead in Pune?". Expected: after the answer, "Shall I finish the summary, or move on?"; say "move on". Expected: "Okay, moving on." (Say "Let's go back to Dubai" if needed.)
-9. Ask "What does the Dubai office cost us in tax?". Expected: "That's one for Regulatory & Tax." and that agent answers in its own voice. Ask it three more short questions. Expected after the fourth: "Let's stay focused on the Dubai office. Anything else you'd like to ask …?". An off-topic question (e.g. "What's the weather like?") brings the same kind of line.
-10. Say "Let's end the discussion" (or press **Close meeting**). If an agent is still working: "<name> is still working. Shall I stop and close with what we have?" (say "yes"). Expected: a 2–3 sentence summary ("The team found that …", "The leading option is …", what is still open), then "Shall I write the memo, or keep this open for later?".
-11. Say "keep it open". Expected: "Okay, I'll keep it open. You can continue it any time. Thank you, everyone." and the agents leave the table; only the Advisor stays. Press F5: still only the Advisor. Ask about Dubai again: the decision is still there.
-12. Start a new decision, agree it, then press **Close meeting** and say "Write the memo". Expected: the memo is written, "Thank you, everyone.", and the agents leave.
-**Fixes**
-13. F38: on a narrow window the option-card figures never break inside a number (they shrink or move to a new row whole).
-14. F39: double-click a panel edge (left and right): it snaps back to its default width.
-15. F41: Matrix: add two entries without scores: both bubbles are visible apart. Press **Remove** on one: "Removed X. Undo"; Undo brings it back. Remove the last entry: it goes.
-16. F43: with the boardroom open, stop and restart `run.bat`. Expected: within a few seconds the tab reloads and starts fresh (no old meeting).
+1. Close every FounderOS tab. Stop `run.bat` (Ctrl+C). Then `git pull`, `python scripts/reset_demo.py`, start `run.bat` again, and open Edge **InPrivate** at the app. Expected: **Home** with the Advisor's face and her opening. On Welcome, the toggle reads **Quick · ~5 min** / **Thorough · ~15 min**; leave **Quick**.
+**The golden conversations**
+- **G1 Explore.** Say "What's the situation in Dubai?". Expected: a short answer, then ONE question back ("Is there something you're weighing up in Dubai, …?"). No team is mentioned, no approval appears.
+- **G2 Intent → offer.** Say "I'm thinking of a small office". Expected: "So the question is whether to open a small office in Dubai. That's worth a proper discussion. Want a deeper look? I can have the team work on it." (no "On it." before it). Nothing runs. Say "yes". Expected: the team with a few words each, "Anyone else, or fewer?". Say "That's fine". Expected: "Let's take this to the boardroom.", the boardroom opens and the members are introduced one by one.
+- **G3 Full agenda.** Let it run. Expected, in order: the **Meeting charter** card on screen (objective, one-way door, done when, Quick about 5 minutes, a guide never a limit); "Our objective: … Sreedhar has this question. Let's hear from each of you."; "Librarian, what do we know?" and each agent 1–2 sentences **in its own voice**; "Now the challenge. Devil's Advocate?", the challenge, "<agent>, your reply?", one reply, "Noted. That risk goes on the open points."; "The options. … Wait, or do nothing: no new cost, runway unchanged." (each with cost and runway); "My recommendation is …, with medium confidence. Assumptions to confirm: …"; "Would you like to decide, ask more, or park it?" and nothing after it. Say "Let's park it". Expected: "Okay, I'll keep it open. … Thank you, everyone." and the agents leave. (Optional: switch Welcome to **Thorough** and repeat: a "Pre-mortem: imagine it failed in a year. Why?" with two agents' lines comes before the recommendation.)
+- **G4 Your bug of 3 Dec.** Type "Can we open dubai office?" and, while she is still saying the offer, say "Can I speak to Market Scout?". Expected: "Sure, here's Market Scout. I'll hold the decision until you're back with me." and Market Scout greets you. Ask "What's the situation in Dubai?": **Market Scout** answers, not the Advisor; no team works (Activity panel). Say "Back to the Advisor". Expected: "Sure, I'm back." then "Anyway, shall I bring in the team?"; nothing runs until you say yes.
+- **G5 One-to-one.** Tap Market Scout's face. Ask three questions in a row ("What's the situation in Dubai?", "Who are our rivals there?", "Are rents going up there?"). Expected: all three answered by Market Scout in her voice; no Advisor line, no "On it", no "Want me to go on?"; no approval card. With your key and `cloud_only`, she may use the cloud (F63; Settings → AI model decides).
+- **G6 Switch (F61).** While talking to Market Scout say "Can I speak to the Financial Analyst?", then ask "How does our cash look this quarter?". Expected: the **Financial Analyst** greets you and answers.
+- **G7 Drift.** In an open meeting (after G3 or a new one, before closing), tap Market Scout and ask four off-topic questions ("What's the weather like?", "Who won the football?", "Where should I go on holiday?", "Any good films?"). Expected after the fourth: ONE line from the Advisor: "Let's stay focused on … Anything else you'd like to ask the Market Scout before we move on?".
+- **G8 Join in during findings.** Start a new agreed meeting; while an agent reports its findings press **✋ Join in**, wait for "Yes, Sreedhar, go ahead.", and ask "What is our runway?". Expected: "That's one for the Financial Analyst." and he answers in his voice, then "As I was saying, …" and the agenda carries on to "Would you like to decide, ask more, or park it?" (never "Shall I finish the summary, or move on?").
+- **G9 Commands (F57).** After a meeting, tap the Devil's Advocate, ask "What worries you most?", then say "Create the memo". Expected: the **Advisor**: "Writing the memo…"; the Devil's Advocate does not answer.
+- **G10 Close mid-speech (F58, F62).** In a new agreed meeting, while an agent is speaking press **Close meeting** (or say "Close the meeting"). Expected: the speech pauses and she asks "Shall I let the <agent> finish the point, or stop now?". Say "stop now". Expected: silence at once (no more agenda lines), then ONE summary ("The team found that …", "The leading option is …", what is still open, "Next: …: you; review in 30 days: me.") and "Shall I write the memo, or keep this open for later?". Press Close meeting five more times: nothing new is said. Stay silent: after about 20 s one "Memo, or keep it open for later?", then silence. (Also try "Let them finish" instead: that one point ends, then the summary.)
+**Fixes (carried from the first M7g-2b checklist)**
+11. F38: on a narrow window the option-card figures never break inside a number (they shrink or move to a new row whole).
+12. F39: double-click a panel edge (left and right): it snaps back to its default width.
+13. F41: Matrix: add two entries without scores: both bubbles are visible apart. Press **Remove** on one: "Removed X. Undo"; Undo brings it back. Remove the last entry: it goes.
+14. F43: with the boardroom open, stop and restart `run.bat`. Expected: within a few seconds the tab reloads and starts fresh (no old meeting).
 **A8 name flow re-check**
-17. Stop `run.bat`, delete `data\default\profile.json`, start again, open Home InPrivate. Expected: "What should I call you?" once. Press ✋ Join in, say your name. Expected: she greets you by it; reload: she does not ask again.
+15. Stop `run.bat`, delete `data\default\profile.json`, start again, open Home InPrivate. Expected: "What should I call you?" once. Press ✋ Join in, say your name. Expected: she greets you by it; reload: she does not ask again.
 **Scenarios (optional, about 5 minutes)**
-18. `python scripts/voice_scenarios.py --only B1 B2 B3 B4 B5`. Expected: the log folder is created and all five pass.
+16. `python scripts/voice_scenarios.py --only B1 B2 B3 B4 B5`. Expected: the log folder is created and all five pass.
 
 ## Re-test after the fix round (M7g-2a, 3 Dec, about 15 minutes)
 Clean start as below (close every tab, stop `run.bat`, `git pull`, `.\reset_demo.bat`, `.\run.bat`, new InPrivate window), start from **Home**.
@@ -388,4 +410,4 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | M7b Decision Room UI redesign | [Sree1959GIT/Founder-OS#17](https://github.com/Sree1959GIT/Founder-OS/pull/17) | **Major** | ACCEPTED (SM, 2026-12-02), Major; MD1–MD8, MC1–MC8, MC10, MB2, AM-S5, AM-S8 pass on Windows (Edge) and phone; MD9 partly (F36 → M7c); MC9 partly (F40 → M7g); F35, F37–F41 carried to M7g |
 | M7g-1 The meeting comes alive | [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) | Medium | PASSED (SM, 2026-12-02), Medium; G1, G2, G4–G6, G8–G10 pass; G3 partly (F44), G7 partly (F49); merged PR #19 |
 | M7g-2a The conversation | [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) | Medium | PASSED (SM, 2026-12-03), Medium; A1–A7, A9, R1–R6 pass; merged PR #20; carried: F54, A8 name flow re-check (→ M7g-2b) |
-| M7g-2b The meeting | [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21) | **Major** | Founder re-test 2026-12-04: F55–F58 blocking, fixed in the fix round of 4 Dec. AWAITING FOUNDER: re-test R1–R4, then the M7g-2b checklist |
+| M7g-2b The meeting | [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21) | **Major** | Founder re-test 2026-12-04: F55–F58 blocking, fixed in the fix round of 4 Dec; then rebuilt the same day to MEETING_SPEC §1–7, §9 (F59–F63). AWAITING FOUNDER: checklist "M7g-2b rebuild" (G1–G10) |
