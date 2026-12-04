@@ -46,6 +46,7 @@ from app.conversation.classifier import (
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
 from app.conversation.topic import is_decision_question
 from app.llm.base import LLMError, LLMProvider, Message
+from app.voice import boardroom
 from app.voice.domain import count_reading
 from app.voice.spoken import summarise
 
@@ -173,6 +174,7 @@ _YES_BY_KIND = {
         re.I,
     ),
 }
+_YES_BY_KIND["close"] = re.compile(r"^(?:(?:yes|yeah|ok(?:ay)?),?\s+)?(?:stop|close)\b.*$", re.I)
 _NO_BY_KIND = {"queue": re.compile(r"^(?:drop|skip) it[\s.!]*$", re.I)}
 FAST_SYSTEM = (
     "You are the quick voice of FounderOS, speaking while a team of agents works. Reply in one short sentence, to "
@@ -219,6 +221,10 @@ class TurnOutcome(BaseModel):
     talking_to: str | None = Field(
         default=None, description='M7g-2a: the agent the founder asked for alone ("advisor": back to the Advisor)'
     )
+    spoken: str = Field(
+        default="", description="M7g-2b: the reply is code's closing summary; these are its words said aloud"
+    )
+    meeting: str | None = Field(default=None, description='M7g-2b: "closed" once the meeting ends (the team leaves)')
 
 
 class Session:
@@ -244,6 +250,11 @@ class Session:
         self.staying: dict[str, str] = {}  # run -> the agent the founder was talking to, kept in its proposed team
         self.agreeing: dict[str, str] = {}  # run -> the restated decision, while its team waits to be agreed
         self.talking_to: str | None = None  # the one agent the founder asked for
+        # M7g-2b (brief items 2, 4)
+        self.meeting_open: str | None = None  # the decision at the table, until the meeting is closed
+        self.handed_to: str | None = None  # the agent the Advisor handed the founder's question to
+        self.one_to_one: tuple[str, int] = ("", 0)  # the agent answering one-to-one, and how many turns in a row
+        self.focus_after: dict[str, str] = {}  # run -> the Advisor's "Let's stay focused on …" after its answer
 
 
 _LEFT_IN_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
@@ -608,6 +619,11 @@ class ConversationManager:
         session.agreeing.pop(run_id, None)
         session.staying.pop(run_id, None)
         place = session.exploring.pop(run_id, None)
+        focus = session.focus_after.pop(run_id, None)
+        if focus and status in (None, "done"):
+            # M7g-2b (brief item 2): after about four one-to-one turns, or an off-topic one, she steers back.
+            self._say(session, focus, kind="focus")
+            place = None  # the one question back about the other subject is not asked: the meeting comes first
         if place is not None and status in (None, "done"):
             # M7g-2a (brief item 2): an exploring question gets ONE helpful question back, after its short answer.
             self._say(session, meet.explore_question(place), kind="explore_question")
@@ -679,6 +695,7 @@ class ConversationManager:
         amended = getattr(getattr(run, "context", None), "amendment_of", None)
         if result.decision_frame is not None and (amended or is_decision_question(run.message if run else "")):
             session.decision_run_id = run_id
+            session.meeting_open = run_id  # M7g-2b: the decision at the table, until the meeting is closed
 
     @staticmethod
     def _close_offers(session: Session, keep: str | None = None) -> None:
@@ -755,6 +772,8 @@ class ConversationManager:
         answered = await self._answer_asked(session, text, spoken)
         if answered is not None:
             return answered
+        if boardroom.wants_to_close(text):
+            return self._close(session)  # M7g-2b (F50): "Let's end the discussion", "Wrap up", the Close meeting button
         if is_leave(text):
             return self._leave(session, running)
         unclear = self._unclear_number(session, running, text)
@@ -866,6 +885,8 @@ class ConversationManager:
             return None
         if asked.kind == "team":
             return self._team_answered(session, asked, text)
+        if asked.kind == "close_next":
+            return self._close_next(session, asked, text)
         yes = self._yes_no(asked, text)
         if yes is None:
             if is_noise(text):
@@ -882,6 +903,14 @@ class ConversationManager:
             if not yes:
                 return self._reply(session, Classified(kind="backchannel", by="rules"), "", session.run_id)
             return self._reply(session, by, " ".join(more[2]), session.run_id)
+        if asked.kind == "close":
+            running = self._running(session)
+            if not yes:
+                return self._reply(session, by, boardroom.NOT_CLOSED, running.run_id if running else session.run_id)
+            if running is not None and running.run_id == asked.ref:
+                session.superseded.add(running.run_id)  # stopped to close: no "That run was cancelled." after it
+                self.orchestrator.cancel(running.run_id)
+            return self._close_now(session, stopped=running is not None and running.run_id == asked.ref)
         if asked.kind == "stop":
             running = self._running(session)
             if running is None or running.run_id != asked.ref:
@@ -1010,6 +1039,9 @@ class ConversationManager:
             reply = "" if spoken else NOTHING_TO_STOP
             return self._reply(session, Classified(kind=kind, by="rules"), reply, session.run_id)
         intent = intent_of(text)
+        handed = self._hand_over(session, text, intent)
+        if handed is not None:
+            return handed
         if session.talking_to:
             if not (thinking_of(text) or is_decision_question(text)):
                 # The one agent the founder asked for answers, as itself ("What should I watch this quarter?" too).
@@ -1030,7 +1062,11 @@ class ConversationManager:
             # M7g-2a (brief item 4): no routine read-back. The founder is simply asked to say it again.
             return self._reply(session, rules, SAY_AGAIN, session.run_id)
         if intent == "explore":
-            return self._explore(session, text)
+            outcome = self._explore(session, text)
+            topic = self._meeting_topic(session)
+            if topic and outcome.run_id and not self._on_topic(text, topic):
+                session.focus_after[outcome.run_id] = boardroom.focus_line(topic, None)  # an off-topic turn
+            return outcome
         run = self._start_run(session, text)
         return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True)
 
@@ -1083,9 +1119,141 @@ class ConversationManager:
     def _ask_one(self, session: Session, text: str) -> TurnOutcome:
         """The founder's question to the one agent they asked for: that agent alone, with its own prompt and tools."""
         agent = session.talking_to or "advisor"
-        plan_ = Plan(intent="knowledge", team=[_instance(agent, text, self.orchestrator.router)], planner="talk to one")
-        run = self._start_run(session, text, plan_override=plan_, solo=agent)
+        # M7g-2b (tested with team approval on): a question to one agent is not a team, so like the exploring lookup
+        # (F53) it runs on the local model and never waits for an approval. Before, with `TEAM_APPROVAL=always` (or
+        # `cloud_only` and a cloud model for that agent), each one-to-one question waited and was held back.
+        local = self.orchestrator.router.local
+        here = {"local_only": True, "is_cloud": False, "provider": local.name, "model": local.model}
+        one = _instance(agent, text, self.orchestrator.router).model_copy(update=here)
+        plan_ = Plan(intent="knowledge", team=[one], planner="talk to one")
+        run = self._start_run(session, text, plan_override=plan_, solo=agent, lookup=True)
+        self._count_one_to_one(session, agent, run.run_id)
         return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True, talking_to=agent)
+
+    # --- M7g-2b: the Advisor moderates and closes the meeting (brief items 2, 4) ---------------------------------
+    def _meeting_run(self, session: Session) -> RunContext | None:
+        if session.meeting_open is None:
+            return None
+        run = self.orchestrator.runs.get(session.meeting_open)
+        return run if run is not None and run.plan is not None and run.result is not None else None
+
+    def _meeting_topic(self, session: Session) -> str:
+        run = self._meeting_run(session)
+        if run is None:
+            return ""
+        frame = run.result.decision_frame if run.result is not None else None
+        return (frame.subject if frame is not None and frame.subject else "") or _topic(run.message)
+
+    @staticmethod
+    def _on_topic(text: str, topic: str) -> bool:
+        """Does the turn share a content word with the decision at the table ("Dubai", "office", "hire")?"""
+        stop = {"the", "a", "an", "of", "in", "to", "for", "and", "our", "we", "what", "about", "is", "open", "small"}
+        words = {w for w in re.findall(r"[a-z]{3,}", topic.lower()) if w not in stop}
+        said = set(re.findall(r"[a-z]{3,}", text.lower()))
+        return bool(words & said) or any(w.rstrip("s") in said or f"{w}s" in said for w in words)
+
+    def _count_one_to_one(self, session: Session, agent: str, run_id: str) -> None:
+        """About four one-to-one turns in a row with one agent during a meeting: she brings the meeting back."""
+        topic = self._meeting_topic(session)
+        if not topic:
+            return
+        who, count = session.one_to_one
+        count = count + 1 if who == agent else 1
+        if count >= 4:
+            session.focus_after[run_id] = boardroom.focus_line(topic, agent)
+            count = 0
+        session.one_to_one = (agent, count)
+
+    def _hand_over(self, session: Session, text: str, intent: str | None) -> TurnOutcome | None:
+        """During a meeting, the founder's question goes to the Advisor first: she hands a question that is clearly
+        one agent's to that agent ("That's one for the Financial Analyst."), who answers in its own voice. A
+        decision, an exploring question and a talk request are hers as before."""
+        run = self._meeting_run(session)
+        if run is None or intent in ("decision", "explore", "talk_to") or thinking_of(text):
+            return None
+        if is_decision_question(text) or not (clear_request(text) or single_metric(text)):
+            return None
+        team = [i.type for i in run.plan.team] if run.plan is not None else []
+        owner = boardroom.owner_of(text, team)
+        if owner is None:
+            return None
+        if session.talking_to and session.talking_to != session.handed_to:
+            return None  # the founder asked for one agent themselves: that agent answers (M7g-2a)
+        same = session.handed_to == owner and session.talking_to == owner
+        session.talking_to = session.handed_to = owner
+        if single_metric(text) and owner == "financial_analyst":
+            # The checked routine answers at once, as before; the Financial Analyst says it, in his own voice.
+            started = self._start_run(session, text, solo=owner, lookup=True)
+            self._count_one_to_one(session, owner, started.run_id)
+            outcome = TurnOutcome(session_id=session.id, run_id=started.run_id, started_run=True, talking_to=owner)
+        else:
+            outcome = self._ask_one(session, text)
+        if same:
+            return outcome  # already handed over: the agent simply answers the follow-up
+        session.local.add("lane", boardroom.hand_over(owner))
+        return outcome.model_copy(update={"reply": boardroom.hand_over(owner), "kind": "answerable_now"})
+
+    def _working_names(self, run: RunContext) -> list[str]:
+        history = self.bus.history(run.run_id)
+        started = [e.agent_id for e in history if e.type == "agent.spawned"]
+        ended = {e.agent_id for e in history if e.type == "agent.done"}
+        return [self._agent_name(run.run_id, a) for a in dict.fromkeys(started) if a not in ended]
+
+    def _close(self, session: Session) -> TurnOutcome:
+        """F50: "Let's end the discussion". Work still running is stopped only once the founder agrees."""
+        rules = Classified(kind="answerable_now", by="rules")
+        running = self._running(session)
+        if running is not None and running.run_id not in session.exploring:
+            session.asked = Asked(kind="close", ref=running.run_id)
+            return self._reply(session, rules, boardroom.still_working(self._working_names(running)), running.run_id)
+        if running is not None:  # an exploring lookup: it ends quietly
+            session.superseded.add(running.run_id)
+            self.orchestrator.cancel(running.run_id)
+        return self._close_now(session)
+
+    def _close_now(self, session: Session, stopped: bool = False) -> TurnOutcome:
+        """The 2-3 sentence summary, then "Shall I write the memo, or keep this open for later?"."""
+        rules = Classified(kind="answerable_now", by="rules")
+        session.talking_to = session.handed_to = None
+        session.one_to_one = ("", 0)
+        decision = self._open_decision(session)
+        if decision is None or decision.result is None:
+            session.meeting_open = None
+            reply = (
+                "I've stopped the team before it finished, so there's nothing to sum up yet. You can start it again "
+                f"any time. {boardroom.THANKS}"
+                if stopped
+                else boardroom.NOTHING_TO_CLOSE
+            )
+            outcome = self._reply(session, rules, reply, session.run_id)
+            return outcome.model_copy(update={"meeting": "closed"}) if stopped or session.run_id else outcome
+        try:
+            lines = boardroom.closing_summary(decision.result)
+        except Exception:  # the summary is code over the frame; a gap in it must never stop the meeting closing
+            logger.exception("No closing summary for {}", decision.run_id)
+            lines = []
+        session.asked = Asked(kind="close_next", ref=decision.run_id)
+        text = " ".join([*lines, boardroom.CLOSE_ASK])
+        outcome = self._reply(session, rules, text, session.run_id)
+        return outcome.model_copy(update={"spoken": text})
+
+    def _close_next(self, session: Session, asked: Asked, text: str) -> TurnOutcome | None:
+        """The answer to "Shall I write the memo, or keep this open for later?". Either way she thanks the team and
+        they leave the table; the decision stays open, so nothing found is lost and it can be continued."""
+        words = plain(text)
+        memo = re.search(r"\b(memo|write|record|draft|yes|yeah|please do)\b", words)
+        keep = re.search(r"\b(keep|later|open|no|not now|leave it|hold)\b", words)
+        if not memo and not keep:
+            return None  # not an answer: the meeting stays as it is
+        session.meeting_open = None
+        rules = Classified(kind="answerable_now", by="rules")
+        if memo and not (keep and not re.search(r"\bmemo\b", words)):
+            recorded = self._record(session, "Record the decision.")
+            if recorded is not None:
+                reply = f"{recorded.reply} {boardroom.THANKS}"
+                return recorded.model_copy(update={"reply": reply, "meeting": "closed"})
+        outcome = self._reply(session, rules, f"{boardroom.KEPT_OPEN} {boardroom.THANKS}", session.run_id)
+        return outcome.model_copy(update={"meeting": "closed"})
 
     def _explore(self, session: Session, text: str) -> TurnOutcome:
         """ "What's the situation in Dubai?": a short answer from the data and the vault, then ONE question back.

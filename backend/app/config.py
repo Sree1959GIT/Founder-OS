@@ -210,6 +210,9 @@ class Settings(BaseSettings):
     voice_read_back: bool = False
     # M7g-1: the team joins one by one with one-line introductions, each agent in its own voice (voices.json).
     voice_intros: bool = True
+    # M7g-2b (brief items 1, 3): agents report their own findings at the table, one challenge round, the Advisor sums
+    # up. False: the Advisor's single spoken summary, as before.
+    voice_meeting: bool = True
     # M7g-2a (brief item 2): a decision's team is proposed and agreed with the founder before it starts.
     conversation_agree_team: bool = True
     # During a team run the voice is silent after its opening turn, but for one "Still working on it." after this

@@ -40,20 +40,24 @@ from app.agents.runtime import single_metric
 from app.agents.verifier import extract_figures
 from app.conversation.agree import talk_opening
 from app.conversation.classifier import by_rules as lane_rules
-from app.conversation.classifier import is_filler, is_noise, plain
+from app.conversation.classifier import intent_of, is_filler, is_noise, plain
 from app.conversation.manager import ConversationManager, change_reminder
+from app.voice import boardroom
 from app.voice.audio import FRAME_MS, IN_RATE, OUT_RATE, FrameBuffer, float_to_pcm16, pcm16_to_float, rms
 from app.voice.cast import HOST
 from app.voice.domain import corrected
 from app.voice.meeting import (
     ASK_NAME,
     ASK_SAY_AS,
+    FINISH,
     GOT_IT,
     HUSH,
     HUSHED_NOTE,
+    INTRO_REST,
     JOIN_IN,
     JOIN_WAIT_S,
     MEET_TEAM,
+    MOVE_ON,
     RESUME,
     STOP_WORK,
     Meeting,
@@ -175,6 +179,9 @@ class VoiceConfig:
     intros: bool = True
     # M7g-2a (brief item 4, F37): read an unsure turn back ("Did you say …?"). The app turns it off (VOICE_READ_BACK).
     read_back: bool = True
+    # M7g-2b (brief items 1, 3): a decision is reported at the table, each agent in its own voice, with one challenge
+    # round and the Advisor's sum-up. Off: the Advisor's single summary (the M5 to M7g-2a voice tests keep it off).
+    meeting: bool = False
 
 
 @dataclass
@@ -285,6 +292,12 @@ class VoiceSession:
         self._name_rounds = 0
         self._hour = 12
         self._acks_given: set[str] = set()  # the Advisor's own "go ahead" lines: never resumed
+        # M7g-2b
+        self._challenged: set[str] = set()  # decisions (their topic) that have had their one challenge round
+        self._intro_left: list[str] = []  # F47: the agents a skipped introduction did not reach
+        self._intro_run: str | None = None
+        self._finish_or_move: list[_Say] | None = None  # F49: the cut summary, while she asks "finish, or move on?"
+        self._last_outcome: Any = None  # the lane's outcome of the turn being taken
 
     # ------------------------------------------------------------------------------------------------ lifecycle
     async def start(self) -> None:
@@ -389,6 +402,8 @@ class VoiceSession:
             await self._skip_intro()
         elif kind == "meet_team":
             await self._meet_team(None)
+        elif kind == "continue_intros":
+            await self._continue_intros(None)  # M7g-2b (F47)
         elif kind == "talk_to" and isinstance(message.get("agent"), str):
             # M7g-2a (brief item 3): a face tapped. Only that agent comes; the Advisor's face brings her back.
             outcome = self.manager.talk_to(self.session_id, str(message["agent"]))
@@ -763,12 +778,40 @@ class VoiceSession:
         return not any(pattern.match(plain(text)) for pattern in simple)
 
     async def _turn(self, text: str, end_t: float, stt_ms: float | None, speech_ms: float = 0.0) -> None:
+        self._last_outcome = None
         try:
             await self._take_turn(text, end_t, stt_ms, speech_ms)
         finally:
             if self._joined is not None:
-                # Join in: the member has been answered; the speaker carries on if it was cut off.
-                await self._resume_joined()
+                if self._moved_on(text):
+                    # M7g-2b (F49): the member changed the subject. The cut summary waits for their choice, asked once
+                    # the new answer has been said.
+                    self._finish_or_move, self._joined = self._joined, None
+                    if self._join_timer is not None:
+                        self._join_timer.cancel()
+                        self._join_timer = None
+                    self._spawn(self._ask_finish_or_move())
+                else:
+                    # Join in: the member has been answered; the speaker carries on if it was cut off.
+                    await self._resume_joined()
+
+    def _moved_on(self, text: str) -> bool:
+        """Did the member's Join in turn change the subject (a new decision, an exploring question, another agent)?
+        A plain question ("What is our runway?") does not: the speaker resumes "As I was saying, …"."""
+        if not self._joined:
+            return False
+        outcome = self._last_outcome
+        if outcome is not None and (outcome.go_to or (outcome.talking_to and outcome.talking_to != "advisor")):
+            return True
+        if outcome is not None and outcome.meeting:
+            return True
+        return intent_of(text) in ("decision", "explore", "talk_to")
+
+    async def _ask_finish_or_move(self) -> None:
+        await asyncio.sleep(0)
+        await self._answers_idle.wait()  # after the answer to what they asked, never over it
+        if self._finish_or_move is not None:
+            await self._say("conversation", boardroom.FINISH_OR_MOVE_ON, None, None, keep=True)
 
     async def _take_turn(self, text: str, end_t: float, stt_ms: float | None, speech_ms: float = 0.0) -> None:
         turn = TurnMetric(session_id=self.session_id, mode=self.config.mode, text=text, speech_ms=speech_ms)
@@ -781,6 +824,23 @@ class VoiceSession:
         if self._naming is not None and await self._name_turn(text):
             turn.kind = "name"
             return
+        if self._finish_or_move is not None:
+            # M7g-2b (F49): the answer to "Shall I finish the summary, or move on?". Anything else moves on.
+            items, self._finish_or_move = self._finish_or_move, None
+            words = plain(text)
+            if FINISH.match(words):
+                turn.kind = "finish_summary"
+                self._joined = items
+                await self._resume_joined()
+                return
+            if MOVE_ON.match(words):
+                turn.kind = "move_on"
+                await self._say("conversation", "Okay, moving on.", None, turn, keep=True, first=True)
+                return
+        if INTRO_REST.match(plain(text)):
+            turn.kind = "meet_team"
+            await self._continue_intros(turn)
+            return
         if MEET_TEAM.match(plain(text)):
             turn.kind = "meet_team"
             await self._meet_team(turn)
@@ -791,6 +851,7 @@ class VoiceSession:
         # M7g-1: so does a spoken "stop the team" or "cancel": the member named the work, not the speech.
         spoken = stt_ms is not None and not STOP_WORK.match(plain(text))
         outcome = await self.manager.turn(self.session_id, text, spoken=spoken)
+        self._last_outcome = outcome
         turn.turn_ms = (self.clock() - end_t) * 1000
         turn.kind = outcome.kind or "run"
         if outcome.answered:  # "yes" to an offer: recorded as what it did, like the offer's own words
@@ -837,6 +898,9 @@ class VoiceSession:
                     first=True,
                     change=key,
                 )
+        elif outcome.reply and outcome.spoken:
+            # M7g-2b (F50): the closing summary. Its figures are code's, from the decision frame, said the spoken way.
+            await self._say("answer", outcome.reply, None, turn, keep=True, first=True, spoken=outcome.spoken)
         elif outcome.reply:
             await self._say("conversation", outcome.reply, outcome.run_id, turn, keep=True, first=True)
             if not outcome.started_run:
@@ -1010,7 +1074,7 @@ class VoiceSession:
         if not run.task.done():
             said_early = self._early_metric(run_id)
             if said_early:
-                await self._say("answer", said_early, run_id, turn)
+                await self._say("answer", said_early, run_id, turn, speaker=run.solo or HOST)
         await asyncio.wait({run.task})
         result = run.result
         if run.task.cancelled() or run.task.exception() is not None or result is None or result.status != "done":
@@ -1018,8 +1082,15 @@ class VoiceSession:
         if run_id in self._stopped or run.cancel_requested:
             return  # founder re-test S1: a run the founder stopped is never summarised
         spoken = summarise(result)
-        voice_of = run.solo or HOST  # M7g-2a: the agent the founder asked for alone answers in its own voice
-        for line in spoken.lead:
+        # M7g-2a: the agent the founder asked for alone answers in its own voice. M7g-2b (founder re-test R5): so does
+        # the one agent a decision was agreed with ("No." to "shall I add Market Scout?").
+        voice_of = run.solo or (boardroom.solo_speaker(result) if self.config.meeting else None) or HOST
+        table = self._meeting_lines(run, result)
+        if table:
+            await self._emit({"type": "meeting", "run_id": run_id, "speakers": [x.speaker for x in table]})
+        for item in table:
+            await self._say("answer", item.text, run_id, turn, speaker=item.speaker, spoken=item.spoken)
+        for line in [] if table else spoken.lead:
             if line != said_early:
                 await self._say("answer", line, run_id, turn, speaker=voice_of)
         if run_id != self.manager.session(self.session_id).run_id:
@@ -1045,6 +1116,19 @@ class VoiceSession:
                 await self._say("answer", change_reminder(change.text), run_id, turn, change=reminder)
         elif spoken.more and not waiting:  # one question at a time: a queued question's offer comes first
             await self._say("answer", spoken.more[0].offer, run_id, turn, offer=spoken.more[0])
+
+    def _meeting_lines(self, run: Any, result: Any) -> list[boardroom.Line]:
+        """M7g-2b (brief items 1, 3): a decision with two or more agents is reported at the table. One challenge round
+        per decision: a change re-run or a memo of the same decision is not challenged again."""
+        if not self.config.meeting or run.reuse or run.solo:
+            return []
+        frame = getattr(result, "decision_frame", None)
+        topic = (getattr(frame, "subject", "") or run.message or "").strip().lower()
+        first = topic not in self._challenged
+        lines = boardroom.meeting_lines(result, challenge=first)
+        if lines and any(x.kind == "challenge" for x in lines):
+            self._challenged.add(topic)
+        return lines
 
     async def _say(
         self,
@@ -1277,7 +1361,23 @@ class VoiceSession:
         for s in [s for s in cut if not s.intro]:
             s.epoch = self.epoch
             self._says.put_nowait(s)
-        await self._emit({"type": "intro_skipped"})
+        # M7g-2b (F47): who the introduction had not reached yet, for "Continue the intros".
+        left = [s.about or s.speaker for s in cut if s.intro and (s.about or s.speaker != HOST)]
+        self._intro_left = list(dict.fromkeys(a for a in left if a and a != HOST))
+        self._intro_run = next((s.run_id for s in cut if s.intro), self._intro_run)
+        await self._emit({"type": "intro_skipped", "left": self._intro_left})
+
+    async def _continue_intros(self, turn: TurnMetric | None) -> None:
+        """M7g-2b (F47): "Continue the intros" / "introduce the rest of the team": the agents a skipped introduction
+        did not reach. With nobody left, the whole team again ("From the beginning")."""
+        if self._intro_playing():
+            return
+        left, self._intro_left = self._intro_left, []
+        if not left:
+            await self._meet_team(turn)
+            return
+        lead = "Let me introduce the rest of the team."
+        await self._introduce(left, self._intro_run, full=True, turn=turn, lead=lead)
 
     async def _introduce(
         self,
@@ -1288,6 +1388,7 @@ class VoiceSession:
         approval: bool = False,
         full: bool = False,
         turn: TurnMetric | None = None,
+        lead: str = "",
     ) -> None:
         """M7g-1 (brief item 3): the team joins one by one. The Advisor introduces each agent in one line and the
         agent says one line in its own voice; after the first time in this workspace, an agent says only its name.
@@ -1301,7 +1402,8 @@ class VoiceSession:
             return
         profile = self.meeting.profiles.load()
         known = set(profile.introduced)
-        lead = f"Let me bring in the team on {topic}." if topic else "Let me bring in the team."
+        lead = lead or (f"Let me bring in the team on {topic}." if topic else "Let me bring in the team.")
+        self._intro_left = []
         await self._say("conversation", lead, run_id, turn, intro=True)
         for agent in seats:
             voice = cast.get(agent)
@@ -1452,7 +1554,7 @@ class VoiceSession:
                 text = str(event.data.get("text", ""))
                 await self._say("conversation", text, event.run_id, self.current_turn, keep=True, speaker=HOST)
                 continue
-            if kind == "explore_question":
+            if kind in ("explore_question", "focus"):
                 await self._answers_idle.wait()  # after the short answer, never over it
                 await self._say("conversation", str(event.data.get("text", "")), event.run_id, None, keep=True)
                 continue
