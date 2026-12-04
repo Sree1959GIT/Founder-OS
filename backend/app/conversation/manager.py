@@ -1242,8 +1242,9 @@ class ConversationManager:
         """The answer to "Shall I write the memo, or keep this open for later?". Either way she thanks the team and
         they leave the table; the decision stays open, so nothing found is lost and it can be continued."""
         words = plain(text)
-        memo = re.search(r"\b(memo|write|record|draft|yes|yeah|please do)\b", words)
-        keep = re.search(r"\b(keep|later|open|no|not now|leave it|hold)\b", words)
+        no_memo = re.search(r"\b(no|not|don['\u2019]?t|do not|never)\b(\s+\w+){0,2}\s+(memo|write|record|draft)", words)
+        memo = None if no_memo else re.search(r"\b(memo|write|record|draft|yes|yeah|please do)\b", words)
+        keep = no_memo or re.search(r"\b(keep|later|open|no|not now|leave it|hold)\b", words)
         if not memo and not keep:
             return None  # not an answer: the meeting stays as it is
         session.meeting_open = None

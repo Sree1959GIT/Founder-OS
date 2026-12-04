@@ -782,7 +782,13 @@ class VoiceSession:
         try:
             await self._take_turn(text, end_t, stt_ms, speech_ms)
         finally:
-            if self._joined is not None:
+            if self._joined is not None and self._last_outcome is not None and self._last_outcome.meeting:
+                # The meeting just closed: the cut summary is over too (no resume, no "finish or move on?").
+                self._joined = None
+                if self._join_timer is not None:
+                    self._join_timer.cancel()
+                    self._join_timer = None
+            elif self._joined is not None:
                 if self._moved_on(text):
                     # M7g-2b (F49): the member changed the subject. The cut summary waits for their choice, asked once
                     # the new answer has been said.
@@ -802,8 +808,6 @@ class VoiceSession:
             return False
         outcome = self._last_outcome
         if outcome is not None and (outcome.go_to or (outcome.talking_to and outcome.talking_to != "advisor")):
-            return True
-        if outcome is not None and outcome.meeting:
             return True
         return intent_of(text) in ("decision", "explore", "talk_to")
 

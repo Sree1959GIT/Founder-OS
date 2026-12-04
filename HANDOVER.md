@@ -7,23 +7,27 @@
 
 ## Quick status
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
-- **Next milestone:** **M7g-2b "the meeting"** (Major gate), IN PROGRESS on `claude/sweet-bell-2u1i4m`. M7g-2a PASSED its Medium gate (SM, 2026-12-03, [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) merged). Then M7c. M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
+- **Next milestone:** **M7g-2b "the meeting"** (Major gate), DONE on `claude/sweet-bell-2u1i4m`, PR [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21) open, AWAITING the founder's Major gate (checklist "Windows verification checklist (M7g-2b)" below). M7g-2a PASSED its Medium gate (SM, 2026-12-03, [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) merged). Then M7c. M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-12-04 03:05 UTC (M7g-2b session started)
+- **Last updated:** 2026-12-04 03:40 UTC (M7g-2b wrapped up; PR open)
 
 ## Current session (M7g-2b, started 2026-12-04 03:04 UTC, branch `claude/sweet-bell-2u1i4m`)
 Scope: brief `docs/design/M7G2_BRIEF.md` §M7g-2b items 1–6, plus F54. Tested with team approval ON (`cloud_only` with a key, as on the founder's PC) as well as `never`.
-- [ ] 1. Agents speak their own findings (1–2 sentences, own voice, numbers only from the engine); the Advisor chairs (R5: after "No", the Financial Analyst answers, not the Advisor)
-- [ ] 2. Moderation: one speaker at a time, interruptions to the Advisor first ("That's one for the Financial Analyst"), stay on topic after ~4 one-to-one turns or an off-topic turn
-- [ ] 3. One challenge round per decision (Devil's Advocate challenges, the owner replies once, the Advisor sums up)
-- [ ] 4. Closing the meeting (F50): phrases + Close meeting button, "still working" check, 2–3 sentence summary, memo or keep open, the team leaves
-- [ ] 5. Resume (F47 Continue the intros / From the beginning / by voice; F49 "As I was saying" or "Shall I finish the summary, or move on?")
-- [ ] 6. Fixes F38, F39, F41, F43
-- [ ] F54 `scripts/voice_scenarios.py` creates its log subfolder; scenarios for items 1–4
-- [ ] Wrap-up: full checks, self-review, HANDOVER, PR, CI
+- [x] 1. Agents speak their own findings (1–2 sentences, own voice, numbers only from the engine); the Advisor chairs (R5: after "No", the Financial Analyst answers, not the Advisor)
+- [x] 2. Moderation: one speaker at a time, interruptions to the Advisor first ("That's one for the Financial Analyst"), stay on topic after ~4 one-to-one turns or an off-topic turn
+- [x] 3. One challenge round per decision (Devil's Advocate challenges, the owner replies once, the Advisor sums up)
+- [x] 4. Closing the meeting (F50): phrases + Close meeting button, "still working" check, 2–3 sentence summary, memo or keep open, the team leaves
+- [x] 5. Resume (F47 Continue the intros / From the beginning / by voice; F49 "As I was saying" or "Shall I finish the summary, or move on?")
+- [x] 6. Fixes F38, F39, F41, F43
+- [x] F54 `scripts/voice_scenarios.py` creates its log subfolder; scenarios for items 1–4
+- [x] Wrap-up: full checks, self-review, HANDOVER, PR, CI
 
 ### Progress log
 - 03:04 Oriented; M7g-2a gate recorded; plan written.
+- 03:15 Backend: meeting script (`app/voice/boardroom.py`), moderation, hand-over, focus, closing, resume; 40 tests in `tests/test_m7g2b.py` (policies `always` and `never`).
+- 03:22 Frontend: Close meeting and the empty table, Continue the intros, F38, F39, F41, F43; 9 tests in `src/components/m7g2b.test.tsx`.
+- 03:27 F54 and scenarios B1–B5 (team approval on).
+- 03:35 Full checks green (backend 1751 passed, 1 skipped; vitest 149; Playwright 17; lint, tsc, build). Self-review: 3 findings (finish-or-move-on asked after closing; "no memo" read as memo; closed meeting not kept over F5), all fixed with tests.
 
 ## Previous session (M7g-2a fix round, 2026-12-03 06:50 UTC, same branch; M7g-2b NOT started)
 Founder re-test of 3 Dec: A3, A6, A7 pass; Meet the team no longer starts twice. Fixed, each with tests:
@@ -67,7 +71,7 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 | M7b | Decision Room UI redesign: Welcome screen and Glass Boardroom, desktop and phone | DONE (merged, PR #17; Major gate ACCEPTED 2026-12-02) | Brief `docs/design/M7B_DESIGN_BRIEF.md`. F8d, F19, F9, F18 fixed; Welcome (cream), Boardroom (navy glass, table, faces, options, live caption), phone layout at 390 px, Lite mode, model card polish |
 | M7g-1 | The meeting comes alive: name and pronunciation, opening greeting, one-by-one intros, a voice per agent, Join in, face strip in the LIVE bar, F35, F40 | DONE (merged, PR #19; Medium gate PASSED 2026-12-02) | Brief `docs/design/M7G_BRIEF.md`. G3 partly (F44 → M7g-2a), G7 partly (F49 → M7g-2b) |
 | M7g-2a | The conversation: start from Home (F45), explore → intent → agree the team, talk to one agent (F46), natural speech (F37), one voice at a time (F48), ask the name once (F44), reset_demo keeps profile and AI model (F42), Join in restores the mic mode | DONE (merged, PR #20; Medium gate PASSED 2026-12-03) | Brief `docs/design/M7G2_BRIEF.md` §M7g-2a. Medium gate. Checklist A1–A10 below |
-| M7g-2b | The meeting: agents report their own findings, the Advisor moderates, one challenge round, closing the meeting (F50), resume (F47, F49), F38, F39, F41, F43, F54 | IN PROGRESS | Brief `docs/design/M7G2_BRIEF.md` §M7g-2b. Major gate; the Members Beta sign-off moves to after M7f |
+| M7g-2b | The meeting: agents report their own findings, the Advisor moderates, one challenge round, closing the meeting (F50), resume (F47, F49), F38, F39, F41, F43, F54 | DONE (PR #21 open, AWAITING the Major gate) | Brief `docs/design/M7G2_BRIEF.md` §M7g-2b. Major gate; the Members Beta sign-off moves to after M7f |
 | M7g-3 | Parked: richer agent-to-agent debate, short interjections, Quick/Thorough with time estimate, Geopolitical Analyst | PARKED (may move after the beta) | See "Parking lot" |
 | M7c | Invite login and per-member encrypted workspaces | NOT STARTED | |
 | M7d | Oracle Cloud Always Free Arm VM deploy behind Cloudflare HTTPS | NOT STARTED | |
@@ -106,13 +110,21 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 | M7e Data lifecycle, DPDP | Medium |
 | M7f Onboarding | Medium |
 | M7g-1 The meeting comes alive | Medium |
-| M7g-2a The conversation | [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) | Medium | PASSED (SM, 2026-12-03), Medium; A1–A7, A9, R1–R6 pass; merged PR #20; carried: F54, A8 name flow re-check |
+| M7g-2a The conversation | [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) | Medium | PASSED (SM, 2026-12-03), Medium; A1–A7, A9, R1–R6 pass; merged PR #20; carried: F54, A8 name flow re-check (→ M7g-2b) |
+| M7g-2b The meeting | [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21) | **Major** | AWAITING FOUNDER |
 | M7g-2b The meeting | **Major** |
 | M7g-3 (parked) | to be set when scheduled |
 | M7h Key ring & smart routing | Medium (proposed, founder to confirm) |
 | Partial-milestone PRs and bug-fix PRs | Light |
 
-## Current state (2026-12-02)
+## Current state (2026-12-04)
+- **M7g-2b (branch `claude/sweet-bell-2u1i4m`, PR #21 open, awaiting the Major gate):**
+  - **The meeting** (`app/voice/boardroom.py`, words and order in code): once an agreed team finishes, the Advisor says "Let's hear what the team found. Financial Analyst, you first." and each agent says 1–2 of its own sentences in its own voice (a sentence with a figure only if every figure is the engine's). Then one challenge round per topic: "Devil's Advocate, what would you challenge?", the challenge, "<owner>, your reply?", one reply; then she sums up ("To sum up: …"). `VOICE_MEETING=true` (VoiceConfig default false keeps the older voice tests on the old path).
+  - **R5:** a single-metric question to an agent's area during a meeting is said by that agent (the Financial Analyst answers runway, not the Advisor).
+  - **Moderation** (`ConversationManager._hand_over`, `_count_one_to_one`, `_on_topic`): a question clearly one agent's goes to her first: "That's one for the Financial Analyst." and that agent answers; after 4 one-to-one turns, or an off-topic turn, she says "Let's stay focused on the Dubai office. Anything else you'd like to ask the Financial Analyst before we move on?".
+  - **Closing (F50):** "Let's end the discussion" / "Wrap up" / "Close the meeting" / the Close meeting button. Agents still working: "Market Scout is still working. Shall I stop and close with what we have?". Then a 2–3 sentence code summary and "Shall I write the memo, or keep this open for later?"; either way "Thank you, everyone." and the agents leave the table (`meetingClosed`); the decision stays open.
+  - **Resume:** F47 Continue the intros (and a smaller From the beginning; by voice "introduce the rest of the team"); F49 after a Join in that changed the subject: "Shall I finish the summary, or move on?"; a plain question resumes "As I was saying, …".
+  - **Fixes:** F38 figures never split (`figureClass`, auto-fit grid); F39 double-click a panel edge resets it even when the browser sends no dblclick; F41 Remove (with Undo) on the Matrix ranking, `DELETE /api/priorities/options/{name}`, coincident bubbles spread on a ring; F43 `/api/health` has `boot`, a tab reloads after a backend restart; F54 voice_scenarios creates its folders; scenarios B1–B5.
 - **M7g-2a (branch `claude/fervent-hawking-1y6uwi`, PR open, awaiting the Medium gate):**
   - **Home first (F45):** Home shows the Advisor's face, her opening ("Good afternoon, Sreedhar. Would you like to meet the team, or shall we get started on a decision?") and her last words; typing (button **Ask**) or tapping her face talks to her on Home. Nothing jumps to Workspace on a question any more (the old auto-move in `App.tsx` is gone).
   - **Intent step** (`app/conversation/classifier.py` `intent_of`, rules only, so it answers at once): talk_to → decision → explore → None (a fact, as before). Labelled sentences in `tests/test_m7g2a.py`.
@@ -186,6 +198,15 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - (M7g-3) Quick/Thorough with a time estimate.
 - (M7g-3) Geopolitical Analyst.
 
+## Decisions made this session (M7g-2b, 2026-12-04)
+- **One-to-one questions run locally** (talk to one, hand-over): like the exploring lookup (F53) they are not a team, so they run on the local model and never wait for an approval. With `TEAM_APPROVAL=always` (or `cloud_only` and a cloud model) each one waited before.
+- **The meeting is only for a team agreed at the table** (`RunContext.agree`): hand-over and focus apply then, never to an old-style run.
+- **One challenge round per decision topic per voice session**; a reused or solo run has no meeting.
+- **The meeting is code, not the LLM:** sentences come from the agents' own outputs; a sentence with a figure is dropped unless the verifier finds every figure in the engine's facts.
+- **The Close meeting button sends the words "Close the meeting."** (aloud when voice is on, typed otherwise), so button and voice take the same path.
+- **F43:** the backend's boot id changes on each start; a tab that sees a new one drops the saved conversation and reloads (the vault, memos and the Matrix are on disk and stay).
+- **"No memo" / "Don't write it"** at closing means keep it open.
+
 ## Decisions made in the fix round (M7g-2a, 2026-12-03)
 - **Founder answer 1:** while talking to one agent, a decision goes to the Advisor (she chairs a decision); that agent stays at the table and is in her proposed team.
 - **Founder answer 2:** a place brings Market Scout too, in explore and in the proposal; the founder can remove anyone.
@@ -216,11 +237,37 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - **(M7a) Approval after a verified key.** With the default `TEAM_APPROVAL=cloud_only`, verifying a key makes every decision team with a cloud agent wait for approval. For members in M7c: keep asking (safer, one click) or default to Never (smoother)? Recommendation: keep `cloud_only` and show the approval inline in the M7b Boardroom.
 - **(M7a) Prices for members' models.** A model with no known price is counted at $15/$75 per million tokens so the cap still protects the member, which overstates cheap models (Groq, OpenRouter). Should M7f/M7c let members type the price, or should we keep a fuller price table?
 
-## Next steps (2026-12-02)
-1. **M7g-2a** (Medium gate): founder runs the re-test "Re-test after the fix round (M7g-2a, 3 Dec)" below (R1–R6, then A5, A8, A9, A10), then merges or sends findings.
-2. **M7g-2b** (Major gate): the meeting. Brief §M7g-2b (F38, F39, F41, F43, F47, F49, F50). Hooks ready: every line has a `speaker`; `cast.get(agent).voice`; the Quick/Thorough toggle on Welcome (`components/welcome/Welcome.tsx`, `depth` state); "talk to" (`voice.talkingTo`) still reaches the Advisor only.
+## Next steps (2026-12-04)
+1. **M7g-2b** (Major gate): founder runs "Windows verification checklist (M7g-2b)" below, then merges PR #21 or sends findings.
+2. (done) **M7g-2b**: the meeting. Brief §M7g-2b (F38, F39, F41, F43, F47, F49, F50). Hooks ready: every line has a `speaker`; `cast.get(agent).voice`; the Quick/Thorough toggle on Welcome (`components/welcome/Welcome.tsx`, `depth` state); "talk to" (`voice.talkingTo`) still reaches the Advisor only.
 3. **M7c** (invite login, per-member workspaces), then M7d, M7e, M7f; the Members Beta sign-off at the end (after M7f). F36 goes with M7c. The memo versions folder is already per workspace.
 4. Possible follow-ups: send Reject to the team as a constraint ("rule out X"); mark a memo decided from the memo page; calibration should replace a rewritten memo's predictions instead of adding them again.
+
+## Windows verification checklist (M7g-2b, Major gate, about 35 minutes)
+Team approval stays ON as on your PC (`TEAM_APPROVAL=cloud_only` with your key). One voice at a time throughout.
+**Clean start**
+1. Close every FounderOS tab. Stop `run.bat` (Ctrl+C). Then `git pull`, `python scripts/reset_demo.py`, start `run.bat` again, and open Edge **InPrivate** at the app. Expected: **Home** with the Advisor's face and her opening.
+**A full Dubai meeting**
+2. Say "What's the situation in Dubai?". Expected: a short answer, then one question back; no team starts and no approval appears.
+3. Say "I'm thinking of a small office there". Expected: the question restated in one line, the team proposed ("Anyone else, or fewer?"). Say "That's fine". Expected: the boardroom opens with the Advisor seated; the team is introduced one by one.
+4. During the intros press **Skip intro**. Expected: **Continue the intros** and a smaller **From the beginning**. Press Continue the intros: only the ones not yet introduced are introduced. (Also try saying "introduce the rest of the team".)
+5. Approve the team if asked. When it finishes, expected: "Let's hear what the team found. <agent>, you first." and each agent speaks 1–2 sentences **in its own voice** (its face highlighted); every figure said matches the screen.
+6. Expected next: "Devil's Advocate, what would you challenge?", one challenge, "<owner>, your reply?", one reply, then the Advisor: "To sum up: …".
+7. During the sum-up press **✋ Join in** and ask "What is our runway?". Expected: answered by the **Financial Analyst** in his voice (R5), then "As I was saying, …" and the sum-up carries on.
+8. Join in again and say "Should we hire a sales lead in Pune?". Expected: after the answer, "Shall I finish the summary, or move on?"; say "move on". Expected: "Okay, moving on." (Say "Let's go back to Dubai" if needed.)
+9. Ask "What does the Dubai office cost us in tax?". Expected: "That's one for Regulatory & Tax." and that agent answers in its own voice. Ask it three more short questions. Expected after the fourth: "Let's stay focused on the Dubai office. Anything else you'd like to ask …?". An off-topic question (e.g. "What's the weather like?") brings the same kind of line.
+10. Say "Let's end the discussion" (or press **Close meeting**). If an agent is still working: "<name> is still working. Shall I stop and close with what we have?" (say "yes"). Expected: a 2–3 sentence summary ("The team found that …", "The leading option is …", what is still open), then "Shall I write the memo, or keep this open for later?".
+11. Say "keep it open". Expected: "Okay, I'll keep it open. You can continue it any time. Thank you, everyone." and the agents leave the table; only the Advisor stays. Press F5: still only the Advisor. Ask about Dubai again: the decision is still there.
+12. Start a new decision, agree it, then press **Close meeting** and say "Write the memo". Expected: the memo is written, "Thank you, everyone.", and the agents leave.
+**Fixes**
+13. F38: on a narrow window the option-card figures never break inside a number (they shrink or move to a new row whole).
+14. F39: double-click a panel edge (left and right): it snaps back to its default width.
+15. F41: Matrix: add two entries without scores: both bubbles are visible apart. Press **Remove** on one: "Removed X. Undo"; Undo brings it back. Remove the last entry: it goes.
+16. F43: with the boardroom open, stop and restart `run.bat`. Expected: within a few seconds the tab reloads and starts fresh (no old meeting).
+**A8 name flow re-check**
+17. Stop `run.bat`, delete `data\default\profile.json`, start again, open Home InPrivate. Expected: "What should I call you?" once. Press ✋ Join in, say your name. Expected: she greets you by it; reload: she does not ask again.
+**Scenarios (optional, about 5 minutes)**
+18. `python scripts/voice_scenarios.py --only B1 B2 B3 B4 B5`. Expected: the log folder is created and all five pass.
 
 ## Re-test after the fix round (M7g-2a, 3 Dec, about 15 minutes)
 Clean start as below (close every tab, stop `run.bat`, `git pull`, `.\reset_demo.bat`, `.\run.bat`, new InPrivate window), start from **Home**.

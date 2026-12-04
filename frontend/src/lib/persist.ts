@@ -16,6 +16,8 @@ interface Saved {
   turns: Turn[];
   runs: Record<string, RunView>;
   currentRunId: string | null;
+  /** M7g-2b (F50): a closed meeting stays closed after F5. */
+  meetingClosed?: boolean;
 }
 
 function storage(): Storage | null {
@@ -39,7 +41,7 @@ export function snapshot(state: WorkspaceState): Saved {
     if (run) runs[id] = run;
   });
   const turns = state.turns.filter((t) => t.role !== "advisor" || keep.has(t.runId)).slice(-MAX_TURNS);
-  return { sessionId: state.sessionId, quiet: state.quiet, turns, runs, currentRunId: state.currentRunId };
+  return { sessionId: state.sessionId, quiet: state.quiet, turns, runs, currentRunId: state.currentRunId, meetingClosed: Boolean(state.meetingClosed) };
 }
 
 /** F43: once the backend has restarted, nothing more is saved before the page reloads. */
@@ -75,6 +77,7 @@ export function load(initial: WorkspaceState): WorkspaceState {
       turns: saved.turns,
       runs: saved.runs ?? {},
       currentRunId: saved.currentRunId ?? null,
+      meetingClosed: Boolean(saved.meetingClosed),
     };
   } catch {
     return initial;

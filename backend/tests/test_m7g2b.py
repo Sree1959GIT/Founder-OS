@@ -17,7 +17,7 @@ from app.agents.events import EventBus
 from app.agents.graph import AgentOrchestrator
 from app.agents.tools import ToolContext
 from app.agents.verifier import fact_for
-from app.conversation.manager import ConversationManager
+from app.conversation.manager import ConversationManager, TurnOutcome
 from app.decision.base import DecisionService, FakeDecisionProvider
 from app.engine.calibration import CalibrationStore
 from app.engine.duckdb_engine import FinanceDB
@@ -265,6 +265,16 @@ async def test_closing_with_the_memo(finance: Any) -> None:
     await finished(manager, memo.run_id)
 
 
+@pytest.mark.parametrize("answer", ["No memo, thanks", "Don't write it", "Do not record it yet"])
+async def test_closing_a_no_to_the_memo_keeps_it_open(finance: Any, answer: str) -> None:
+    manager = lane(finance)
+    await decided(manager)
+    await manager.turn("s", "Wrap up")
+    keep = await manager.turn("s", answer)
+    assert not keep.started_run and keep.meeting == "closed"
+    assert keep.reply == f"{boardroom.KEPT_OPEN} {boardroom.THANKS}"
+
+
 async def test_closing_while_the_team_works(finance: Any) -> None:
     from tests.test_specialists import slow_provider
 
@@ -484,3 +494,23 @@ def test_f41_remove_an_entry_from_the_matrix_the_last_one_too(client: Any) -> No
     last = client.delete("/api/priorities/options/Onboarding fix").json()
     assert last["options"] == [] and last["scoring"] is None
     assert client.get("/api/priorities").json()["options"] == []
+
+
+async def test_f49_closing_the_meeting_drops_the_cut_summary(finance: Any) -> None:
+    session, wire, *_ = voiced(finance, approval_policy="never")
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        session._joined = [_Say("answer", "The trade-off: slower hiring.", None, None, session.epoch, keep=True)]
+
+        async def closed(*_: Any) -> None:
+            session._last_outcome = TurnOutcome(session_id="s", reply="", meeting="closed")
+
+        session._take_turn = closed  # type: ignore[method-assign]
+        await session._turn("Keep it open", session.clock(), None)
+        await asyncio.sleep(0.2)
+        assert session._joined is None and session._finish_or_move is None
+        assert boardroom.FINISH_OR_MOVE_ON not in said(wire)
+        assert not any(t.startswith(RESUME) for t in said(wire))
+    finally:
+        await session.close()
