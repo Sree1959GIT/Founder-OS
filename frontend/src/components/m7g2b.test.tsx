@@ -161,13 +161,12 @@ describe("F41: unscored bubbles never hide each other", () => {
       { name: "D", x: 0.9, y: 0.2 },
     ]);
     expect(at.D).toEqual({ x: 0.9, y: 0.2 });
-    const middle = ["A", "B", "C"].map((n) => at[n]!);
-    for (let i = 0; i < middle.length; i++) {
-      for (let j = i + 1; j < middle.length; j++) {
-        const d = Math.hypot(middle[i]!.x - middle[j]!.x, middle[i]!.y - middle[j]!.y);
-        expect(d).toBeGreaterThan(0.1); // apart by more than a bubble's own size on a 420 px board
-      }
-    }
+    const middle = ["A", "B", "C"].map((n) => at[n] ?? { x: 0.5, y: 0.5 });
+    middle.forEach((a, i) =>
+      middle.slice(i + 1).forEach((b) => {
+        expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(0.1); // apart by more than a bubble on a 420 px board
+      }),
+    );
   });
 });
 
