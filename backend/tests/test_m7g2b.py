@@ -19,6 +19,10 @@ from app.agents.tools import ToolContext
 from app.agents.verifier import fact_for
 from app.conversation.manager import ConversationManager
 from app.decision.base import DecisionService, FakeDecisionProvider
+from app.engine.calibration import CalibrationStore
+from app.engine.duckdb_engine import FinanceDB
+from app.engine.metrics import MetricsEngine
+from app.engine.scenario import ScenarioEngine
 from app.llm.fake import FakeProvider
 from app.llm.router import LLMRouter
 from app.profile import Profile
@@ -27,8 +31,19 @@ from app.voice.cast import HOST
 from app.voice.meeting import INTRO_REST, MEET_TEAM, RESUME
 from app.voice.session import _Say
 from tests.test_m7g1 import meeting, said, with_meeting
-from tests.test_m7g2a import finance, lines, proposed  # noqa: F401  (the finance fixture)
+from tests.test_m7g2a import lines, proposed
 from tests.test_voice_round2 import finished, wait_for
+
+
+@pytest.fixture
+def finance(loaded_db: FinanceDB, tmp_path: Any) -> Any:
+    return SimpleNamespace(
+        db=loaded_db,
+        metrics=MetricsEngine(loaded_db),
+        scenario=ScenarioEngine(loaded_db),
+        calibration=CalibrationStore(tmp_path / "cal"),
+    )
+
 
 FINDINGS = {
     "Financial Analyst": "A small office fits our cash if local rents stay flat. Hiring locally is the biggest cost.",
@@ -61,7 +76,10 @@ def lane(finance: Any, *, policy: str = "always") -> ConversationManager:
     return ConversationManager(orch, agree_team=True)
 
 
-async def decided(manager: ConversationManager, session_id: str = "s", text: str = "Should we open an office in Dubai?"):
+DUBAI = "Should we open an office in Dubai?"
+
+
+async def decided(manager: ConversationManager, session_id: str = "s", text: str = DUBAI) -> tuple[Any, Any]:
     decide = await manager.turn(session_id, text)
     await proposed(manager, session_id)
     agreed = await manager.turn(session_id, "Go ahead")
@@ -78,19 +96,36 @@ def agent(type_: str, name: str, text: str, facts: list[Any] | None = None) -> A
 
 def frame(subject: str = "Dubai office") -> Any:
     option = SimpleNamespace(
-        name="Small office", one_off=5000.0, monthly=3000.0, modelled=True, is_full=False,
-        runway_change_months=-0.5, trade_off="slower hiring",
+        name="Small office",
+        one_off=5000.0,
+        monthly=3000.0,
+        modelled=True,
+        is_full=False,
+        runway_change_months=-0.5,
+        trade_off="slower hiring",
     )
     return SimpleNamespace(
-        subject=subject, options=[option], default_option="Small office", goals=[], currency="USD",
-        cost_model=None, cost_sentence=lambda: "",
+        subject=subject,
+        options=[option],
+        default_option="Small office",
+        goals=[],
+        currency="USD",
+        cost_model=None,
+        cost_sentence=lambda: "",
     )
 
 
 def result(*agents: Any, **extra: Any) -> Any:
     base = dict(
-        status="done", answer="Start small.", decision_frame=frame(), metrics=[], cash_risk=None,
-        verification=SimpleNamespace(state="verified"), assumptions_to_confirm=0, agents=list(agents), intent="decision",
+        status="done",
+        answer="Start small.",
+        decision_frame=frame(),
+        metrics=[],
+        cash_risk=None,
+        verification=SimpleNamespace(state="verified"),
+        assumptions_to_confirm=0,
+        agents=list(agents),
+        intent="decision",
     )
     base.update(extra)
     return SimpleNamespace(**base)
@@ -108,7 +143,8 @@ def test_agents_report_their_own_findings_and_the_advisor_chairs() -> None:
     assert table[1].text == FINDINGS["Financial Analyst"]  # its own words, in its own voice: 1-2 sentences
     assert table[2].text == "Market Scout?"
     # one challenge round: Devil's Advocate challenges, the owner (costs: the Financial Analyst) replies once
-    assert who[4:8] == [(HOST, "call"), ("devils_advocate", "challenge"), (HOST, "call"), ("financial_analyst", "reply")]
+    challenge = [(HOST, "call"), ("devils_advocate", "challenge"), (HOST, "call"), ("financial_analyst", "reply")]
+    assert who[4:8] == challenge
     assert table[7].text == boardroom.CHALLENGE_REPLY  # nothing left unsaid to reply with: code's line
     # the Advisor sums up with the proposal (code's figures, said the spoken way)
     sums = [x for x in table if x.kind == "sum_up"]
@@ -121,7 +157,8 @@ def test_agents_report_their_own_findings_and_the_advisor_chairs() -> None:
 
 def test_a_finding_says_only_figures_the_engine_gave() -> None:
     backed = agent(
-        "financial_analyst", "Financial Analyst",
+        "financial_analyst",
+        "Financial Analyst",
         "Our net burn is $32,150 a month. Rent would be $9,999 a month. Cash covers it.",
         facts=[fact_for("net_burn", 32150.0, "Net burn", "USD")],
     )
@@ -232,8 +269,12 @@ async def test_closing_while_the_team_works(finance: Any) -> None:
 
     provider = slow_provider()
     orch = AgentOrchestrator(
-        LLMRouter(provider), DecisionService(FakeDecisionProvider()), EventBus(),
-        lambda aid: ToolContext(finance, None, aid), approval_policy="never", approval_timeout_s=5,
+        LLMRouter(provider),
+        DecisionService(FakeDecisionProvider()),
+        EventBus(),
+        lambda aid: ToolContext(finance, None, aid),
+        approval_policy="never",
+        approval_timeout_s=5,
     )
     manager = ConversationManager(orch, agree_team=False)
     run = await manager.turn("s", "Should we open an office in Dubai?")
@@ -296,7 +337,8 @@ async def test_an_off_topic_turn_brings_her_back(finance: Any) -> None:
     other = await manager.turn("s", "What's the situation in Singapore?")
     await finished(manager, other.run_id)
     await wait_for(lambda: bool(lines(manager, "s", "focus")), 10)
-    assert lines(manager, "s", "focus")[0]["text"].endswith("Anything else you'd like to ask the team before we move on?")
+    line = lines(manager, "s", "focus")[0]["text"]
+    assert line.endswith("Anything else you'd like to ask the team before we move on?")
     assert not lines(manager, "s", "explore_question")  # no question back about Singapore: the meeting comes first
 
 
@@ -304,7 +346,10 @@ async def test_an_off_topic_turn_brings_her_back(finance: Any) -> None:
 def voiced(finance: Any, **options: Any) -> tuple[Any, ...]:
     options.setdefault("approval_policy", "always")  # approval ON, as on the founder's PC
     session, wire, stt, tts, manager = with_meeting(
-        finance, meeting(Profile(first_name="Sreedhar")), provider=FakeProvider(default=responder), meeting=True,
+        finance,
+        meeting(Profile(first_name="Sreedhar")),
+        provider=FakeProvider(default=responder),
+        meeting=True,
         **options,
     )
     manager.agree_team = True
@@ -316,7 +361,7 @@ def says(wire: Any) -> list[tuple[str, str]]:
 
 
 async def test_the_meeting_is_said_in_each_agents_own_voice(finance: Any) -> None:
-    session, wire, _, _, manager = voiced(finance)
+    session, wire, *_ = voiced(finance)
     await session.start()
     try:
         await asyncio.sleep(0.05)
@@ -327,8 +372,11 @@ async def test_the_meeting_is_said_in_each_agents_own_voice(finance: Any) -> Non
         spoken = says(wire)
         start = next(i for i, (_, t) in enumerate(spoken) if t.startswith("Let's hear what the team found."))
         table = spoken[start:]
-        reporters = {who for who, t in table if t in FINDINGS.values() or t in {
-            " ".join(v.split(". ")[:2]) for v in FINDINGS.values()}}
+        reporters = {
+            who
+            for who, t in table
+            if t in FINDINGS.values() or t in {" ".join(v.split(". ")[:2]) for v in FINDINGS.values()}
+        }
         assert len({w for w in reporters if w != HOST}) >= 2  # at least two agents spoke their own findings
         assert all(who != HOST for who, t in table if t in FINDINGS.values())  # never the Advisor reading them
         assert any(who == "devils_advocate" for who, _ in table)  # the challenge round
@@ -393,7 +441,7 @@ async def test_f47_continue_the_intros_after_skip(finance: Any) -> None:
 
 
 async def test_f49_after_a_new_subject_she_asks_finish_or_move_on(finance: Any) -> None:
-    session, wire, _, _, manager = voiced(finance, approval_policy="never")
+    session, wire, *_ = voiced(finance, approval_policy="never")
     await session.start()
     try:
         await asyncio.sleep(0.05)
