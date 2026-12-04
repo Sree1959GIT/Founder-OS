@@ -141,6 +141,8 @@ export interface WorkspaceState {
   held: AgentEvent[];
   /** M7g-2a (brief item 3): the one agent the founder is talking to; null: the Advisor and the whole team. */
   talkingTo?: string | null;
+  /** M7g-2b (F50): the meeting was closed: the agents have left the table (the decision stays open). */
+  meetingClosed?: boolean;
 }
 
 type Action =
@@ -158,7 +160,8 @@ type Action =
   | { type: "card-last"; id: string }
   | { type: "queue"; id: string; status: "accepted" | "declined" }
   | { type: "slow"; id: string; status: "local" | "waiting" }
-  | { type: "talking"; agent: string | null };
+  | { type: "talking"; agent: string | null }
+  | { type: "meeting"; closed: boolean };
 
 export const initialState: WorkspaceState = {
   sessionId: null,
@@ -427,6 +430,8 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
   switch (action.type) {
     case "talking":
       return { ...state, talkingTo: action.agent };
+    case "meeting":
+      return { ...state, meetingClosed: action.closed };
     case "session": {
       let next: WorkspaceState = { ...state, sessionId: action.id };
       for (const event of state.held) {
@@ -662,6 +667,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         if (outcome.talking_to) dispatch({ type: "talking", agent: outcome.talking_to === "advisor" ? null : outcome.talking_to });
         // M7g-2a (brief item 1): an agreed discussion moves from Home to the boardroom, with the Advisor seated.
         if (outcome.go_to === "boardroom" && onHome()) window.location.hash = "#/boardroom";
+        // M7g-2b (F50): a closed meeting empties the table; the next agreed team (or new run) sits down again.
+        if (outcome.meeting === "closed") dispatch({ type: "meeting", closed: true });
+        else if (outcome.go_to || (outcome.started_run && !outcome.talking_to)) dispatch({ type: "meeting", closed: false });
         if (isNewSession && stateRef.current.quiet) {
           await setQuiet(outcome.session_id, true).catch(() => dispatch({ type: "quiet", quiet: false }));
         }

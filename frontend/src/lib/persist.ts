@@ -42,9 +42,15 @@ export function snapshot(state: WorkspaceState): Saved {
   return { sessionId: state.sessionId, quiet: state.quiet, turns, runs, currentRunId: state.currentRunId };
 }
 
+/** F43: once the backend has restarted, nothing more is saved before the page reloads. */
+let frozen = false;
+export function freezeSaves(on = true): void {
+  frozen = on;
+}
+
 export function save(state: WorkspaceState): void {
   const store = storage();
-  if (!store) return;
+  if (!store || frozen) return;
   try {
     store.setItem(STORAGE_KEY, JSON.stringify(snapshot(state)));
   } catch {
@@ -88,4 +94,20 @@ export function unfinished(state: WorkspaceState): string[] {
   return Object.values(state.runs)
     .filter((r) => r.status === "running")
     .map((r) => r.id);
+}
+
+export const BOOT_KEY = "founderos.boot";
+
+/** M7g-2b (F43): has the backend restarted since this browser last saw it? The first answer is remembered; a new one
+ * means the sessions and the meeting the tab shows are gone on the backend. */
+export function backendRestarted(boot: string | undefined): boolean {
+  const store = storage();
+  if (!store || !boot) return false;
+  try {
+    const seen = store.getItem(BOOT_KEY);
+    store.setItem(BOOT_KEY, boot);
+    return seen !== null && seen !== boot;
+  } catch {
+    return false;
+  }
 }

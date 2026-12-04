@@ -19,3 +19,30 @@ export function movedLine(name: string, before: OptionScore | undefined, after: 
   const rank = before.rank !== after.rank ? `rank ${before.rank} → ${after.rank}` : `rank stays ${after.rank}`;
   return `${name}: ${where}; ${rank}.`;
 }
+
+/** M7g-2b (F41): bubbles that would sit on top of each other (every new, unscored entry starts in the middle) are
+ * spread on a small ring around that spot, so each one can be seen, hovered and dragged. Display only: the scores,
+ * and so the ranking, are untouched. Positions are 0..1 on both axes. */
+export function spread(points: { name: string; x: number; y: number }[], radius = 0.09, near = 0.03): Record<string, { x: number; y: number }> {
+  const out: Record<string, { x: number; y: number }> = {};
+  const groups: { x: number; y: number; names: string[] }[] = [];
+  for (const p of points) {
+    const group = groups.find((g) => Math.abs(g.x - p.x) < near && Math.abs(g.y - p.y) < near);
+    if (group) group.names.push(p.name);
+    else groups.push({ x: p.x, y: p.y, names: [p.name] });
+  }
+  const clamp = (v: number) => Math.min(0.96, Math.max(0.04, v));
+  for (const g of groups) {
+    const [only] = g.names;
+    if (g.names.length === 1 && only !== undefined) {
+      out[only] = { x: g.x, y: g.y };
+      continue;
+    }
+    const ring = radius * Math.min(2, 1 + (g.names.length - 2) / 6);
+    g.names.forEach((name, i) => {
+      const angle = (2 * Math.PI * i) / g.names.length - Math.PI / 2;
+      out[name] = { x: clamp(g.x + ring * Math.cos(angle)), y: clamp(g.y + ring * Math.sin(angle)) };
+    });
+  }
+  return out;
+}

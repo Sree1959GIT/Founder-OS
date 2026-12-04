@@ -57,6 +57,11 @@ export interface VoiceApi {
   introducing: boolean;
   skipIntro: () => void;
   meetTeam: () => Promise<void>;
+  /** M7g-2b (F47): the advisors a skipped introduction did not reach ("Continue the intros"). */
+  introLeft: string[];
+  continueIntros: () => Promise<void>;
+  /** A turn pressed as a button (Close meeting), answered aloud when voice is on. False: voice is off. */
+  sendText: (text: string) => boolean;
   /** The Advisor's opening (once per conversation; the backend keeps count). */
   /** The Advisor's opening, once per conversation: on Home, or "Welcome to the boardroom" (M7g-2a). */
   greet: (place?: "home" | "boardroom") => void;
@@ -107,6 +112,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const [introTeam, setIntroTeam] = useState<string[]>([]);
   const [joined, setJoined] = useState<string[]>([]);
   const [introducing, setIntroducing] = useState(false);
+  const [introLeft, setIntroLeft] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
@@ -175,8 +181,12 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         setIntroTeam(team);
         setJoined([]);
         setIntroducing(team.length > 0);
+        setIntroLeft([]);
       },
-      onIntroSkipped: () => setIntroducing(false),
+      onIntroSkipped: (left) => {
+        setIntroducing(false);
+        setIntroLeft(left);
+      },
       onTurnMetric: setTurn,
       onBargeIn: setBarge,
       onLevel: setLevel,
@@ -276,8 +286,18 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     }
   }, [ensureHandsFree]);
   const meetTeam = useCallback(async () => {
+    setIntroLeft([]);
     if (await ensureHandsFree()) client.current?.meetTeam();
   }, [ensureHandsFree]);
+  const continueIntros = useCallback(async () => {
+    setIntroLeft([]);
+    if (await ensureHandsFree()) client.current?.continueIntros();
+  }, [ensureHandsFree]);
+  const sendText = useCallback((text: string) => {
+    if (!client.current) return false;
+    client.current.sendText(text);
+    return true;
+  }, []);
 
   // Founder F27 keys, anywhere but while typing: Esc = skip the line being said, M = mute the mic. Space only in the
   // Boardroom (founder F40: on every other page it scrolls and never touches the mic): hold to talk, or, while
@@ -357,10 +377,13 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       introducing,
       skipIntro,
       meetTeam,
+      introLeft,
+      continueIntros,
+      sendText,
       greet,
       note,
     }),
-    [voice, mode, level, heard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, introTeam, joined, introducing, skipIntro, meetTeam, greet, note],
+    [voice, mode, level, heard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, greet, note],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

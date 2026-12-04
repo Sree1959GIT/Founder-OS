@@ -32,6 +32,7 @@ from app.voice.meeting import INTRO_REST, MEET_TEAM, RESUME
 from app.voice.session import _Say
 from tests.test_m7g1 import meeting, said, with_meeting
 from tests.test_m7g2a import lines, proposed
+from tests.test_ui_apis import client  # noqa: F401  (the app client fixture)
 from tests.test_voice_round2 import finished, wait_for
 
 
@@ -467,3 +468,19 @@ async def test_f49_a_plain_question_resumes_as_i_was_saying(finance: Any) -> Non
         assert boardroom.FINISH_OR_MOVE_ON not in said(wire)
     finally:
         await session.close()
+
+
+# --- item 6: F41, an entry can be taken off the Prioritisation Matrix -------------------------------------------------
+def test_f41_remove_an_entry_from_the_matrix_the_last_one_too(client: Any) -> None:  # noqa: F811
+    criteria = client.get("/api/priorities").json()["criteria"]
+    options = [
+        {"name": "Dubai office", "scores": {c["name"]: 3 for c in criteria}},
+        {"name": "Onboarding fix", "scores": {c["name"]: 4 for c in criteria}},
+    ]
+    client.put("/api/priorities", json={"criteria": criteria, "options": options})
+    view = client.delete("/api/priorities/options/Dubai office").json()
+    assert [o["name"] for o in view["options"]] == ["Onboarding fix"]
+    assert client.delete("/api/priorities/options/Dubai office").status_code == 404
+    last = client.delete("/api/priorities/options/Onboarding fix").json()
+    assert last["options"] == [] and last["scoring"] is None
+    assert client.get("/api/priorities").json()["options"] == []

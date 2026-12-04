@@ -1,5 +1,6 @@
 /** M7b Boardroom: who is speaking, what each seat says under its face, and the live caption. Words only, no maths. */
 import { useWorkspace, type AgentView, type RunView, type Turn } from "@/lib/workspace";
+import { cn } from "@/lib/utils";
 
 export type SeatTone = "done" | "working" | "next" | "slow" | "switched" | "failed" | "idle";
 
@@ -97,4 +98,11 @@ export function seatPositions(n: number): { left: number; top: number }[] {
 /** A face's size for the number of seats: a step smaller for a big team, so 8 faces fit without overlapping. */
 export function seatSize(n: number): number {
   return n <= 6 ? 60 : n <= 8 ? 52 : 46;
+}
+
+/** M7g-2b (F38): an option-card figure is never split inside the number. A long figure steps down a size; the cells
+ * wrap to a new row, whole, when the card is too narrow for three. */
+export function figureClass(text: string): string {
+  const size = text.length > 13 ? "text-[11px]" : text.length > 10 ? "text-[12px]" : "text-[13px]";
+  return cn("num whitespace-nowrap text-foreground", size);
 }

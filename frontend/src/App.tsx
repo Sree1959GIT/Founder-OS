@@ -18,6 +18,7 @@ import { fetchSettings, putSettings } from "@/lib/api";
 import { browserCurrency, currencyMissing } from "@/lib/currency";
 import { LEFT, maxWidth, railShown, RIGHT, shownWidths, usePanelLayout, useViewportWidth } from "@/lib/layout";
 import { cn } from "@/lib/utils";
+import { useRestartReload } from "@/lib/restart";
 import { VoiceProvider } from "@/lib/voiceContext";
 import { WorkspaceProvider } from "@/lib/workspace";
 
@@ -103,6 +104,7 @@ function Body({ health, agentsOpen, toggleAgents }: { health: HealthState; agent
 export default function App() {
   const health = useHealth();
   const route = useRoute();
+  useRestartReload(health.kind === "ready" ? health.data.boot : undefined); // F43
   // The agent window stays open across views, so it can watch a run while the founder reads a memo.
   const [agentsOpen, setAgentsOpen] = useState(false);
   const toggleAgents = useCallback(() => setAgentsOpen((open) => !open), []);

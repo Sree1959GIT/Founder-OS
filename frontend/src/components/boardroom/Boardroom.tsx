@@ -1,4 +1,4 @@
-import { ArrowUpRight, Check, FastForward, Focus, Hand, Mic, MicOff, PanelRightClose, PanelRightOpen, PanelsLeftRight, Radio, Square, Undo2, Users, X } from "lucide-react";
+import { ArrowUpRight, Check, DoorOpen, FastForward, Focus, Hand, Mic, MicOff, PanelRightClose, PanelRightOpen, PanelsLeftRight, Radio, RotateCcw, Square, Undo2, Users, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { Face, memberOf } from "@/components/boardroom/faces";
@@ -6,7 +6,7 @@ import { MicButton } from "@/components/chat/VoiceControls";
 import { Pill } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { fetchOpening, type DecisionFrame } from "@/lib/api";
-import { caption, evidenceLine, seatPositions, seatSize, seatStatus, speakingId, teamSeats, useBoardroomRun, type SeatTone } from "@/lib/boardroom";
+import { caption, evidenceLine, figureClass, seatPositions, seatSize, seatStatus, speakingId, teamSeats, useBoardroomRun, type SeatTone } from "@/lib/boardroom";
 import { money, prefillAsk, signedMonths, tableTopic } from "@/lib/format";
 import { proposedFrame, runsAfter } from "@/lib/proposal";
 import { latencyLine } from "@/lib/voice";
@@ -245,8 +245,23 @@ function FaceStrip({ seats, speaking }: { seats: Seat[]; speaking: string | null
   );
 }
 
-function CaptionBar({ line, who, seats, speaking }: { line: string; who: "you" | "advisor"; seats: Seat[]; speaking: string | null }) {
+function FigureCell({ text }: { text: string }) {
+  return (
+    <dd className={figureClass(text)} title={text}>
+      {text}
+    </dd>
+  );
+}
+
+/** M7g-2b (F50): the button says what the founder would say. With voice on, the answer is spoken too. */
+export const CLOSE_WORDS = "Close the meeting.";
+
+function CaptionBar({ line, who, seats, speaking, canClose }: { line: string; who: "you" | "advisor"; seats: Seat[]; speaking: string | null; canClose: boolean }) {
   const voice = useVoice();
+  const { send } = useWorkspace();
+  const closeMeeting = () => {
+    if (!voice.sendText(CLOSE_WORDS)) void send(CLOSE_WORDS);
+  };
   const notice = voiceNotice(voice) || voice.note;
   const lead = voice.talkingTo ? `Talking to ${voice.talkingTo.name}` : voice.on ? (voice.mode === "ptt" ? "Hold Space to talk" : "Listening") : "Tap a face to talk";
   return (
@@ -295,12 +310,29 @@ function CaptionBar({ line, who, seats, speaking }: { line: string; who: "you" |
             <FastForward aria-hidden="true" className="h-4 w-4" />
             Skip intro
           </Button>
+        ) : voice.introLeft.length ? (
+          <>
+            <Button type="button" variant="outline" className="h-11 gap-1.5 rounded-full" title="Introduce the advisors not met yet" onClick={() => void voice.continueIntros()} data-testid="continue-intros">
+              <Users aria-hidden="true" className="h-4 w-4" />
+              Continue the intros
+            </Button>
+            <Button type="button" variant="ghost" size="sm" className="min-h-[44px] gap-1 rounded-full text-[12px] text-muted-foreground" onClick={() => void voice.meetTeam()} data-testid="intros-from-start">
+              <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
+              From the beginning
+            </Button>
+          </>
         ) : (
           <Button type="button" variant="ghost" className="h-11 gap-1.5 rounded-full" title="Each advisor says who they are" onClick={() => void voice.meetTeam()} data-testid="meet-team-again">
             <Users aria-hidden="true" className="h-4 w-4" />
             Meet the team again
           </Button>
         )}
+        {canClose ? (
+          <Button type="button" variant="ghost" className="h-11 gap-1.5 rounded-full" title="Sum up, then the memo or keep it open for later" onClick={closeMeeting} data-testid="close-meeting">
+            <DoorOpen aria-hidden="true" className="h-4 w-4" />
+            Close meeting
+          </Button>
+        ) : null}
       </div>
       {voice.on ? (
         <div className="flex shrink-0 items-center gap-1.5">
@@ -364,7 +396,11 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
   const { run, decision } = useBoardroomRun();
   const intro: IntroState = { introTeam: voice.introTeam, joined: voice.joined, introducing: voice.introducing };
   const voiceSpeaking = voice.voice === "speaking";
-  const { seats, speaking: busy } = seatsOf(run, voiceSpeaking, intro);
+  const all = seatsOf(run, voiceSpeaking, intro);
+  // M7g-2b (F50): after the meeting is closed the agents have left the table; only the Advisor stays.
+  const closed = Boolean(state.meetingClosed);
+  const seats = closed ? all.seats.filter((s) => s.type === "advisor") : all.seats;
+  const busy = closed ? null : all.speaking;
   // M7g-1: the voice speaks as whoever says the line: its "Speaking" tag and stop sit under that face (the Advisor's
   // when the speaker has no seat).
   const speakerSeat = seats.find((s) => s.type === voice.speaker.id)?.id ?? "advisor";
@@ -423,7 +459,7 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
         </div>
       ) : null}
       {children}
-      <CaptionBar line={said?.text ?? ""} who={said?.who ?? "advisor"} seats={seats} speaking={speaking} />
+      <CaptionBar line={said?.text ?? ""} who={said?.who ?? "advisor"} seats={seats} speaking={speaking} canClose={Boolean(run) && !closed} />
     </main>
   );
 }
@@ -527,18 +563,18 @@ export function OptionsPanel({
                   {setAside ? <Pill>Set aside</Pill> : null}
                 </div>
                 {option.modelled ? (
-                  <dl className="grid grid-cols-3 gap-1 text-[11px] text-muted-foreground">
+                  <dl className="grid grid-cols-[repeat(auto-fit,minmax(6.5rem,1fr))] gap-1 text-[11px] text-muted-foreground" data-testid="option-figures">
                     <div>
                       <dt>One-off</dt>
-                      <dd className="num text-[13px] text-foreground [overflow-wrap:anywhere]">{money(option.one_off, currency, 0)}</dd>
+                      <FigureCell text={money(option.one_off, currency, 0)} />
                     </div>
                     <div>
                       <dt>A month</dt>
-                      <dd className="num text-[13px] text-foreground [overflow-wrap:anywhere]">{money(option.monthly, currency, 0)}</dd>
+                      <FigureCell text={money(option.monthly, currency, 0)} />
                     </div>
                     <div>
                       <dt>Runway</dt>
-                      <dd className="num text-[13px] text-foreground [overflow-wrap:anywhere]">{signedMonths(option.runway_change_months)}</dd>
+                      <FigureCell text={signedMonths(option.runway_change_months)} />
                     </div>
                   </dl>
                 ) : (

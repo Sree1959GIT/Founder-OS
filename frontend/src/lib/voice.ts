@@ -56,7 +56,7 @@ export interface VoiceHandlers {
   onHushed?: (note: string) => void;
   /** M7g-1: the team being introduced, in order. */
   onMeet?: (team: string[]) => void;
-  onIntroSkipped?: () => void;
+  onIntroSkipped?: (left: string[]) => void;
   onTurnMetric: (metric: VoiceTurnMetric) => void;
   onBargeIn: (metric: VoiceBargeIn) => void;
   onLevel: (level: number) => void;
@@ -214,6 +214,16 @@ export class VoiceClient {
     this.control({ type: "meet_team" });
   }
 
+  /** M7g-2b (F47): after Skip intro, the advisors not introduced yet. */
+  continueIntros(): void {
+    this.control({ type: "continue_intros" });
+  }
+
+  /** Words typed or pressed as a turn (the Close meeting button), answered aloud like speech. */
+  sendText(text: string): void {
+    this.control({ type: "text", text });
+  }
+
   /** M7g-1: the Advisor's opening, once per conversation, with the member's local time of day. */
   greet(hour: number = new Date().getHours(), place: "home" | "boardroom" = "home"): void {
     this.control({ type: "greet", hour, place });
@@ -299,7 +309,7 @@ export class VoiceClient {
         this.on.onMeet?.(Array.isArray(m.team) ? m.team.map(String) : []);
         break;
       case "intro_skipped":
-        this.on.onIntroSkipped?.();
+        this.on.onIntroSkipped?.(Array.isArray(m.left) ? m.left.map(String) : []);
         break;
       case "pause":
         void this.playCtx?.suspend();
