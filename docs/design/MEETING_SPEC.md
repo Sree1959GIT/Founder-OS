@@ -36,3 +36,33 @@ Three layers of context for every agent: its role card, the decision record (thi
 6. Recommendation: the Advisor gives the leading option, confidence (low/medium/high) and the assumptions to confirm.
 7. Decide: owner decides, asks more, or parks it. Then close (section 7).
 The owner may interrupt at any phase; the agenda resumes where it was.
+
+## 5. Floor control (one state machine, the single source of truth)
+States: ADVISOR (Home or boardroom), AGENT(x) (one-to-one with agent x), ROUND (agenda in progress, the Advisor gives turns), CLOSING, CLOSED.
+- One speaker at a time, always, through the shared audio player. Every line is spoken in its speaker's voice and the LIVE bar names the floor holder.
+- "I want to speak to X" / tap X: state AGENT(x). X answers every question directly, with its own context, until the owner says "back to the Advisor", addresses another agent, or the Advisor must step in (below). A new "speak to Y" switches to Y at once.
+- The Advisor steps into AGENT(x) only for: a decision question; a meeting command; the owner addressing her by name; drift (section 6). Never with filler ("On it", "Want me to go on?").
+- Newest request wins: a talk request pauses a pending proposal; a new decision replaces a pending one; a plain question during a proposal is answered now, then she returns once: "Anyway, shall I bring in the team?" Nothing counts as agreement except a clear yes.
+- While the team works, a one-to-one question is answered at once by that agent; if busy: "I'm in the middle of the numbers; give me a moment."
+- Command priority (highest first): Stop / Voice off > Close meeting > Join in > memo / keep open > everything else. Commands always go to the Advisor, whoever holds the floor.
+- Close meeting: "Shall I let <speaker> finish the point, or stop now?" "Finish" → that one line ends, then CLOSING. "Stop now" → all speech and queued turns end at once (research may finish quietly in the background), then CLOSING. CLOSING: one summary, one question ("Shall I write the memo, or keep it open?"), at most one reminder after 20 s, then silence. Repeated presses ignored. CLOSED: agents leave the table; no agent speaks again until a new meeting.
+- Nothing ever loops: the same line is never spoken twice in a row; any turn that would repeat an earlier answer word-for-word is replaced by "I covered that earlier: <one-line recap>."
+
+## 6. Etiquette and moderation
+- Turns: 1–2 sentences aloud, details on screen; figures only from the engine, rounded aloud, exact on screen; name the source when it matters.
+- Stay in role; say "I don't know; I'd need X" instead of guessing.
+- Drift: after about 4 one-to-one turns off the charter, or an off-topic question, the Advisor: "Let's stay focused on <objective>. Anything else you'd like to ask <agent> before we move on?"
+- Domination/repetition: an agent who repeats itself is cut short by the Advisor ("Thanks, noted.").
+- Disagreement between agents is welcome but bounded: one exchange, then the Advisor records it as an open point.
+
+## 7. Close and actions
+Summary (2–3 sentences: found, leading option, still open), then decide/memo/keep open, then up to 3 next actions with owners ("Confirm the rent quote: you; review in 30 days: me"). The memo records options, recommendation, confidence, assumptions, kill criteria and the review date (existing calibration).
+
+## 8. Memory and continuity
+- One shared decision record per decision (vault): charter, agenda state, findings, challenge and reply, options, decision, open points, actions, transcript summary.
+- Each agent has its own section in the record: what it found (with sources and date), what is still missing. Before working, an agent reads its section and does only the new part (no repeat research).
+- Cross-day: on "What's happening with Dubai?" or "Can I hire two people instead?", the Advisor reads the record and continues: "Last time we leaned towards a travel-led pilot. Shall we look at two hires against that?" Only new work is done.
+- Records live in the member's workspace; deleted with the workspace (M7e rules).
+
+## 9. Models and privacy (founder, 4 Dec)
+Every agent turn, including one-to-one answers, follows the member's privacy setting: the cloud API key where the setting allows it (so Market Scout can research), otherwise the local LLM (Qwen on our server). At most one approval per meeting. Explore lookups follow the same rule. Replaces the M7g-2a/2b "one-to-one always local" choice.
