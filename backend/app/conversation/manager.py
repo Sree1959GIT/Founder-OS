@@ -695,7 +695,8 @@ class ConversationManager:
         amended = getattr(getattr(run, "context", None), "amendment_of", None)
         if result.decision_frame is not None and (amended or is_decision_question(run.message if run else "")):
             session.decision_run_id = run_id
-            session.meeting_open = run_id  # M7g-2b: the decision at the table, until the meeting is closed
+            if getattr(run, "agree", False):
+                session.meeting_open = run_id  # M7g-2b: the agreed team's decision at the table, until it is closed
 
     @staticmethod
     def _close_offers(session: Session, keep: str | None = None) -> None:
