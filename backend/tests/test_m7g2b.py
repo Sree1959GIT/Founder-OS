@@ -75,7 +75,7 @@ def lane(finance: Any, *, policy: str = "always") -> ConversationManager:
         approval_policy=policy,
         approval_timeout_s=5,
     )
-    return ConversationManager(orch, agree_team=True)
+    return ConversationManager(orch, agree_team=True, offer_deeper=False)  # the proposal step itself
 
 
 DUBAI = "Should we open an office in Dubai?"
@@ -389,14 +389,15 @@ async def test_an_off_topic_turn_brings_her_back(finance: Any) -> None:
 # --- the voice: the meeting said in each agent's voice --------------------------------------------------------------
 def voiced(finance: Any, **options: Any) -> tuple[Any, ...]:
     options.setdefault("approval_policy", "always")  # approval ON, as on the founder's PC
+    options.setdefault("provider", FakeProvider(default=responder))
     session, wire, stt, tts, manager = with_meeting(
         finance,
         meeting(Profile(first_name="Sreedhar")),
-        provider=FakeProvider(default=responder),
         meeting=True,
         **options,
     )
     manager.agree_team = True
+    manager.offer_deeper = False  # these suites test the proposal step; the goldens run the whole journey
     return session, wire, stt, tts, manager
 
 

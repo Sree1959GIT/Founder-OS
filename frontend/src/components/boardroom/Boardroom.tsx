@@ -9,7 +9,7 @@ import { fetchOpening, type DecisionFrame } from "@/lib/api";
 import { caption, evidenceLine, figureClass, seatPositions, seatSize, seatStatus, speakingId, teamSeats, useBoardroomRun, type SeatTone } from "@/lib/boardroom";
 import { money, prefillAsk, signedMonths, tableTopic } from "@/lib/format";
 import { proposedFrame, runsAfter } from "@/lib/proposal";
-import { latencyLine } from "@/lib/voice";
+import { latencyLine, type Charter } from "@/lib/voice";
 import { useVoice } from "@/lib/voiceContext";
 import { decisionQuestion, teamOf, useWorkspace, type AgentView, type RunView } from "@/lib/workspace";
 import { cn } from "@/lib/utils";
@@ -473,9 +473,37 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
           ) : null}
         </div>
       ) : null}
+      {voice.charter && run && !closed ? <CharterCard charter={voice.charter} /> : null}
       {children}
       <CaptionBar line={said?.text ?? ""} who={said?.who ?? "advisor"} seats={seats} speaking={speaking} canClose={Boolean(run) && !closed} />
     </main>
+  );
+}
+
+/** MEETING_SPEC §2: the charter the Advisor set when the meeting opened, on a solid panel. She uses it to keep the
+ * talk on track; the time box is a guide, never a limit. */
+export function CharterCard({ charter }: { charter: Charter }) {
+  return (
+    <section aria-label="Meeting charter" className="flex flex-col gap-2 rounded-2xl border border-border bg-card px-4 py-3" data-testid="charter">
+      <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Meeting charter</h2>
+      <p className="text-[15px] font-semibold leading-snug" data-testid="charter-objective">
+        {charter.objective}
+      </p>
+      <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-[13px] sm:grid-cols-[auto_1fr]">
+        <dt className="text-muted-foreground">Decision type</dt>
+        <dd>{charter.decision_type}</dd>
+        <dt className="text-muted-foreground">Done when</dt>
+        <dd>{charter.done_when}</dd>
+        <dt className="text-muted-foreground">Time box</dt>
+        <dd>{charter.time_box} (a guide, never a limit)</dd>
+        {charter.constraints.length > 0 ? (
+          <>
+            <dt className="text-muted-foreground">Goals and limits</dt>
+            <dd>{charter.constraints.join(" · ")}</dd>
+          </>
+        ) : null}
+      </dl>
+    </section>
   );
 }
 

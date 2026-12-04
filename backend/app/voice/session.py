@@ -303,6 +303,7 @@ class VoiceSession:
         self._intro_run: str | None = None
         self._close_remind: asyncio.Task[Any] | None = None  # F58: the one reminder of the closing question
         self._closing_choice: str | None = None  # §5: "finish the point, or stop now?" asked about this speaker
+        self._close_held: list[_Say] = []  # the lines paused while she asks it
         self._finish_or_move: list[_Say] | None = None  # F49: the cut summary, while she asks "finish, or move on?"
         self._last_outcome: Any = None  # the lane's outcome of the turn being taken
 
@@ -828,36 +829,54 @@ class VoiceSession:
                 turn.kind = "ignored"
                 return True  # pressed again while she waits: nothing new is said
             choice, speaker = finish_answer(plain(text)), self._closing_choice
+            held, self._close_held = self._close_held, []
             self._closing_choice = None
             if choice is None:
-                return False  # not an answer: the turn is taken as itself, and the meeting carries on
+                for item in held:  # not an answer: the meeting carries on where it was
+                    self._says.put_nowait(dataclasses.replace(item, epoch=self.epoch))
+                return False
             turn.kind = f"close_{choice}"
             if choice == "finish":
-                _drain(self._says)  # queued turns end; the line being said finishes
-                await self._line_done(speaker)
-            else:
-                await self._interrupt("stop")  # every voice stops at once; research may finish quietly
+                # That one line ends (said again from its start), then CLOSING; the queued turns are over.
+                point = held[0] if held else None
+                if point is not None:
+                    self._says.put_nowait(dataclasses.replace(point, epoch=self.epoch))
+                    await asyncio.sleep(0.05)
+                    await self._line_done(speaker)
             await self._take_turn(CLOSE_WORDS, end_t, stt_ms, speech_ms)
             return True
         if command != "close" or floor.state.value in ("closing", "closed"):
             return False
-        current = self._current
-        if current is None or current.lane != "answer":
+        if not (self.speaking() or self._current is not None):
             return False  # nobody is mid-point: the meeting closes at once
-        self._closing_choice = current.speaker
+        # She speaks up at once: the speech pauses (kept, to finish or to carry on) and she asks about the line the
+        # owner is hearing now (the first one cut: the audio plays behind the lines being made).
+        self._close_held = await self._interrupt("close")
+        speaker = self._close_held[0].speaker if self._close_held else HOST
+        if speaker == HOST:
+            self._close_held = []  # she was speaking herself: she stops, and the meeting closes at once
+            return False
+        self._closing_choice = speaker
         turn.kind = "close_ask"
-        name = self.meeting.cast.get(current.speaker).name
-        who = "me" if current.speaker == HOST else (name if "advocate" in current.speaker else f"the {name}")
+        name = self.meeting.cast.get(speaker).name
+        who = name if "advocate" in speaker else f"the {name}"
         await self._say("conversation", finish_or_stop(who), None, turn, keep=True, first=True, script=True)
         return True
 
-    async def _line_done(self, speaker: str, limit_s: float = 15.0) -> None:
-        """Waits for the line being said (by `speaker`) to end."""
+    async def _line_done(self, speaker: str, limit_s: float = 30.0) -> None:
+        """Waits for `speaker`'s line (queued or being said) to have been said."""
         waited = 0.0
-        while self._current is not None and self._current.speaker == speaker and waited < limit_s:
+
+        def pending() -> bool:
+            current = self._current is not None and self._current.speaker == speaker
+            return current or any(s.speaker == speaker for s in list(self._says._queue))  # type: ignore[attr-defined]
+
+        while pending() and waited < limit_s:
             await asyncio.sleep(0.02)
             waited += 0.02
-        await asyncio.sleep(0)
+        while self.speaking() and waited < limit_s:  # its audio plays to the end
+            await asyncio.sleep(0.02)
+            waited += 0.02
 
     def _moved_on(self, text: str) -> bool:
         """Did the member's Join in turn change the subject (a new decision, an exploring question, another agent)?
@@ -865,7 +884,10 @@ class VoiceSession:
         if not self._joined:
             return False
         outcome = self._last_outcome
-        if outcome is not None and (outcome.go_to or (outcome.talking_to and outcome.talking_to != "advisor")):
+        handed = self.manager.session(self.session_id).floor.handed  # G8: the Advisor handed it on; the agenda resumes
+        if outcome is not None and (
+            outcome.go_to or (outcome.talking_to and outcome.talking_to != "advisor" and not handed)
+        ):
             return True
         return intent_of(text) in ("decision", "explore", "talk_to")
 
@@ -945,9 +967,10 @@ class VoiceSession:
             self.offers.amendment_id = None  # a new run: a change offered for the old one is over
             run = self.manager.orchestrator.runs.get(outcome.run_id)
             lookup = single_metric(run.message if run is not None else text)
-            one_to_one = run is not None and bool(run.solo)
-            # §5 (F59): never filler ("On it") in a one-to-one: the agent simply answers.
-            ack = outcome.reply or ("" if one_to_one else (ACK_METRIC if lookup else ACK_TEAM))
+            quiet_start = run is not None and (bool(run.solo) or run.agree)
+            # §5 (F59): never filler ("On it"): in a one-to-one the agent simply answers, and a decision is restated
+            # with its offer at once.
+            ack = outcome.reply or ("" if quiet_start else (ACK_METRIC if lookup else ACK_TEAM))
             await self._say("conversation", ack, None, turn, keep=True, first=True)
             self._answer(outcome.run_id, turn)
         elif outcome.reply and outcome.amendment_id:
@@ -1202,9 +1225,10 @@ class VoiceSession:
             reminder = f"{change.id}:reminder"
             if not self._change_out(reminder):
                 await self._say("answer", change_reminder(change.text), run_id, turn, change=reminder)
-        elif spoken.more and not waiting and not run.solo:
+        elif spoken.more and not waiting and not run.solo and not table:
             # One question at a time: a queued question's offer comes first. §5 (F59): a one-to-one answer never ends
-            # on "Want me to go on?"; the owner simply asks the agent the next thing.
+            # on "Want me to go on?"; the owner simply asks the agent the next thing. A meeting ends on its own
+            # question (§4: decide, ask more, or park it), so no offer follows it.
             await self._say("answer", spoken.more[0].offer, run_id, turn, offer=spoken.more[0])
 
     def _meeting_lines(self, run: Any, result: Any) -> list[boardroom.Line]:
@@ -1681,12 +1705,12 @@ class VoiceSession:
             kind = event.data.get("kind") if event.type == "narration" else None
             if kind == "talk":
                 continue  # said right after the Advisor's hand-over line (`_talk_opening`), never before it
-            if kind == "agree":
-                # M7g-2a: the team proposal ("Anyone else, or fewer?").
+            if kind in ("agree", "deeper"):
+                # M7g-2a: the team proposal ("Anyone else, or fewer?"); MEETING_SPEC §1.2: "Want a deeper look?".
                 text = str(event.data.get("text", ""))
                 await self._say("conversation", text, event.run_id, self.current_turn, keep=True, speaker=HOST)
                 continue
-            if kind in ("explore_question", "focus"):
+            if kind in ("explore_question", "focus", "time"):
                 await self._answers_idle.wait()  # after the short answer, never over it
                 await self._say("conversation", str(event.data.get("text", "")), event.run_id, None, keep=True)
                 continue

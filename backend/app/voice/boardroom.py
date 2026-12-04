@@ -81,7 +81,11 @@ MEMO_REQUEST = re.compile(
     re.I,
 )
 KEEP_OPEN = re.compile(
-    rf"^{_LEAD}(?:just\s+)?keep\s+(?:it|this|that|the\s+(?:decision|discussion|meeting))\s+open\b.*$", re.I
+    rf"^{_LEAD}(?:"
+    r"(?:just\s+)?keep\s+(?:it|this|that|the\s+(?:decision|discussion|meeting))\s+open\b.*"
+    r"|park\s+(?:it|this|that|the\s+decision)\b.*"  # §4 step 7: decide, ask more, or park it
+    r")$",
+    re.I,
 )
 BACK_TO_ADVISOR = re.compile(
     r"^(?:(?:ok|okay|so|right|thanks|thank you)[,.!\s]+)*(?:(?:let's|let us|can we|take me|bring me)\s+)?(?:go\s+)?"

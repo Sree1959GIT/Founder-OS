@@ -44,7 +44,7 @@ from app.conversation.classifier import (
     thinking_of,
 )
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
-from app.conversation.floor import Floor, FloorState
+from app.conversation.floor import TIME_OFFER, Floor, FloorState
 from app.conversation.topic import is_decision_question
 from app.llm.base import LLMError, LLMProvider, Message
 from app.voice import boardroom
@@ -62,6 +62,10 @@ LEAVE = "Okay, leaving it as it is."
 UNCLEAR = "I'm not sure what you'd like me to look at. Ask it as a question, or name the decision."
 # M7g-2a (brief item 4): no routine read-back ("Did you say …? Say yes to look into it").
 SAY_AGAIN = "Sorry, I missed that. Could you say it again?"
+DEEPER = "Want a deeper look? I can have the team work on it."  # §1.2: the team only on the owner's yes
+RETURN_TO_PROPOSAL = "Anyway, shall I bring in the team?"  # §5: after a plain question asked during a proposal
+LEFT_THERE = "Okay, we'll leave it there."
+KEEP_DELIBERATING = "Of course. Let's keep going."
 NOTHING_TO_STOP = "The team has already finished, so there's nothing to stop."
 _CHANGE_WORDS = re.compile(
     r"^(?:(?:actually|also|and|so|wait|ok|okay|please|sorry)[,\s]+)*(?:assume|assuming|make it|change it to|use)\s+",
@@ -255,6 +259,9 @@ class Session:
         self.floor = Floor()
         self.depth = "quick"  # §2: Quick (~5 min of talk) or Thorough (~15 min, with the pre-mortem)
         self.focus_after: dict[str, str] = {}  # run -> the Advisor's "Let's stay focused on …" after its answer
+        self.offering: dict[str, str] = {}  # run -> "offer" | "resume": ask before proposing its team (§1.2, §5)
+        self.deeper: dict[str, AgentEvent] = {}  # run -> its planned team, proposed once the owner says yes
+        self.return_after: dict[str, str] = {}  # run -> the paused decision: "Anyway, shall I bring in the team?"
 
     @property
     def talking_to(self) -> str | None:
@@ -323,9 +330,13 @@ class ConversationManager:
         global_context: Callable[[], GlobalContext] = GlobalContext,
         quiet: bool = False,
         agree_team: bool = False,
+        offer_deeper: bool = True,
     ) -> None:
         self.orchestrator = orchestrator
         self.agree_team = agree_team  # M7g-2a: a decision's team is agreed with the founder before it starts
+        # MEETING_SPEC §1.2-1.3: "Want a deeper look?" comes first; only on a yes is the team proposed. (Suites that
+        # test the proposal step itself turn it off; the golden conversations run the whole journey.)
+        self.offer_deeper = offer_deeper
         self.bus: EventBus = orchestrator.bus
         self.classifier = classifier or TurnClassifier(orchestrator.decisions, fast_timeout_s)
         self.fast = fast
@@ -634,6 +645,18 @@ class ConversationManager:
         session.staying.pop(run_id, None)
         place = session.exploring.pop(run_id, None)
         focus = session.focus_after.pop(run_id, None)
+        paused = session.return_after.pop(run_id, None)
+        pending = session.floor.pending
+        if paused and pending is not None and pending.paused and pending.question == paused:
+            # §5: the plain question has been answered; she returns to the proposal once.
+            self._say(session, RETURN_TO_PROPOSAL, kind="deeper")
+            session.asked = Asked(kind="resume", text=paused)
+            place = None
+        if status in (None, "done") and session.floor.time_offer_due():
+            # §2: near the end of the time box she offers once; the box is a guide, never a limit.
+            self._say(session, TIME_OFFER, kind="time")
+            session.asked = Asked(kind="time", ref=session.floor.meeting or run_id)
+            focus = None  # one steer at a time: the time offer already brings the talk back to the decision
         if focus and status in (None, "done"):
             # M7g-2b (brief item 2): after about four one-to-one turns, or an off-topic one, she steers back.
             self._say(session, focus, kind="focus")
@@ -807,12 +830,16 @@ class ConversationManager:
         if is_leave(text):
             return self._leave(session, running)
         if self._pending_agreement(running) and intent_of(text) == "decision" and talk_target(text) is None:
-            # F55: the newest decision wins: the team still waiting to be agreed is replaced, never run. (A talk
-            # request pauses it in `talk_to`, which the face tap uses too; a plain question is queued, as before
-            # (founder RW6), and never agrees the team.)
+            # F55, §5: the newest decision wins: the team still waiting to be agreed is replaced, never run. (A talk
+            # request pauses it in `talk_to`, which the face tap uses too; a plain question is answered now, below.)
             assert running is not None
             self._drop_proposal(session, running)
             return self._agree(session, text)
+        if self._pending_agreement(running) and self._aside(text):
+            # §5 newest request wins: a plain question during a proposal is answered now, then she returns once:
+            # "Anyway, shall I bring in the team?". Nothing counts as agreement except a clear yes.
+            assert running is not None
+            return await self._answer_aside(session, running, text, spoken)
         unclear = self._unclear_number(session, running, text)
         if unclear is not None:
             return unclear
@@ -931,6 +958,10 @@ class ConversationManager:
             return self._team_answered(session, asked, text)
         if asked.kind == "close_next":
             return self._close_next(session, asked, text)
+        if asked.kind == "time":
+            return self._time_answered(session, asked, text)
+        if asked.kind in ("deeper", "resume"):
+            return self._deeper_answered(session, asked, text)
         yes = self._yes_no(asked, text)
         if yes is None:
             if is_noise(text):
@@ -1149,8 +1180,9 @@ class ConversationManager:
             pending = session.floor.pending
             if pending is not None and pending.paused and not self._active(session):
                 # F55: back with her, the paused decision's team is proposed again, and again waits for a yes.
-                outcome = self._agree(session, pending.question)
-                outcome = outcome.model_copy(update={"reply": "Sure, I'm back. Let's pick up the decision."})
+                outcome = self._agree(session, pending.question, accepted=pending.accepted, back=True)
+                reply = "Sure, I'm back. Let's pick up the decision." if pending.accepted else "Sure, I'm back."
+                outcome = outcome.model_copy(update={"reply": reply})
                 session.local.add("lane", outcome.reply)
                 return outcome.model_copy(update={"talking_to": "advisor", "kind": "answerable_now"})
             outcome = self._reply(session, rules, meet.BACK_TO_ADVISOR, session.run_id)
@@ -1175,7 +1207,7 @@ class ConversationManager:
         one = _instance(agent, text, self.orchestrator.router)
         plan_ = Plan(intent="knowledge", team=[one], planner="talk to one")
         run = self._start_run(session, text, plan_override=plan_, solo=agent, lookup=True)
-        self._count_one_to_one(session, agent, run.run_id)
+        self._count_one_to_one(session, agent, run.run_id, text)
         return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True, talking_to=agent)
 
     # --- M7g-2b re-test (4 Dec): the newest request wins, one-to-one stays one-to-one, commands are hers -----------
@@ -1253,10 +1285,10 @@ class ConversationManager:
         said = set(re.findall(r"[a-z]{3,}", text.lower()))
         return bool(words & said) or any(w.rstrip("s") in said or f"{w}s" in said for w in words)
 
-    def _count_one_to_one(self, session: Session, agent: str, run_id: str) -> None:
+    def _count_one_to_one(self, session: Session, agent: str, run_id: str, text: str = "") -> None:
         """About four one-to-one turns in a row with one agent during a meeting: she brings the meeting back."""
         topic = self._meeting_topic(session)
-        if topic and session.floor.count_one_to_one(on_topic=True):
+        if topic and session.floor.count_one_to_one(on_topic=self._on_topic(text, topic)):
             session.focus_after[run_id] = boardroom.focus_line(topic, agent)
 
     def _hand_over(self, session: Session, text: str, intent: str | None) -> TurnOutcome | None:
@@ -1280,7 +1312,7 @@ class ConversationManager:
         if single_metric(text) and owner == "financial_analyst":
             # The checked routine answers at once, as before; the Financial Analyst says it, in his own voice.
             started = self._start_run(session, text, solo=owner, lookup=True)
-            self._count_one_to_one(session, owner, started.run_id)
+            self._count_one_to_one(session, owner, started.run_id, text)
             outcome = TurnOutcome(session_id=session.id, run_id=started.run_id, started_run=True, talking_to=owner)
         else:
             outcome = self._ask_one(session, text)
@@ -1358,6 +1390,79 @@ class ConversationManager:
         outcome = self._reply(session, rules, f"{boardroom.KEPT_OPEN} {boardroom.THANKS}", session.run_id)
         return outcome.model_copy(update={"meeting": "closed"})
 
+    def _deeper_answered(self, session: Session, asked: Asked, text: str) -> TurnOutcome | None:
+        """ "Want a deeper look?" / "Anyway, shall I bring in the team?": only a clear yes brings in the team."""
+        yes = self._yes_no(asked, text)
+        if yes is None and meet.team_answer(text, self.agent_named) is not None and asked.kind == "deeper":
+            yes = not meet.is_plain_no(text) and meet.team_answer(text, self.agent_named).action != "hold"
+        rules = Classified(kind="answerable_now", by="rules")
+        pending = session.floor.pending
+        if yes is None:
+            if is_noise(text) or self._aside(text) or talk_target(text) is not None:
+                session.asked = asked  # still the open question: a talk request or a plain question pauses it
+            return None
+        if not yes:
+            run = self.orchestrator.runs.get(asked.ref)
+            if run is not None and self._pending_agreement(run):
+                self._drop_proposal(session, run)
+            session.floor.pending = None
+            return self._reply(session, rules, LEFT_THERE, session.run_id)
+        if asked.kind == "resume":
+            question = asked.text or (pending.question if pending is not None else "")
+            return self._agree(session, question, accepted=True)
+        run = self.orchestrator.runs.get(asked.ref)
+        event = session.deeper.pop(asked.ref, None)
+        if run is None or event is None or run.approval.is_set():
+            return None
+        if pending is not None:
+            pending.accepted = True
+        self._propose_team(session, asked.ref, event)
+        return self._reply(session, Classified(kind="backchannel", by="rules"), "", asked.ref)
+
+    def _aside(self, text: str) -> bool:
+        """A plain question (not an answer, a command, a decision or a talk request)."""
+        if is_noise(text) or is_filler(text) or is_greeting(text) or _YES.match(plain(text)) or _NO.match(plain(text)):
+            return False
+        if by_rules(text) in ("backchannel", "stop") or boardroom.meeting_command(text) is not None:
+            return False
+        if talk_target(text) is not None or intent_of(text) == "decision" or thinking_of(text):
+            return False
+        if meet.team_answer(text, self.agent_named) is not None:
+            return False
+        return bool(clear_request(text) or single_metric(text) or intent_of(text) == "explore")
+
+    async def _answer_aside(self, session: Session, running: RunContext, text: str, spoken: bool) -> TurnOutcome:
+        pending = session.floor.pending
+        question = pending.question if pending is not None else running.message
+        self._drop_proposal(session, running, keep=True)
+        if session.floor.pending is not None:
+            session.floor.pending.paused = True
+        outcome = await self._turn_when_idle(session, text, spoken)
+        if outcome.run_id and outcome.started_run:
+            session.return_after[outcome.run_id] = question
+        else:
+            session.asked = Asked(kind="resume", text=question)
+            reply = f"{outcome.reply} {RETURN_TO_PROPOSAL}".strip()
+            outcome = outcome.model_copy(update={"reply": reply})
+        return outcome
+
+    def _time_answered(self, session: Session, asked: Asked, text: str) -> TurnOutcome | None:
+        """§2: "Shall we move to options, or keep deliberating?". Keep going: no limit, never asked again in this
+        meeting. Options: the options with their cost and runway effect (code's figures)."""
+        choice = session.floor.time_answer(text)
+        rules = Classified(kind="answerable_now", by="rules")
+        if choice == "keep":
+            return self._reply(session, rules, KEEP_DELIBERATING, session.run_id)
+        if choice == "options":
+            run = self.orchestrator.runs.get(asked.ref)
+            result = run.result if run is not None else None
+            lines = boardroom.options_lines(result) if result is not None else []
+            if lines:
+                outcome = self._reply(session, rules, lines[0].text, session.run_id)
+                return outcome.model_copy(update={"spoken": lines[0].spoken})
+            return self._reply(session, rules, boardroom.NO_MEMO_YET, session.run_id)
+        return None  # not an answer: the turn is taken as itself
+
     def _explore(self, session: Session, text: str) -> TurnOutcome:
         """ "What's the situation in Dubai?": a short answer from the data and the vault, then ONE question back.
         No team is called: the numbers and the notes only."""
@@ -1378,7 +1483,9 @@ class ConversationManager:
         session.exploring[run.run_id] = place
         return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True)
 
-    def _agree(self, session: Session, text: str, staying: str | None = None) -> TurnOutcome:
+    def _agree(
+        self, session: Session, text: str, staying: str | None = None, *, accepted: bool = False, back: bool = False
+    ) -> TurnOutcome:
         """A decision (brief item 2): restated in one line, the team proposed, and agreed before it starts. The plan
         is made now; the team waits for the founder's answer (or the approval panel).
 
@@ -1388,13 +1495,26 @@ class ConversationManager:
         place = meet.place_in(text) or session.explored
         include = [a for a in (staying, "market_scout" if place else None) if a]
         run = self._start_run(session, restated.question, agree=True, include=include)
-        session.floor.propose(restated.question, run.run_id)  # a new decision replaces a pending (or paused) one
+        # A new decision replaces a pending (or paused) one.
+        session.floor.propose(restated.question, run.run_id, accepted=accepted or bool(staying))
+        if self.offer_deeper and not accepted and not staying:
+            # §1.2: the plan is made now, but the team is proposed only after a yes to "Want a deeper look?".
+            session.offering[run.run_id] = "resume" if back else "offer"
         session.agreeing[run.run_id] = restated.line
         if staying:
             session.staying[run.run_id] = staying
         return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True)
 
     def _propose_team(self, session: Session, run_id: str, event: AgentEvent) -> None:
+        mode = session.offering.pop(run_id, None)
+        if mode is not None:
+            # §1.2: she restates the decision and offers the team; nothing is proposed or run before a clear yes.
+            session.deeper[run_id] = event
+            line = session.agreeing.get(run_id) or meet.restate(self.orchestrator.runs[run_id].message).line
+            text = f"{line} {DEEPER}" if mode == "offer" else RETURN_TO_PROPOSAL
+            session.asked = Asked(kind="deeper", ref=run_id)
+            self._say(session, text, kind="deeper")
+            return
         team = [str(i.get("type") or "") for i in event.data.get("team", [])]
         staying = session.staying.get(run_id)
         if staying:

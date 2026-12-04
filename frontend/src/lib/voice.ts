@@ -39,6 +39,16 @@ export interface VoiceLine {
   about: string | null;
 }
 
+/** MEETING_SPEC §2: the meeting charter, set by the Advisor when the meeting opens and shown on screen. */
+export interface Charter {
+  objective: string;
+  decision_type: string;
+  done_when: string;
+  time_box: string;
+  depth: string;
+  constraints: string[];
+}
+
 export interface VoiceHandlers {
   onState: (state: VoiceState) => void;
   onReady: (sessionId: string, status: Record<string, unknown>) => void;
@@ -52,6 +62,8 @@ export interface VoiceHandlers {
   onSay: (lane: string, text: string, line?: VoiceLine) => void;
   /** M7g-1: the Advisor gave the member the floor ("Yes, Sreedhar, go ahead."). */
   onJoinIn?: () => void;
+  /** MEETING_SPEC §2: the meeting opened with this charter. */
+  onMeeting?: (charter: Charter) => void;
   /** M7g-1: a bare "stop" or "quiet" stopped the speech (never the work). */
   onHushed?: (note: string) => void;
   /** M7g-1: the team being introduced, in order. */
@@ -231,6 +243,11 @@ export class VoiceClient {
     this.control({ type: "continue_intros" });
   }
 
+  /** MEETING_SPEC §2: Quick (~5 min of talk) or Thorough (~15 min, with the pre-mortem). */
+  setDepth(depth: "quick" | "thorough"): void {
+    this.control({ type: "depth", depth });
+  }
+
   /** Words typed or pressed as a turn (the Close meeting button), answered aloud like speech. */
   sendText(text: string): void {
     this.control({ type: "text", text });
@@ -313,6 +330,9 @@ export class VoiceClient {
         break;
       case "join_in":
         this.on.onJoinIn?.();
+        break;
+      case "meeting":
+        if (m.charter && typeof m.charter === "object") this.on.onMeeting?.(m.charter as Charter);
         break;
       case "hushed":
         this.on.onHushed?.(String(m.text ?? ""));

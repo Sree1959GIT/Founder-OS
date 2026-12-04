@@ -97,7 +97,7 @@ export function Welcome({ health }: { health: HealthState }) {
   const { send, state, decisionRun } = useWorkspace();
   const voice = useVoice();
   const [text, setText] = useState("");
-  const [depth, setDepth] = useState<"quick" | "thorough">("thorough");
+  const { depth, setDepth } = voice; // MEETING_SPEC §2: the time box of the next meeting
 
   const call = (question: string) => {
     const q = question.trim();
@@ -203,13 +203,13 @@ export function Welcome({ health }: { health: HealthState }) {
                       depth === d ? "bg-foreground font-semibold text-background" : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    {d === "quick" ? "Quick · ~1 min" : "Thorough · ~4 min"}
+                    {d === "quick" ? "Quick · ~5 min" : "Thorough · ~15 min"}
                   </button>
                 ))}
               </div>
-              {depth === "quick" ? (
-                <p className="text-xs text-muted-foreground">Quick arrives in a coming update. Today every team is thorough.</p>
-              ) : null}
+              <p className="text-xs text-muted-foreground">
+                {depth === "quick" ? "About 5 minutes of talk: a guide, never a limit." : "About 15 minutes of talk, with a pre-mortem."}
+              </p>
             </div>
           </div>
         </section>

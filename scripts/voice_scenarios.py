@@ -1194,14 +1194,21 @@ async def a2(ch: Channel, r: Result) -> None:
     mark = ch.events.mark()
     d = await ch.say("I'm thinking of a small office", settle=2)
     r.steps.append(d)
-    proposed = await _until_lane(ch, "agree", mark, 120)
-    line = str(proposed[0].get("text", "")) if proposed else ""
-    d.notes.append(f"proposal: {line}")
+    offered = await _until_lane(ch, "deeper", mark, 120)  # MEETING_SPEC §1.2: the offer comes first
+    line = str(offered[0].get("text", "")) if offered else ""
+    d.notes.append(f"offer: {line}")
     d.check(
         'restated: "So the question is whether to open a small office in Dubai."',
         line.startswith("So the question is whether to open a small office in Dubai."),
     )
-    d.check(f'"{ANYONE_ELSE}"', line.endswith(ANYONE_ELSE))
+    d.check(f'"{DEEPER} …"', DEEPER in line)
+    await ch.wait_quiet()
+    mark = ch.events.mark()
+    yes = await ch.say("Yes.", settle=2)
+    r.steps.append(yes)
+    proposed = await _until_lane(ch, "agree", mark, 120)
+    line = str(proposed[0].get("text", "")) if proposed else ""
+    yes.check(f'"{ANYONE_ELSE}"', line.endswith(ANYONE_ELSE))
     run_id = d.run_started
     early = ch.events.since(0, type="agent.spawned", run_id=run_id) if run_id else []
     d.check("nothing runs before it is agreed", run_id is not None and not early)
@@ -1291,16 +1298,23 @@ async def a6(ch: Channel, r: Result) -> None:
     yes.check("the name is stored", bool(profile.get("first_name")))
 
 
-# --- M7g-2b: the meeting (brief items 1-4), with team approval on -------------------------------------------------
-HEAR_TEAM = "Let's hear what the team found."
+# --- M7g-2b: the meeting (MEETING_SPEC §1-7), with team approval on ----------------------------------------------
+OPEN_LINE = "Our objective:"  # §4 phase 1: the charter in two sentences
+DEEPER = "Want a deeper look?"  # §1.2: the team only on a yes
 CLOSE_ASK = "Shall I write the memo, or keep this open for later?"
 
 
 async def _agreed_decision(ch: Channel, r: Result, question: str = "Should we open an office in Dubai?") -> str | None:
-    """A decision proposed, agreed ("Go ahead") and answered: the meeting at the table."""
+    """A decision, "Want a deeper look?", yes, the team proposed, agreed ("Go ahead") and answered: the meeting."""
     mark = ch.events.mark()
     d = await ch.say(question, settle=2)
     r.steps.append(d)
+    offered = await _until_lane(ch, "deeper", mark, 120)
+    d.check(f'the Advisor offers a deeper look ("{DEEPER}")', bool(offered))
+    await ch.wait_quiet()
+    mark = ch.events.mark()
+    y = await ch.say("Yes.", settle=2)
+    r.steps.append(y)
     proposed = await _until_lane(ch, "agree", mark, 120)
     d.check(f'the team is proposed ("{ANYONE_ELSE}")', bool(proposed))
     run_id = d.run_started
@@ -1317,8 +1331,8 @@ async def _agreed_decision(ch: Channel, r: Result, question: str = "Should we op
 
 
 async def b1(ch: Channel, r: Result) -> None:
-    """Items 1 and 3: each agent reports its own findings in its own voice, one challenge round (Devil's Advocate,
-    then the owner replies once), and the Advisor sums up. She never reads the team's findings herself."""
+    """§4 agenda: the charter, each agent's findings in its own voice, one challenge round, the options with "wait",
+    the Advisor's recommendation with a confidence, and the decide question. She never reads their findings."""
     if not isinstance(ch, Spoken):
         r.steps.append(Step(said="(spoken only)"))
         return
@@ -1331,15 +1345,17 @@ async def b1(ch: Channel, r: Result) -> None:
     said = [m for m in ch.of("say", mark) if m.get("lane") == "answer"]
     s.lines = [f"[{m.get('speaker')}] {m.get('text')}" for m in said]
     s.check(
-        f'the Advisor calls on the team ("{HEAR_TEAM} …")',
-        any(str(m.get("text", "")).startswith(HEAR_TEAM) for m in said),
+        f'the Advisor opens with the charter ("{OPEN_LINE} …")',
+        any(str(m.get("text", "")).startswith(OPEN_LINE) for m in said),
     )
     agents = {m.get("speaker") for m in said if m.get("speaker") not in (None, "advisor")}
     s.notes.append(f"agents who spoke: {sorted(a for a in agents if a)}")
     s.check("two or more agents spoke in their own voice", len(agents) >= 2)
     s.check("Devil's Advocate challenged a finding", "devils_advocate" in agents)
+    s.check("the options include waiting", any("Wait, or do nothing" in str(m.get("text")) for m in said))
     s.check(
-        "the Advisor summed up", any(m.get("speaker") == "advisor" and "To sum up" in str(m.get("text")) for m in said)
+        "the Advisor recommends with a confidence",
+        any(m.get("speaker") == "advisor" and "confidence" in str(m.get("text")) for m in said),
     )
 
 

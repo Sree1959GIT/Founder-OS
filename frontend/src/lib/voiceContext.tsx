@@ -6,7 +6,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { VoiceClient, type VoiceBargeIn, type VoiceLine, type VoiceMode, type VoiceState, type VoiceTurnMetric } from "@/lib/voice";
+import { VoiceClient, type Charter, type VoiceBargeIn, type VoiceLine, type VoiceMode, type VoiceState, type VoiceTurnMetric } from "@/lib/voice";
 import { memberOf } from "@/components/boardroom/faces";
 import { useWorkspace } from "@/lib/workspace";
 
@@ -67,6 +67,11 @@ export interface VoiceApi {
   greet: (place?: "home" | "boardroom") => void;
   /** A short note from the voice ("Speech stopped. The team keeps working…"), or "". */
   note: string;
+  /** MEETING_SPEC §2: the charter of the meeting at the table, or null. */
+  charter: Charter | null;
+  /** MEETING_SPEC §2: Quick or Thorough (the Welcome toggle); sent to the backend whenever voice is on. */
+  depth: "quick" | "thorough";
+  setDepth: (depth: "quick" | "thorough") => void;
   muted: boolean;
   toggleMute: () => void;
 }
@@ -114,6 +119,10 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const [introducing, setIntroducing] = useState(false);
   const [introLeft, setIntroLeft] = useState<string[]>([]);
   const [note, setNote] = useState("");
+  const [charter, setCharter] = useState<Charter | null>(null);
+  const [depth, setDepthState] = useState<"quick" | "thorough">("quick");
+  const depthRef = useRef(depth);
+  depthRef.current = depth;
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
   const talkingRef = useRef(talkingTo);
@@ -176,6 +185,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         }
       },
       onJoinIn: () => setNote(""),
+      onMeeting: setCharter,
       onHushed: (text) => setNote(text),
       onMeet: (team) => {
         setIntroTeam(team);
@@ -195,6 +205,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     client.current = c;
     try {
       await c.start(sessionRef.current, modeRef.current);
+      c.setDepth(depthRef.current); // queued until the socket is ready (F51)
     } catch (err) {
       client.current = null;
       setError(micProblem(err instanceof Error ? err.message : String(err)));
@@ -346,6 +357,12 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     };
   }, [connect, joinIn, skip, switchMode, toggleMute]);
 
+  const setDepth = useCallback((next: "quick" | "thorough") => {
+    setDepthState(next);
+    depthRef.current = next;
+    client.current?.setDepth(next);
+  }, []);
+
   const value = useMemo<VoiceApi>(
     () => ({
       voice,
@@ -382,8 +399,11 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       sendText,
       greet,
       note,
+      charter,
+      depth,
+      setDepth,
     }),
-    [voice, mode, level, heard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, greet, note],
+    [charter, depth, setDepth, voice, mode, level, heard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, greet, note],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

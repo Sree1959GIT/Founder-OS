@@ -80,6 +80,7 @@ class Pending:
     question: str
     run_id: str | None = None
     paused: bool = False  # a talk request paused it; proposed again when the owner is back with the Advisor
+    accepted: bool = False  # the owner said yes to "Want a deeper look?": what is left is agreeing the team
 
 
 @dataclass
@@ -118,9 +119,9 @@ class Floor:
         if self.state is FloorState.AGENT:
             self.state = FloorState.ROUND if self.meeting else FloorState.ADVISOR
 
-    def propose(self, question: str, run_id: str | None = None) -> None:
+    def propose(self, question: str, run_id: str | None = None, *, accepted: bool = False) -> None:
         """A decision proposed to the owner. A new decision replaces a pending one."""
-        self.pending = Pending(question, run_id)
+        self.pending = Pending(question, run_id, accepted=accepted)
         if self.state is FloorState.CLOSED:
             self.state = FloorState.ADVISOR
 
@@ -170,13 +171,11 @@ class Floor:
         return min(commands, key=PRIORITY.index) if commands else None
 
     def count_one_to_one(self, on_topic: bool) -> bool:
-        """§6 drift: True when the Advisor should bring the talk back (after ~4 one-to-one turns off the charter, or
-        an off-topic question). Only during a meeting."""
-        if not self.in_meeting:
+        """§6 drift: True when the Advisor should bring the talk back: after about four one-to-one turns off the
+        charter (G7: four off-topic questions bring one focus line). Turns on the objective do not count. Only during
+        a meeting."""
+        if not self.in_meeting or on_topic:
             return False
-        if not on_topic:
-            self.one_to_one = 0
-            return True
         self.one_to_one += 1
         if self.one_to_one >= DRIFT_TURNS:
             self.one_to_one = 0
