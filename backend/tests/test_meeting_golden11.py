@@ -183,8 +183,9 @@ async def test_g16_raised_hand_then_owner_tap_overrides_it(finance: Any, policy:
         mark = len(texts(wire))
         await say(session, "Back to the Advisor")
         await said_after(wire, mark, lambda t: t == point, 30)  # back with her, the hand gets the floor
+        at = next(i for i, (_, t) in enumerate(says(wire)[mark:]) if t == point)
+        await wait_for(lambda: len(says(wire)[mark:]) > at + 1, 30)  # the challenge that follows it
         after = says(wire)[mark:]
-        at = next(i for i, (_, t) in enumerate(after) if t == point)
         assert after[at][0] == HOST and after[at + 1][0] == "devils_advocate"
         await said_after(wire, mark, lambda t: t == boardroom.CONCUR_ASK, 60)  # the agenda resumes where it was
         no_loops(wire, voices)
