@@ -69,7 +69,7 @@ async def test_g22_a_first_line_that_is_not_a_greeting_gets_one(finance: Any, po
     try:
         await asyncio.sleep(0.05)
         await say(session, "I want to talk to Market Scout")
-        await said_after(wire, 0, lambda t: t == MODEL_LOCAL, 10)
+        await said_after(wire, 0, lambda t: t.startswith(boardroom.hand_over_to("market_scout")), 10)
         lines = texts(wire)
         assert lines[0] == "Hello, Sreedhar." and lines[1] == MODEL_LOCAL
         assert lines[2].startswith(boardroom.hand_over_to("market_scout"))

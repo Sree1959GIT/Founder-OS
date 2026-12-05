@@ -26,6 +26,7 @@ Founder re-test: G13, G15, G17, G18, G20 pass; G14, G16, G19, G21 failed (F79, F
 - 12:55 Frontend: seats from `state.seats` (roster) or the full roster outside a meeting; presenter card beside the speaking face (fades); hash change away from the boardroom tells the backend. vitest 174, Playwright 17/17, lint, tsc, build clean.
 - 13:05 Self-review (/code-review low, c5f5529..HEAD): 1 finding fixed (dropping every member emptied `roster`, so the screen showed the full roster mid-meeting and "add X" was refused; the meeting is now keyed on the agreed team). 
 - 13:25 Wrap-up: backend 1902 passed, 1 skipped; ruff clean; vitest 174 passed; eslint/tsc/build clean; Playwright 17/17. Pushed; PR description updated; CI checked below in the Gate log.
+- 13:40 CI on Windows failed 3 tests (G22 non-greeting case, §11.2 filler): test races, since the greeting and notice are now separate lines, so the tests read before the next line arrived on the slower runner. They now wait for the line they check.
 
 ## Earlier session (MEETING_SPEC §11, founder re-test 5 Dec; started 2026-12-05 08:05 UTC, branch `claude/sweet-bell-2u1i4m`)
 Scope: `docs/design/MEETING_SPEC.md` §11 (F64–F77), keeping §1–7 and §9. §8 and G11 stay the next session. The floor state machine stays the only owner of who speaks (raised hands, owner tap priority, concurrence, silence are floor state).

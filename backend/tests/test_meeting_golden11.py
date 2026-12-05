@@ -430,7 +430,7 @@ async def test_no_on_screen_filler_a_figure_is_said_the_spoken_way(finance: Any)
     await session.start()
     try:
         await session._say("conversation", "Our runway is 11.2 months at $32,347 a month.", None, None, keep=True)
-        await wait_for(lambda: len(wire.of("say")) >= 2, 10)  # the model notice, then the line
+        await wait_for(lambda: any("11.2" in m["text"] for m in wire.of("say")), 10)  # after the greeting and notice
         line = wire.of("say")[-1]
         assert line["text"] != ON_SCREEN and "11.2" in line["text"]  # the words on screen are the line itself
         assert not any(m["text"] == ON_SCREEN for m in wire.of("say"))
