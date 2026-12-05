@@ -95,6 +95,7 @@ async def test_g28_a_one_to_one_answer_reads_the_meeting_record(finance: Any, po
         mark, asked = len(texts(wire)), len(seen)
         await say(session, "What worries you most?")
         await wait_for(lambda: any(w == "devils_advocate" for w, _ in says(wire)[mark:]), 20)
+        await wait_for(lambda: any("Devil's Advocate" in s for s, _ in seen[asked:]), 20)
         prompt = next(u for s, u in seen[asked:] if "Devil's Advocate" in s)
         assert "MEETING RECORD" in prompt and "Objective: Should we open an office in Dubai?" in prompt
         assert "Findings so far:" in prompt and challenge in prompt  # every agent's findings and the challenge
@@ -155,6 +156,7 @@ async def test_g29_hire_five_people_in_dubai_stays_in_the_dubai_meeting(finance:
         assert not team_lines(wire, mark)
         assert floor.meeting == meeting_id and floor.seats() == team  # same meeting, same team seated
         assert floor.talking_to == "financial_analyst"
+        await wait_for(lambda: any("Financial Analyst" in s for s, _ in seen[asked:]), 20)
         scenario_prompt = next(u for s, u in seen[asked:] if "Financial Analyst" in s)
         assert "MEETING RECORD" in scenario_prompt and "I want to hire five people in Dubai" in scenario_prompt
         await wait_for(lambda: bool(manager.meeting_record(session.session_id).scenarios), 15)
@@ -165,6 +167,7 @@ async def test_g29_hire_five_people_in_dubai_stays_in_the_dubai_meeting(finance:
         await say(session, "Devil's Advocate, your take?")
         await wait_for(lambda: sum(w == "devils_advocate" for w, _ in says(wire)[mark:]) >= 1, 20)
         assert texts(wire)[mark] == boardroom.hand_over_to("devils_advocate")
+        await wait_for(lambda: any("Devil's Advocate" in s for s, _ in seen[asked:]), 20)
         take_prompt = next(u for s, u in seen[asked:] if "Devil's Advocate" in s)
         assert "I want to hire five people in Dubai" in take_prompt and scenario[2][:30] in take_prompt
         assert floor.meeting == meeting_id and floor.seats() == team
