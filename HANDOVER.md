@@ -7,21 +7,25 @@
 
 ## Quick status
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
-- **Next milestone:** **M7g-2b "the meeting"** (Major gate) on `claude/sweet-bell-2u1i4m`, PR [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21): rebuilt on 4 Dec to `docs/design/MEETING_SPEC.md` §1–7 and §9, and on 5 Dec to §11 (founder re-test F64–F77). AWAITING the founder: checklist "Windows verification checklist (MEETING_SPEC §11)" below (G13–G21 and a short G1–G10 re-run). Next session: MEETING_SPEC §8 (memory across days) and G11. Then M7c. M7g-2a PASSED (2026-12-03). M7b ACCEPTED. v1 (M0–M6) ACCEPTED, tagged `v1.0-local`.
+- **Next milestone:** **M7g-2b "the meeting"** (Major gate) on `claude/sweet-bell-2u1i4m`, PR [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21): rebuilt on 4 Dec to `docs/design/MEETING_SPEC.md` §1–7 and §9, and on 5 Dec to §11 (F64–F77) and §11.14–11.19 (F78–F83). AWAITING the founder: checklist "Windows verification checklist (MEETING_SPEC §11.14–11.19)" below (G22–G27 and re-tests of G14, G16, G19, G21). Next session: MEETING_SPEC §8 (memory across days) and G11. Then M7c. M7g-2a PASSED (2026-12-03). M7b ACCEPTED. v1 (M0–M6) ACCEPTED, tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-12-05 (MEETING_SPEC §11 built; PR #21 updated)
+- **Last updated:** 2026-12-05 afternoon (MEETING_SPEC §11.14–11.19 built; PR #21 updated)
 
 ## Current session (MEETING_SPEC §11.14–11.19, founder re-test 5 Dec afternoon; started 2026-12-05 11:05 UTC, branch `claude/sweet-bell-2u1i4m`)
 Founder re-test: G13, G15, G17, G18, G20 pass; G14, G16, G19, G21 failed (F79, F80, F82). Scope: §11.14–11.19 (F78–F83), keeping §1–7, §9, §11.1–11.13. §8 and G11 stay the next session. The floor stays the only owner of who speaks, and now also of who is seated.
-- [ ] 1. F79 root fix: the floor holds the meeting roster (`Floor.roster`); seats come only from it (outcome + voice `seats` event), never from the run that is speaking; "bring the others back" phrases; full roster outside a meeting
-- [ ] 2. F80 hand-over acknowledgement "Sure, I'll hand over to <agent>." for every phrasing and from a one-to-one; the previous agent's answer still coming is dropped
-- [ ] 3. F78 greeting first, then the short model notice; F82 the estimate always said after "Let's take this to the boardroom."
-- [ ] 4. F81 presenter card beside the speaking face (engine figures, source, up to 3 points), timed with playback
-- [ ] 5. F83 leaving during "memo or keep open?" keeps it open quietly; Continue works after
-- [ ] 6. Goldens G22–G27 (approval ON, both policies), founder's exact phrases; earlier goldens; full checks; self-review; HANDOVER; PR; CI
+- [x] 1. F79 root fix: the floor holds the meeting roster (`Floor.roster`); seats come only from it (outcome + voice `seats` event), never from the run that is speaking; "bring the others back" phrases; full roster outside a meeting
+- [x] 2. F80 hand-over acknowledgement "Sure, I'll hand over to <agent>." for every phrasing and from a one-to-one; the previous agent's answer still coming is dropped
+- [x] 3. F78 greeting first, then the short model notice; F82 the estimate always said after "Let's take this to the boardroom."
+- [x] 4. F81 presenter card beside the speaking face (engine figures, source, up to 3 points), timed with playback
+- [x] 5. F83 leaving during "memo or keep open?" keeps it open quietly; Continue works after
+- [x] 6. Goldens G22–G27 (approval ON, both policies), founder's exact phrases; earlier goldens; full checks; self-review; HANDOVER; PR; CI
 
 ### Progress log
 - 11:05 Oriented (HANDOVER, GOAL_PROMPT, spec §11.14–11.19, floor, manager, voice session, boardroom UI). Repro: "I want to talk to Devil's Advocate" after Market Scout routes right when Market Scout has finished, but Market Scout's answer still being prepared would be said after the hand-over; "I want other members in the board room" went to the agent as a question; seats come from the speaking run.
+- 11:24 Backend built and pushed: `Floor.team/roster/seats()` (F79), `TurnOutcome.seats` + `seats` on every lane event; hand-over line and `talk_request` phrasings, previous agent's answer cancelled and its queued lines dropped (F80); greeting first (F78); estimate per agreed member from the router (F82); `presenter_card` on findings (F81); quiet keep on leaving the closing question, `POST /api/conversation/{id}/left` and voice `left_boardroom` (F83). Goldens G22–G27 `tests/test_meeting_golden_f78.py`; G14, G16, moderation tests moved to the hand-over line.
+- 12:55 Frontend: seats from `state.seats` (roster) or the full roster outside a meeting; presenter card beside the speaking face (fades); hash change away from the boardroom tells the backend. vitest 174, Playwright 17/17, lint, tsc, build clean.
+- 13:05 Self-review (/code-review low, c5f5529..HEAD): 1 finding fixed (dropping every member emptied `roster`, so the screen showed the full roster mid-meeting and "add X" was refused; the meeting is now keyed on the agreed team). 
+- 13:25 Wrap-up: backend 1902 passed, 1 skipped; ruff clean; vitest 174 passed; eslint/tsc/build clean; Playwright 17/17. Pushed; PR description updated; CI checked below in the Gate log.
 
 ## Earlier session (MEETING_SPEC §11, founder re-test 5 Dec; started 2026-12-05 08:05 UTC, branch `claude/sweet-bell-2u1i4m`)
 Scope: `docs/design/MEETING_SPEC.md` §11 (F64–F77), keeping §1–7 and §9. §8 and G11 stay the next session. The floor state machine stays the only owner of who speaks (raised hands, owner tap priority, concurrence, silence are floor state).
@@ -168,6 +172,12 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 | Partial-milestone PRs and bug-fix PRs | Light |
 
 ## Current state (2026-12-05)
+- **MEETING_SPEC §11.14–11.19 (founder re-test 5 Dec afternoon, F78–F83), branch `claude/sweet-bell-2u1i4m`, PR #21:**
+  - **F79 seats (root fix):** the floor holds the meeting's roster (`Floor.team` agreed, `Floor.roster` seated; `seat_team`, `add_member`, `remove_member`, `restore`, `seats()`). Seated at agreement (`_team_answered`) and at `open_round` (panel approval, Continue the meeting); cleared on close. Every `TurnOutcome` and every lane event carries `seats` (null outside a meeting). The frontend seats exactly `state.seats` in a meeting and the full roster (`FULL_ROSTER`, 10 advisors) outside one; runs only give each seat its status. "Bring the others back" / "I want the other members here" / "get the entire team in" / "I want other members in the board room" (`boardroom.BRING_BACK`) restore missing members, no intros: "Everyone's back at the table."; "add X" / "drop X" in a meeting change the seats.
+  - **F80 hand-over:** every talk-to (`manager.talk_request`: "I want to talk to…", "Can I speak to…", "Let me ask X …", "X, …", a face tapped), from any state: "Sure, I'll hand over to <agent>." (from Home followed by "Let's go to the boardroom; <agent> is there."); a question said in the same breath is answered by that agent. The previous agent's answer still being prepared is cancelled (`_drop_previous`) and its queued or playing lines dropped (`VoiceSession._drop_others`).
+  - **F78** the Advisor's first line of the session is her greeting by name, then the model notice, then the rest (`_greeting_first`); a first line that is not a greeting gets "Hello, <name>." in front. **F82** the estimate counts each agreed member the router would place on a cloud model now, at that model's price (per-agent routes and added members included), so it is said whenever any agent will use the cloud.
+  - **F81** findings carry a presenter card (`boardroom.presenter_card`: metric-card figures exactly as the engine gave them, lineage source file and period or the cited note, up to 3 checked sentences); the `say` line carries it; the client shows it beside the speaking face while that line is heard and fades it after.
+  - **F83** leaving the boardroom (hash change: voice `left_boardroom`, or `POST /api/conversation/{id}/left` with voice off) or saying something else while she waits for "memo or keep open?" keeps the meeting open with no memo, no next actions, no "Thank you, everyone.", no reminder; Continue the meeting then starts normally.
 - **MEETING_SPEC §11 (founder re-test 5 Dec, F64–F77), branch `claude/sweet-bell-2u1i4m`, PR #21:** behind `VOICE_SPEC11` (default true; `ConversationManager(spec11=…)`, `VoiceConfig.spec11`). The older suites run with it off and keep testing §1–7 and §9; the goldens run with it on.
   - **The floor owns it all** (`app/conversation/floor.py`): raised hands (`raise_hand`, `give_hand`, served when the current speaker finishes), the owner's tap (`tap`, always wins, the hands wait), the agenda waiting for the owner (`wait_for_owner` "concur" / "continue", `owner_answered`), time-aware moderation (`agent_since`, `moderation_due`, once per agent), and total silence after "Thank you, everyone." (`thanks_coming`, `hushed`, `wake` on the owner's next new turn; `guard` says nothing while hushed).
   - **11.1** the floor holder says "Let me look at that…" in its own voice if a turn that started work has no line within 0.8 s (`VoiceConfig.ack_after_s`); the Advisor's first line of the session is preceded once by the model notice ("I'm using your Groq key, which is paid. …" / "Everything runs locally on our server.").
@@ -286,7 +296,14 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - (M7g-3) Quick/Thorough with a time estimate.
 - (M7g-3) Geopolitical Analyst.
 
-## Decisions made this session (MEETING_SPEC §11, 2026-12-05)
+## Decisions made this session (MEETING_SPEC §11.14–11.19, 2026-12-05 afternoon)
+- "Outside a meeting the boardroom shows the full roster" is read as all ten advisors a team can draw on (not the Advisor alone, which M7g-1 had); a proposed team of two or more still sits while it waits for a yes; a one-to-one's single agent never empties the table.
+- From Home the hand-over says both lines: "Sure, I'll hand over to Market Scout. Let's go to the boardroom; Market Scout is there." In a meeting only the first.
+- The 11.1 notice text is unchanged; only its place moved (after the greeting sentence).
+- The presenter card shows on the findings (the presentation); one-to-one answers have no card yet.
+- Leaving mid-close counts only a real turn (a sound, filler or backchannel keeps the question open, as before).
+
+## Decisions made earlier (MEETING_SPEC §11, 2026-12-05)
 - **One switch, `VOICE_SPEC11`** (default on): the older suites keep testing §1–7 with it off, as `VOICE_MEETING` did before; the goldens run with it on.
 - **The acknowledgement is a fallback, not filler:** "Let me look at that…" only when a turn that started work has had no line after 0.8 s, by whoever holds the floor (the agent in a one-to-one). It never follows an ignored press, a backchannel or a closed meeting.
 - **The model notice** goes before the Advisor's first conversation line of the voice session (greeting, reply or offer), so it never sits inside an agent's one-to-one.
@@ -352,11 +369,22 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - **(M7a) Prices for members' models.** A model with no known price is counted at $15/$75 per million tokens so the cap still protects the member, which overstates cheap models (Groq, OpenRouter). Should M7f/M7c let members type the price, or should we keep a fuller price table?
 
 ## Next steps (2026-12-05)
-1. **M7g-2b** (Major gate): founder runs "Windows verification checklist (MEETING_SPEC §11)" below (G13–G21 and the short G1–G10 re-run), then merges PR #21 or sends findings.
+1. **M7g-2b** (Major gate): founder runs "Windows verification checklist (MEETING_SPEC §11.14–11.19)" below (G22–G27 and the re-tests of G14, G16, G19, G21), then merges PR #21 or sends findings.
 2. **Next session: MEETING_SPEC §8 and G11** (memory across days): one decision record per decision in the vault (charter from `Charter.as_dict()`, agenda state from `Floor.snapshot()`, findings, challenge and reply, options, decision, open points, actions, transcript summary); each agent's own section (found with sources and date, still missing), read before it works so it does only the new part; cross-day recap ("Last time we leaned towards …"). Seams: `session.floor`, `boardroom.charter`, `role_cards`.
 3. **M7c** (invite login, per-member workspaces), then M7d, M7e, M7f; F36 goes with M7c.
 
-## Windows verification checklist (MEETING_SPEC §11, founder re-test of 5 Dec, Major gate, about 35 minutes)
+## Windows verification checklist (MEETING_SPEC §11.14–11.19, founder re-test of 5 Dec afternoon, Major gate, about 25 minutes)
+Setup: `git pull` on `claude/sweet-bell-2u1i4m`, `run.bat`, Edge, team approval ON (Settings: `cloud_only` with your Groq key), voice on, name Sreedhar saved.
+1. **G22 greeting first:** open Home with a fresh tab. Expect "Good afternoon, Sreedhar." first, then "I'm using your Groq key, which is paid. You can switch to local in Settings.", then "Would you like to meet the team, or shall we get started on a decision?". The notice is never said again in that session.
+2. **G25 / G19 estimate spoken:** "Should we open an office in Dubai?" → yes → "That's fine". Expect "Let's take this to the boardroom." immediately followed by "This should cost about ₹…–…" (spoken, not only on screen). When spend passes it: "We've used about ₹… so far. Shall I continue?" and the highlighted Continue button; nothing more goes to the cloud until Continue.
+3. **G23 / G14 everyone stays seated:** during the findings, count the faces: the agreed team stays at the table while each presents. Tap the Librarian and ask "What did we decide last time?": all faces stay, only the Librarian is lit. Say "I want to talk to Devil's Advocate": still everyone seated. Say "Drop Market Scout": Market Scout leaves. Say **"I want other members in the board room"**: Market Scout is back, "Everyone's back at the table.", no introductions. Also try "Bring the others back" and "Get the entire team in".
+4. **G24 / G21 hand-over:** talk to Market Scout ("I want to talk to Market Scout"), ask "Who are our rivals there?" and, while she is still thinking, say **"I want to talk to Devil's Advocate"**. Expect within about a second "Sure, I'll hand over to Devil's Advocate.", then Devil's Advocate speaks; Market Scout says nothing more. Repeat with "Can I speak to the Librarian?", "Let me ask the Financial Analyst about cash", "Market Scout, what about rents?".
+5. **G16 re-test:** during the findings, when ✋ shows on Devil's Advocate, tap the Librarian: "Sure, I'll hand over to the Librarian.", the Librarian answers; "Back to the Advisor" gives Devil's Advocate the floor, then the agenda resumes.
+6. **G26 presenter card:** while each agent gives its finding, a card beside its face shows its figures (exact, e.g. runway to two decimals), the source and up to three points; it fades when the line ends and never shows while the Advisor speaks.
+7. **G27 leave mid-close:** "Close the meeting" → wait for "Shall I write the memo, or keep this open for later?" → click Home (or ask "What is our runway?"). Expect silence about the meeting (no "Thank you, everyone.", no reminder), "Continue the meeting" on Home. Press it: "Welcome back. Last time we found …", the same team seated, no intros.
+8. Quick re-run of G13, G15, G17, G18, G20 (they passed this morning): a long one-to-one acknowledgement, highlight only during playback, concurrence before options, total silence after "Thank you, everyone.", continue a kept-open meeting.
+
+## Windows verification checklist (MEETING_SPEC §11, founder re-test of 5 Dec morning; G13, G15, G17, G18, G20 passed)
 Team approval stays ON as on your PC (`TEAM_APPROVAL=cloud_only` with your key). `VOICE_SPEC11=true` is the default (no `.env` change needed).
 **Clean start**
 1. Close every FounderOS tab. Stop `run.bat` (Ctrl+C). Then `git pull`, `python scripts/reset_demo.py`, start `run.bat` again and open Edge **InPrivate** at the app. Turn the voice on from Home. Leave Welcome on **Quick**.
@@ -486,4 +514,4 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | M7b Decision Room UI redesign | [Sree1959GIT/Founder-OS#17](https://github.com/Sree1959GIT/Founder-OS/pull/17) | **Major** | ACCEPTED (SM, 2026-12-02), Major; MD1–MD8, MC1–MC8, MC10, MB2, AM-S5, AM-S8 pass on Windows (Edge) and phone; MD9 partly (F36 → M7c); MC9 partly (F40 → M7g); F35, F37–F41 carried to M7g |
 | M7g-1 The meeting comes alive | [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) | Medium | PASSED (SM, 2026-12-02), Medium; G1, G2, G4–G6, G8–G10 pass; G3 partly (F44), G7 partly (F49); merged PR #19 |
 | M7g-2a The conversation | [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) | Medium | PASSED (SM, 2026-12-03), Medium; A1–A7, A9, R1–R6 pass; merged PR #20; carried: F54, A8 name flow re-check (→ M7g-2b) |
-| M7g-2b The meeting | [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21) | **Major** | Founder re-test 2026-12-04: F55–F58 blocking, fixed in the fix round of 4 Dec; then rebuilt the same day to MEETING_SPEC §1–7, §9 (F59–F63). then 2026-12-05 re-test: G1, G2, G9, G10 pass; F64–F77 built to MEETING_SPEC §11. AWAITING FOUNDER: checklist "MEETING_SPEC §11" (G13–G21 + short G1–G10 re-run) |
+| M7g-2b The meeting | [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21) | **Major** | Founder re-test 2026-12-04: F55–F58 blocking, fixed in the fix round of 4 Dec; then rebuilt the same day to MEETING_SPEC §1–7, §9 (F59–F63). then 2026-12-05 re-test: G1, G2, G9, G10 pass; F64–F77 built to MEETING_SPEC §11. Re-test 5 Dec afternoon: G13, G15, G17, G18, G20 pass; G14, G16, G19, G21 fail (F79, F80, F82); §11.14–11.19 (F78–F83) built. AWAITING FOUNDER: checklist "MEETING_SPEC §11.14–11.19" (G22–G27 + re-tests G14, G16, G19, G21) |
