@@ -21,6 +21,7 @@ from typing import Any, Literal
 from loguru import logger
 from pydantic import BaseModel, Field
 
+from app.agents import role_cards
 from app.agents.decision_frame import DecisionFrame, OptionCost, build_frame, cost_phrase, names_goal
 from app.agents.dedupe import near_duplicate, without_repeats
 from app.agents.events import Artifact, Citation, EventBus
@@ -609,6 +610,8 @@ class AgentRunner:
         # Founder F8b: when this agent's first cloud call started. The limit is for the agent as a whole: Groq answers
         # each call in 2-3 s, so an 11 s agent of four calls never passed a 3 s limit on any single call.
         self.cloud_started: float | None = None
+        # MEETING_SPEC §11.20: inside a meeting, the meeting record (charter, findings, challenge, options, last turns)
+        self.meeting = ""
 
     def _emit(self, type_: Any, agent_id: str, **data: Any) -> None:
         self.bus.emit(type_, self.run_id, agent_id, **data)
@@ -642,8 +645,15 @@ class AgentRunner:
         findings = f"\nTeam findings so far:\n{findings_for_advisor(upstream)}" if upstream else ""
         framed = frame.for_agents() if frame is not None else ""
         messages = [
-            Message.system(spec.prompt() + await self._data_context(spec) + _decisions_context(result) + framed),
-            Message.user(f"Brief: {inst.brief}\nFounder's message: {user_message}{findings}"),
+            Message.system(
+                # MEETING_SPEC §3: the role card is read at every turn (data, `role_cards.json`).
+                spec.prompt()
+                + role_cards.prompt_block(spec.name)
+                + await self._data_context(spec)
+                + _decisions_context(result)
+                + framed
+            ),
+            Message.user(f"{self._meeting_block()}Brief: {inst.brief}\nFounder's message: {user_message}{findings}"),
         ]
         if spec.name == "memo_writer":
             if frame is not None:
@@ -700,6 +710,11 @@ class AgentRunner:
         self._finish_specialist(spec, inst, result)
         _keep_used_sources(result, vault_checker(self.ctx_factory(inst.id)))
         return self._finish(inst, result, started)
+
+    def _meeting_block(self) -> str:
+        if not self.meeting:
+            return ""
+        return f"{self.meeting}\n\nYou are answering inside this meeting: use the record above for what was said.\n\n"
 
     async def _metric_written_by_code(
         self, spec: AgentType, inst: AgentInstance, user_message: str, result: AgentResult

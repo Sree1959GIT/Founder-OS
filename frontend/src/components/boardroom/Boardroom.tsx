@@ -1,4 +1,4 @@
-import { ArrowUpRight, Check, FastForward, Focus, Hand, Mic, MicOff, PanelRightClose, PanelRightOpen, PanelsLeftRight, Radio, Square, Undo2, Users, X } from "lucide-react";
+import { ArrowUpRight, Check, DoorOpen, FastForward, Focus, Hand, Mic, MicOff, PanelRightClose, PanelRightOpen, PanelsLeftRight, Radio, RotateCcw, Square, Undo2, Users, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { Face, memberOf } from "@/components/boardroom/faces";
@@ -6,10 +6,10 @@ import { MicButton } from "@/components/chat/VoiceControls";
 import { Pill } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { fetchOpening, type DecisionFrame } from "@/lib/api";
-import { caption, evidenceLine, seatPositions, seatSize, seatStatus, speakingId, teamSeats, useBoardroomRun, type SeatTone } from "@/lib/boardroom";
-import { money, prefillAsk, signedMonths, tableTopic } from "@/lib/format";
+import { agentsByType, caption, evidenceLine, figureClass, rosterSeats, seatPositions, seatSize, seatStatus, speakingId, teamSeats, useBoardroomRun, type SeatTone } from "@/lib/boardroom";
+import { metricValue, money, prefillAsk, signedMonths, tableTopic } from "@/lib/format";
 import { proposedFrame, runsAfter } from "@/lib/proposal";
-import { latencyLine } from "@/lib/voice";
+import { latencyLine, type Charter, type PresenterCard } from "@/lib/voice";
 import { useVoice } from "@/lib/voiceContext";
 import { decisionQuestion, teamOf, useWorkspace, type AgentView, type RunView } from "@/lib/workspace";
 import { cn } from "@/lib/utils";
@@ -39,14 +39,26 @@ export interface IntroState {
   introducing: boolean;
 }
 
-function seatsOf(run: RunView | null, voiceSpeaking: boolean, intro?: IntroState): { seats: Seat[]; speaking: string | null } {
-  const all = seatsAll(run, voiceSpeaking, intro);
+function seatsOf(
+  run: RunView | null,
+  decision: RunView | null,
+  roster: string[] | null | undefined,
+  voiceSpeaking: boolean,
+  intro?: IntroState,
+): { seats: Seat[]; speaking: string | null } {
+  const all = seatsAll(run, decision, roster, voiceSpeaking, intro);
   if (!intro?.introducing) return all;
   // Only the faces whose introduction has begun; the host is always there.
   return { ...all, seats: all.seats.filter((s) => s.type === "advisor" || intro.joined.includes(s.type)) };
 }
 
-function seatsAll(run: RunView | null, voiceSpeaking: boolean, intro?: IntroState): { seats: Seat[]; speaking: string | null } {
+function seatsAll(
+  run: RunView | null,
+  decision: RunView | null,
+  roster: string[] | null | undefined,
+  voiceSpeaking: boolean,
+  intro?: IntroState,
+): { seats: Seat[]; speaking: string | null } {
   const agents: AgentView[] = teamOf(run);
   const speaking = speakingId(run, agents, voiceSpeaking);
   const host: Seat = {
@@ -55,32 +67,34 @@ function seatsAll(run: RunView | null, voiceSpeaking: boolean, intro?: IntroStat
     name: "Advisor",
     status: speaking === "advisor" ? { text: "speaking", tone: "working" } : { text: "host", tone: "idle" },
   };
-  if (agents.length) {
-    return {
-      speaking,
-      seats: [
-        host,
-        ...teamSeats(agents).map((a) => ({
-          id: a.id,
-          type: a.type,
-          name: a.name,
-          status: seatStatus(a),
-          title: a.fallback || (a.slowReason ? `Slow: ${a.slowReason}` : undefined),
-        })),
-      ],
-    };
+  const inMeeting = Array.isArray(roster);
+  // Before the team is agreed (planning, or waiting for the member's OK): the proposed team takes its seats.
+  // (A one-to-one's single agent is not a team: the full roster stays seated around it.)
+  const team = teamSeats(run?.proposedTeam ?? []);
+  const proposed = !inMeeting && !agents.length && team.length >= 2 ? team : [];
+  if (proposed.length) {
+    const status = run?.awaitingApproval ? { text: "needs your OK", tone: "next" as SeatTone } : { text: "next", tone: "next" as SeatTone };
+    return { speaking, seats: [host, ...proposed.map((a) => ({ id: a.type, type: a.type, name: a.name, status }))] };
   }
-  // Before the team starts (planning, or waiting for the member's OK): the proposed team takes its seats.
-  const proposed = teamSeats(run?.proposedTeam ?? []).map((a) => ({
-    id: a.id,
-    type: a.type,
-    name: a.name,
-    status: run?.awaitingApproval ? { text: "needs your OK", tone: "next" as SeatTone } : { text: "next", tone: "next" as SeatTone },
-  }));
-  if (proposed.length || !intro?.introTeam.length) return { speaking, seats: [host, ...proposed] };
   // M7g-1: nothing open and "Meet the team": the advisors being introduced sit at the table.
-  const meeting = intro.introTeam.map((type) => ({ id: type, type, name: memberOf(type).name, status: { text: "joined", tone: "idle" as SeatTone } }));
-  return { speaking, seats: [host, ...meeting] };
+  if (!inMeeting && intro?.introTeam.length && (intro.introducing || !run)) {
+    const meeting = intro.introTeam.map((type) => ({ id: type, type, name: memberOf(type).name, status: { text: "joined", tone: "idle" as SeatTone } }));
+    return { speaking, seats: [host, ...meeting] };
+  }
+  // MEETING_SPEC §11.15 (F79): the seats are the floor's roster (in a meeting) or the full roster (outside one), never
+  // the run that is speaking; the runs only give each seat its status.
+  const cards = agentsByType(inMeeting ? [decision, run] : [run]);
+  const seats = rosterSeats(roster).map((type): Seat => {
+    const card = cards.get(type);
+    return {
+      id: type,
+      type,
+      name: card?.name ?? memberOf(type).name,
+      status: card ? seatStatus(card) : { text: "", tone: "idle" },
+      title: card ? card.fallback || (card.slowReason ? `Slow: ${card.slowReason}` : undefined) : undefined,
+    };
+  });
+  return { speaking, seats: [host, ...seats] };
 }
 
 /**
@@ -114,6 +128,11 @@ function SeatView({ seat, speaking, voiceSpeaking, size = 56, order = 0 }: { sea
       >
         <Face type={seat.type} size={size} speaking={speaking} glow={`${color}99`} />
       </button>
+      {(voice.hands ?? []).includes(seat.type) ? (
+        <span role="img" aria-label={`${seat.name} has a hand raised`} title={`${seat.name} has a point`} className="-mt-5 ml-12 rounded-full bg-card px-1 text-[16px] leading-6 shadow" data-testid="raised-hand">
+          ✋
+        </span>
+      ) : null}
       <span
         className="max-w-full rounded-full px-2 text-[12px] font-semibold leading-5 text-ink [overflow-wrap:anywhere]"
         style={{ backgroundColor: color }}
@@ -135,16 +154,78 @@ function SeatView({ seat, speaking, voiceSpeaking, size = 56, order = 0 }: { sea
           </button>
         </span>
       ) : (
-        <span className={cn("rounded-md bg-card/90 px-1.5 text-[11px] leading-4", TONE_CLASS[seat.status.tone])} data-testid="seat-status">
-          {seat.status.text}
-        </span>
+        seat.status.text ? (
+          <span className={cn("rounded-md bg-card/90 px-1.5 text-[11px] leading-4", TONE_CLASS[seat.status.tone])} data-testid="seat-status">
+            {seat.status.text}
+          </span>
+        ) : null
       )}
     </div>
   );
 }
 
+/**
+ * MEETING_SPEC §11.18 (F81): while an agent speaks in a meeting, a card beside its face shows what it presents: its
+ * figures exactly as the engine gave them (formatted here, never computed), their source and up to three key points.
+ * It is in step with the voice: shown while the line is heard, and it fades when the line ends.
+ */
+function usePresenter(seats: Seat[], speaking: string | null): { card: PresenterCard | null; shown: boolean } {
+  const voice = useVoice();
+  const live = voice.presenting && speaking === voice.presenting.speaker && seats.some((s) => s.id === voice.presenting?.speaker) ? voice.presenting : null;
+  // The last card stays mounted for its fade-out.
+  const [last, setLast] = useState<PresenterCard | null>(null);
+  useEffect(() => {
+    if (live) setLast(live);
+  }, [live]);
+  return { card: live ?? last, shown: Boolean(live) };
+}
+
+export function PresenterCardView({ card, shown, className, style }: { card: PresenterCard; shown: boolean; className?: string; style?: CSSProperties }) {
+  return (
+    <aside
+      aria-label={`${card.title || memberOf(card.speaker).name} is presenting`}
+      aria-hidden={!shown}
+      className={cn(
+        "w-[248px] rounded-2xl border border-border-strong bg-card p-3 text-left shadow-[0_18px_40px_-18px_rgba(0,0,0,0.6)] transition-opacity duration-300",
+        shown ? "opacity-100" : "pointer-events-none opacity-0",
+        className,
+      )}
+      style={{ borderTop: `3px solid ${memberOf(card.speaker).color}`, ...style }}
+      data-testid="presenter-card"
+      data-shown={shown ? "true" : "false"}
+      data-speaker={card.speaker}
+    >
+      <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{card.title || memberOf(card.speaker).name}</p>
+      {card.figures.length ? (
+        <dl className="mt-1.5 flex flex-col gap-1" data-testid="presenter-figures">
+          {card.figures.map((f) => (
+            <div key={`${f.label}-${f.value}`} className="flex items-baseline justify-between gap-2">
+              <dt className="text-[12px] text-muted-foreground">{f.label}</dt>
+              <dd className="num whitespace-nowrap text-[15px] font-semibold text-foreground">{metricValue(f.value, f.unit)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      {card.points.length ? (
+        <ul className="mt-2 flex list-disc flex-col gap-1 pl-4 text-[12.5px] leading-snug text-foreground" data-testid="presenter-points">
+          {card.points.slice(0, 3).map((point) => (
+            <li key={point}>{point}</li>
+          ))}
+        </ul>
+      ) : null}
+      {card.source ? (
+        <p className="mt-2 text-[11px] text-muted-foreground" data-testid="presenter-source">
+          Source: {card.source}
+        </p>
+      ) : null}
+    </aside>
+  );
+}
+
 /** Desktop: the oval glass table with the topic in the middle and one seat per agent around it (founder F25). */
 function Table({ question, seats, speaking, voiceSeat }: { question: string; seats: Seat[]; speaking: string | null; voiceSeat: string | null }) {
+  const presenter = usePresenter(seats, speaking);
+  const at = presenter.card ? seats.findIndex((s) => s.id === presenter.card?.speaker) : -1;
   const places = seatPositions(seats.length);
   const size = seatSize(seats.length);
   return (
@@ -167,6 +248,19 @@ function Table({ question, seats, speaking, voiceSeat }: { question: string; sea
           );
         })}
       </ul>
+      {presenter.card && at >= 0 ? (
+        // Beside the face, on the side towards the middle of the table.
+        <PresenterCardView
+          card={presenter.card}
+          shown={presenter.shown}
+          className="absolute z-20 -translate-y-1/2"
+          style={
+            (places[at]?.left ?? 50) >= 50
+              ? { right: `calc(${100 - (places[at]?.left ?? 50)}% + ${size / 2 + 12}px)`, top: `${places[at]?.top ?? 50}%` }
+              : { left: `calc(${places[at]?.left ?? 50}% + ${size / 2 + 12}px)`, top: `${places[at]?.top ?? 50}%` }
+          }
+        />
+      ) : null}
     </section>
   );
 }
@@ -191,6 +285,7 @@ function PhoneStage({ question, seats, speaking, voiceSeat, line }: { question: 
           </div>
         </div>
       ) : null}
+      <PhonePresenter seats={seats} speaking={speaking} />
       <PhoneVoiceNotice />
       {others.length ? (
         <ul className="-mx-4 flex snap-x gap-1 overflow-x-auto px-4 pb-1" aria-label="Who is at the table">
@@ -203,6 +298,12 @@ function PhoneStage({ question, seats, speaking, voiceSeat, line }: { question: 
       ) : null}
     </section>
   );
+}
+
+/** §11.18 on the phone: the card sits under the "Speaking now" face. */
+function PhonePresenter({ seats, speaking }: { seats: Seat[]; speaking: string | null }) {
+  const presenter = usePresenter(seats, speaking);
+  return presenter.card && presenter.shown ? <PresenterCardView card={presenter.card} shown className="w-full" /> : null;
 }
 
 /** The voice's own message (a blocked mic, "Didn't catch that", "Did you say…?"), on desktop and on the phone. */
@@ -245,8 +346,38 @@ function FaceStrip({ seats, speaking }: { seats: Seat[]; speaking: string | null
   );
 }
 
-function CaptionBar({ line, who, seats, speaking }: { line: string; who: "you" | "advisor"; seats: Seat[]; speaking: string | null }) {
+function FigureCell({ text }: { text: string }) {
+  return (
+    <dd className={figureClass(text)} title={text}>
+      {text}
+    </dd>
+  );
+}
+
+/** M7g-2b (F50): the button says what the founder would say. With voice on, the answer is spoken too. */
+export const CLOSE_WORDS = "Close the meeting.";
+/** F58: how long Close meeting ignores another press. */
+export const CLOSE_HOLD_MS = 15000;
+
+function CaptionBar({ line, who, seats, speaking, canClose }: { line: string; who: "you" | "advisor"; seats: Seat[]; speaking: string | null; canClose: boolean }) {
   const voice = useVoice();
+  const { send } = useWorkspace();
+  // F58 (founder re-test 4 Dec): one press closes. Pressed again while she sums up, it is ignored (here, and by the
+  // lane while it waits for "memo or keep open").
+  const closedAt = useRef(0);
+  const [closing, setClosing] = useState(false);
+  useEffect(() => {
+    if (!closing) return;
+    const timer = window.setTimeout(() => setClosing(false), CLOSE_HOLD_MS);
+    return () => window.clearTimeout(timer);
+  }, [closing]);
+  const closeMeeting = () => {
+    const now = Date.now();
+    if (now - closedAt.current < CLOSE_HOLD_MS) return;
+    closedAt.current = now;
+    setClosing(true);
+    if (!voice.sendText(CLOSE_WORDS)) void send(CLOSE_WORDS);
+  };
   const notice = voiceNotice(voice) || voice.note;
   const lead = voice.talkingTo ? `Talking to ${voice.talkingTo.name}` : voice.on ? (voice.mode === "ptt" ? "Hold Space to talk" : "Listening") : "Tap a face to talk";
   return (
@@ -263,6 +394,12 @@ function CaptionBar({ line, who, seats, speaking }: { line: string; who: "you" |
       <span className="hidden shrink-0 text-[13px] font-semibold text-signal-soft md:inline" data-testid="talking-to">
         {lead}
       </span>
+      {voice.costAsk ? (
+        <Button type="button" className="h-11 gap-1.5 rounded-full bg-signal text-on-signal ring-2 ring-signal-soft" title={voice.costAsk} onClick={voice.continueSpend} data-testid="continue-spend">
+          <Check aria-hidden="true" className="h-4 w-4" />
+          Continue
+        </Button>
+      ) : null}
       <p className="min-w-[12rem] flex-1 text-[14px] text-foreground" aria-live="polite" title={line}>
         {notice ? (
           <span role={voice.error ? "alert" : undefined} className={voice.error ? "text-danger" : "text-muted-foreground"}>
@@ -295,12 +432,35 @@ function CaptionBar({ line, who, seats, speaking }: { line: string; who: "you" |
             <FastForward aria-hidden="true" className="h-4 w-4" />
             Skip intro
           </Button>
+        ) : voice.introLeft.length ? (
+          <>
+            <Button type="button" variant="outline" className="h-11 gap-1.5 rounded-full" title="Introduce the advisors not met yet" onClick={() => void voice.continueIntros()} data-testid="continue-intros">
+              <Users aria-hidden="true" className="h-4 w-4" />
+              Continue the intros
+            </Button>
+            <Button type="button" variant="ghost" size="sm" className="min-h-[44px] gap-1 rounded-full text-[12px] text-muted-foreground" onClick={() => void voice.meetTeam()} data-testid="intros-from-start">
+              <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
+              From the beginning
+            </Button>
+          </>
         ) : (
           <Button type="button" variant="ghost" className="h-11 gap-1.5 rounded-full" title="Each advisor says who they are" onClick={() => void voice.meetTeam()} data-testid="meet-team-again">
             <Users aria-hidden="true" className="h-4 w-4" />
             Meet the team again
           </Button>
         )}
+        {voice.kept && !canClose ? (
+          <Button type="button" className="h-11 gap-1.5 rounded-full" title={voice.kept.objective ? `Pick up: ${voice.kept.objective}` : "Pick up where we left off"} onClick={voice.continueMeeting} data-testid="continue-meeting">
+            <ArrowUpRight aria-hidden="true" className="h-4 w-4" />
+            Continue the meeting
+          </Button>
+        ) : null}
+        {canClose ? (
+          <Button type="button" variant="ghost" className="h-11 gap-1.5 rounded-full" title="Sum up, then the memo or keep it open for later" onClick={closeMeeting} disabled={closing} aria-disabled={closing} data-testid="close-meeting">
+            <DoorOpen aria-hidden="true" className="h-4 w-4" />
+            Close meeting
+          </Button>
+        ) : null}
       </div>
       {voice.on ? (
         <div className="flex shrink-0 items-center gap-1.5">
@@ -364,13 +524,17 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
   const { run, decision } = useBoardroomRun();
   const intro: IntroState = { introTeam: voice.introTeam, joined: voice.joined, introducing: voice.introducing };
   const voiceSpeaking = voice.voice === "speaking";
-  const { seats, speaking: busy } = seatsOf(run, voiceSpeaking, intro);
+  // §11.15 (F79): seats come from the floor's roster; after close (no roster) the full roster shows again.
+  const closed = Boolean(state.meetingClosed);
+  const all = seatsOf(run, decision, closed ? null : state.seats, voiceSpeaking, intro);
+  const seats = all.seats;
   // M7g-1: the voice speaks as whoever says the line: its "Speaking" tag and stop sit under that face (the Advisor's
   // when the speaker has no seat).
   const speakerSeat = seats.find((s) => s.type === voice.speaker.id)?.id ?? "advisor";
   const introduced = intro.introducing ? seats.find((s) => s.type === voice.joined[voice.joined.length - 1])?.id : undefined;
   const voiceSeat = voiceSpeaking ? speakerSeat : null;
-  const speaking = voiceSpeaking ? (voice.speaker.id === "advisor" && introduced ? introduced : speakerSeat) : busy;
+  // MEETING_SPEC §11.4: a face is highlighted only while its line is heard (playback), never while one is prepared.
+  const speaking = voiceSpeaking ? (voice.speaker.id === "advisor" && introduced ? introduced : speakerSeat) : null;
   // M7g-1 (brief item 2): entering with nothing open, only the Advisor is at the table and greets the member.
   const opening = useOpening(!run);
   const { on: voiceOn, greet } = voice;
@@ -410,6 +574,8 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
       <div className={compact ? "" : "md:hidden"}>
         <PhoneStage question={question} seats={seats} speaking={speaking} voiceSeat={voiceSeat} line={said?.text ?? ""} />
       </div>
+      {/* §11.7: the meeting charter stays on screen while the meeting is open. */}
+      {voice.charter && !closed ? <CharterCard charter={voice.charter} /> : null}
       <OptionsPanel phone />
       {shown?.reversibility || shown?.result?.memo?.review_date ? (
         <div className="flex flex-wrap gap-2">
@@ -423,8 +589,35 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
         </div>
       ) : null}
       {children}
-      <CaptionBar line={said?.text ?? ""} who={said?.who ?? "advisor"} seats={seats} speaking={speaking} />
+      <CaptionBar line={said?.text ?? ""} who={said?.who ?? "advisor"} seats={seats} speaking={speaking} canClose={Boolean(run) && !closed} />
     </main>
+  );
+}
+
+/** MEETING_SPEC §2: the charter the Advisor set when the meeting opened, on a solid panel. She uses it to keep the
+ * talk on track; the time box is a guide, never a limit. */
+export function CharterCard({ charter }: { charter: Charter }) {
+  return (
+    <section aria-label="Meeting charter" className="flex flex-col gap-2 rounded-2xl border border-border bg-card px-4 py-3" data-testid="charter">
+      <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Meeting charter</h2>
+      <p className="text-[15px] font-semibold leading-snug" data-testid="charter-objective">
+        {charter.objective}
+      </p>
+      <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-[13px] sm:grid-cols-[auto_1fr]">
+        <dt className="text-muted-foreground">Decision type</dt>
+        <dd>{charter.decision_type}</dd>
+        <dt className="text-muted-foreground">Done when</dt>
+        <dd>{charter.done_when}</dd>
+        <dt className="text-muted-foreground">Time box</dt>
+        <dd>{charter.time_box} (a guide, never a limit)</dd>
+        {charter.constraints.length > 0 ? (
+          <>
+            <dt className="text-muted-foreground">Goals and limits</dt>
+            <dd>{charter.constraints.join(" · ")}</dd>
+          </>
+        ) : null}
+      </dl>
+    </section>
   );
 }
 
@@ -527,18 +720,18 @@ export function OptionsPanel({
                   {setAside ? <Pill>Set aside</Pill> : null}
                 </div>
                 {option.modelled ? (
-                  <dl className="grid grid-cols-3 gap-1 text-[11px] text-muted-foreground">
+                  <dl className="grid grid-cols-[repeat(auto-fit,minmax(6.5rem,1fr))] gap-1 text-[11px] text-muted-foreground" data-testid="option-figures">
                     <div>
                       <dt>One-off</dt>
-                      <dd className="num text-[13px] text-foreground [overflow-wrap:anywhere]">{money(option.one_off, currency, 0)}</dd>
+                      <FigureCell text={money(option.one_off, currency, 0)} />
                     </div>
                     <div>
                       <dt>A month</dt>
-                      <dd className="num text-[13px] text-foreground [overflow-wrap:anywhere]">{money(option.monthly, currency, 0)}</dd>
+                      <FigureCell text={money(option.monthly, currency, 0)} />
                     </div>
                     <div>
                       <dt>Runway</dt>
-                      <dd className="num text-[13px] text-foreground [overflow-wrap:anywhere]">{signedMonths(option.runway_change_months)}</dd>
+                      <FigureCell text={signedMonths(option.runway_change_months)} />
                     </div>
                   </dl>
                 ) : (

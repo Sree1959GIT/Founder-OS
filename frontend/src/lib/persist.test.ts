@@ -22,6 +22,13 @@ describe("a reload keeps the conversation", () => {
     expect(unfinished(restored)).toEqual(["r1"]);
   });
 
+  it("M7g-2b (F50): a closed meeting stays closed after F5", () => {
+    save(reducer(initialState, { type: "meeting", closed: true }));
+    expect(load(initialState).meetingClosed).toBe(true);
+    save(reducer(initialState, { type: "meeting", closed: false }));
+    expect(load(initialState).meetingClosed).toBe(false);
+  });
+
   it("starts empty when storage holds nothing usable", () => {
     window.localStorage.setItem(STORAGE_KEY, "{not json");
     expect(load(initialState)).toBe(initialState);

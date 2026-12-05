@@ -43,6 +43,8 @@ class RunSnapshot(BaseModel):
     workspace: GlobalContext
     recent_turns: tuple[Turn, ...] = ()
     amendment_of: str | None = Field(default=None, description="The run this one replaces, after an amendment")
+    # MEETING_SPEC §11.20: inside a meeting, the meeting record every agent turn reads (empty outside a meeting)
+    meeting: str = ""
 
 
 def conversation_block(turns: tuple[Turn, ...] | list[Turn], limit: int = 8) -> str:

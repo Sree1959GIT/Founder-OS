@@ -9,7 +9,7 @@ Any cloud failure falls back to the local provider, and the completion records `
 from __future__ import annotations
 
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Literal
 
 from loguru import logger
@@ -52,6 +52,11 @@ class LLMRouter:
         self.routes = routes or {}  # agent type -> its own provider; None means this type stays local
         self.ledger = ledger
         self.names: NameIndex | None = None  # set by the agent stack: what the privacy filter pseudonymises
+        # MEETING_SPEC §11.12: the estimated cloud spend so far (USD, this process), and a gate every cloud call passes
+        # first: the meeting's cost check-in holds cloud calls there until the owner says to continue. A gate that
+        # raises `LLMUnavailable` sends the call to the local model instead.
+        self.spent_usd = 0.0
+        self.cloud_gate: Callable[[], Awaitable[None]] | None = None
 
     def _cloud_for(self, agent_type: str) -> LLMProvider | None:
         return self.routes.get(agent_type, self.cloud)
@@ -99,6 +104,7 @@ class LLMRouter:
             cost = 0.0
         elif usage is not None and self.ledger is not None:
             cost = self.ledger.estimate(provider.model, usage)
+            self.spent_usd += cost or 0.0
         if completion is not None:
             completion.fallback_from = failed_from or completion.fallback_from
             completion.est_cost_usd = cost
@@ -149,6 +155,8 @@ class LLMRouter:
             report = FilterReport()
             started = time.perf_counter()
             try:
+                if provider.is_cloud and self.cloud_gate is not None:
+                    await self.cloud_gate()
                 payload, report = self._payload(provider, messages)
                 completion = await provider.complete(payload, tools=tools, json_schema=json_schema)
             except LLMError as exc:
@@ -183,6 +191,8 @@ class LLMRouter:
             started = False
             restorer = StreamRestorer(self.names if provider.is_cloud else None)
             try:
+                if provider.is_cloud and self.cloud_gate is not None:
+                    await self.cloud_gate()
                 payload, report = self._payload(provider, messages)
                 async for chunk in await provider.complete(payload, tools=tools, json_schema=json_schema, stream=True):
                     started = True

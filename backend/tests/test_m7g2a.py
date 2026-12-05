@@ -58,7 +58,7 @@ def lane(finance: Any, *, agree_team: bool = True, provider: Any = None) -> Conv
         approval_policy="never",
         approval_timeout_s=5,
     )
-    return ConversationManager(orch, agree_team=agree_team)
+    return ConversationManager(orch, agree_team=agree_team, offer_deeper=False)  # the proposal step itself
 
 
 def lines(manager: ConversationManager, session_id: str, kind: str | None = None) -> list[dict[str, Any]]:
@@ -318,12 +318,14 @@ async def test_f52_the_voice_says_no_team_while_exploring(finance: Any) -> None:
         await session.close()
 
 
-async def test_f52_explore_runs_locally_and_never_waits_for_approval(finance: Any) -> None:
+async def test_f52_explore_never_waits_for_approval(finance: Any) -> None:
+    """MEETING_SPEC §9 replaces "explore runs locally": the lookup follows the privacy setting (here only the local
+    model exists) and never waits for an approval."""
     manager = lane(finance)
     manager.orchestrator.approval_policy = "always"  # the founder's PC: cloud_only with a verified key, or always
     explore = await manager.turn("s", "What's the situation in Dubai?")
     run = manager.orchestrator.runs[explore.run_id or ""]
-    assert all(i.local_only and not i.is_cloud for i in run.plan_override.team)  # type: ignore[union-attr]
+    assert run.lookup and not any(i.local_only for i in run.plan_override.team)  # type: ignore[union-attr]
     result = await finished(manager, explore.run_id)
     assert result.status == "done"
 
@@ -354,6 +356,7 @@ async def test_f53_just_the_financial_analyst_spoken(finance: Any) -> None:
     script = ["What's the situation in Dubai?", "I'm thinking of a small office", "Just the Financial Analyst."]
     session, wire, _, _, manager = make(finance, script, mode="duplex", intros=True, approval_policy="always")
     manager.agree_team = True  # as in the app (CONVERSATION_AGREE_TEAM defaults to true)
+    manager.offer_deeper = False  # the proposal step itself
     await session.start()
     try:
         await stream(session, wav_bytes("dubai"))

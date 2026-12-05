@@ -37,6 +37,53 @@ export interface VoiceLine {
   name: string;
   intro: boolean;
   about: string | null;
+  /** MEETING_SPEC §11.5: this agent raises a hand (✋ on its face) while the line is heard. */
+  hand: string | null;
+  /** §11.5: the Advisor gives this raised hand the floor with this line (its hand comes down). */
+  gives: string | null;
+  /** §11.18: what the speaker presents while this line is heard (beside its face). */
+  card?: PresenterCard | null;
+}
+
+/** MEETING_SPEC §11.18 (F81): the presenter card. Figures exactly as the engine gave them; up to three key points. */
+export interface PresenterCard {
+  speaker: string;
+  title: string;
+  figures: { label: string; value: number; unit: string; as_of?: string }[];
+  source: string;
+  points: string[];
+}
+
+/** A card from the wire, or null when it is not one (a malformed card is never shown). */
+export function presenterCard(raw: unknown): PresenterCard | null {
+  if (!raw || typeof raw !== "object") return null;
+  const c = raw as Record<string, unknown>;
+  if (typeof c.speaker !== "string") return null;
+  const figures = Array.isArray(c.figures)
+    ? c.figures.flatMap((f) => {
+        const x = f as Record<string, unknown>;
+        return typeof x.value === "number" ? [{ label: String(x.label ?? ""), value: x.value, unit: String(x.unit ?? ""), as_of: String(x.as_of ?? "") }] : [];
+      })
+    : [];
+  const points = Array.isArray(c.points) ? c.points.map(String).slice(0, 3) : [];
+  if (!figures.length && !points.length) return null;
+  return { speaker: c.speaker, title: String(c.title ?? ""), figures: figures.slice(0, 3), source: String(c.source ?? ""), points };
+}
+
+/** §11.4: how long until a line arriving now is heard: the audio already queued plays first. */
+export function heardIn(nextTime: number, currentTime: number, fallbackMs: number): number {
+  if (nextTime <= 0) return Math.max(0, fallbackMs);
+  return Math.max(0, Math.round((nextTime - currentTime) * 1000));
+}
+
+/** MEETING_SPEC §2: the meeting charter, set by the Advisor when the meeting opens and shown on screen. */
+export interface Charter {
+  objective: string;
+  decision_type: string;
+  done_when: string;
+  time_box: string;
+  depth: string;
+  constraints: string[];
 }
 
 export interface VoiceHandlers {
@@ -52,11 +99,15 @@ export interface VoiceHandlers {
   onSay: (lane: string, text: string, line?: VoiceLine) => void;
   /** M7g-1: the Advisor gave the member the floor ("Yes, Sreedhar, go ahead."). */
   onJoinIn?: () => void;
+  /** MEETING_SPEC §2: the meeting opened with this charter. */
+  onMeeting?: (charter: Charter) => void;
+  /** §11.13: a meeting kept open in this workspace ("Continue the meeting"). */
+  onKept?: (kept: { runId: string; objective: string }) => void;
   /** M7g-1: a bare "stop" or "quiet" stopped the speech (never the work). */
   onHushed?: (note: string) => void;
   /** M7g-1: the team being introduced, in order. */
   onMeet?: (team: string[]) => void;
-  onIntroSkipped?: () => void;
+  onIntroSkipped?: (left: string[]) => void;
   onTurnMetric: (metric: VoiceTurnMetric) => void;
   onBargeIn: (metric: VoiceBargeIn) => void;
   onLevel: (level: number) => void;
@@ -109,6 +160,8 @@ export class VoiceClient {
   private playCtx: AudioContext | null = null;
   private sources = new Set<AudioBufferSourceNode>();
   private nextTime = 0;
+  /** §11.4: lines waiting for their audio to be heard. */
+  private timers = new Set<number>();
   private holding = false;
   private lastTranscript = "";
   /** Founder F27 (M): a muted mic sends nothing, in either mode. */
@@ -130,10 +183,12 @@ export class VoiceClient {
       this.fail("Microphone not available: allow it in the browser and try again.");
       return;
     }
+    if (this.abandoned()) return; // F58: Voice off pressed while the mic was asked for: no socket, no voice
     this.captureCtx = new AudioContext();
     const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
     await this.captureCtx.audioWorklet.addModule(url);
     URL.revokeObjectURL(url);
+    if (this.abandoned()) return;
     const node = new AudioWorkletNode(this.captureCtx, "founderos-capture");
     node.port.onmessage = (e: MessageEvent<{ pcm: ArrayBuffer; level: number }>) => {
       this.on.onLevel(e.data.level);
@@ -151,6 +206,16 @@ export class VoiceClient {
     socket.onerror = () => this.fail("Voice connection failed: is the backend running?");
     socket.onclose = () => this.on.onState("off");
     this.socket = socket;
+  }
+
+  /** F58: Voice off always silences her, even pressed while the voice was still starting. */
+  private abandoned(): boolean {
+    if (!this.stopped) return false;
+    this.mic?.getTracks().forEach((t) => t.stop());
+    void this.captureCtx?.close();
+    this.mic = null;
+    this.captureCtx = null;
+    return true;
   }
 
   stop(): void {
@@ -214,9 +279,29 @@ export class VoiceClient {
     this.control({ type: "meet_team" });
   }
 
+  /** M7g-2b (F47): after Skip intro, the advisors not introduced yet. */
+  continueIntros(): void {
+    this.control({ type: "continue_intros" });
+  }
+
+  /** MEETING_SPEC §2: Quick (~5 min of talk) or Thorough (~15 min, with the pre-mortem). */
+  setDepth(depth: "quick" | "thorough"): void {
+    this.control({ type: "depth", depth });
+  }
+
+  /** Words typed or pressed as a turn (the Close meeting button), answered aloud like speech. */
+  sendText(text: string): void {
+    this.control({ type: "text", text });
+  }
+
   /** M7g-1: the Advisor's opening, once per conversation, with the member's local time of day. */
   greet(hour: number = new Date().getHours(), place: "home" | "boardroom" = "home"): void {
     this.control({ type: "greet", hour, place });
+  }
+
+  /** MEETING_SPEC §11.19: the owner left the boardroom (during "memo or keep open?" the meeting is kept open). */
+  leftBoardroom(): void {
+    this.control({ type: "left_boardroom" });
   }
 
   /** M7g-2a (brief item 3): a face tapped: only that agent comes ("advisor": back to the Advisor). */
@@ -279,18 +364,41 @@ export class VoiceClient {
         // `text` is the turn as it was acted on: after "Did you say ...?" and a "yes", the words confirmed.
         this.on.onTurn(typeof m.text === "string" ? m.text : this.lastTranscript, m.outcome as TurnOutcome);
         break;
-      case "say":
-        this.on.onSay(String(m.lane), String(m.text), {
+      case "say": {
+        const line: VoiceLine = {
           lane: String(m.lane),
           text: String(m.text),
           speaker: typeof m.speaker === "string" ? m.speaker : "advisor",
           name: typeof m.name === "string" ? m.name : "Advisor",
           intro: m.intro === true,
           about: typeof m.about === "string" ? m.about : null,
-        });
+          hand: typeof m.hand === "string" ? m.hand : null,
+          gives: typeof m.gives === "string" ? m.gives : null,
+          card: presenterCard(m.card),
+        };
+        // §11.4: the face lights up (and the caption changes) when the line is heard, not when it arrives: its audio
+        // plays after what is already queued. Cut speech (an interrupt) cancels lines not yet heard.
+        const fallback = typeof m.starts_in_ms === "number" ? m.starts_in_ms : 0;
+        const wait = heardIn(this.nextTime, this.playCtx?.currentTime ?? 0, this.playCtx ? 0 : fallback);
+        const show = () => this.on.onSay(line.lane, line.text, line);
+        if (wait < 30) show();
+        else {
+          const timer = window.setTimeout(() => {
+            this.timers.delete(timer);
+            show();
+          }, wait);
+          this.timers.add(timer);
+        }
+        break;
+      }
+      case "kept":
+        this.on.onKept?.({ runId: String(m.run_id ?? ""), objective: String(m.objective ?? "") });
         break;
       case "join_in":
         this.on.onJoinIn?.();
+        break;
+      case "meeting":
+        if (m.charter && typeof m.charter === "object") this.on.onMeeting?.(m.charter as Charter);
         break;
       case "hushed":
         this.on.onHushed?.(String(m.text ?? ""));
@@ -299,7 +407,7 @@ export class VoiceClient {
         this.on.onMeet?.(Array.isArray(m.team) ? m.team.map(String) : []);
         break;
       case "intro_skipped":
-        this.on.onIntroSkipped?.();
+        this.on.onIntroSkipped?.(Array.isArray(m.left) ? m.left.map(String) : []);
         break;
       case "pause":
         void this.playCtx?.suspend();
@@ -326,7 +434,7 @@ export class VoiceClient {
 
   private play(buffer: ArrayBuffer): void {
     const ctx = this.playCtx;
-    if (!ctx) return;
+    if (!ctx || this.stopped) return; // F58: nothing is played once Voice off was pressed
     const samples = pcm16ToFloat(buffer);
     if (samples.length === 0) return;
     const audio = ctx.createBuffer(1, samples.length, OUT_RATE);
@@ -348,6 +456,8 @@ export class VoiceClient {
   /** Silence now. Returns how long it took, in ms (reported to the backend as the client's flush time). */
   private flush(): number {
     const started = performance.now();
+    this.timers.forEach((t) => window.clearTimeout(t));
+    this.timers.clear();
     this.sources.forEach((s) => {
       try {
         s.stop();

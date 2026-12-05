@@ -36,6 +36,16 @@ jobs:
         run: ruff check .. && ruff format --check ..
       - name: Pytest
         run: pytest -q
+      - name: Meeting simulator (MEETING_SPEC 11.24, real backend with fake models)
+        working-directory: .
+        run: python scripts/meeting_sim.py --fake --strict --script dubai_5dec dubai_talk_to --out meeting-sim
+      - name: Keep the simulator's transcripts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: meeting-sim-${{ matrix.os }}
+          path: meeting-sim
+          if-no-files-found: ignore
       - name: Demo data is reproducible
         if: runner.os == 'Linux'
         working-directory: .

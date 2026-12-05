@@ -62,19 +62,23 @@ def ollama_up(url: str = "http://127.0.0.1:11434") -> bool:
 
 
 class Backend:
-    def __init__(self, data_dir: Path, log: Path, *, agree: bool = False) -> None:
+    def __init__(self, data_dir: Path, log: Path, *, agree: bool = False, approval: str = "never") -> None:
         self.agree = agree  # M7g-2a: the team is agreed first (the earlier scenarios expect it to start at once)
+        self.approval = approval  # M7g-2b: "always" stands for the founder's PC (cloud_only with a verified key)
         self.port = free_port()
         self.base = f"http://127.0.0.1:{self.port}"
         self.data_dir, self.log = data_dir, log
         self.proc: subprocess.Popen[bytes] | None = None
 
     def start(self) -> None:
+        # F54 (founder, M7g-2a gate): the log's own subfolder ("agree", "earlier", "meeting") may not exist yet.
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ)
         env.update(
             DATA_DIR=str(self.data_dir),
             VOICE_MODELS_DIR=str(ROOT / "data" / "models"),
-            TEAM_APPROVAL="never",
+            TEAM_APPROVAL=self.approval,
             CONVERSATION_AGREE_TEAM="true" if self.agree else "false",
             # Founder RL2: a short pause before each stage, so a step can be said while a chosen stage runs.
             FOUNDEROS_STAGE_DELAY_S=os.environ.get("FOUNDEROS_STAGE_DELAY_S", "2"),
@@ -1190,14 +1194,21 @@ async def a2(ch: Channel, r: Result) -> None:
     mark = ch.events.mark()
     d = await ch.say("I'm thinking of a small office", settle=2)
     r.steps.append(d)
-    proposed = await _until_lane(ch, "agree", mark, 120)
-    line = str(proposed[0].get("text", "")) if proposed else ""
-    d.notes.append(f"proposal: {line}")
+    offered = await _until_lane(ch, "deeper", mark, 120)  # MEETING_SPEC §1.2: the offer comes first
+    line = str(offered[0].get("text", "")) if offered else ""
+    d.notes.append(f"offer: {line}")
     d.check(
         'restated: "So the question is whether to open a small office in Dubai."',
         line.startswith("So the question is whether to open a small office in Dubai."),
     )
-    d.check(f'"{ANYONE_ELSE}"', line.endswith(ANYONE_ELSE))
+    d.check(f'"{DEEPER} …"', DEEPER in line)
+    await ch.wait_quiet()
+    mark = ch.events.mark()
+    yes = await ch.say("Yes.", settle=2)
+    r.steps.append(yes)
+    proposed = await _until_lane(ch, "agree", mark, 120)
+    line = str(proposed[0].get("text", "")) if proposed else ""
+    yes.check(f'"{ANYONE_ELSE}"', line.endswith(ANYONE_ELSE))
     run_id = d.run_started
     early = ch.events.since(0, type="agent.spawned", run_id=run_id) if run_id else []
     d.check("nothing runs before it is agreed", run_id is not None and not early)
@@ -1287,6 +1298,154 @@ async def a6(ch: Channel, r: Result) -> None:
     yes.check("the name is stored", bool(profile.get("first_name")))
 
 
+# --- M7g-2b: the meeting (MEETING_SPEC §1-7), with team approval on ----------------------------------------------
+OPEN_LINE = "Our objective:"  # §4 phase 1: the charter in two sentences
+DEEPER = "Want a deeper look?"  # §1.2: the team only on a yes
+CLOSE_ASK = "Shall I write the memo, or keep this open for later?"
+
+
+async def _agreed_decision(ch: Channel, r: Result, question: str = "Should we open an office in Dubai?") -> str | None:
+    """A decision, "Want a deeper look?", yes, the team proposed, agreed ("Go ahead") and answered: the meeting."""
+    mark = ch.events.mark()
+    d = await ch.say(question, settle=2)
+    r.steps.append(d)
+    offered = await _until_lane(ch, "deeper", mark, 120)
+    d.check(f'the Advisor offers a deeper look ("{DEEPER}")', bool(offered))
+    await ch.wait_quiet()
+    mark = ch.events.mark()
+    y = await ch.say("Yes.", settle=2)
+    r.steps.append(y)
+    proposed = await _until_lane(ch, "agree", mark, 120)
+    d.check(f'the team is proposed ("{ANYONE_ELSE}")', bool(proposed))
+    run_id = d.run_started
+    await ch.wait_quiet()
+    g = await ch.say("Go ahead.", settle=3)
+    r.steps.append(g)
+    g.check(f'"{TO_BOARDROOM}"', any(TO_BOARDROOM in ln for ln in g.lines))
+    if run_id is None:
+        return None
+    done = await ch.wait_finished(run_id)
+    g.check("the team finished", done is not None and done.get("status") in (None, "done"))
+    await ch.after_answer(run_id, timeout=90)
+    return run_id
+
+
+async def b1(ch: Channel, r: Result) -> None:
+    """§4 agenda: the charter, each agent's findings in its own voice, one challenge round, the options with "wait",
+    the Advisor's recommendation with a confidence, and the decide question. She never reads their findings."""
+    if not isinstance(ch, Spoken):
+        r.steps.append(Step(said="(spoken only)"))
+        return
+    mark = len(ch.inbox)
+    run_id = await _agreed_decision(ch, r)
+    if run_id is None:
+        return
+    s = Step(said="(the meeting)")
+    r.steps.append(s)
+    said = [m for m in ch.of("say", mark) if m.get("lane") == "answer"]
+    s.lines = [f"[{m.get('speaker')}] {m.get('text')}" for m in said]
+    s.check(
+        f'the Advisor opens with the charter ("{OPEN_LINE} …")',
+        any(str(m.get("text", "")).startswith(OPEN_LINE) for m in said),
+    )
+    agents = {m.get("speaker") for m in said if m.get("speaker") not in (None, "advisor")}
+    s.notes.append(f"agents who spoke: {sorted(a for a in agents if a)}")
+    s.check("two or more agents spoke in their own voice", len(agents) >= 2)
+    s.check("Devil's Advocate challenged a finding", "devils_advocate" in agents)
+    s.check("the options include waiting", any("Wait, or do nothing" in str(m.get("text")) for m in said))
+    s.check(
+        "the Advisor recommends with a confidence",
+        any(m.get("speaker") == "advisor" and "confidence" in str(m.get("text")) for m in said),
+    )
+
+
+async def b2(ch: Channel, r: Result) -> None:
+    """Item 2: during the meeting, a question goes to the Advisor first; she hands it over and that agent answers."""
+    run_id = await _agreed_decision(ch, r)
+    if run_id is None:
+        return
+    await ch.wait_quiet()
+    q = await ch.say("What would the office cost us?", settle=3)
+    r.steps.append(q)
+    q.check(
+        '"That\'s one for the Financial Analyst."', any("That's one for the Financial Analyst." in ln for ln in q.lines)
+    )
+    if not q.check("the Financial Analyst answers", q.run_started) or q.run_started is None:
+        return
+    await ch.wait_finished(q.run_started)
+    team = [x["data"].get("name") for x in ch.events.since(0, type="agent.spawned", run_id=q.run_started)]
+    q.notes.append(f"team: {team}")
+    q.check("only the Financial Analyst worked, with no approval wait", team == ["Financial Analyst"])
+
+
+async def b3(ch: Channel, r: Result) -> None:
+    """Item 4 (F50): closing the meeting: a short summary, memo or keep open, the team thanked; nothing is lost."""
+    run_id = await _agreed_decision(ch, r)
+    if run_id is None:
+        return
+    await ch.wait_quiet()
+    c = await ch.say("Let's end the discussion.", settle=3)
+    r.steps.append(c)
+    c.check(f'the summary ends "{CLOSE_ASK}"', any(CLOSE_ASK in ln for ln in c.lines))
+    c.check('"The leading option is …"', any("The leading option is" in ln for ln in c.lines))
+    await ch.wait_quiet()
+    k = await ch.say("Keep it open for later.", settle=3)
+    r.steps.append(k)
+    k.check('"Thank you, everyone."', any("Thank you, everyone." in ln for ln in k.lines))
+    state = await ch.state()
+    k.check("the decision is still there to continue", bool(state.get("snapshot") or state.get("run_id")))
+
+
+async def b4(ch: Channel, r: Result) -> None:
+    """Item 5 (F47): after Skip intro, "introduce the rest of the team" introduces only the ones not met yet."""
+    if not isinstance(ch, Spoken):
+        r.steps.append(Step(said="(spoken only)"))
+        return
+    s = Step(said="(Meet the team, then Skip intro)")
+    r.steps.append(s)
+    mark = len(ch.inbox)
+    await ch.control({"type": "meet_team"})
+    await asyncio.sleep(4)
+    await ch.control({"type": "skip_intro"})
+    await asyncio.sleep(1)
+    left = ch.of("intro_skipped", mark)
+    s.notes.append(f"left: {left[-1].get('left') if left else None}")
+    s.check("the skip remembers who is left", bool(left and left[-1].get("left")))
+    rest = await ch.say("Introduce the rest of the team.", settle=3)
+    r.steps.append(rest)
+    rest.check('"Let me introduce the rest of the team."', await ch.until_said(mark, "Let me introduce the rest"))
+
+
+async def b5(ch: Channel, r: Result) -> None:
+    """Founder re-test R5: talking to the Financial Analyst, a decision, "No." to more people: the Analyst answers."""
+    if not isinstance(ch, Spoken):
+        r.steps.append(Step(said="(spoken only)"))
+        return
+    t = await ch.say("I just want to speak to the Financial Analyst", settle=3)
+    r.steps.append(t)
+    mark = ch.events.mark()
+    d = await ch.say("Should we open an office in Dubai?", settle=2)
+    r.steps.append(d)
+    await _until_lane(ch, "agree", mark, 120)
+    await ch.wait_quiet()
+    inbox = len(ch.inbox)
+    n = await ch.say("No.", settle=3)
+    r.steps.append(n)
+    if d.run_started is None:
+        return
+    await ch.wait_finished(d.run_started)
+    await ch.after_answer(d.run_started, timeout=90)
+    answer = [m for m in ch.of("say", inbox) if m.get("lane") == "answer"]
+    n.lines += [f"[{m.get('speaker')}] {m.get('text')}" for m in answer]
+    n.check(
+        "the Financial Analyst gives the answer, not the Advisor",
+        bool(answer)
+        and all(
+            m.get("speaker") == "financial_analyst" for m in answer if not str(m.get("text", "")).startswith("Want ")
+        ),
+    )
+
+
 SCENARIOS = {
     "D2": d2,
     "D3": d3,
@@ -1320,8 +1479,14 @@ SCENARIOS = {
     "A2": a2,  # M7g-2a item 2: explore, then decide, then agree the team
     "A3": a3,  # M7g-2a item 3: talk to one agent
     "A5": a5,  # M7g-2a item 5: one voice at a time
+    "B1": b1,  # M7g-2b items 1, 3: own findings in own voices, one challenge round, the Advisor sums up
+    "B2": b2,  # M7g-2b item 2: she hands a question over
+    "B3": b3,  # M7g-2b item 4 (F50): closing the meeting
+    "B4": b4,  # M7g-2b item 5 (F47): continue the intros
+    "B5": b5,  # M7g-2b founder re-test R5: after "No." the Financial Analyst answers
 }
 AGREE = {"A2", "A3", "A5", "A6"}  # run on a backend with CONVERSATION_AGREE_TEAM=true (and no name stored)
+MEETING = {"B1", "B2", "B3", "B4", "B5"}  # agreed teams with team approval ON (as on the founder's PC)
 
 
 # --- report ---------------------------------------------------------------------------------------------------------
@@ -1408,16 +1573,21 @@ def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="founderos_scenarios_"))
     results: list[Result] = []
     # M7g-2a: the earlier scenarios run with the team starting at once; the M7g-2a ones on their own fresh backend.
-    groups = [(False, [n for n in names if n not in AGREE]), (True, [n for n in names if n in AGREE])]
-    for agree, group in groups:
+    # M7g-2b: the meeting scenarios on a third backend, with team approval ON ("always", as cloud_only with a key).
+    groups = [
+        ("earlier", False, "never", [n for n in names if n not in AGREE | MEETING]),
+        ("agree", True, "never", [n for n in names if n in AGREE]),
+        ("meeting", True, "always", [n for n in names if n in MEETING]),
+    ]
+    for label, agree, approval, group in groups:
         if not group:
             continue
         backend = None
         if args.backend:
             base = args.backend.rstrip("/")
         else:
-            folder = work / ("agree" if agree else "earlier")
-            backend = Backend(folder / "data", folder / "backend.log", agree=agree)
+            folder = work / label
+            backend = Backend(folder / "data", folder / "backend.log", agree=agree, approval=approval)
             print(f"Starting the backend on {backend.base} (log: {backend.log}) ...", flush=True)
             backend.start()
             base = backend.base
@@ -1426,6 +1596,7 @@ def main() -> int:
         finally:
             if backend is not None:
                 backend.stop()
+    args.report.parent.mkdir(parents=True, exist_ok=True)  # F54: the report's folder too
     table = report(results, args.report, started)
     print(table)
     print(f"Report: {args.report}")

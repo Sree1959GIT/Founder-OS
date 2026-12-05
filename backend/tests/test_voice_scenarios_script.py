@@ -67,4 +67,27 @@ def test_every_founder_scenario_is_scripted() -> None:
         "A2",
         "A3",
         "A5",
+        "B1",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
     ]
+
+
+def test_f54_the_log_subfolder_is_created(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """F54 (founder, M7g-2a gate): the backend's log sits in a subfolder ("agree", "meeting") that did not exist."""
+    module = load()
+    started: list[Any] = []
+
+    class Proc:
+        def poll(self) -> int:
+            return 1  # "exited": start() stops right after opening the log
+
+    monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **k: started.append(k) or Proc())
+    backend = module.Backend(tmp_path / "meeting" / "data", tmp_path / "meeting" / "backend.log", approval="always")
+    with pytest.raises(RuntimeError, match="backend exited"):
+        backend.start()
+    assert (tmp_path / "meeting").is_dir() and (tmp_path / "meeting" / "data").is_dir()
+    assert started and started[0]["env"]["TEAM_APPROVAL"] == "always"  # M7g-2b: approval on, as on the PC
+    started[0]["stdout"].close()

@@ -89,7 +89,11 @@ class VoiceService:
             still_working_s=s.voice_still_working_s,
             confirm_below=s.voice_confirm_below,
             intros=s.voice_intros,
+            meeting=s.voice_meeting,
             read_back=s.voice_read_back,
+            spec11=s.voice_spec11,
+            silence_ask_s=s.voice_silence_ask_s,
+            one_to_one_s=s.voice_one_to_one_s,
         )
 
     # ---------------------------------------------------------------------------------------------------- loading

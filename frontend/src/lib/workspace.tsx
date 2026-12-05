@@ -141,6 +141,13 @@ export interface WorkspaceState {
   held: AgentEvent[];
   /** M7g-2a (brief item 3): the one agent the founder is talking to; null: the Advisor and the whole team. */
   talkingTo?: string | null;
+  /** M7g-2b (F50): the meeting was closed: the agents have left the table (the decision stays open). */
+  meetingClosed?: boolean;
+  /**
+   * MEETING_SPEC §11.15 (F79): the meeting's roster (agent types) seated at the table, from the backend's floor; null
+   * outside a meeting (the boardroom shows the full roster). Never derived from the run that is speaking.
+   */
+  seats?: string[] | null;
 }
 
 type Action =
@@ -158,7 +165,9 @@ type Action =
   | { type: "card-last"; id: string }
   | { type: "queue"; id: string; status: "accepted" | "declined" }
   | { type: "slow"; id: string; status: "local" | "waiting" }
-  | { type: "talking"; agent: string | null };
+  | { type: "talking"; agent: string | null }
+  | { type: "meeting"; closed: boolean }
+  | { type: "seats"; seats: string[] | null };
 
 export const initialState: WorkspaceState = {
   sessionId: null,
@@ -328,13 +337,28 @@ function withRunEvent(run: RunView, event: AgentEvent): RunView {
   return next;
 }
 
-function laneTurn(state: WorkspaceState, event: AgentEvent): WorkspaceState {
+/** §11.15: the seats a backend message carries; undefined when it says nothing about them (an older backend). */
+export function seatsIn(data: Record<string, unknown>): string[] | null | undefined {
+  if (!("seats" in data)) return undefined;
+  const seats = data.seats;
+  return Array.isArray(seats) ? seats.map(String) : null;
+}
+
+function sameSeats(a: string[] | null | undefined, b: string[] | null): boolean {
+  if (!a || !b) return (a ?? null) === b;
+  return a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
+function laneTurn(original: WorkspaceState, event: AgentEvent): WorkspaceState {
   const data = event.data;
   const id = `lane-${event.seq}`;
-  if (state.turns.some((t) => t.id === id)) return state;
+  if (original.turns.some((t) => t.id === id)) return original;
   const sessionId = data.session_id as string | undefined;
-  if (state.sessionId && sessionId && sessionId !== state.sessionId) return state;
-  if (!state.sessionId) return state; // another window's conversation
+  if (original.sessionId && sessionId && sessionId !== original.sessionId) return original;
+  if (!original.sessionId) return original; // another window's conversation
+  // §11.15: every lane event says who is seated (the floor's roster).
+  const seats = seatsIn(data);
+  const state = seats === undefined || sameSeats(original.seats, seats) ? original : { ...original, seats };
   if (event.type === "spend") {
     // Founder F12: what the decision cost, in the member's currency, as one lane line.
     const turn: Turn = { id, role: "lane", text: data.text as string, kind: "recap" };
@@ -427,6 +451,10 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
   switch (action.type) {
     case "talking":
       return { ...state, talkingTo: action.agent };
+    case "meeting":
+      return { ...state, meetingClosed: action.closed };
+    case "seats":
+      return sameSeats(state.seats, action.seats) ? state : { ...state, seats: action.seats };
     case "session": {
       let next: WorkspaceState = { ...state, sessionId: action.id };
       for (const event of state.held) {
@@ -660,8 +688,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         stateRef.current = { ...stateRef.current, sessionId: outcome.session_id };
         dispatch({ type: "session", id: outcome.session_id });
         if (outcome.talking_to) dispatch({ type: "talking", agent: outcome.talking_to === "advisor" ? null : outcome.talking_to });
+        // §11.15: who sits at the table comes from the floor's roster, with every outcome.
+        const seats = seatsIn(outcome as unknown as Record<string, unknown>);
+        if (seats !== undefined) dispatch({ type: "seats", seats });
         // M7g-2a (brief item 1): an agreed discussion moves from Home to the boardroom, with the Advisor seated.
         if (outcome.go_to === "boardroom" && onHome()) window.location.hash = "#/boardroom";
+        // M7g-2b (F50): a closed meeting empties the table; the next agreed team (or new run) sits down again.
+        // §11.11: kept open is closed too (the team leaves); §11.13: continuing re-seats the same team.
+        if (outcome.meeting === "closed" || outcome.meeting === "kept") dispatch({ type: "meeting", closed: true });
+        else if (outcome.go_to || (outcome.started_run && !outcome.talking_to)) dispatch({ type: "meeting", closed: false });
         if (isNewSession && stateRef.current.quiet) {
           await setQuiet(outcome.session_id, true).catch(() => dispatch({ type: "quiet", quiet: false }));
         }
