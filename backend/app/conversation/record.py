@@ -32,6 +32,7 @@ def _substance(text: str) -> bool:
     """A line worth repeating: not an acknowledgement, a hand-over, a greeting question or an earlier repeat."""
     return not _FILLER.match(text) and not text.rstrip().endswith("?") and len(text.split()) > 3
 
+
 # "Repeat what you said", "Can you say that again?", "What did you say?"
 REPEAT = re.compile(
     r"^\W*(?:(?:sorry|please|ok(?:ay)?|so|can you|could you|would you|will you)[,\s]+)*"

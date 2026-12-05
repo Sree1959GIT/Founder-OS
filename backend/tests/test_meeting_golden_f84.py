@@ -368,6 +368,17 @@ async def test_every_meeting_writes_a_transcript_and_a_record(finance: Any, tmp_
         assert "| Founder | Repeat what you said | AGENT(devils_advocate) |" in md
         assert "| Devil's Advocate | I said:" in md
         assert "| ROUND |" in md  # the agenda's lines carry the floor state
+        await say(session, "Close the meeting")
+        await said_after(wire, 0, lambda t: boardroom.CLOSE_ASK in t, 20)
+        await say(session, "Write the memo")
+        await said_after(wire, 0, lambda t: t.endswith(boardroom.THANKS), 30)
+        await asyncio.sleep(0.3)
+        md = next(manager.meetings_dir.glob("*.md")).read_text(encoding="utf-8")
+        assert boardroom.THANKS in md  # the last line of the meeting is in its transcript
+        await say(session, "What is our runway?")  # after the meeting: not part of its transcript
+        await asyncio.sleep(0.5)
+        assert "What is our runway?" not in next(manager.meetings_dir.glob("*.md")).read_text(encoding="utf-8")
+        assert manager.meeting_record(session.session_id) is None
     finally:
         await session.close()
 
@@ -381,6 +392,7 @@ def test_the_record_recalls_by_code() -> None:
     record.note("devils_advocate", "My worry is that nobody owns the launch.", floor="ROUND", kind="challenge")
     record.note("financial_analyst", "That's fair. It rests on assumptions.", floor="ROUND", kind="reply")
     record.note("devils_advocate", "Sure, I'll hand over to Devil's Advocate.", floor="ROUND")
+
     def named(who: str) -> str | None:
         return {"the financial analyst": "financial_analyst", "financial analyst": "financial_analyst"}.get(who.lower())
 

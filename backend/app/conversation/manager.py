@@ -426,6 +426,7 @@ class ConversationManager:
         self.sessions: dict[str, Session] = {}
         # §11.24: data/<workspace>/meetings, where each meeting's record and transcript are written (None: memory only)
         self.meetings_dir: Path | None = None
+        self.records: dict[str, MeetingRecord] = {}  # meeting run -> its record once closed or parked (to continue it)
 
     # --- sessions --------------------------------------------------------------------------------------------------
     def session(self, session_id: str | None = None) -> Session:
@@ -921,6 +922,8 @@ class ConversationManager:
         session = self.session(session_id)
         session.local.add("founder", text)
         session.kept_quietly = False
+        if session.record is not None and session.floor.state is FloorState.CLOSED:
+            self._shelve_record(session)  # the meeting is over: what the owner says next is not its talk
         record = self.meeting_record(session.id)
         if record is not None:
             record.note("founder", text, floor=session.floor.holder_state())
@@ -1557,8 +1560,9 @@ class ConversationManager:
     def _open_record(self, session: Session, run: RunContext) -> None:
         """The boardroom opens (or a kept meeting continues): the record every agent turn of it reads."""
         session.team_ran = True
-        record = session.record
+        record = session.record if session.record is not None else self.records.pop(run.run_id, None)
         if record is not None and record.meeting_id == run.run_id:
+            session.record = record
             record.floor = session.floor.snapshot()  # a kept meeting continued: the same record goes on
             return
         charter = boardroom.charter(run.message, run.plan, None, session.floor.depth).as_dict()
@@ -1575,11 +1579,23 @@ class ConversationManager:
         session.record.save()
 
     def meeting_record(self, session_id: str) -> MeetingRecord | None:
-        """The record of the meeting at the table in this session (None: no meeting)."""
+        """The record of the meeting at the table in this session (None: no meeting). Just closed, it still takes the
+        last lines ("Thank you, everyone.") until the owner's next turn."""
         session = self.sessions.get(session_id)
-        if session is None or session.record is None or session.floor.seats() is None:
+        if session is None or session.record is None:
+            return None
+        if session.floor.seats() is None and session.floor.state is not FloorState.CLOSED:
             return None
         return session.record
+
+    def _shelve_record(self, session: Session) -> None:
+        """The meeting closed or was parked: its record is kept (saved, and for "Continue the meeting")."""
+        record, session.record = session.record, None
+        if record is not None:
+            record.save()
+            self.records[record.meeting_id] = record
+            for old in list(self.records)[:-20]:
+                self.records.pop(old, None)
 
     def note_said(self, session_id: str, speaker: str, text: str, run_id: str | None = None, kind: str = "") -> None:
         """A line the floor allowed and the voice is saying: it goes on the record and into the transcript."""
@@ -1694,6 +1710,7 @@ class ConversationManager:
                 self.kept_meeting = (meeting.run_id, meeting.message, session.floor.depth or session.depth)
             session.floor.closed()
             session.floor.wake()
+            self._shelve_record(session)
             outcome = self._agree(session, asked.text)
             reply = f"Okay, I'll park {topic}; you can continue it any time. {outcome.reply}".strip()
             return outcome.model_copy(update={"reply": reply, "meeting": "kept"})

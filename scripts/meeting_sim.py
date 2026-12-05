@@ -61,6 +61,8 @@ FILLER = (
     "I've put that on screen",
 )
 NEW_RUN = ("Team:", DEEPER, PROPOSAL)
+# Lines the founder's own request brings again (a second hand-over to the same agent): not a loop
+ASKED_AGAIN = ("Sure, I'll hand over to", "Let me look at that", "Okay, let's finish", "Let's go to the boardroom")
 SILENCE_S = 3.0
 
 
@@ -211,7 +213,7 @@ class Meeting:
             key = " ".join(h.text.lower().split())
             if i and key == " ".join(self.heard[i - 1].text.lower().split()):
                 out.append(f"twice in a row: {h.text}")
-            elif key in seen and len(key.split()) > 4:
+            elif key in seen and len(key.split()) > 4 and not h.text.startswith(ASKED_AGAIN):
                 out.append(f"said again: {h.text}")
             seen[key] = i
         return out
