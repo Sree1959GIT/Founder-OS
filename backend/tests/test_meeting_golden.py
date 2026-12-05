@@ -343,6 +343,13 @@ async def test_g8_join_in_during_findings_then_the_agenda_resumes(finance: Any, 
         assert boardroom.DECIDE_ASK not in texts(wire)  # joined during the findings, before the options
         await say(session, "What is our runway?")
         await said_after(wire, mark, lambda t: t.startswith("As I was saying"), 60)  # the agenda resumes
+        # §11.6: the question may have been taken as the answer to the concurrence question (then the options follow
+        # it); if it came before that question, she asks it and waits for the owner.
+        await said_after(wire, mark, lambda t: t in (boardroom.CONCUR_ASK, boardroom.DECIDE_ASK), 90)
+        if boardroom.DECIDE_ASK not in texts(wire)[mark:]:
+            await asyncio.sleep(0.5)
+        if boardroom.DECIDE_ASK not in texts(wire)[mark:]:
+            await say(session, "I agree")
         await said_after(wire, mark, lambda t: t == boardroom.DECIDE_ASK, 90)  # and runs to the decision
         assert boardroom.FINISH_OR_MOVE_ON not in texts(wire)
         runway = [m for m in wire.of("say")[mark:] if "runway" in m["text"].lower() and m["speaker"] != HOST]
