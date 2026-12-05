@@ -180,6 +180,11 @@ def test_g23_outside_a_meeting_the_screen_shows_the_full_roster(finance: Any) ->
     floor.open_round("run", "Dubai", "quick")
     floor.talk_to("librarian")
     assert floor.seats() == ["librarian", "financial_analyst"]  # the speaker never decides the seats
+    floor.remove_member("librarian")
+    floor.remove_member("financial_analyst")
+    assert floor.seats() == []  # every member dropped: still a meeting, with an empty table (never the full roster)
+    assert floor.add_member("market_scout") and floor.seats() == ["market_scout"]
+    assert floor.restore() == ["librarian", "financial_analyst"]
     floor.closed()
     assert floor.seats() is None  # on close the team leaves; the full roster shows again
 

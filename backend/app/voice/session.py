@@ -1757,7 +1757,6 @@ class VoiceSession:
                 "starts_in_ms": round(starts_in * 1000),
                 "hand": item.hand,
                 "gives": item.gives,
-                "card": item.card,  # §11.18: shown beside the speaker's face while this line is heard
                 "lane": item.lane,
                 "text": item.text,
                 "run_id": item.run_id,
@@ -1766,6 +1765,8 @@ class VoiceSession:
                 "name": voice.name,
                 "intro": item.intro,
                 "about": item.about or (item.speaker if item.intro and item.speaker != HOST else None),
+                # §11.18: the presenter card, shown beside the speaker's face while this line is heard
+                **({"card": item.card} if item.card else {}),
             }
         )
 

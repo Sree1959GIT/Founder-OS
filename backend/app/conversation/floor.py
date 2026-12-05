@@ -195,7 +195,7 @@ class Floor:
 
     def add_member(self, agent: str) -> bool:
         """The owner adds a member: it joins the table (and the team). False: already seated, or no meeting."""
-        if not self.roster or agent == HOST or agent in self.roster:
+        if not self.team or agent == HOST or agent in self.roster:
             return False
         self.roster.append(agent)
         if agent not in self.team:
@@ -221,8 +221,8 @@ class Floor:
     def seats(self) -> list[str] | None:
         """Who sits at the table besides the Advisor: the roster while a meeting is at the table, None outside one (the
         boardroom then shows the full roster). Never derived from whoever is speaking."""
-        if not self.roster or self.state is FloorState.CLOSED:
-            return None
+        if not self.team or self.state is FloorState.CLOSED:
+            return None  # (a meeting whose members were all dropped still has a table: an empty one)
         return list(self.roster)
 
     # ------------------------------------------------------------------------------------------- §11 extensions
