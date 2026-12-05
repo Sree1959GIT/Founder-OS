@@ -211,7 +211,7 @@ STOP_QUESTION = "Just to check: shall I stop the team?"  # M7g-2a (brief item 4)
 _YES = re.compile(
     r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|correct|right|exactly|that's right|that is right|do it|go ahead|"
     # §11.22 (F88): the founder's agreement phrases
-    r"(?:i'm |i am |we're |we are |all )?good to go|sounds good|let's do it|let's go|that's fine|that is fine|"
+    r"(?:i'm |i am |we're |we are |all )?good to go|sounds good|let's do it|let's go|"
     r"please do|confirm|i did|i do)\b[\s.!,]*)+"
     # M6a carry-over: "Yes, thank you." and "Yes sir." are a yes too.
     r"(?:please|thanks|thank you|sir|stop(?: it| the team)?|restart(?: it)?|ask it|i did)?"

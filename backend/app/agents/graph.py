@@ -439,7 +439,7 @@ class AgentOrchestrator:
             runner.go_local = run.go_local.setdefault(inst.id, asyncio.Event())
             runner.slow_after_s, runner.slow_min_s = self.slow_after_s, self.slow_min_s
             # MEETING_SPEC §11.20: an agent turn inside a meeting reads the meeting record.
-            runner.meeting = str(getattr(run.context, "meeting", "") or "")
+            runner.meeting = str(getattr(getattr(run, "context", None), "meeting", "") or "")
         async with slots:
             return await runner.run(inst, state["message"], state.get("results", []), state["plan"].frame)
 
