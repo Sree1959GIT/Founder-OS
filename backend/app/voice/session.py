@@ -1449,9 +1449,6 @@ class VoiceSession:
                     "charter": self._charter(run, result).as_dict(),
                 }
             )
-        if table and self.config.spec11:
-            # §11.6: the agenda stops at "Do you agree with the findings…?" and waits for the owner's answer.
-            self.manager.session(self.session_id).floor.wait_for_owner(run_id, "concur")
         for item in table:
             fixed = (item.speaker == HOST and item.kind in SCRIPTED) or item.kind == "nothing"
             await self._say(
@@ -1684,6 +1681,10 @@ class VoiceSession:
             await self._emit({"type": "metrics", "turn": turn.as_dict()})
         voice = self.meeting.cast.get(item.speaker)
         starts_in = max(0.0, self.speaking_until - now)
+        if self.config.spec11 and item.lane == "answer" and item.run_id and item.text == boardroom.CONCUR_ASK:
+            # §11.6: the agenda stops at "Do you agree with the findings…?" and waits for the owner's answer, from
+            # the moment the question is said (a question asked during the findings is not the answer to it).
+            self.manager.session(self.session_id).floor.wait_for_owner(item.run_id, "concur")
         if item.hand or item.gives:
             # §11.4, §11.5: the hand goes up (or is given the floor) when the line is heard, not when it is made.
             self._heard_at.append(asyncio.get_running_loop().call_later(starts_in, self._hands_heard, item))
