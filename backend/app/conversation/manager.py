@@ -90,6 +90,7 @@ class CostCheck:
         self.local = False  # the owner said no: the rest runs on the local model
         self.event = asyncio.Event()
 
+
 CONTINUE_MEETING = re.compile(
     r"^(?:(?:ok(?:ay)?|so|right)[,\s]+)?(?:(?:let's|let us|can we|could we|shall we|please)\s+)?"
     r"(?:continue|resume|pick up)\s+(?:the|our|this|that)\s+(?:meeting|discussion)\b[\s.!?]*$",

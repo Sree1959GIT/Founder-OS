@@ -7,6 +7,7 @@ from pathlib import Path
 from app.agents import role_cards
 from app.conversation.floor import (
     COVERED,
+    HOST,
     TIME_BOX_S,
     Command,
     Floor,
@@ -163,3 +164,61 @@ def test_a_new_meeting_reports_afresh_and_now_in_a_question_is_not_stop() -> Non
     assert floor.guard("market_scout", line, answer=True) == line
     assert finish_answer("What do we know now about rents?") is None
     assert finish_answer("Okay, stop now please.") == "stop"
+
+
+# --- MEETING_SPEC §11 -----------------------------------------------------------------------------------------
+def _meeting() -> Floor:
+    now = [0.0]
+    floor = Floor(clock=lambda: now[0])
+    floor.open_round("run_1", "Should we open an office in Dubai?")
+    floor.now = now  # type: ignore[attr-defined]
+    return floor
+
+
+def test_hands_queue_in_order_once_each_and_the_owner_tap_wins() -> None:
+    floor = _meeting()
+    floor.raise_hand("devils_advocate")
+    floor.raise_hand("market_scout")
+    floor.raise_hand("devils_advocate")
+    assert floor.hands == ["devils_advocate", "market_scout"]
+    floor.tap("librarian")  # the owner's choice wins; the hands wait
+    assert floor.talking_to == "librarian" and floor.hands == ["devils_advocate", "market_scout"]
+    floor.back()
+    floor.give_hand("devils_advocate")
+    assert floor.hands == ["market_scout"]
+
+
+def test_no_hands_outside_a_meeting() -> None:
+    floor = Floor()
+    floor.raise_hand("devils_advocate")
+    assert floor.hands == []
+
+
+def test_the_agenda_waits_for_the_owner_once() -> None:
+    floor = _meeting()
+    floor.wait_for_owner("run_1", "concur")
+    assert floor.snapshot()["waiting"] == "concur"
+    assert floor.owner_answered() == ("run_1", "concur")
+    assert floor.owner_answered() is None
+
+
+def test_moderation_once_per_agent_after_the_time() -> None:
+    floor = _meeting()
+    floor.one_to_one_s = 120
+    floor.talk_to("librarian")
+    assert not floor.moderation_due(["financial_analyst"])  # too soon
+    floor.now[0] = 130  # type: ignore[attr-defined]
+    assert not floor.moderation_due([])  # nobody else is waiting
+    assert floor.moderation_due(["financial_analyst"])
+    assert not floor.moderation_due(["financial_analyst"])  # "carry on": never again for this agent
+
+
+def test_total_silence_after_thanks_until_the_owner_starts_again() -> None:
+    floor = _meeting()
+    floor.closed()
+    floor.thanks_coming()
+    assert floor.guard(HOST, "Okay, I'll keep it open. Next: review in 30 days: me. Thank you, everyone.")
+    assert floor.guard(HOST, "The memo is ready.") is None
+    assert floor.guard(HOST, "Anything else you'd like to discuss on this?") is None
+    floor.wake()
+    assert floor.guard(HOST, "Our runway is about eleven months.")

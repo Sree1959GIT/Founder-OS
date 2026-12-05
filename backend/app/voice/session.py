@@ -1109,7 +1109,8 @@ class VoiceSession:
             floor.raise_hand(item.hand)  # §11.5: ✋ on its face while the finding it answers is heard
         if item.gives:
             floor.give_hand(item.gives)
-        self._heard_at = [h for h in self._heard_at if not h.cancelled() and h.when() > asyncio.get_running_loop().time()]
+        now = asyncio.get_running_loop().time()
+        self._heard_at = [h for h in self._heard_at if not h.cancelled() and h.when() > now]
 
     def _owner_name(self) -> str:
         with contextlib.suppress(Exception):
@@ -1200,9 +1201,7 @@ class VoiceSession:
         """§11.10: after a one-to-one answer, about two minutes in, while others have findings ready."""
         floor = self.manager.session(self.session_id).floor
         others = list(
-            dict.fromkeys(
-                s.speaker for s in self._agenda_held if s.speaker not in (HOST, agent) and not s.script
-            )
+            dict.fromkeys(s.speaker for s in self._agenda_held if s.speaker not in (HOST, agent) and not s.script)
         )
         if floor.talking_to != agent or not floor.moderation_due(others):
             return

@@ -295,7 +295,7 @@ async def test_g19_cost_check_in_at_the_estimate(
         await agreed(session, wire)
         await said_after(wire, 0, lambda t: "This should cost about ₹" in t, 15)
         estimate = next(t for t in texts(wire) if "This should cost about" in t)
-        assert "–" in estimate  # a range
+        assert "\u2013" in estimate  # a range
         await said_after(wire, 0, lambda t: t.startswith("We've used about ₹") and t.endswith("Shall I continue?"))
         calls = len(router.cloud.calls)
         await asyncio.sleep(0.5)
@@ -384,3 +384,71 @@ async def test_g21_i_want_to_talk_to_brings_that_exact_agent(finance: Any, polic
 
 def test_silence_question_is_said_once(finance: Any) -> None:
     assert SILENCE_ASK == "Anything else you'd like to discuss on this?"
+
+
+# --- §11.8 silence and filler -----------------------------------------------------------------------------------------
+@pytest.mark.parametrize("policy", POLICIES)
+async def test_silence_after_an_answer_brings_one_question_then_silence(finance: Any, policy: str) -> None:
+    session, wire, _manager, voices = golden(finance, policy, silence_ask_s=0.4)
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await say(session, "What's the situation in Dubai?")
+        await said_after(wire, 0, lambda t: t == meet.explore_question("Dubai"), 20)
+        await said_after(wire, 0, lambda t: t == SILENCE_ASK, 10)
+        await asyncio.sleep(1.2)
+        assert texts(wire).count(SILENCE_ASK) == 1 and texts(wire)[-1] == SILENCE_ASK  # once, then she waits
+        no_loops(wire, voices)
+    finally:
+        await session.close()
+
+
+async def test_no_on_screen_filler_a_figure_is_said_the_spoken_way(finance: Any) -> None:
+    from app.voice.session import ON_SCREEN
+
+    session, wire, _manager, _voices = golden(finance)
+    await session.start()
+    try:
+        await session._say("conversation", "Our runway is 11.2 months at $32,347 a month.", None, None, keep=True)
+        await wait_for(lambda: len(wire.of("say")) >= 2, 10)  # the model notice, then the line
+        line = wire.of("say")[-1]
+        assert line["text"] != ON_SCREEN and "11.2" in line["text"]  # the words on screen are the line itself
+        assert not any(m["text"] == ON_SCREEN for m in wire.of("say"))
+    finally:
+        await session.close()
+
+
+# --- §11.10 time-aware moderation -------------------------------------------------------------------------------------
+@pytest.mark.parametrize("policy", POLICIES)
+@pytest.mark.parametrize("answer", ["Carry on", "Yes, let's hear them"])
+async def test_a_long_one_to_one_brings_one_moderation_question(finance: Any, policy: str, answer: str) -> None:
+    session, wire, manager, voices = golden(finance, policy, one_to_one_s=0.0)
+    session.tts.ms_per_word = 60.0
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await agreed(session, wire)
+        floor = manager.session(session.session_id).floor
+        await wait_for(lambda: any(t == "Librarian, what do we know?" for t in texts(wire)), 60)
+        await session.control({"type": "talk_to", "agent": "librarian"})  # others still have findings to give
+        await said_after(wire, 0, lambda t: t == boardroom.would_like_to_ask("Sreedhar", "librarian"), 15)
+        mark = len(texts(wire))
+        await say(session, "What did we decide last time?")
+        await said_after(wire, mark, lambda t: t.startswith("We still have "), 20)
+        ask = next(t for t in texts(wire)[mark:] if t.startswith("We still have "))
+        assert ask.endswith("Shall we come back to the Librarian after?") and "Financial Analyst" in ask
+        mark = len(texts(wire))
+        await say(session, answer)
+        if answer == "Carry on":
+            asked = len(texts(wire))
+            await say(session, "Why did we park it?")
+            await wait_for(lambda: any(w == "librarian" for w, _ in says(wire)[asked:]), 15)
+            await asyncio.sleep(0.5)
+            assert not any(t.startswith("We still have ") for t in texts(wire)[mark:])  # never asked again
+            assert floor.talking_to == "librarian"
+        else:
+            await said_after(wire, mark, lambda t: t == boardroom.CONCUR_ASK, 60)  # the agenda resumes
+            assert floor.talking_to is None
+        no_loops(wire, voices)
+    finally:
+        await session.close()
