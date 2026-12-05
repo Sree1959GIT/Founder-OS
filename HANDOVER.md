@@ -11,7 +11,19 @@
 - **Review:** every PR must pass the 4 gates in "Review gates" below
 - **Last updated:** 2026-12-05 (MEETING_SPEC §11 built; PR #21 updated)
 
-## Current session (MEETING_SPEC §11, founder re-test 5 Dec; started 2026-12-05 08:05 UTC, branch `claude/sweet-bell-2u1i4m`)
+## Current session (MEETING_SPEC §11.14–11.19, founder re-test 5 Dec afternoon; started 2026-12-05 11:05 UTC, branch `claude/sweet-bell-2u1i4m`)
+Founder re-test: G13, G15, G17, G18, G20 pass; G14, G16, G19, G21 failed (F79, F80, F82). Scope: §11.14–11.19 (F78–F83), keeping §1–7, §9, §11.1–11.13. §8 and G11 stay the next session. The floor stays the only owner of who speaks, and now also of who is seated.
+- [ ] 1. F79 root fix: the floor holds the meeting roster (`Floor.roster`); seats come only from it (outcome + voice `seats` event), never from the run that is speaking; "bring the others back" phrases; full roster outside a meeting
+- [ ] 2. F80 hand-over acknowledgement "Sure, I'll hand over to <agent>." for every phrasing and from a one-to-one; the previous agent's answer still coming is dropped
+- [ ] 3. F78 greeting first, then the short model notice; F82 the estimate always said after "Let's take this to the boardroom."
+- [ ] 4. F81 presenter card beside the speaking face (engine figures, source, up to 3 points), timed with playback
+- [ ] 5. F83 leaving during "memo or keep open?" keeps it open quietly; Continue works after
+- [ ] 6. Goldens G22–G27 (approval ON, both policies), founder's exact phrases; earlier goldens; full checks; self-review; HANDOVER; PR; CI
+
+### Progress log
+- 11:05 Oriented (HANDOVER, GOAL_PROMPT, spec §11.14–11.19, floor, manager, voice session, boardroom UI). Repro: "I want to talk to Devil's Advocate" after Market Scout routes right when Market Scout has finished, but Market Scout's answer still being prepared would be said after the hand-over; "I want other members in the board room" went to the agent as a question; seats come from the speaking run.
+
+## Earlier session (MEETING_SPEC §11, founder re-test 5 Dec; started 2026-12-05 08:05 UTC, branch `claude/sweet-bell-2u1i4m`)
 Scope: `docs/design/MEETING_SPEC.md` §11 (F64–F77), keeping §1–7 and §9. §8 and G11 stay the next session. The floor state machine stays the only owner of who speaks (raised hands, owner tap priority, concurrence, silence are floor state).
 - [x] 1. 11.1 instant acknowledgement (floor holder, ~1 s) and the once-per-session model notice
 - [x] 2. 11.2 proposal names members only; 11.3 talk from Home goes to the boardroom, the table stays seated in a meeting
