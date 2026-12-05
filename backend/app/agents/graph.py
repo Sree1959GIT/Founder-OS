@@ -438,6 +438,8 @@ class AgentOrchestrator:
         if run is not None:
             runner.go_local = run.go_local.setdefault(inst.id, asyncio.Event())
             runner.slow_after_s, runner.slow_min_s = self.slow_after_s, self.slow_min_s
+            # MEETING_SPEC §11.20: an agent turn inside a meeting reads the meeting record.
+            runner.meeting = str(getattr(run.context, "meeting", "") or "")
         async with slots:
             return await runner.run(inst, state["message"], state.get("results", []), state["plan"].frame)
 
@@ -540,6 +542,9 @@ class AgentOrchestrator:
         run.solo = None  # the agent gave no answer of its own: the Advisor's answer is said in her own voice
         exists = vault_checker(self.ctx_factory(""))
         earlier = _earlier_turns(run.context)
+        meeting = str(getattr(run.context, "meeting", "") or "")
+        if meeting:  # §11.20: the Advisor's turns inside a meeting read the meeting record too
+            earlier = f"{meeting}\n{earlier}".strip()
         async for chunk in advise(
             self.router, state["message"], state["plan"], results, claim_issues, exists, earlier=earlier
         ):

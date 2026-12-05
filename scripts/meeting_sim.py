@@ -1,0 +1,408 @@
+"""Meeting simulator (MEETING_SPEC §11.24): replay the founder's scripted turns against the real backend.
+
+    python scripts/meeting_sim.py                         start the backend here (real local model), 1 meeting
+    python scripts/meeting_sim.py --runs 5                5 meetings in a row
+    python scripts/meeting_sim.py --url http://127.0.0.1:8000
+                                                          use the backend run.bat already started
+    python scripts/meeting_sim.py --fake --strict         fake models (CI): fails on any loop, misroute, filler or
+                                                          new run inside a meeting
+    python scripts/meeting_sim.py --list                  the scripted sequences
+
+Each founder turn is typed into `/ws/voice` exactly as the boardroom's text box does, so the floor, the meeting
+record and the agents run as in the app (team approval stays as configured; the started backend uses `always`, as on
+the founder's PC). Everything said comes back with its speaker. For every meeting the backend writes its own
+transcript to `data/<workspace>/meetings/<date>-<topic>.md` (time, speaker, line, floor state, which agent run
+answered); the simulator also writes what it heard, and a short report counting:
+
+- loops: a line said again (twice in a row, or word for word later in the same meeting)
+- misroutes: a turn answered by someone other than the speaker the script expects
+- filler: "The answer is ready", "Want me to go on?", "Want me to go through the risks?", "Anyway, shall I bring in
+  the team?", "I've put that on screen"
+- new runs inside a meeting: a team proposed, "Team: …", or "Want a deeper look?" while a meeting is open
+- silences over 3 s: from the founder's turn to the first line after it
+
+Output: `<out>/report.md`, `<out>/sim-<n>-<script>.md` and, when this script started the backend, the backend's own
+transcripts under `<out>/data/default/meetings/`. Exit code 0; with `--strict`, 1 when any count above (other than
+silences) is not zero.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[1]
+
+DEEPER = "Want a deeper look?"
+PROPOSAL = "Anyone else, or fewer?"
+CONCUR = "Do you agree with the findings, or should we look into something?"
+DECIDE = "Would you like to decide, ask more, or park it?"
+CLOSE_ASK = "Shall I write the memo, or keep this open for later?"
+THANKS = "Thank you, everyone."
+FILLER = (
+    "The answer is ready",
+    "Want me to go on?",
+    "Want me to go through the risks?",
+    "Anyway, shall I bring in the team?",
+    "I've put that on screen",
+)
+NEW_RUN = ("Team:", DEEPER, PROPOSAL)
+SILENCE_S = 3.0
+
+
+@dataclass
+class Step:
+    say: str
+    expect: str | None = None  # the agent type that must answer this turn ("advisor" for her)
+    until: str | None = None  # wait for a line containing this (else: the expected speaker, then quiet)
+    timeout: float = 240.0
+
+
+# The founder's 5 Dec sequence (MEETING_SPEC §11.24), in the founder's own words.
+SCRIPTS: dict[str, list[Step]] = {
+    "dubai_5dec": [
+        Step("Should we open an office in Dubai?", "advisor", until=DEEPER),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("I agree", "advisor", until=DECIDE, timeout=600),
+        Step("I want to speak to Devil's Advocate", "devils_advocate"),
+        Step("Repeat what you said", "devils_advocate"),
+        Step("I want to speak to the Financial Analyst", "financial_analyst"),
+        Step("I want to hire five people in Dubai", "financial_analyst"),
+        Step("Devil's Advocate, your take?", "devils_advocate"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=120),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300),
+    ],
+    "dubai_talk_to": [
+        Step("Should we open an office in Dubai?", "advisor", until=DEEPER),
+        Step("Sounds good", "advisor", until=PROPOSAL),
+        Step("Let's do it", "advisor", until=CONCUR, timeout=900),
+        Step("I agree", "advisor", until=DECIDE, timeout=600),
+        Step("I want to speak to a Financial Analyst", "financial_analyst"),
+        Step("What about two people?", "financial_analyst"),
+        Step("What did the Financial Analyst say?", "financial_analyst"),
+        Step("Back to the Advisor", "advisor"),
+        Step("Should we open a shop in London?", "advisor", until="That's a new question."),
+        Step("Let's finish Dubai first", "advisor"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=120),
+        Step("Keep it open", "advisor", until=THANKS, timeout=300),
+    ],
+}
+
+
+# --- the backend ----------------------------------------------------------------------------------------------------
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+class Backend:
+    """The real backend on a free port with its own data folder (the Northwind sample data)."""
+
+    def __init__(self, data_dir: Path, log: Path, *, fake: bool, approval: str) -> None:
+        self.port = free_port()
+        self.base = f"http://127.0.0.1:{self.port}"
+        self.data_dir, self.log, self.fake, self.approval = data_dir, log, fake, approval
+        self.proc: subprocess.Popen[bytes] | None = None
+
+    def start(self) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ)
+        env.update(
+            DATA_DIR=str(self.data_dir),
+            VAULT_PATH=str(self.data_dir / "vault"),
+            VOICE_MODELS_DIR=str(ROOT / "data" / "models"),
+            TEAM_APPROVAL=self.approval,
+            CONVERSATION_AGREE_TEAM="true",
+            VOICE_SPEC11="true",
+            PYTHONUTF8="1",
+        )
+        if self.fake:
+            env.update(
+                LLM_PROVIDER="fake",
+                EMBED_PROVIDER="fake",
+                DECISION_PROVIDER="fake",
+                VOICE_STT="fake",
+                VOICE_TTS="fake",
+                QDRANT_URL="",
+                DEEP_PROVIDER="ollama",
+            )
+        python = ROOT / ".venv" / "Scripts" / "python.exe"
+        exe = str(python if python.is_file() else sys.executable)
+        args = [exe, "-m", "uvicorn", "--factory", "app.main:create_app", "--host", "127.0.0.1"]
+        self.proc = subprocess.Popen(
+            [*args, "--port", str(self.port)],
+            cwd=ROOT / "backend",
+            env=env,
+            stdout=self.log.open("wb"),
+            stderr=subprocess.STDOUT,
+        )
+        wait_for_health(self.base, self.proc, self.log)
+
+    def stop(self) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self.proc.wait(15)
+            if self.proc.poll() is None:
+                self.proc.kill()
+
+
+def wait_for_health(base: str, proc: subprocess.Popen[bytes] | None = None, log: Path | None = None) -> None:
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(f"backend exited, see {log}")
+        with contextlib.suppress(httpx.HTTPError):
+            if httpx.get(f"{base}/api/health", timeout=5).status_code == 200:
+                return
+        time.sleep(0.5)
+    raise RuntimeError(f"backend at {base} did not answer /api/health in 180 s")
+
+
+# --- one meeting ----------------------------------------------------------------------------------------------------
+@dataclass
+class Heard:
+    at: float  # seconds since the meeting started, when the line starts to be heard (its audio queues behind others)
+    speaker: str
+    text: str
+    ends: float = 0.0  # about when it has been heard to the end
+
+
+SECONDS_PER_WORD = 0.35  # a generous speaking pace: a turn is over only once its lines have been heard
+
+
+@dataclass
+class Meeting:
+    script: str
+    number: int
+    started: float = field(default_factory=time.monotonic)
+    heard: list[Heard] = field(default_factory=list)
+    turns: list[tuple[float, str]] = field(default_factory=list)  # (when, the founder's words)
+    misroutes: list[str] = field(default_factory=list)
+    silences: list[str] = field(default_factory=list)
+    timeouts: list[str] = field(default_factory=list)
+    meeting_open: list[tuple[int, int]] = field(default_factory=list)  # heard-index ranges while a meeting is open
+
+    def now(self) -> float:
+        return time.monotonic() - self.started
+
+    # the counts
+    def loops(self) -> list[str]:
+        out: list[str] = []
+        seen: dict[str, int] = {}
+        for i, h in enumerate(self.heard):
+            key = " ".join(h.text.lower().split())
+            if i and key == " ".join(self.heard[i - 1].text.lower().split()):
+                out.append(f"twice in a row: {h.text}")
+            elif key in seen and len(key.split()) > 4:
+                out.append(f"said again: {h.text}")
+            seen[key] = i
+        return out
+
+    def filler(self) -> list[str]:
+        return [h.text for h in self.heard if any(f in h.text for f in FILLER)]
+
+    def new_runs(self) -> list[str]:
+        out: list[str] = []
+        for start, end in self.meeting_open:
+            out += [h.text for h in self.heard[start:end] if any(h.text.startswith(n) or n in h.text for n in NEW_RUN)]
+        return out
+
+
+async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake: bool = False) -> Meeting:
+    import websockets  # uvicorn[standard] installs it
+
+    m = Meeting(script, number)
+    opened_at: int | None = None
+    async with websockets.connect(ws_url, max_size=None) as ws:
+        reader_done = asyncio.Event()
+
+        async def read() -> None:
+            nonlocal opened_at
+            try:
+                async for raw in ws:
+                    if isinstance(raw, bytes):
+                        continue
+                    with contextlib.suppress(json.JSONDecodeError):
+                        msg = json.loads(raw)
+                        if msg.get("type") == "say" and msg.get("text"):
+                            text = str(msg["text"])
+                            at = m.now() + float(msg.get("starts_in_ms") or 0) / 1000
+                            ends = at + len(text.split()) * (0.06 if fake else SECONDS_PER_WORD)
+                            m.heard.append(Heard(at, msg.get("speaker") or "advisor", text, ends))
+                            if text.startswith("Our objective:") and opened_at is None:
+                                opened_at = len(m.heard) - 1
+                            if THANKS in text and opened_at is not None:
+                                m.meeting_open.append((opened_at, len(m.heard) - 1))
+                                opened_at = None
+            finally:
+                reader_done.set()
+
+        reader = asyncio.create_task(read())
+        await asyncio.sleep(1.0)
+        for step in SCRIPTS[script]:
+            mark = len(m.heard)
+            m.turns.append((m.now(), step.say))
+            sent = time.monotonic()
+            await ws.send(json.dumps({"type": "text", "text": step.say}))
+            ok = await wait_step(m, step, mark, settle)
+            if not ok:
+                m.timeouts.append(f"{step.say!r}: no answer in {step.timeout:.0f} s")
+            after = m.heard[mark:]
+            if after:
+                gap = after[0].at - (sent - m.started)
+                if gap > SILENCE_S:
+                    m.silences.append(f"{gap:.1f} s after {step.say!r}")
+            if step.expect is not None:
+                speakers = [h.speaker for h in after]
+                answered = step.expect in speakers
+                others = [s for s in speakers if s not in ("advisor", step.expect)]
+                first_other = speakers.index(others[0]) if others else len(speakers)
+                if not answered or (step.expect != "advisor" and first_other < speakers.index(step.expect)):
+                    m.misroutes.append(f"{step.say!r}: expected {step.expect}, heard {speakers or 'nothing'}")
+        if opened_at is not None:
+            m.meeting_open.append((opened_at, len(m.heard)))
+        await ws.close()
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(reader_done.wait(), 5)
+        reader.cancel()
+    return m
+
+
+async def wait_step(m: Meeting, step: Step, mark: int, settle: float) -> bool:
+    """Until the expected line (or the expected speaker, then `settle` s of quiet), within the step's timeout."""
+    deadline = time.monotonic() + step.timeout
+    while time.monotonic() < deadline:
+        after = m.heard[mark:]
+        if step.until is not None:
+            if any(step.until in h.text for h in after):
+                await asyncio.sleep(max(0.0, max(h.ends for h in after) - m.now()) + settle)
+                return True
+        elif after and (step.expect is None or any(h.speaker == step.expect for h in after)):
+            quiet = m.now() - max(h.ends for h in after)  # everything said has been heard, then a pause
+            if quiet >= settle:
+                return True
+        await asyncio.sleep(0.1)
+    return False
+
+
+# --- report ---------------------------------------------------------------------------------------------------------
+def transcript(m: Meeting) -> str:
+    rows = ["| Time | Speaker | Line |", "|---|---|---|"]
+    events = sorted([(t, "Founder", s) for t, s in m.turns] + [(h.at, h.speaker, h.text) for h in m.heard])
+    for at, who, text in events:
+        rows.append(f"| {at:6.1f} s | {who} | {text.replace('|', '/')} |")
+    return f"# Simulated meeting {m.number}: {m.script}\n\n" + "\n".join(rows) + "\n"
+
+
+def report(meetings: list[Meeting], backend: str, out: Path) -> tuple[str, int]:
+    totals = {"loops": 0, "misroutes": 0, "filler": 0, "new runs in a meeting": 0, "silences > 3 s": 0, "timeouts": 0}
+    lines = [
+        f"# Meeting simulator report ({datetime.now(UTC).strftime('%Y-%m-%d %H:%M')} UTC)",
+        "",
+        f"Backend: {backend}. Meetings: {len(meetings)}.",
+        "",
+        "| # | Script | Loops | Misroutes | Filler | New runs in a meeting | Silences > 3 s | Timeouts |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    details: list[str] = []
+    for m in meetings:
+        counts = {
+            "loops": m.loops(),
+            "misroutes": m.misroutes,
+            "filler": m.filler(),
+            "new runs in a meeting": m.new_runs(),
+            "silences > 3 s": m.silences,
+            "timeouts": m.timeouts,
+        }
+        for key, items in counts.items():
+            totals[key] += len(items)
+        lines.append(f"| {m.number} | {m.script} | " + " | ".join(str(len(v)) for v in counts.values()) + " |")
+        for key, items in counts.items():
+            details += [f"- meeting {m.number} {key}: {item}" for item in items]
+    lines += ["", "Totals: " + ", ".join(f"{k} {v}" for k, v in totals.items()), ""]
+    if details:
+        lines += ["## Details", "", *details, ""]
+    lines += [f"Transcripts: `{out}`", ""]
+    strict_failures = sum(v for k, v in totals.items() if k not in ("silences > 3 s",))
+    return "\n".join(lines), strict_failures
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
+    parser.add_argument("--url", help="a running backend (e.g. http://127.0.0.1:8000); default: start one here")
+    parser.add_argument("--fake", action="store_true", help="start the backend with fake models (CI)")
+    parser.add_argument("--runs", type=int, default=1, help="meetings per script")
+    parser.add_argument("--script", nargs="*", default=["dubai_5dec"], help=f"scripts: {', '.join(SCRIPTS)}")
+    parser.add_argument("--approval", default="always", choices=["always", "cloud_only", "never"])
+    parser.add_argument("--out", type=Path, help="output folder (default: data/meeting_sim/<time>)")
+    parser.add_argument("--settle", type=float, help="seconds of quiet that end a turn (default 4, fake 1.5)")
+    parser.add_argument("--strict", action="store_true", help="exit 1 on any loop, misroute, filler or new run")
+    parser.add_argument("--list", action="store_true", help="list the scripts and exit")
+    args = parser.parse_args(argv)
+    if args.list:
+        for name, steps in SCRIPTS.items():
+            print(f"{name}: " + " → ".join(s.say for s in steps))
+        return 0
+    unknown = [s for s in args.script if s not in SCRIPTS]
+    if unknown:
+        parser.error(f"unknown script(s): {', '.join(unknown)}")
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    out: Path = args.out or (ROOT / "data" / "meeting_sim" / stamp)
+    out.mkdir(parents=True, exist_ok=True)
+    settle = args.settle if args.settle is not None else (1.0 if args.fake else 3.0)
+    backend: Backend | None = None
+    try:
+        if args.url:
+            base = args.url.rstrip("/")
+            wait_for_health(base)
+            label = f"{base} (running)"
+        else:
+            data = out / "data" if not args.fake else Path(tempfile.mkdtemp(prefix="meeting_sim_"))
+            backend = Backend(data, out / "backend.log", fake=args.fake, approval=args.approval)
+            backend.start()
+            base = backend.base
+            label = f"started here ({'fake models' if args.fake else 'real local model'}, approval {args.approval})"
+        ws_url = base.replace("http", "ws", 1) + "/ws/voice?mode=ptt"
+        meetings: list[Meeting] = []
+        number = 0
+        for script in args.script:
+            for _ in range(args.runs):
+                number += 1
+                print(f"meeting {number}: {script} …", flush=True)
+                url = f"{ws_url}&session_id=sim{stamp.replace('-', '')}{number}"
+                m = asyncio.run(run_meeting(url, script, number, settle, fake=args.fake))
+                (out / f"sim-{number}-{script}.md").write_text(transcript(m), encoding="utf-8")
+                meetings.append(m)
+        if backend is not None and args.fake:
+            meetings_dir = backend.data_dir / "default" / "meetings"
+            if meetings_dir.is_dir():
+                shutil.copytree(meetings_dir, out / "data" / "default" / "meetings", dirs_exist_ok=True)
+        text, failures = report(meetings, label, out)
+        (out / "report.md").write_text(text, encoding="utf-8")
+        print(text)
+        return 1 if args.strict and failures else 0
+    finally:
+        if backend is not None:
+            backend.stop()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

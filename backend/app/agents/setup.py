@@ -56,7 +56,7 @@ def build_conversation(settings: Settings, orchestrator: AgentOrchestrator, fina
             cloud_allowed=orchestrator.router.cloud_allowed,
         )
 
-    return ConversationManager(
+    manager = ConversationManager(
         orchestrator,
         classifier=TurnClassifier(orchestrator.decisions, settings.fast_lane_timeout_s),
         fast=build_fast_provider(settings),
@@ -66,6 +66,9 @@ def build_conversation(settings: Settings, orchestrator: AgentOrchestrator, fina
         agree_team=settings.conversation_agree_team,
         spec11=settings.voice_spec11,
     )
+    # MEETING_SPEC §11.24: each meeting's transcript and record go to data/<workspace>/meetings/
+    manager.meetings_dir = settings.workspace_data_dir() / "meetings"
+    return manager
 
 
 def build_orchestrator(

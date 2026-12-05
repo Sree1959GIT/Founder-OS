@@ -15,6 +15,7 @@ import asyncio
 import re
 import uuid
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from loguru import logger
@@ -47,6 +48,7 @@ from app.conversation.classifier import (
 )
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
 from app.conversation.floor import TIME_OFFER, Floor, FloorState
+from app.conversation.record import MeetingRecord
 from app.conversation.topic import is_decision_question
 from app.llm.base import LLMError, LLMProvider, LLMUnavailable, Message, Usage
 from app.llm.spend import symbol
@@ -105,6 +107,19 @@ CONCUR_YES = re.compile(
     r"(?:\s+with (?:the|those) findings)?[\s.!]*$",
     re.I,
 )
+# §11.21: a variation said as "… instead" stays on the decision at the table
+_INSTEAD = re.compile(r"\binstead\b|\brather than\b", re.I)
+_REFERS_BACK = re.compile(r"\b(it|that|this|them|those|these|there)\b", re.I)
+PARK_IT = re.compile(r"\b(park|start (?:this|the new|that)|new one|this one|switch)\b", re.I)
+FINISH_FIRST = re.compile(r"\b(finish|first|stay|carry on|keep going|continue)\b", re.I)
+HOST_AGENT = "advisor"
+
+
+def new_question(topic: str) -> str:
+    """§11.21: a clearly different decision during a meeting."""
+    return f"That's a new question. Shall we finish {topic} first, or park it and start this one?"
+
+
 BUSY = "I'm in the middle of the numbers; give me a moment."  # §5: asked one-to-one while busy in the team's work
 NOTHING_TO_STOP = "The team has already finished, so there's nothing to stop."
 _CHANGE_WORDS = re.compile(
@@ -195,6 +210,8 @@ STOP_QUESTION = "Just to check: shall I stop the team?"  # M7g-2a (brief item 4)
 # as yes ("stop", "restart"); "keep going" counts as no.
 _YES = re.compile(
     r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|correct|right|exactly|that's right|that is right|do it|go ahead|"
+    # §11.22 (F88): the founder's agreement phrases
+    r"(?:i'm |i am |we're |we are |all )?good to go|sounds good|let's do it|let's go|that's fine|that is fine|"
     r"please do|confirm|i did|i do)\b[\s.!,]*)+"
     # M6a carry-over: "Yes, thank you." and "Yes sir." are a yes too.
     r"(?:please|thanks|thank you|sir|stop(?: it| the team)?|restart(?: it)?|ask it|i did)?"
@@ -309,6 +326,11 @@ class Session:
         self.return_after: dict[str, str] = {}  # run -> the paused decision: "Anyway, shall I bring in the team?"
         self.beside: dict[str, str] = {}  # agent -> its one-to-one answer running beside the team's work (§5)
         self.kept_quietly = False  # §11.19: this turn left the closing question; the meeting was kept open quietly
+        # §11.20: the meeting record, the single context every agent turn in the meeting reads (and the transcript)
+        self.record: MeetingRecord | None = None
+        self.voiced = False  # a voice session says this session's lines (and notes them in the record as said)
+        self.scenario_runs: dict[str, str] = {}  # §11.21: run -> the follow-up it answers as a scenario on the record
+        self.team_ran = False  # §11.23: a team has met in this session: "Anyway, shall I bring in the team?" is over
 
     @property
     def talking_to(self) -> str | None:
@@ -402,6 +424,8 @@ class ConversationManager:
         self.global_context = global_context
         self.default_quiet = quiet
         self.sessions: dict[str, Session] = {}
+        # §11.24: data/<workspace>/meetings, where each meeting's record and transcript are written (None: memory only)
+        self.meetings_dir: Path | None = None
 
     # --- sessions --------------------------------------------------------------------------------------------------
     def session(self, session_id: str | None = None) -> Session:
@@ -482,6 +506,7 @@ class ConversationManager:
         solo: str | None = None,
         include: list[str] | None = None,
         lookup: bool = False,
+        meeting: str = "",
     ) -> RunContext:
         session.asked = None  # a new run: whatever was being asked about the old one is over
         session.more = None
@@ -491,6 +516,7 @@ class ConversationManager:
             workspace=self.global_context(),
             recent_turns=session.local.recent(),
             amendment_of=amendment_of,
+            meeting=meeting,
         )
         if agree or solo or lookup:
             run = self.orchestrator.start(
@@ -540,6 +566,10 @@ class ConversationManager:
                     continue
                 if run_id in session.superseded and event.type in ("team.proposed", "team.rejected", "agent.status"):
                     continue  # F55: a proposal paused or replaced before it was said ends without a word
+                if self.spec11 and run is not None and run.solo and event.type in ("team.proposed", "agent.done"):
+                    # §11.20: a one-to-one answer is a turn of the conversation, never a run with a team of its own:
+                    # no "Team: Devil's Advocate.", no "Devil's Advocate is done; writing your answer now."
+                    continue
                 if event.type == "team.proposed" and event.data.get("agree"):
                     self._propose_team(session, run_id, event)
                     continue
@@ -549,6 +579,7 @@ class ConversationManager:
                     agreed_run = self.orchestrator.runs[run_id]
                     roster = [i.type for i in agreed_run.plan.team] if agreed_run.plan is not None else None
                     session.floor.open_round(run_id, objective=agreed_run.message, depth=session.depth, roster=roster)
+                    self._open_record(session, agreed_run)
                     session.agreeing.pop(run_id, None)
                     if session.asked is not None and session.asked.kind == "team" and session.asked.ref == run_id:
                         session.asked = None  # agreed on its panel: the spoken question is over
@@ -701,7 +732,9 @@ class ConversationManager:
             _ready_line(event.data),
         )
         self._remember_answer(session, run_id)
-        offer = self._more_offer(session, run_id) if status in (None, "done") and recap else ""
+        self._record_finished(session, run_id, status)
+        # §11.23: no "Want me to go on?" / "Want me to go through the risks?" after every answer.
+        offer = self._more_offer(session, run_id) if status in (None, "done") and recap and not self.spec11 else ""
         if recap:
             self._say(session, f"{recap} {offer}".strip(), "recap", status=str(status or "done"), offer=offer)
         if status in (None, "done"):
@@ -712,7 +745,8 @@ class ConversationManager:
         focus = session.focus_after.pop(run_id, None)
         paused = session.return_after.pop(run_id, None)
         pending = session.floor.pending
-        if paused and pending is not None and pending.paused and pending.question == paused:
+        returning = not (self.spec11 and session.team_ran)  # §11.23: never once a team has met in this session
+        if paused and returning and pending is not None and pending.paused and pending.question == paused:
             # §5: the plain question has been answered; she returns to the proposal once.
             self._say(session, RETURN_TO_PROPOSAL, kind="resume")  # spoken after the answer, never before it
             session.asked = Asked(kind="resume", text=paused)
@@ -755,6 +789,20 @@ class ConversationManager:
             self._offer_next(session)
         keep = run_id if unanswered is not None else (session.run_id if session.run_id != run_id else None)
         self._close_offers(session, keep=keep)
+
+    def _record_finished(self, session: Session, run_id: str, status: Any) -> None:
+        """§11.20: the meeting's own research goes on the record (findings, options, leading option); a one-to-one
+        answer typed with voice off is noted as said (with voice on, the voice notes it as it is heard)."""
+        record = self.meeting_record(session.id)
+        run = self.orchestrator.runs.get(run_id)
+        if record is None or run is None or run.result is None or status not in (None, "done"):
+            return
+        if run_id == record.meeting_id:
+            record.take_result(run.result)
+        elif run.solo and run_id in session.scenario_runs:
+            record.scenario(run.solo, session.scenario_runs.pop(run_id), run.result.answer)
+        if run.solo and not session.voiced and run.result.answer.strip():
+            record.note(run.solo, run.result.answer, floor=session.floor.holder_state(), run=run_id)
 
     def _more_offer(self, session: Session, run_id: str) -> str:
         """Founder W3: a decision answer ends on ONE offer ("Want me to go through the risks?"), shown and said once.
@@ -873,6 +921,9 @@ class ConversationManager:
         session = self.session(session_id)
         session.local.add("founder", text)
         session.kept_quietly = False
+        record = self.meeting_record(session.id)
+        if record is not None:
+            record.note("founder", text, floor=session.floor.holder_state())
         addressed = boardroom.to_advisor(text) if session.talking_to else None
         if addressed == "":
             return self.talk_to(session.id, "advisor")  # "Back to the Advisor", or her name alone
@@ -885,6 +936,10 @@ class ConversationManager:
             outcome = await self._turn(session, text, spoken)
         if session.kept_quietly and outcome.meeting is None:
             outcome = outcome.model_copy(update={"meeting": "kept"})  # §11.19: kept open on the way out
+        record = self.meeting_record(session.id)
+        if record is not None and not session.voiced and outcome.reply:
+            # Voice off: the reply is what is "said"; with voice on the voice notes each line as it is heard.
+            record.note(outcome.talking_to or session.floor.holder(), outcome.reply, floor=session.floor.holder_state())
         return self._seated(session, outcome)
 
     async def _turn(self, session: Session, text: str, spoken: bool) -> TurnOutcome:
@@ -909,6 +964,12 @@ class ConversationManager:
         seated = self._seat_turn(session, text)
         if seated is not None:
             return seated
+        recalled = self._recall(session, text)
+        if recalled is not None:
+            return recalled
+        follow = self._meeting_follow_up(session, text)
+        if follow is not None:
+            return follow
         if is_leave(text):
             return self._leave(session, running)
         if self._pending_agreement(running) and intent_of(text) == "decision" and talk_target(text) is None:
@@ -1056,6 +1117,8 @@ class ConversationManager:
             return self._deeper_answered(session, asked, text)
         if asked.kind == "cost":
             return self._cost_answered(session, asked, text)
+        if asked.kind == "new_question":
+            return self._new_question_answered(session, asked, text)
         yes = self._yes_no(asked, text)
         if yes is None:
             if is_noise(text):
@@ -1429,7 +1492,10 @@ class ConversationManager:
         # the local model. The owner asked for this agent, so the question itself never waits for an approval.
         one = _instance(agent, text, self.orchestrator.router)
         plan_ = Plan(intent="knowledge", team=[one], planner="talk to one")
-        run = self._start_run(session, text, plan_override=plan_, solo=agent, lookup=True)
+        # §11.20: inside a meeting this is a turn of the meeting, never a new run with its own context: the agent reads
+        # the meeting record (charter, findings, challenge, options, the last turns of talk).
+        meeting = self._record_block(session, agent)
+        run = self._start_run(session, text, plan_override=plan_, solo=agent, lookup=True, meeting=meeting)
         self._count_one_to_one(session, agent, run.run_id, text)
         return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True, talking_to=agent)
 
@@ -1487,6 +1553,158 @@ class ConversationManager:
         return outcome.model_copy(update={"talking_to": "advisor"}) if was else outcome
 
     # --- M7g-2b: the Advisor moderates and closes the meeting (brief items 2, 4) ---------------------------------
+    # --- §11.20: the meeting record ------------------------------------------------------------------------------
+    def _open_record(self, session: Session, run: RunContext) -> None:
+        """The boardroom opens (or a kept meeting continues): the record every agent turn of it reads."""
+        session.team_ran = True
+        record = session.record
+        if record is not None and record.meeting_id == run.run_id:
+            record.floor = session.floor.snapshot()  # a kept meeting continued: the same record goes on
+            return
+        charter = boardroom.charter(run.message, run.plan, None, session.floor.depth).as_dict()
+        session.record = MeetingRecord(
+            meeting_id=run.run_id,
+            objective=run.message,
+            workspace=self.global_context().workspace_id,
+            charter=charter,
+            floor=session.floor.snapshot(),
+            folder=self.meetings_dir,
+        )
+        if run.result is not None:
+            session.record.take_result(run.result)
+        session.record.save()
+
+    def meeting_record(self, session_id: str) -> MeetingRecord | None:
+        """The record of the meeting at the table in this session (None: no meeting)."""
+        session = self.sessions.get(session_id)
+        if session is None or session.record is None or session.floor.seats() is None:
+            return None
+        return session.record
+
+    def note_said(self, session_id: str, speaker: str, text: str, run_id: str | None = None, kind: str = "") -> None:
+        """A line the floor allowed and the voice is saying: it goes on the record and into the transcript."""
+        session = self.sessions.get(session_id)
+        record = self.meeting_record(session_id)
+        if session is None or record is None:
+            return
+        record.floor = session.floor.snapshot()
+        run = self.orchestrator.runs.get(run_id) if run_id else None
+        answered_by = run_id if run is not None and run.solo else None
+        record.note(speaker, text, floor=session.floor.holder_state(), run=answered_by, kind=kind)
+
+    def _recall(self, session: Session, text: str) -> TurnOutcome | None:
+        """§11.20: "Repeat what you said" / "What did the Financial Analyst say?" are answered from the record, by the
+        one who holds the floor (the agent itself repeats its own words, in its own voice). Never a new run."""
+        record = self.meeting_record(session.id)
+        if record is None or not self.spec11:
+            return None
+        recalled = record.recall(text, session.floor.talking_to, self.agent_named)
+        if recalled is None:
+            return None
+        who, words = recalled
+        rules = Classified(kind="answerable_now", by="rules")
+        if who == HOST_AGENT:
+            return self._reply(session, rules, words, session.run_id)
+        self._say(session, words, kind="record", speaker=who)
+        if not session.voiced:
+            record.note(who, words, floor=session.floor.holder_state())
+        outcome = self._reply(session, rules, "", session.run_id)
+        return outcome.model_copy(update={"talking_to": who, "spoken": words})
+
+    @staticmethod
+    def _decision_words(text: str, one_to_one: bool = False) -> bool:
+        """A decision said in the meeting. In a one-to-one only what the agent could not answer alone counts (as the
+        one-to-one rule has it): "Where should I go on holiday?" is that agent's question."""
+        if thinking_of(text) or is_decision_question(text):
+            return True
+        return not one_to_one and intent_of(text) == "decision"
+
+    def _follow_up_words(self, session: Session, text: str) -> bool:
+        """A turn that asks about a decision: a decision itself, "What about two people?", "What if rent is higher?".
+        In a one-to-one, a "what if" / "what about" is that agent's to answer (it reads the record), not a hand-over."""
+        if talk_target(text) is not None or self.talk_request(text) is not None:
+            return False
+        if boardroom.meeting_command(text) is not None or is_leave(text):
+            return False
+        if self._decision_words(text, one_to_one=session.floor.talking_to is not None) or _INSTEAD.search(text):
+            return True
+        return session.floor.talking_to is None and bool(_WHAT_IF.match(text) or _WHAT_ABOUT.match(text))
+
+    def _related(self, session: Session, text: str, objective: str) -> bool:
+        """§11.21: the follow-up refines the decision at the table: it shares its subject ("Dubai", "office", "hire"),
+        or it varies what was just discussed ("What about two people?", "What if rent is higher?", "… instead")."""
+        named = meet.place_in(text)
+        if named and named.lower() not in objective.lower():
+            return False  # another place is another decision
+        topic = self._meeting_topic(session)
+        if self._on_topic(text, objective) or (topic and self._on_topic(text, topic)):
+            return True
+        if _REFERS_BACK.search(text) or _WHAT_IF.match(text) or _WHAT_ABOUT.match(text) or _INSTEAD.search(text):
+            return True  # "Can we afford it?", "What about two people?": about what is on the table
+        return not self._decision_words(text)  # a decision with a subject of its own is a new question
+
+    def _meeting_follow_up(self, session: Session, text: str) -> TurnOutcome | None:
+        """§11.21 (F85): in an open meeting, a follow-up on the same decision stays in the meeting: the right agent
+        answers it as a scenario on the same record, the team stays seated, and nothing new is proposed. Only a clearly
+        different decision gets "That's a new question. Shall we finish Dubai first, or park it and start this one?"."""
+        floor = session.floor
+        record = self.meeting_record(session.id)
+        if not self.spec11 or record is None or floor.state not in (FloorState.ROUND, FloorState.AGENT):
+            return None
+        if session.asked is not None or not self._follow_up_words(session, text):
+            return None
+        rules = Classified(kind="answerable_now", by="rules")
+        if not self._related(session, text, record.objective):
+            session.asked = Asked(kind="new_question", ref=record.meeting_id, text=text)
+            return self._reply(session, rules, new_question(self._short_topic(session, record)), session.run_id)
+        seated = floor.seats() or []
+        agent = boardroom.owner_of(text, seated) or (
+            "financial_analyst" if "financial_analyst" in seated or not seated else seated[0]
+        )
+        was = floor.talking_to
+        floor.talk_to(agent, handed=True)  # the floor passes to the agent whose part it is; the team stays seated
+        running = self._running(session)
+        if running is not None and running.run_id == floor.meeting:
+            outcome = self._beside_team(session, running, text)  # the meeting's own research is still finishing
+        else:
+            self._drop_previous(session, running, agent)
+            outcome = self._ask_one(session, text)
+        if outcome.run_id and outcome.started_run:
+            session.scenario_runs[outcome.run_id] = text
+        reply = "" if was == agent else boardroom.hand_over(agent)
+        return outcome.model_copy(update={"reply": reply, "talking_to": agent, "kind": "answerable_now"})
+
+    def _short_topic(self, session: Session, record: MeetingRecord) -> str:
+        place = meet.place_in(record.objective)
+        if place:
+            return place
+        topic = self._meeting_topic(session) or _topic(record.objective)
+        return f"the {topic}" if topic and not topic.lower().startswith("the ") else (topic or "this one")
+
+    def _new_question_answered(self, session: Session, asked: Asked, text: str) -> TurnOutcome | None:
+        """ "Shall we finish Dubai first, or park it and start this one?": finish keeps the meeting as it is; park keeps
+        it open (it can be continued) and the new decision starts its own journey."""
+        words = plain(text)
+        rules = Classified(kind="answerable_now", by="rules")
+        record = self.meeting_record(session.id)
+        topic = self._short_topic(session, record) if record is not None else "this one"
+        if PARK_IT.search(words):
+            meeting = self.orchestrator.runs.get(session.floor.meeting or "")
+            if meeting is not None:
+                self.kept_meeting = (meeting.run_id, meeting.message, session.floor.depth or session.depth)
+            session.floor.closed()
+            session.floor.wake()
+            outcome = self._agree(session, asked.text)
+            reply = f"Okay, I'll park {topic}; you can continue it any time. {outcome.reply}".strip()
+            return outcome.model_copy(update={"reply": reply, "meeting": "kept"})
+        if FINISH_FIRST.search(words) or _NO.match(words):
+            return self._reply(session, rules, f"Okay, let's finish {topic} first.", session.run_id)
+        return None  # not an answer: the turn is taken as itself
+
+    def _record_block(self, session: Session, agent: str) -> str:
+        record = self.meeting_record(session.id)
+        return record.prompt_block(agent) if record is not None else ""
+
     def _meeting_run(self, session: Session) -> RunContext | None:
         if not session.floor.in_meeting or session.floor.meeting is None:
             return None
@@ -1680,6 +1898,7 @@ class ConversationManager:
         session.floor.wake()
         roster = [i.type for i in run.plan.team] if run.plan is not None else []
         session.floor.open_round(run.run_id, run.message, kept[2], roster=roster)  # §11.15: the same team re-seated
+        self._open_record(session, run)
         session.floor.wait_for_owner(run.run_id, "continue")
         session.run_id = session.decision_run_id = run.run_id
         self.kept_meeting = None
@@ -1766,7 +1985,7 @@ class ConversationManager:
         outcome = await self._turn_when_idle(session, text, spoken)
         if outcome.run_id and outcome.started_run:
             session.return_after[outcome.run_id] = question
-        else:
+        elif not (self.spec11 and session.team_ran):  # §11.23: not once a team has met in this session
             session.asked = Asked(kind="resume", text=question)
             reply = f"{outcome.reply} {RETURN_TO_PROPOSAL}".strip()
             outcome = outcome.model_copy(update={"reply": reply})
@@ -1837,7 +2056,8 @@ class ConversationManager:
             # §1.2: she restates the decision and offers the team; nothing is proposed or run before a clear yes.
             session.deeper[run_id] = event
             line = session.agreeing.get(run_id) or meet.restate(self.orchestrator.runs[run_id].message).line
-            text = f"{line} {DEEPER}" if mode == "offer" else RETURN_TO_PROPOSAL
+            offer = mode == "offer" or (self.spec11 and session.team_ran)  # §11.23: no "Anyway, …" after a meeting
+            text = f"{line} {DEEPER}" if offer else RETURN_TO_PROPOSAL
             session.asked = Asked(kind="deeper", ref=run_id)
             self._say(session, text, kind="deeper")
             return

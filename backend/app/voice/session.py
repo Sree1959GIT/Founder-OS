@@ -237,6 +237,7 @@ class _Say:
     hand: str | None = None  # §11.5: this agent raises a hand while the line is heard
     gives: str | None = None  # §11.5: the Advisor gives this raised hand the floor with this line
     card: dict[str, Any] | None = None  # §11.18: what the speaker presents (engine figures, source, key points)
+    kind: str = ""  # the agenda line's kind (report, challenge, reply…), for the meeting record (§11.20)
 
 
 @dataclass
@@ -350,6 +351,7 @@ class VoiceSession:
 
     # ------------------------------------------------------------------------------------------------ lifecycle
     async def start(self) -> None:
+        self.manager.session(self.session_id).voiced = True  # §11.20: lines are noted in the record as they are said
         if self.config.spec11:
             self.manager.owner_name = self._owner_name
             self.manager.session(self.session_id).floor.one_to_one_s = self.config.one_to_one_s
@@ -1251,8 +1253,8 @@ class VoiceSession:
         held, self._agenda_held = self._agenda_held, []
         self._moderating = None
         floor = self.manager.session(self.session_id).floor
-        if not held or not floor.in_meeting:
-            return
+        if not held or not floor.in_meeting or floor.state.value not in ("round", "agent"):
+            return  # (closing or closed: the held agenda is over, never said after "Thanks, let's close.")
         for s in held:  # the agenda resumes where it was (§4); raised hands are served in it
             self._says.put_nowait(dataclasses.replace(s, epoch=self.epoch))
 
@@ -1520,6 +1522,7 @@ class VoiceSession:
                 hand=item.hand,
                 gives=item.gives,
                 card=item.card,
+                kind=item.kind,
             )
         for line in [] if table else spoken.lead:
             if line != said_early:
@@ -1547,7 +1550,8 @@ class VoiceSession:
             reminder = f"{change.id}:reminder"
             if not self._change_out(reminder):
                 await self._say("answer", change_reminder(change.text), run_id, turn, change=reminder)
-        elif spoken.more and not waiting and not run.solo and not table:
+        elif spoken.more and not waiting and not run.solo and not table and not self.config.spec11:
+            # §11.23: no "Want me to go through the risks?" after every answer (the owner asks for more).
             # One question at a time: a queued question's offer comes first. §5 (F59): a one-to-one answer never ends
             # on "Want me to go on?"; the owner simply asks the agent the next thing. A meeting ends on its own
             # question (§4: decide, ask more, or park it), so no offer follows it.
@@ -1600,6 +1604,7 @@ class VoiceSession:
         hand: str | None = None,
         gives: str | None = None,
         card: dict[str, Any] | None = None,
+        kind: str = "",
     ) -> None:
         if self.quiet or not text.strip():
             return
@@ -1636,6 +1641,7 @@ class VoiceSession:
             hand,
             gives,
             card,
+            kind,
         )
         new = [item]
         if self.config.spec11 and not self._model_noticed and lane == "conversation" and speaker == HOST and not intro:
@@ -1676,6 +1682,9 @@ class VoiceSession:
             if allowed != item.text:
                 item = dataclasses.replace(item, text=allowed, spoken="")
                 spoken = for_speech(allowed)
+            # §11.20, §11.24: what is said goes on the meeting record and into its transcript.
+            if not item.intro:  # the introductions are not part of the meeting's talk
+                self.manager.note_said(self.session_id, item.speaker, item.text, item.run_id, item.kind)
             self._current = item
             try:
                 await self._speak(item, spoken)
@@ -2063,8 +2072,9 @@ class VoiceSession:
             kind = event.data.get("kind") if event.type == "narration" else None
             if kind == "talk":
                 continue  # said right after the Advisor's hand-over line (`_talk_opening`), never before it
-            if kind == "busy":
-                # §5: the agent itself says it is busy in the team's work, in its own voice.
+            if kind in ("busy", "record"):
+                # §5: the agent itself says it is busy in the team's work, in its own voice. §11.20: an agent repeats
+                # what it said, from the meeting record, in its own voice.
                 speaker = str(event.data.get("speaker") or HOST)
                 await self._say(
                     "conversation",

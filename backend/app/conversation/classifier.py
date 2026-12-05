@@ -230,7 +230,7 @@ _TALK_TO = re.compile(
     _LEAD_IN + r"(?:(?:actually|well|sorry)[,\s]+)?"
     r"(?:i(?:'d| would)?\s+(?:just\s+|really\s+|now\s+)?(?:want|like|need)\s+to|i(?:'d| would) like to|can i|could i|"
     r"may i|let me|i want to|i wanna|put me through to|bring me|give me)\s+(?:just\s+|now\s+|quickly\s+)?"
-    r"(?:speak|talk|have a word|chat|a word)\s+(?:to|with)\s+(?:just\s+)?(?:the\s+|our\s+|my\s+|your\s+)?"
+    r"(?:speak|talk|have a word|chat|a word)\s+(?:to|with)\s+(?:just\s+)?(?:the\s+|our\s+|my\s+|your\s+|an?\s+)?"
     r"(?P<who>[^.!?]+?)[\s.!?]*$",
     re.I,
 )

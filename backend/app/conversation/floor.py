@@ -282,6 +282,10 @@ class Floor:
         """Who holds the floor: the name the LIVE bar shows."""
         return self.agent if self.state is FloorState.AGENT and self.agent else HOST
 
+    def holder_state(self) -> str:
+        """The floor state as the transcript writes it: "AGENT(devils_advocate)", "ROUND", "CLOSING"…"""
+        return f"AGENT({self.agent})" if self.state is FloorState.AGENT and self.agent else self.state.name
+
     def may_speak(self, speaker: str) -> bool:
         """CLOSED: no agent speaks again until a new meeting (the Advisor still may)."""
         return not (self.state is FloorState.CLOSED and speaker != HOST)
