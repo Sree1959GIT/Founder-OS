@@ -62,6 +62,7 @@ class Line:
     spoken: str = ""
     hand: str | None = None  # §11.5: this agent raises a hand while the line is heard (✋ on its face)
     gives: str | None = None  # §11.5: the Advisor gives this raised hand the floor ("…, you had a point?")
+    card: dict[str, Any] | None = None  # §11.18: the presenter card shown beside the speaker while this line is heard
 
 
 def wants_to_close(text: str) -> bool:
@@ -158,6 +159,51 @@ def _said(sentence: str, currency: str) -> str:
 def finding(agent: Any, currency: str = "USD") -> list[str]:
     """What the agent reports at the table: its first one or two statements."""
     return statements(agent)[:2]
+
+
+MAX_CARD_FIGURES = 3
+MAX_CARD_POINTS = 3
+
+
+def presenter_card(agent: Any) -> dict[str, Any] | None:
+    """§11.18 (F81): what the agent presents while it speaks: its figures exactly as the engine gave them (value and
+    unit, from its metric cards, never from the model's words), their source, and up to three key points (its own
+    checked sentences). None when it has nothing to show."""
+    figures: list[dict[str, Any]] = []
+    sources: list[str] = []
+    for artifact in getattr(agent, "artifacts", []) or []:
+        data = getattr(artifact, "data", {}) or {}
+        if getattr(artifact, "kind", "") == "metric_card" and data.get("value") is not None:
+            if len(figures) < MAX_CARD_FIGURES:
+                figures.append(
+                    {
+                        "label": str(data.get("label") or getattr(artifact, "title", "")),
+                        "value": data["value"],
+                        "unit": str(data.get("unit") or ""),
+                        "as_of": str(data.get("as_of") or ""),
+                    }
+                )
+            lineage = data.get("lineage") or {}
+            files = lineage.get("source_files") if isinstance(lineage, dict) else None
+            period = lineage.get("period") if isinstance(lineage, dict) else None
+            for name in files or []:
+                label = f"{name} ({period})" if period else str(name)
+                if label not in sources:
+                    sources.append(label)
+    for citation in getattr(agent, "citations", []) or []:
+        label = str(getattr(citation, "heading", "") or getattr(citation, "path", ""))
+        if label and label not in sources:
+            sources.append(label)
+    points = [s for s in statements(agent) if not _DISCLAIMER.search(s)][:MAX_CARD_POINTS]
+    if not figures and not points:
+        return None
+    return {
+        "speaker": getattr(agent, "type", ""),
+        "title": getattr(agent, "name", ""),
+        "figures": figures,
+        "source": " · ".join(sources[:2]) if sources else "",
+        "points": points,
+    }
 
 
 def reporters(result: Any) -> list[Any]:
@@ -468,6 +514,32 @@ def you_had_a_point(agent: str) -> str:
     return f"{name_of(agent)}, you had a point?"
 
 
+def hand_over_to(agent: str) -> str:
+    """§11.16 (F80): every talk-to request, in any phrasing and from any state: "Sure, I'll hand over to <agent>." """
+    from app.conversation.agree import the
+
+    return f"Sure, I'll hand over to {the(name_of(agent))}."
+
+
+BACK_AT_TABLE = "Everyone's back at the table."  # §11.15: "bring the others back", no re-introductions
+ALL_SEATED = "Everyone's already at the table."
+# §11.15: "Bring the others back", "I want the other members here", "get the entire team in", "I want other members in
+# the board room": restore the members missing from the table.
+BRING_BACK = re.compile(
+    r"\b(?:bring|get|call|have|want|need|put|let)\b.{0,25}?\b(?:(?:all\s+)?(?:the\s+)?others?|other\s+"
+    r"(?:members|agents|advisors|people)|everyone|everybody|(?:the\s+)?(?:entire|whole|full|rest\s+of\s+the)\s+team|"
+    r"all\s+(?:the\s+)?(?:members|agents|advisors)|the\s+team)\b.{0,25}?\b(?:back|in|here|boardroom|board\s+room|room|"
+    r"table|to\s+join|join(?:\s+us)?)\b",
+    re.I,
+)
+SEAT_CHANGE = re.compile(
+    r"^(?:(?:ok(?:ay)?|so|and|please|also)[,\s]+)*(?:can you\s+|could you\s+|let's\s+)?(?P<act>add|bring in|invite|"
+    r"drop|remove|dismiss|let go of)\s+(?:the\s+|our\s+)?(?P<who>[^.!?,]+?)(?:\s+(?:to|from)\s+(?:the\s+)?"
+    r"(?:meeting|table|team|boardroom|board room))?[\s.!?]*$",
+    re.I,
+)
+
+
 def would_like_to_ask(owner: str, agent: str) -> str:
     """§11.5: the owner taps a face during the meeting: "Sreedhar would like to ask the Librarian…"."""
     from app.conversation.agree import the
@@ -515,7 +587,7 @@ def agenda_lines(
         lines.append(Line(HOST, call, "call"))
         report = " ".join(finding(agent, currency))
         hand = "devils_advocate" if agent.type == target else None
-        lines.append(Line(agent.type, report, "report", _said(report, currency), hand=hand))
+        lines.append(Line(agent.type, report, "report", _said(report, currency), hand=hand, card=presenter_card(agent)))
         rest = [s for s in statements(agent) if s not in said and not _DISCLAIMER.search(s)]
         why = next((s for s in rest if _FOLLOW_HINT.search(s)), None)
         if why is not None and not followed and hand is None:

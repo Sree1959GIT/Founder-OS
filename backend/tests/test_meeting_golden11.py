@@ -111,7 +111,7 @@ async def test_g14_talk_from_home_goes_to_the_boardroom_and_the_team_stays_seate
     try:
         await asyncio.sleep(0.05)
         await say(session, "Can I speak to Market Scout?")
-        await said_after(wire, 0, lambda t: t == meet.to_boardroom("market_scout"), 15)
+        await said_after(wire, 0, lambda t: t == f"{boardroom.hand_over_to('market_scout')} {meet.to_boardroom('market_scout')}", 15)
         moved = [m for m in wire.of("turn") if m["outcome"].get("talking_to") == "market_scout"]
         assert moved and moved[-1]["outcome"]["go_to"] == "boardroom"  # the app moves there
         await say(session, "Back to the Advisor")
@@ -120,7 +120,7 @@ async def test_g14_talk_from_home_goes_to_the_boardroom_and_the_team_stays_seate
         team = floor.meeting
         mark = len(texts(wire))
         await session.control({"type": "talk_to", "agent": "librarian"})
-        await said_after(wire, mark, lambda t: t == boardroom.would_like_to_ask("Sreedhar", "librarian"), 15)
+        await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("librarian"), 15)
         turns = [m for m in wire.of("turn") if m["outcome"].get("talking_to") == "librarian"]
         assert turns and turns[-1]["outcome"]["go_to"] is None  # already in the room
         assert turns[-1]["outcome"].get("meeting") is None  # nobody leaves the table
@@ -172,7 +172,7 @@ async def test_g16_raised_hand_then_owner_tap_overrides_it(finance: Any, policy:
         assert "devils_advocate" in floor.hands
         mark = len(texts(wire))
         await session.control({"type": "talk_to", "agent": "librarian"})  # the owner taps the Librarian
-        await said_after(wire, mark, lambda t: t == boardroom.would_like_to_ask("Sreedhar", "librarian"), 15)
+        await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("librarian"), 15)
         asked = len(texts(wire))
         await say(session, "What did we decide last time?")
         await wait_for(lambda: any(who == "librarian" for who, _ in says(wire)[asked:]), 15)
@@ -450,7 +450,7 @@ async def test_a_long_one_to_one_brings_one_moderation_question(finance: Any, po
         floor = manager.session(session.session_id).floor
         await wait_for(lambda: any(t == "Librarian, what do we know?" for t in texts(wire)), 60)
         await session.control({"type": "talk_to", "agent": "librarian"})  # others still have findings to give
-        await said_after(wire, 0, lambda t: t == boardroom.would_like_to_ask("Sreedhar", "librarian"), 15)
+        await said_after(wire, 0, lambda t: t == boardroom.hand_over_to("librarian"), 15)
         mark = len(texts(wire))
         await say(session, "What did we decide last time?")
         await said_after(wire, mark, lambda t: t.startswith("We still have "), 20)

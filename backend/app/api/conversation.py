@@ -55,6 +55,13 @@ async def quiet(session_id: str, body: QuietRequest, manager: ManagerDep) -> dic
     return {"session_id": session_id, "quiet": manager.set_quiet(session_id, body.quiet).quiet}
 
 
+@router.post("/conversation/{session_id}/left")
+async def left(session_id: str, manager: ManagerDep) -> TurnOutcome | None:
+    """MEETING_SPEC §11.19: the owner left the boardroom. During "memo or keep open?" the meeting is kept open quietly;
+    otherwise nothing changes (null)."""
+    return manager.left_meeting(session_id)
+
+
 @router.post("/conversation/{session_id}/amendments/{amendment_id}")
 async def answer_amendment(
     session_id: str, amendment_id: str, body: AnswerRequest, manager: ManagerDep

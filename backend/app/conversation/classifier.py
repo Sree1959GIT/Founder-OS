@@ -253,6 +253,30 @@ _THINKING = re.compile(
 )
 
 
+# §11.16 (F80): "Let me ask Market Scout about rents", "Can I ask the Librarian …": the words after the verb, whose
+# first few words name the agent (resolved by the conversation manager) and the rest is the question for it.
+_ASK_ONE = re.compile(
+    _LEAD_IN + r"(?:(?:actually|well|sorry|ok(?:ay)?)[,\s]+)?"
+    r"(?:let me|can i|could i|may i|i(?:'d| would) like to|i want to|i wanna|i need to)\s+(?:just\s+|quickly\s+)?"
+    r"(?:ask|hear from|turn to|go to|bring in)\s+(?P<rest>.+)$",
+    re.I,
+)
+# "Market Scout, what about rents?" / "Devil's Advocate: …": an agent addressed by name.
+_ADDRESS = re.compile(r"^(?:(?:hey|ok(?:ay)?|so|and|now)[,\s]+)?(?P<who>[^,:;.!?]{3,40})\s*[,:;]\s*(?P<rest>.*)$")
+
+
+def ask_words(text: str) -> str | None:
+    """ "Let me ask Market Scout about rents" -> "Market Scout about rents". None: not that form."""
+    match = _ASK_ONE.match(text.strip().replace("\u2019", "'"))
+    return match["rest"].strip() if match else None
+
+
+def addressed(text: str) -> tuple[str, str] | None:
+    """ "Market Scout, what about rents?" -> ("Market Scout", "what about rents?"). None: not that form."""
+    match = _ADDRESS.match(text.strip().replace("\u2019", "'"))
+    return (match["who"].strip(), match["rest"].strip()) if match else None
+
+
 def talk_target(text: str) -> str | None:
     """ "I just want to speak to the Financial Analyst" -> "Financial Analyst". None: not a request to talk to one."""
     match = _TALK_TO.match(text.strip())

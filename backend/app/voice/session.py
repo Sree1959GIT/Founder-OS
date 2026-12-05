@@ -44,6 +44,7 @@ from app.conversation.classifier import by_rules as lane_rules
 from app.conversation.classifier import intent_of, is_filler, is_noise, plain
 from app.conversation.floor import finish_answer, finish_or_stop
 from app.conversation.manager import ConversationManager, change_reminder
+from app.profile import Profile
 from app.voice import boardroom
 from app.voice.audio import FRAME_MS, IN_RATE, OUT_RATE, FrameBuffer, float_to_pcm16, pcm16_to_float, rms
 from app.voice.cast import HOST
@@ -89,6 +90,15 @@ ON_SCREEN = "I've put that on screen."  # before §11.8 only
 SCRIPTED = ("open", "call", "note", "phase", "decide", "options", "follow_up", "give", "concur")
 SILENCE_ASK = "Anything else you'd like to discuss on this?"  # §11.8
 MODEL_LOCAL = "Everything runs locally on our server."  # §11.1
+GREETING_START = re.compile(r"^(?:good (?:morning|afternoon|evening|day)|welcome|hello|hi)\b", re.I)  # §11.14
+
+
+def _first_sentence(text: str) -> tuple[str, str]:
+    """ "Good afternoon, Sreedhar. Would you like …?" -> ("Good afternoon, Sreedhar.", "Would you like …?")."""
+    parts = re.split(r"(?<=[.!?])\s+", text.strip(), maxsplit=1)
+    return parts[0], parts[1] if len(parts) > 1 else ""
+
+
 KEPT_FOR_LATER = "Okay, it stays open for later."
 CARRY_ON = re.compile(
     r"\b(carry on|keep going|go on|continue|let (?:him|her|them|me) (?:go on|continue|finish))\b", re.I
@@ -226,6 +236,7 @@ class _Say:
     script: bool = False  # a fixed line of the agenda ("Market Scout?"): never taken for a repeated answer
     hand: str | None = None  # §11.5: this agent raises a hand while the line is heard
     gives: str | None = None  # §11.5: the Advisor gives this raised hand the floor with this line
+    card: dict[str, Any] | None = None  # §11.18: what the speaker presents (engine figures, source, key points)
 
 
 @dataclass
@@ -454,12 +465,22 @@ class VoiceSession:
             # M7g-2a (brief item 3): a face tapped. Only that agent comes; the Advisor's face brings her back.
             if self.config.spec11:
                 await self._hold_agenda(str(message["agent"]))
+                await self._drop_others(str(message["agent"]))  # §11.16: never the previous agent
             outcome = self.manager.talk_to(self.session_id, str(message["agent"]))
             await self._emit({"type": "turn", "text": "", "outcome": outcome.model_dump(mode="json")})
             if self.config.spec11 and outcome.talking_to == "advisor":
                 self._resume_agenda()
             await self._say("conversation", outcome.reply, None, None, keep=True, first=True)
             await self._talk_opening(outcome.talking_to, None)
+        elif kind == "left_boardroom" and self.config.spec11:
+            # §11.19: the owner left the boardroom. During "memo or keep open?" the meeting is kept open quietly.
+            outcome = self.manager.left_meeting(self.session_id)
+            if outcome is not None:
+                if self._close_remind is not None:
+                    self._close_remind.cancel()
+                    self._close_remind = None
+                await self._interrupt("left")  # the closing completes quietly
+                await self._emit({"type": "turn", "text": "", "outcome": outcome.model_dump(mode="json")})
         elif kind == "greet":
             hour = message.get("hour")
             place = "boardroom" if message.get("place") == "boardroom" else "home"
@@ -1123,6 +1144,23 @@ class VoiceSession:
             return str(getattr(self.manager.global_context(), "currency", "") or "USD")
         return "USD"
 
+    def _greeting_first(self, item: _Say) -> list[_Say]:
+        """§11.14: the Advisor's first line of the session: her greeting by name, then the model notice, then the rest
+        of what she was about to say. A first line that is not a greeting gets "Hello, <name>." in front of it."""
+        notice = dataclasses.replace(item, text=self.model_notice(), spoken="", offer=None, change=None)
+        first, rest = _first_sentence(item.text)
+        if GREETING_START.match(first):
+            spoken_first, spoken_rest = _first_sentence(item.spoken) if item.spoken else ("", "")
+            greeting = dataclasses.replace(item, text=first, spoken=spoken_first, offer=None, change=None)
+            after = [dataclasses.replace(item, text=rest, spoken=spoken_rest)] if rest else []
+            return [greeting, notice, *after]
+        try:
+            line = named("Hello, {name}.", self.meeting.profiles.load())
+        except Exception:  # no profile store: the greeting without a name
+            line = named("Hello, {name}.", Profile())
+        hello = dataclasses.replace(item, text=line.text, spoken=line.spoken, offer=None, change=None)
+        return [hello, notice, item]
+
     def model_notice(self) -> str:
         """§11.1: which model is in use, said once per session by the Advisor."""
         router = self.manager.orchestrator.router
@@ -1139,6 +1177,7 @@ class VoiceSession:
         talking = outcome.talking_to
         if talking and talking != "advisor" and outcome.reply:
             await self._hold_agenda(talking)
+            await self._drop_others(talking)  # §11.16: never the previous agent
         elif talking == "advisor":
             self._resume_agenda()
         if outcome.run_id and outcome.started_run:
@@ -1188,6 +1227,25 @@ class VoiceSession:
         for s in cut:
             if not (s.run_id == meeting and s.lane == "answer"):
                 self._says.put_nowait(dataclasses.replace(s, epoch=self.epoch))
+
+    async def _drop_others(self, agent: str) -> None:
+        """§11.16 (F80): at a hand-over, what another agent still has to say (its one-to-one answer, queued or being
+        said) is dropped: after "Sure, I'll hand over to <agent>." only that agent speaks. The agenda's own lines were
+        set aside by `_hold_agenda` and are kept."""
+
+        def other(s: _Say) -> bool:
+            return s.speaker not in (HOST, agent) and not s.intro and s.epoch == self.epoch
+
+        playing = [s for _, s in self._playing] + ([self._current] if self._current is not None else [])
+        if any(other(s) for s in playing):
+            cut = await self._interrupt("hand-over")
+            for s in cut:
+                if not other(dataclasses.replace(s, epoch=self.epoch)):
+                    self._says.put_nowait(dataclasses.replace(s, epoch=self.epoch))
+            return
+        for s in _drain(self._says):
+            if not other(s):
+                self._says.put_nowait(s)
 
     def _resume_agenda(self) -> None:
         held, self._agenda_held = self._agenda_held, []
@@ -1461,6 +1519,7 @@ class VoiceSession:
                 script=fixed,
                 hand=item.hand,
                 gives=item.gives,
+                card=item.card,
             )
         for line in [] if table else spoken.lead:
             if line != said_early:
@@ -1540,6 +1599,7 @@ class VoiceSession:
         script: bool = False,
         hand: str | None = None,
         gives: str | None = None,
+        card: dict[str, Any] | None = None,
     ) -> None:
         if self.quiet or not text.strip():
             return
@@ -1575,12 +1635,14 @@ class VoiceSession:
             script,
             hand,
             gives,
+            card,
         )
         new = [item]
         if self.config.spec11 and not self._model_noticed and lane == "conversation" and speaker == HOST and not intro:
-            # §11.1: once per session, with her first line, the Advisor says which model is in use.
+            # §11.1: once per session, with her first line, the Advisor says which model is in use. §11.14 (F78): that
+            # first line greets the owner by name, and the notice follows it as a short second sentence.
             self._model_noticed = True
-            new = [dataclasses.replace(item, text=self.model_notice(), spoken="", offer=None, change=None), item]
+            new = self._greeting_first(item)
         # A reply to what the founder just said comes before narration that was waiting for them to finish.
         for s in [*new, *waiting] if first else [*waiting, *new]:
             self._says.put_nowait(s)
@@ -1695,6 +1757,7 @@ class VoiceSession:
                 "starts_in_ms": round(starts_in * 1000),
                 "hand": item.hand,
                 "gives": item.gives,
+                "card": item.card,  # §11.18: shown beside the speaker's face while this line is heard
                 "lane": item.lane,
                 "text": item.text,
                 "run_id": item.run_id,

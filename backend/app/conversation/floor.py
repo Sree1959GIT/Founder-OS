@@ -14,6 +14,10 @@ MEETING_SPEC §11 extends the same machine rather than adding side rules: raised
 when the current speaker finishes; the owner's tap always wins), the agenda waiting for the owner's answer before
 the options (concurrence, or "continue the meeting"), time-aware moderation of a long one-to-one, and total silence
 once "Thank you, everyone." has been said, until the owner starts something new.
+
+§11.15 (F79): the floor also holds the meeting's ROSTER, the agreed team seated at the table. The screen seats only
+the roster, never whichever run is speaking: a one-to-one, a presentation or a hand-over changes who holds the floor,
+not who sits at the table. Seats change only when the owner adds or removes members, and on close.
 """
 
 from __future__ import annotations
@@ -122,6 +126,9 @@ class Floor:
     # §11.11: "Thank you, everyone." is on its way (lines before it may still be said), then total silence
     hush_pending: bool = False
     hushed: bool = False
+    # §11.15: the agreed team (agent types, in seat order) and who of it is seated now. Empty: no meeting at the table
+    team: list[str] = field(default_factory=list)
+    roster: list[str] = field(default_factory=list)
 
     # ------------------------------------------------------------------------------------------------ transitions
     def talk_to(self, agent: str, *, handed: bool = False) -> None:
@@ -153,8 +160,12 @@ class Floor:
         self.pending = None
         self.approved = True
 
-    def open_round(self, run_id: str, objective: str = "", depth: str = "quick") -> None:
+    def open_round(
+        self, run_id: str, objective: str = "", depth: str = "quick", roster: list[str] | None = None
+    ) -> None:
         """The boardroom opens on an agreed decision: ROUND, the Advisor gives the turns."""
+        if roster is not None:
+            self.seat_team(roster)
         self.meeting, self.objective, self.depth = run_id, objective or self.objective, depth or "quick"
         self.state, self.agent, self.handed = FloorState.ROUND, None, False
         self.round_started = self.clock()
@@ -174,6 +185,45 @@ class Floor:
         self.meeting, self.pending, self.closing_asked = None, None, None
         self.approved = False
         self.hands, self.waiting, self.agent_since = [], None, None
+        self.team, self.roster = [], []  # §11.15: on close the team leaves the table
+
+    # ------------------------------------------------------------------------------------------- §11.15 roster
+    def seat_team(self, team: list[str]) -> None:
+        """The agreed team takes its seats (agreement, or a kept meeting continued)."""
+        seated = [a for a in dict.fromkeys(team) if a and a != HOST]
+        self.team, self.roster = list(seated), list(seated)
+
+    def add_member(self, agent: str) -> bool:
+        """The owner adds a member: it joins the table (and the team). False: already seated, or no meeting."""
+        if not self.roster or agent == HOST or agent in self.roster:
+            return False
+        self.roster.append(agent)
+        if agent not in self.team:
+            self.team.append(agent)
+        return True
+
+    def remove_member(self, agent: str) -> bool:
+        """The owner removes a member: it leaves the table (it can be brought back). False: not seated."""
+        if agent not in self.roster:
+            return False
+        self.roster.remove(agent)
+        if self.agent == agent and self.state is FloorState.AGENT:
+            self.back()
+        return True
+
+    def restore(self) -> list[str]:
+        """ "Bring the others back": every agreed member missing from the table sits down again, in seat order, with no
+        re-introductions. Returns the members who came back."""
+        missing = [a for a in self.team if a not in self.roster]
+        self.roster = [a for a in self.team if a in self.roster or a in missing]
+        return missing
+
+    def seats(self) -> list[str] | None:
+        """Who sits at the table besides the Advisor: the roster while a meeting is at the table, None outside one (the
+        boardroom then shows the full roster). Never derived from whoever is speaking."""
+        if not self.roster or self.state is FloorState.CLOSED:
+            return None
+        return list(self.roster)
 
     # ------------------------------------------------------------------------------------------- §11 extensions
     def raise_hand(self, agent: str) -> None:
@@ -311,4 +361,5 @@ class Floor:
             "keep_going": self.keep_going,
             "hands": list(self.hands),
             "waiting": self.waiting[1] if self.waiting else None,
+            "seats": self.seats(),
         }
