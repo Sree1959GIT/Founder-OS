@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from app.agents import role_cards
@@ -60,6 +60,8 @@ class Line:
     text: str
     kind: str  # call | report | challenge | reply | sum_up
     spoken: str = ""
+    hand: str | None = None  # §11.5: this agent raises a hand while the line is heard (✋ on its face)
+    gives: str | None = None  # §11.5: the Advisor gives this raised hand the floor ("…, you had a point?")
 
 
 def wants_to_close(text: str) -> bool:
@@ -447,3 +449,147 @@ def hand_over(agent: str) -> str:
     """The founder's interruption goes to the Advisor first; she hands it to its owner (brief item 2)."""
     name = name_of(agent)
     return f"That's one for {name}." if "advocate" in agent else f"That's one for the {name}."
+
+
+# --- MEETING_SPEC §11: dialogue, raised hands, concurrence before conclusions --------------------------------------
+_FOLLOW_HINT = re.compile(r"\b(if|unless|depends?|assum\w+|provided)\b", re.I)
+_DISCLAIMER = re.compile(r"\b(not (?:legal|tax|financial) advice|cloud is off|vault only|qualified adviser)\b", re.I)
+ANYTHING_TO_ADD = "Anything to add before I sum up?"
+CONCUR_ASK = "Do you agree with the findings, or should we look into something?"
+NOTHING_TO_ADD = ("Nothing to add.", "Nothing more from me.", "No, that covers it.", "Nothing further.", "All said.")
+FOLLOW_UP = "{name}, what would change that?"
+LOOK_AT_THAT = "Let me look at that\u2026"  # §11.1: the floor holder's instant acknowledgement
+CLOSE_OPEN = "Thanks, let's close. I'll sum up and ask a couple of quick questions first."  # §11.11
+WELCOME_BACK = "Welcome back."  # §11.13
+PICK_UP = "Shall we pick up from the options?"
+
+
+def you_had_a_point(agent: str) -> str:
+    return f"{name_of(agent)}, you had a point?"
+
+
+def would_like_to_ask(owner: str, agent: str) -> str:
+    """§11.5: the owner taps a face during the meeting: "Sreedhar would like to ask the Librarian…"."""
+    from app.conversation.agree import the
+
+    return f"{owner or 'You'} would like to ask {the(name_of(agent))}\u2026"
+
+
+def agenda_lines(
+    result: Any,
+    *,
+    challenge: bool = True,
+    owner: str = "",
+    objective: str = "",
+    depth: str = "quick",
+    plan: Any = None,
+    open_line: bool = True,
+) -> list[Line]:
+    """§11 agenda up to the owner's concurrence: open, findings round (one follow-up where it helps, raised hands
+    served when the current speaker finishes), the challenge, "Anything to add before I sum up?", then the owner's
+    "Do you agree with the findings…?". The options and the recommendation come after the owner's answer
+    (`conclusion_lines`). [] when it is not a meeting."""
+    frame = getattr(result, "decision_frame", None)
+    if getattr(result, "status", "done") != "done" or frame is None:
+        return []
+    people = reporters(result)
+    if len(people) < 2:
+        return []
+    currency = _currency(result)
+    lines: list[Line] = []
+    if open_line:
+        the_charter = charter(objective or getattr(frame, "subject", "") or "", plan, frame, depth)
+        lines.append(Line(HOST, the_charter.opening(owner), "open"))
+    said: set[str] = set()
+    for agent in people:
+        said.update(finding(agent, currency))
+    advocate = next(
+        (a for a in getattr(result, "agents", []) or [] if a.type == "devils_advocate" and a.status == "done"), None
+    )
+    challenged = statements(advocate) if advocate is not None and challenge else []
+    team = [a.type for a in people]
+    target = (owner_of(challenged[0], team) or team[0]) if challenged else None
+    followed = False
+    for i, agent in enumerate(people):
+        call = f"{agent.name}, what do we know?" if i == 0 else f"{agent.name}?"
+        lines.append(Line(HOST, call, "call"))
+        report = " ".join(finding(agent, currency))
+        hand = "devils_advocate" if agent.type == target else None
+        lines.append(Line(agent.type, report, "report", _said(report, currency), hand=hand))
+        rest = [s for s in statements(agent) if s not in said and not _DISCLAIMER.search(s)]
+        why = next((s for s in rest if _FOLLOW_HINT.search(s)), None)
+        if why is not None and not followed and hand is None:
+            # §11.5: one short follow-up question to that speaker, where it helps the objective.
+            followed = True
+            said.add(why)
+            lines.append(Line(HOST, FOLLOW_UP.format(name=agent.name), "follow_up"))
+            lines.append(Line(agent.type, why, "follow_answer", _said(why, currency)))
+        if hand is not None:
+            # The raised hand gets the floor when the current speaker finishes: the challenge, its reply, noted.
+            lines.extend(_hand_challenge(agent, challenged[0], said, currency))
+    lines.append(Line(HOST, ANYTHING_TO_ADD, "phase"))
+    quiet = 0
+    for agent in people:
+        new = [s for s in statements(agent) if s not in said and not _DISCLAIMER.search(s)]
+        if new:
+            said.add(new[0])
+            lines.append(Line(HOST, you_had_a_point(agent.type), "give", hand=agent.type, gives=agent.type))
+            lines.append(Line(agent.type, new[0], "add", _said(new[0], currency)))
+        else:
+            lines.append(Line(agent.type, NOTHING_TO_ADD[quiet % len(NOTHING_TO_ADD)], "nothing"))
+            quiet += 1
+    lines.append(Line(HOST, CONCUR_ASK, "concur", CONCUR_ASK))
+    # A hand goes up while the line before its turn is heard, so the owner sees it raised before she gives the floor.
+    for i, line in enumerate(lines):
+        if line.kind == "give" and line.hand and i > 0 and lines[i - 1].hand is None:
+            lines[i - 1] = replace(lines[i - 1], hand=line.hand)
+            lines[i] = replace(line, hand=None)
+    return lines
+
+
+def _hand_challenge(owner: Any, challenge: str, said: set[str], currency: str) -> list[Line]:
+    rest = [s for s in statements(owner) if s not in said]
+    reply = next((s for s in rest if _REPLY_HINT.search(s)), rest[0] if rest else CHALLENGE_REPLY)
+    said.update({challenge, reply})
+    return [
+        Line(HOST, you_had_a_point("devils_advocate"), "give", gives="devils_advocate"),
+        Line("devils_advocate", challenge, "challenge", _said(challenge, currency)),
+        Line(HOST, f"{owner.name}, your reply?", "call"),
+        Line(owner.type, reply, "reply", _said(reply, currency)),
+        Line(HOST, "Noted. That risk goes on the open points.", "note"),
+    ]
+
+
+def conclusion_lines(result: Any, *, depth: str = "quick") -> list[Line]:
+    """§11.6: after the owner's answer: the options (always with "wait"), the pre-mortem (Thorough), the
+    recommendation with its confidence, and "decide, ask more, or park it?"."""
+    if getattr(result, "decision_frame", None) is None:
+        return []
+    currency = _currency(result)
+    people = reporters(result)
+    said = {s for a in people for s in finding(a, currency)}
+    lines = list(options_lines(result))
+    if depth == "thorough":
+        lines.extend(pre_mortem(result, people, said, currency))
+    recommendation = recommendation_line(result)
+    if recommendation is not None:
+        lines.append(recommendation)
+    lines.append(Line(HOST, DECIDE_ASK, "decide", DECIDE_ASK))
+    return lines
+
+
+def recap(result: Any) -> str:
+    """§11.13: two sentences: "Welcome back. Last time we found … Shall we pick up from the options?"."""
+    found = ""
+    for agent in reporters(result):
+        said = finding(agent, _currency(result))
+        if said:
+            found = said[0].rstrip(".!")
+            break
+    middle = f"Last time we found that {found[0].lower()}{found[1:]}." if found else "Last time we heard the findings."
+    return f"{WELCOME_BACK} {middle} {PICK_UP}"
+
+
+def closing_found(result: Any) -> list[str]:
+    """§11.11: the summary without the next actions (they come after "memo or keep open")."""
+    return closing_summary(result)[:-1]

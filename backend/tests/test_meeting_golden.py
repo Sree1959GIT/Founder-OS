@@ -63,9 +63,11 @@ def responder(messages: list[Any], tools: Any, schema: Any) -> str:
 
 
 def golden(finance: Any, policy: str = "always", **options: Any) -> tuple[Any, ...]:
+    options.setdefault("spec11", True)  # MEETING_SPEC §11 (founder re-test 5 Dec) wins where it differs
     session, wire, _stt, tts, manager = voiced(
         finance, approval_policy=policy, provider=FakeProvider(default=responder), **options
     )
+    manager.spec11 = options["spec11"]
     manager.offer_deeper = True  # the whole journey (§1): "Want a deeper look?" before the team is proposed
     voices: list[tuple[str, str | None]] = []
     synthesize = tts.synthesize
@@ -123,6 +125,8 @@ async def meeting(session: Any, wire: Any, text: str = DUBAI) -> None:
     await say(session, "Yes")
     await said_after(wire, 0, lambda t: t.endswith("Anyone else, or fewer?"), 15)
     await say(session, "That's fine")
+    await said_after(wire, 0, lambda t: t == boardroom.CONCUR_ASK, 30)  # §11.6: the owner's concurrence first
+    await say(session, "I agree")
     await said_after(wire, 0, lambda t: t == boardroom.DECIDE_ASK, 30)
 
 
@@ -202,7 +206,8 @@ async def test_g3_the_full_agenda_in_order(finance: Any, policy: str) -> None:
         assert wire.of("meeting")[-1]["charter"]["objective"] == DUBAI  # the charter is on screen
         mark = len(texts(wire))
         await say(session, "Let's park it")  # decide: park it
-        await said_after(wire, mark, lambda t: t == f"{boardroom.KEPT_OPEN} {boardroom.THANKS}", 15)
+        # §11.11: kept open, then up to three next actions, then "Thank you, everyone."
+        await said_after(wire, mark, lambda t: t.startswith(boardroom.KEPT_OPEN) and t.endswith(boardroom.THANKS), 15)
         assert manager.session(session.session_id).floor.state is FloorState.CLOSED
         no_loops(wire, voices)
     finally:

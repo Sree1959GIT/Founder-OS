@@ -24,6 +24,7 @@ Scope: `docs/design/MEETING_SPEC.md` §11 (F64–F77), keeping §1–7 and §9. 
 
 ### Progress log
 - 08:05 Oriented (HANDOVER, GOAL_PROMPT, spec §11, floor, boardroom, voice session); plan written.
+- 08:40 Backend §11 built behind `VOICE_SPEC11` (default on; older suites keep §1-7): floor hands / waiting / moderation / hush, agenda with follow-up, raised hands and concurrence, closing order and silence, cost gate in the router, continue a kept-open meeting; acknowledgement and model notice in the voice. Goldens G1-G10, G12 moved to §11; G13-G21 in `tests/test_meeting_golden11.py` (all pass, both policies). Frontend: playback-timed say events, ✋ on faces, seats stay in a meeting, charter from the boardroom's opening, Continue buttons; vitest 164.
 
 ## Previous session (M7g-2b rebuild to MEETING_SPEC, started 2026-12-04 14:27 UTC, branch `claude/sweet-bell-2u1i4m`)
 Scope: `docs/design/MEETING_SPEC.md` §1–7 and §9 (founder, 4 Dec), F59–F63. §8 (memory across days) and G11 are the NEXT session (a seam is left). Golden conversations G1–G10, G12 with team approval ON.

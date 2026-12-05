@@ -114,6 +114,11 @@ function SeatView({ seat, speaking, voiceSpeaking, size = 56, order = 0 }: { sea
       >
         <Face type={seat.type} size={size} speaking={speaking} glow={`${color}99`} />
       </button>
+      {(voice.hands ?? []).includes(seat.type) ? (
+        <span role="img" aria-label={`${seat.name} has a hand raised`} title={`${seat.name} has a point`} className="-mt-5 ml-12 rounded-full bg-card px-1 text-[16px] leading-6 shadow" data-testid="raised-hand">
+          ✋
+        </span>
+      ) : null}
       <span
         className="max-w-full rounded-full px-2 text-[12px] font-semibold leading-5 text-ink [overflow-wrap:anywhere]"
         style={{ backgroundColor: color }}
@@ -293,6 +298,12 @@ function CaptionBar({ line, who, seats, speaking, canClose }: { line: string; wh
       <span className="hidden shrink-0 text-[13px] font-semibold text-signal-soft md:inline" data-testid="talking-to">
         {lead}
       </span>
+      {voice.costAsk ? (
+        <Button type="button" className="h-11 gap-1.5 rounded-full bg-signal text-on-signal ring-2 ring-signal-soft" title={voice.costAsk} onClick={voice.continueSpend} data-testid="continue-spend">
+          <Check aria-hidden="true" className="h-4 w-4" />
+          Continue
+        </Button>
+      ) : null}
       <p className="min-w-[12rem] flex-1 text-[14px] text-foreground" aria-live="polite" title={line}>
         {notice ? (
           <span role={voice.error ? "alert" : undefined} className={voice.error ? "text-danger" : "text-muted-foreground"}>
@@ -342,6 +353,12 @@ function CaptionBar({ line, who, seats, speaking, canClose }: { line: string; wh
             Meet the team again
           </Button>
         )}
+        {voice.kept && !canClose ? (
+          <Button type="button" className="h-11 gap-1.5 rounded-full" title={voice.kept.objective ? `Pick up: ${voice.kept.objective}` : "Pick up where we left off"} onClick={voice.continueMeeting} data-testid="continue-meeting">
+            <ArrowUpRight aria-hidden="true" className="h-4 w-4" />
+            Continue the meeting
+          </Button>
+        ) : null}
         {canClose ? (
           <Button type="button" variant="ghost" className="h-11 gap-1.5 rounded-full" title="Sum up, then the memo or keep it open for later" onClick={closeMeeting} disabled={closing} aria-disabled={closing} data-testid="close-meeting">
             <DoorOpen aria-hidden="true" className="h-4 w-4" />
@@ -415,13 +432,13 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
   // M7g-2b (F50): after the meeting is closed the agents have left the table; only the Advisor stays.
   const closed = Boolean(state.meetingClosed);
   const seats = closed ? all.seats.filter((s) => s.type === "advisor") : all.seats;
-  const busy = closed ? null : all.speaking;
   // M7g-1: the voice speaks as whoever says the line: its "Speaking" tag and stop sit under that face (the Advisor's
   // when the speaker has no seat).
   const speakerSeat = seats.find((s) => s.type === voice.speaker.id)?.id ?? "advisor";
   const introduced = intro.introducing ? seats.find((s) => s.type === voice.joined[voice.joined.length - 1])?.id : undefined;
   const voiceSeat = voiceSpeaking ? speakerSeat : null;
-  const speaking = voiceSpeaking ? (voice.speaker.id === "advisor" && introduced ? introduced : speakerSeat) : busy;
+  // MEETING_SPEC §11.4: a face is highlighted only while its line is heard (playback), never while one is prepared.
+  const speaking = voiceSpeaking ? (voice.speaker.id === "advisor" && introduced ? introduced : speakerSeat) : null;
   // M7g-1 (brief item 2): entering with nothing open, only the Advisor is at the table and greets the member.
   const opening = useOpening(!run);
   const { on: voiceOn, greet } = voice;
@@ -461,6 +478,8 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
       <div className={compact ? "" : "md:hidden"}>
         <PhoneStage question={question} seats={seats} speaking={speaking} voiceSeat={voiceSeat} line={said?.text ?? ""} />
       </div>
+      {/* §11.7: the meeting charter stays on screen while the meeting is open. */}
+      {voice.charter && !closed ? <CharterCard charter={voice.charter} /> : null}
       <OptionsPanel phone />
       {shown?.reversibility || shown?.result?.memo?.review_date ? (
         <div className="flex flex-wrap gap-2">
@@ -473,7 +492,6 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
           ) : null}
         </div>
       ) : null}
-      {voice.charter && run && !closed ? <CharterCard charter={voice.charter} /> : null}
       {children}
       <CaptionBar line={said?.text ?? ""} who={said?.who ?? "advisor"} seats={seats} speaking={speaking} canClose={Boolean(run) && !closed} />
     </main>

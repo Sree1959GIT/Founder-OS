@@ -69,6 +69,14 @@ export interface VoiceApi {
   note: string;
   /** MEETING_SPEC §2: the charter of the meeting at the table, or null. */
   charter: Charter | null;
+  /** §11.5: the agents with a raised hand (✋ on their face), in order. */
+  hands: string[];
+  /** §11.13: a meeting kept open in this workspace, or null ("Continue the meeting"). */
+  kept: { runId: string; objective: string } | null;
+  continueMeeting: () => void;
+  /** §11.12: the cost check-in waiting for the owner ("Shall I continue?"), or "" (the Continue button shows). */
+  costAsk: string;
+  continueSpend: () => void;
   /** MEETING_SPEC §2: Quick or Thorough (the Welcome toggle); sent to the backend whenever voice is on. */
   depth: "quick" | "thorough";
   setDepth: (depth: "quick" | "thorough") => void;
@@ -77,6 +85,10 @@ export interface VoiceApi {
 }
 
 const Context = createContext<VoiceApi | null>(null);
+/** §11.13: what the Continue the meeting button says. */
+export const CONTINUE_WORDS = "Continue the meeting.";
+/** §11.12: what the Continue button beside the cost line says. */
+export const SPEND_WORDS = "Continue.";
 
 /** A friendly line for a blocked microphone (the brief: HTTPS and permission are needed, on phones above all). */
 export function micProblem(message: string, secure: boolean = window.isSecureContext): string {
@@ -99,7 +111,7 @@ export function typingIn(target: EventTarget | null): boolean {
 }
 
 export function VoiceProvider({ children }: { children: ReactNode }) {
-  const { state, spoken } = useWorkspace();
+  const { state, spoken, send } = useWorkspace();
   const client = useRef<VoiceClient | null>(null);
   const [voice, setVoice] = useState<VoiceState>("off");
   const [mode, setMode] = useState<VoiceMode>("ptt");
@@ -120,6 +132,11 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const [introLeft, setIntroLeft] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [charter, setCharter] = useState<Charter | null>(null);
+  const [hands, setHands] = useState<string[]>([]);
+  const [kept, setKept] = useState<{ runId: string; objective: string } | null>(null);
+  const [costAsk, setCostAsk] = useState("");
+  const charterRef = useRef(charter);
+  charterRef.current = charter;
   const [depth, setDepthState] = useState<"quick" | "thorough">("quick");
   const depthRef = useRef(depth);
   depthRef.current = depth;
@@ -171,12 +188,23 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         setMissed(false);
         setUnsure("");
         if (text.trim()) spokenRef.current(text, outcome);
+        if (text.trim()) setCostAsk(""); // any answer ends the check-in question on screen
+        if (outcome.meeting === "kept") {
+          const objective = charterRef.current?.objective ?? "";
+          setKept({ runId: outcome.run_id ?? "", objective });
+          setHands([]);
+        } else if (outcome.meeting === "closed") setHands([]);
+        else if (outcome.meeting === "open") setKept(null);
       },
       onSay: (_lane, text, line?: VoiceLine) => {
         setSaying(text);
         setNote("");
         if (text.startsWith("As I was saying")) restoreMode(); // Join in with nothing said: she carries on
         setSpeaker({ id: line?.speaker ?? "advisor", name: line?.name ?? "Advisor" });
+        const raised = line?.hand;
+        const given = line?.gives;
+        if (raised || given) setHands((h) => [...h.filter((a) => a !== given), ...(raised && !h.includes(raised) ? [raised] : [])]);
+        if ((line?.speaker ?? "advisor") === "advisor" && text.endsWith("Shall I continue?") && text.startsWith("We've used")) setCostAsk(text);
         if (line?.intro) {
           const face = line.about ?? (line.speaker !== "advisor" ? line.speaker : null);
           if (face) setJoined((j) => (j.includes(face) ? j : [...j, face]));
@@ -185,7 +213,11 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         }
       },
       onJoinIn: () => setNote(""),
-      onMeeting: setCharter,
+      onMeeting: (next) => {
+        setCharter(next);
+        setHands([]);
+      },
+      onKept: (next) => setKept(next),
       onHushed: (text) => setNote(text),
       onMeet: (team) => {
         setIntroTeam(team);
@@ -309,6 +341,15 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     client.current.sendText(text);
     return true;
   }, []);
+  // §11.13 / §11.12: the buttons say what the owner would say (aloud with voice on, typed otherwise).
+  const continueMeeting = useCallback(() => {
+    if (!sendText(CONTINUE_WORDS)) void send(CONTINUE_WORDS);
+    setKept(null);
+  }, [sendText, send]);
+  const continueSpend = useCallback(() => {
+    if (!sendText(SPEND_WORDS)) void send(SPEND_WORDS);
+    setCostAsk("");
+  }, [sendText, send]);
 
   // Founder F27 keys, anywhere but while typing: Esc = skip the line being said, M = mute the mic. Space only in the
   // Boardroom (founder F40: on every other page it scrolls and never touches the mic): hold to talk, or, while
@@ -400,10 +441,15 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       greet,
       note,
       charter,
+      hands,
+      kept,
+      continueMeeting,
+      costAsk,
+      continueSpend,
       depth,
       setDepth,
     }),
-    [charter, depth, setDepth, voice, mode, level, heard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, greet, note],
+    [charter, hands, kept, continueMeeting, costAsk, continueSpend, depth, setDepth, voice, mode, level, heard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, greet, note],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

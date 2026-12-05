@@ -37,6 +37,16 @@ export interface VoiceLine {
   name: string;
   intro: boolean;
   about: string | null;
+  /** MEETING_SPEC §11.5: this agent raises a hand (✋ on its face) while the line is heard. */
+  hand: string | null;
+  /** §11.5: the Advisor gives this raised hand the floor with this line (its hand comes down). */
+  gives: string | null;
+}
+
+/** §11.4: how long until a line arriving now is heard: the audio already queued plays first. */
+export function heardIn(nextTime: number, currentTime: number, fallbackMs: number): number {
+  if (nextTime <= 0) return Math.max(0, fallbackMs);
+  return Math.max(0, Math.round((nextTime - currentTime) * 1000));
 }
 
 /** MEETING_SPEC §2: the meeting charter, set by the Advisor when the meeting opens and shown on screen. */
@@ -64,6 +74,8 @@ export interface VoiceHandlers {
   onJoinIn?: () => void;
   /** MEETING_SPEC §2: the meeting opened with this charter. */
   onMeeting?: (charter: Charter) => void;
+  /** §11.13: a meeting kept open in this workspace ("Continue the meeting"). */
+  onKept?: (kept: { runId: string; objective: string }) => void;
   /** M7g-1: a bare "stop" or "quiet" stopped the speech (never the work). */
   onHushed?: (note: string) => void;
   /** M7g-1: the team being introduced, in order. */
@@ -121,6 +133,8 @@ export class VoiceClient {
   private playCtx: AudioContext | null = null;
   private sources = new Set<AudioBufferSourceNode>();
   private nextTime = 0;
+  /** §11.4: lines waiting for their audio to be heard. */
+  private timers = new Set<number>();
   private holding = false;
   private lastTranscript = "";
   /** Founder F27 (M): a muted mic sends nothing, in either mode. */
@@ -318,15 +332,34 @@ export class VoiceClient {
         // `text` is the turn as it was acted on: after "Did you say ...?" and a "yes", the words confirmed.
         this.on.onTurn(typeof m.text === "string" ? m.text : this.lastTranscript, m.outcome as TurnOutcome);
         break;
-      case "say":
-        this.on.onSay(String(m.lane), String(m.text), {
+      case "say": {
+        const line: VoiceLine = {
           lane: String(m.lane),
           text: String(m.text),
           speaker: typeof m.speaker === "string" ? m.speaker : "advisor",
           name: typeof m.name === "string" ? m.name : "Advisor",
           intro: m.intro === true,
           about: typeof m.about === "string" ? m.about : null,
-        });
+          hand: typeof m.hand === "string" ? m.hand : null,
+          gives: typeof m.gives === "string" ? m.gives : null,
+        };
+        // §11.4: the face lights up (and the caption changes) when the line is heard, not when it arrives: its audio
+        // plays after what is already queued. Cut speech (an interrupt) cancels lines not yet heard.
+        const fallback = typeof m.starts_in_ms === "number" ? m.starts_in_ms : 0;
+        const wait = heardIn(this.nextTime, this.playCtx?.currentTime ?? 0, this.playCtx ? 0 : fallback);
+        const show = () => this.on.onSay(line.lane, line.text, line);
+        if (wait < 30) show();
+        else {
+          const timer = window.setTimeout(() => {
+            this.timers.delete(timer);
+            show();
+          }, wait);
+          this.timers.add(timer);
+        }
+        break;
+      }
+      case "kept":
+        this.on.onKept?.({ runId: String(m.run_id ?? ""), objective: String(m.objective ?? "") });
         break;
       case "join_in":
         this.on.onJoinIn?.();
@@ -390,6 +423,8 @@ export class VoiceClient {
   /** Silence now. Returns how long it took, in ms (reported to the backend as the client's flush time). */
   private flush(): number {
     const started = performance.now();
+    this.timers.forEach((t) => window.clearTimeout(t));
+    this.timers.clear();
     this.sources.forEach((s) => {
       try {
         s.stop();

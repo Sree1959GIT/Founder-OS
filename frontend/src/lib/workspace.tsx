@@ -668,7 +668,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         // M7g-2a (brief item 1): an agreed discussion moves from Home to the boardroom, with the Advisor seated.
         if (outcome.go_to === "boardroom" && onHome()) window.location.hash = "#/boardroom";
         // M7g-2b (F50): a closed meeting empties the table; the next agreed team (or new run) sits down again.
-        if (outcome.meeting === "closed") dispatch({ type: "meeting", closed: true });
+        // §11.11: kept open is closed too (the team leaves); §11.13: continuing re-seats the same team.
+        if (outcome.meeting === "closed" || outcome.meeting === "kept") dispatch({ type: "meeting", closed: true });
         else if (outcome.go_to || (outcome.started_run && !outcome.talking_to)) dispatch({ type: "meeting", closed: false });
         if (isNewSession && stateRef.current.quiet) {
           await setQuiet(outcome.session_id, true).catch(() => dispatch({ type: "quiet", quiet: false }));

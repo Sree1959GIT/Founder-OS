@@ -188,6 +188,17 @@ def team_names(team: list[str]) -> str:
     return _joined([the(name_of(a)) for a in dict.fromkeys(team)])
 
 
+def names_proposal(team: list[str]) -> str:
+    """§11.2: "I'd bring in the Financial Analyst, Market Scout and Devil's Advocate. Anyone else, or fewer?" """
+    members = [a for a in dict.fromkeys(team) if a]
+    return f"I'd bring in {team_names(members)}. {ANYONE_ELSE}" if members else ""
+
+
+def to_boardroom(agent: str) -> str:
+    """§11.3: talking to an agent from Home: "Let's go to the boardroom; Market Scout is there." """
+    return f"Let's go to the boardroom; {the(name_of(agent))} is there."
+
+
 def talk_opening(agent: str, cast: Cast | None = None) -> str:
     """What an agent says when the founder asks for it alone (brief item 3), in its own role."""
     return (cast or load_cast()).get(agent).open

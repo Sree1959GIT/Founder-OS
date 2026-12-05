@@ -64,6 +64,7 @@ def build_conversation(settings: Settings, orchestrator: AgentOrchestrator, fina
         global_context=global_context,
         quiet=settings.conversation_quiet,
         agree_team=settings.conversation_agree_team,
+        spec11=settings.voice_spec11,
     )
 
 

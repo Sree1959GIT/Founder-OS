@@ -116,7 +116,27 @@ export function Welcome({ health }: { health: HealthState }) {
     <main className="flex min-h-[calc(100vh-61px)] w-full flex-col bg-background text-foreground" data-testid="welcome">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-14 px-4 pb-20 pt-8 sm:px-8 md:pt-14">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {decisionRun ? (
+          {voice.kept ? (
+            // MEETING_SPEC §11.13: a meeting kept open is continued with the same team, without introductions.
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-border bg-card py-1 pl-4 pr-1 text-[14px]" data-testid="kept-meeting">
+              <span>
+                You kept a meeting open{voice.kept.objective ? <>: <strong className="font-semibold">{voice.kept.objective}</strong></> : null}.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  unlockAudio();
+                  voice.continueMeeting();
+                  window.location.hash = "#/boardroom";
+                }}
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-foreground px-4 text-[13px] font-semibold text-background"
+                data-testid="continue-meeting-home"
+              >
+                Continue the meeting
+                <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+              </button>
+            </p>
+          ) : decisionRun ? (
             // Founder F22: an unfinished decision is offered in one line; it is never reopened by itself.
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-border bg-card py-1 pl-4 pr-1 text-[14px]" data-testid="open-decision">
               <span>

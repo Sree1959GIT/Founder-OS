@@ -64,8 +64,19 @@ export function evidenceLine(run: RunView | null): string {
 
 /** The run the Boardroom shows: the newest run, or the open decision when a small question follows it. */
 export function useBoardroomRun(): { run: RunView | null; decision: RunView | null } {
-  const { currentRun, decisionRun } = useWorkspace();
-  return { run: currentRun ?? decisionRun, decision: decisionRun };
+  const { currentRun, decisionRun, state } = useWorkspace();
+  return { run: seatedRun(currentRun, decisionRun, Boolean(state.meetingClosed)), decision: decisionRun };
+}
+
+/**
+ * MEETING_SPEC §11.3: in an open meeting everyone stays seated. A one-to-one answer (a run of one agent) never empties
+ * the table: the meeting's team keeps its seats and the chosen agent speaks. Nobody leaves until the meeting closes.
+ */
+export function seatedRun(current: RunView | null, decision: RunView | null, closed: boolean): RunView | null {
+  if (!current) return decision;
+  const solo = current !== decision && Object.keys(current.agents).length <= 1 && (current.proposedTeam?.length ?? 0) <= 1;
+  const team = decision !== null && Object.keys(decision.agents).length > 1;
+  return !closed && solo && team ? decision : current;
 }
 
 /** Founder F25: the planner chooses 2 to 8 agents; the table never shows more seats than that. */

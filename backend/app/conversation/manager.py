@@ -46,7 +46,8 @@ from app.conversation.classifier import (
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
 from app.conversation.floor import TIME_OFFER, Floor, FloorState
 from app.conversation.topic import is_decision_question
-from app.llm.base import LLMError, LLMProvider, Message
+from app.llm.base import LLMError, LLMProvider, LLMUnavailable, Message, Usage
+from app.llm.spend import symbol
 from app.voice import boardroom
 from app.voice.domain import count_reading
 from app.voice.spoken import summarise
@@ -66,6 +67,41 @@ DEEPER = "Want a deeper look? I can have the team work on it."  # §1.2: the tea
 RETURN_TO_PROPOSAL = "Anyway, shall I bring in the team?"  # §5: after a plain question asked during a proposal
 LEFT_THERE = "Okay, we'll leave it there."
 KEEP_DELIBERATING = "Of course. Let's keep going."
+NOTHING_KEPT = "There's no meeting kept open to continue."  # §11.13
+COST_GO = "Okay, carrying on."  # §11.12
+COST_LOCAL = "Okay, I'll finish on the local model."
+AGENT_TOKENS = (8000, 1200)  # §11.12: what one agent's part of a decision usually takes (input, output tokens)
+
+
+class CostCheck:
+    """§11.12: one meeting's estimate and its one check-in."""
+
+    def __init__(
+        self,
+        session_id: str | None = None,
+        run_id: str | None = None,
+        low: float = 0.0,
+        high: float = 0.0,
+        start: float = 0.0,
+    ) -> None:
+        self.session_id, self.run_id, self.low, self.high, self.start = session_id, run_id, low, high, start
+        self.asked = False
+        self.go = False  # the owner said continue: no more asking in this meeting
+        self.local = False  # the owner said no: the rest runs on the local model
+        self.event = asyncio.Event()
+
+CONTINUE_MEETING = re.compile(
+    r"^(?:(?:ok(?:ay)?|so|right)[,\s]+)?(?:(?:let's|let us|can we|could we|shall we|please)\s+)?"
+    r"(?:continue|resume|pick up)\s+(?:the|our|this|that)\s+(?:meeting|discussion)\b[\s.!?]*$",
+    re.I,
+)
+CONCUR_YES = re.compile(
+    r"^(?:(?:yes|yeah|yep|ok(?:ay)?|sure|right|fine)[,.!\s]*)*"
+    r"(?:i\s+)?(?:agree(?:d)?|i do|that's (?:right|fine|fair)|sounds (?:right|good)|go on|carry on|"
+    r"let's (?:see|hear|have) (?:the )?options|(?:the )?options(?: please)?|let's pick up|pick up)?"
+    r"(?:\s+with (?:the|those) findings)?[\s.!]*$",
+    re.I,
+)
 BUSY = "I'm in the middle of the numbers; give me a moment."  # §5: asked one-to-one while busy in the team's work
 NOTHING_TO_STOP = "The team has already finished, so there's nothing to stop."
 _CHANGE_WORDS = re.compile(
@@ -333,8 +369,19 @@ class ConversationManager:
         quiet: bool = False,
         agree_team: bool = False,
         offer_deeper: bool = True,
+        spec11: bool = False,
     ) -> None:
         self.orchestrator = orchestrator
+        # MEETING_SPEC §11 (founder re-test 5 Dec): the proposal names the members only, talk-to from Home goes to the
+        # boardroom, a tap in a meeting is announced by the Advisor, the close runs in its new order and a kept-open
+        # meeting can be continued. Off: the §1-7 behaviour the older suites test.
+        self.spec11 = spec11
+        self.owner_name: Callable[[], str] = lambda: ""  # the member's first name (the voice sets it from the profile)
+        # §11.13: the last meeting kept open in this workspace: (run, objective, depth), to continue it
+        self.kept_meeting: tuple[str, str, str] | None = None
+        # §11.12: the meeting's cost check-in; every cloud call passes its gate first
+        self.cost = CostCheck()
+        orchestrator.router.cloud_gate = self._cost_gate
         self.agree_team = agree_team  # M7g-2a: a decision's team is agreed with the founder before it starts
         # MEETING_SPEC §1.2-1.3: "Want a deeper look?" comes first; only on a yes is the team proposed. (Suites that
         # test the proposal step itself turn it off; the golden conversations run the whole journey.)
@@ -822,6 +869,8 @@ class ConversationManager:
     async def _turn(self, session: Session, text: str, spoken: bool) -> TurnOutcome:
         running = self._running(session)
         command = boardroom.meeting_command(text)
+        if self.spec11 and CONTINUE_MEETING.match(plain(text).replace("\u2019", "'")):
+            return self.continue_meeting(session.id)
         if command == "close" and self._closing(session):
             # F58: one closing summary. The button pressed again, or the words said again, while she waits for
             # "memo or keep open" (or after the meeting closed) change nothing and say nothing.
@@ -977,6 +1026,8 @@ class ConversationManager:
             return self._time_answered(session, asked, text)
         if asked.kind in ("deeper", "resume"):
             return self._deeper_answered(session, asked, text)
+        if asked.kind == "cost":
+            return self._cost_answered(session, asked, text)
         yes = self._yes_no(asked, text)
         if yes is None:
             if is_noise(text):
@@ -1207,6 +1258,15 @@ class ConversationManager:
         if paused:
             assert running is not None
             self._drop_proposal(session, running, keep=True)  # F55: the face tapped (or the name said) pauses it
+        if self.spec11:
+            meeting = session.floor.in_meeting
+            # §11.5: the owner's choice always wins, even over raised hands. §11.3: the boardroom is the meeting room.
+            session.floor.tap(agent)
+            reply = boardroom.would_like_to_ask(self.owner_name(), agent) if meeting else meet.to_boardroom(agent)
+            reply = f"{reply} {boardroom.PAUSED}" if paused else reply
+            outcome = self._reply(session, rules, reply, session.run_id)
+            self._say(session, meet.talk_opening(agent), kind="talk", speaker=agent)
+            return outcome.model_copy(update={"talking_to": agent, "go_to": None if meeting else "boardroom"})
         session.floor.talk_to(agent)  # AGENT(x); a pending proposal is paused by the floor itself
         reply = f"{meet.talk_reply(agent)} {boardroom.PAUSED}" if paused else meet.talk_reply(agent)
         outcome = self._reply(session, rules, reply, session.run_id)
@@ -1415,6 +1475,9 @@ class ConversationManager:
             logger.exception("No closing summary for {}", decision.run_id)
             lines = []
         session.asked = Asked(kind="close_next", ref=decision.run_id)
+        if self.spec11:
+            # §11.11: "Thanks, let's close. …" → summary → memo or keep open (the next actions come after it).
+            lines = [boardroom.CLOSE_OPEN, *lines[:-1]] if lines else [boardroom.CLOSE_OPEN]
         text = " ".join([*lines, boardroom.CLOSE_ASK])
         outcome = self._reply(session, rules, text, session.run_id)
         return outcome.model_copy(update={"spoken": text})
@@ -1432,13 +1495,57 @@ class ConversationManager:
             return None
         session.floor.closed()
         rules = Classified(kind="answerable_now", by="rules")
+        decision = self.orchestrator.runs.get(asked.ref)
+        actions = ""
+        if self.spec11:
+            # §11.11: … → up to 3 next actions → "Thank you, everyone." → CLOSED: total silence until the owner starts
+            # something new.
+            session.floor.thanks_coming()
+            if decision is not None and decision.result is not None:
+                actions = f"{boardroom.next_actions(decision.result)} "
         if memo and not (keep and not re.search(r"\bmemo\b", words)):
             recorded = self._record(session, "Record the decision.")
             if recorded is not None:
-                reply = f"{recorded.reply} {boardroom.THANKS}"
+                reply = f"{recorded.reply} {actions}{boardroom.THANKS}"
                 return recorded.model_copy(update={"reply": reply, "meeting": "closed"})
-        outcome = self._reply(session, rules, f"{boardroom.KEPT_OPEN} {boardroom.THANKS}", session.run_id)
-        return outcome.model_copy(update={"meeting": "closed"})
+        if self.spec11 and decision is not None and decision.result is not None:
+            self.kept_meeting = (decision.run_id, decision.message, session.floor.depth or session.depth)
+        reply = f"{boardroom.KEPT_OPEN} {actions}{boardroom.THANKS}"
+        outcome = self._reply(session, rules, reply, session.run_id)
+        return outcome.model_copy(update={"meeting": "kept" if self.spec11 and actions else "closed"})
+
+    def continue_meeting(self, session_id: str) -> TurnOutcome:
+        """§11.13: a decision kept open is continued: the same team is re-seated without introductions and the Advisor
+        recaps in two sentences ("Welcome back. Last time we found … Shall we pick up from the options?"). Only the
+        in-workspace step: the full cross-day memory (§8) builds on this."""
+        session = self.session(session_id)
+        rules = Classified(kind="answerable_now", by="rules")
+        kept = self.kept_meeting
+        run = self.orchestrator.runs.get(kept[0]) if kept else None
+        if kept is None or run is None or run.result is None:
+            return self._reply(session, rules, NOTHING_KEPT, session.run_id)
+        session.floor.wake()
+        session.floor.open_round(run.run_id, run.message, kept[2])
+        session.floor.wait_for_owner(run.run_id, "continue")
+        session.run_id = session.decision_run_id = run.run_id
+        self.kept_meeting = None
+        outcome = self._reply(session, rules, boardroom.recap(run.result), run.run_id)
+        return outcome.model_copy(update={"go_to": "boardroom", "meeting": "open", "kind": "continue"})
+
+    def owner_answers_agenda(self, session_id: str, text: str) -> tuple[str, str] | None:
+        """§11.6 / §11.13: the agenda waits for the owner. A clear yes or agreement: (run, kind) and the options
+        follow now. A "no" to picking up: the floor is the Advisor's. Anything else: None (the turn is taken as itself;
+        for concurrence the options follow once it is answered)."""
+        session = self.session(session_id)
+        waiting = session.floor.waiting
+        if waiting is None:
+            return None
+        words = plain(text)
+        if CONCUR_YES.match(words) or _YES.match(words):
+            return session.floor.owner_answered()
+        if waiting[1] == "continue" and _NO.match(words):
+            session.floor.owner_answered()
+        return None
 
     def _deeper_answered(self, session: Session, asked: Asked, text: str) -> TurnOutcome | None:
         """ "Want a deeper look?" / "Anyway, shall I bring in the team?": only a clear yes brings in the team."""
@@ -1569,6 +1676,12 @@ class ConversationManager:
         staying = session.staying.get(run_id)
         if staying:
             text = meet.staying_proposal(staying, team)
+        elif self.spec11:
+            # §11.2: the intent is restated once. After "Want a deeper look?" the proposal names the members only.
+            pending = session.floor.pending
+            line = session.agreeing.get(run_id) or meet.restate(self.orchestrator.runs[run_id].message).line
+            restated = pending is not None and pending.accepted
+            text = meet.names_proposal(team) if restated else f"{line} {meet.names_proposal(team)}"
         else:
             line = session.agreeing.get(run_id) or meet.restate(self.orchestrator.runs[run_id].message).line
             text = f"{line} {meet.proposal(team)}".strip()
@@ -1618,8 +1731,84 @@ class ConversationManager:
             add = [{"type": a, "brief": f"Your part of this decision: {run.message}"} for a in after if a not in have]
             edit = TeamEdit(remove=remove, add=add)
         self.orchestrator.approve(run.run_id, approved=True, edit=edit)
-        outcome = self._reply(session, rules, meet.agreed_line(before, after), run.run_id)
+        reply = meet.agreed_line(before, after)
+        if self.spec11:
+            estimate = self._begin_cost(session, run, after)
+            reply = f"{reply} {estimate}".strip()
+        outcome = self._reply(session, rules, reply, run.run_id)
         return outcome.model_copy(update={"go_to": "boardroom"})
+
+    # --- §11.12: the cost check-in --------------------------------------------------------------------------------
+    def _money(self, usd: float) -> tuple[str, int | float]:
+        currency, rate = self.orchestrator.currency_rate()
+        amount = usd * rate
+        whole: int | float = round(amount) if amount >= 2 else round(amount, 2)
+        return symbol(currency), whole
+
+    def _begin_cost(self, session: Session, run: RunContext, team: list[str]) -> str:
+        """When the team is agreed, she gives an estimate (about ₹15 to 30). Local-only: nothing."""
+        router = self.orchestrator.router
+        plan = run.plan
+        cloud = [i for i in (plan.team if plan is not None else []) if i.is_cloud and i.type in team]
+        provider = router.cloud if router.cloud_allowed else None
+        if not cloud or provider is None or not provider.is_cloud:
+            self.cost = CostCheck()
+            return ""
+        each = None
+        if router.ledger is not None:
+            usage = Usage(input_tokens=AGENT_TOKENS[0], output_tokens=AGENT_TOKENS[1])
+            each = router.ledger.estimate(provider.model, usage)
+        if each is None:  # a model with no known price is counted at the cap's safe price
+            each = (AGENT_TOKENS[0] * 15 + AGENT_TOKENS[1] * 75) / 1_000_000
+        high = each * (len(cloud) + 1)  # the team and the Advisor's own work
+        self.cost = CostCheck(session.id, run.run_id, high / 2, high, router.spent_usd)
+        sign, low_amount = self._money(high / 2)
+        _, high_amount = self._money(high)
+        return f"This should cost about {sign}{low_amount}\u2013{high_amount}."
+
+    async def _cost_gate(self) -> None:
+        """Every cloud call passes here. Past the estimate she asks once ("We've used about ₹30 so far. Shall I
+        continue?"); no further cloud call until the owner says yes or presses Continue. A "no" finishes locally."""
+        cost = self.cost
+        if not self.spec11 or cost.run_id is None or cost.go:
+            return
+        if cost.local:
+            raise LLMUnavailable("the owner chose to finish this meeting on the local model")
+        spent = self.orchestrator.router.spent_usd - cost.start
+        if spent < cost.high:
+            return
+        if not cost.asked:
+            cost.asked = True
+            session = self.sessions.get(cost.session_id or "")
+            if session is not None:
+                sign, amount = self._money(spent)
+                session.asked = Asked(kind="cost", ref=cost.run_id)
+                self._say(session, f"We've used about {sign}{amount} so far. Shall I continue?", kind="cost_check")
+        await cost.event.wait()
+        if cost.local:
+            raise LLMUnavailable("the owner chose to finish this meeting on the local model")
+
+    def _cost_answered(self, session: Session, asked: Asked, text: str) -> TurnOutcome | None:
+        words = plain(text)
+        yes = self._yes_no(asked, text)
+        if yes is None and re.match(r"^(?:please\s+)?(?:continue|carry on|go on|keep going)\b", words):
+            yes = True
+        if yes is None:
+            session.asked = asked  # still the open question; nothing goes to the cloud until it is answered
+            return None
+        self.cost.go, self.cost.local = yes, not yes
+        self.cost.event.set()
+        rules = Classified(kind="answerable_now", by="rules")
+        return self._reply(session, rules, COST_GO if yes else COST_LOCAL, session.run_id)
+
+    def continue_spend(self, session_id: str) -> TurnOutcome | None:
+        """The highlighted Continue button beside the cost line."""
+        session = self.session(session_id)
+        asked = session.asked
+        if asked is None or asked.kind != "cost":
+            return None
+        session.asked = None
+        return self._cost_answered(session, asked, "continue")
 
     # --- follow-ups in context (founder decision D) ----------------------------------------------------------------
     @staticmethod

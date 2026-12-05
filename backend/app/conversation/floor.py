@@ -9,6 +9,11 @@ manager asks the floor who takes a turn (`route`); the voice asks it whether a l
 
 Command priority (highest first): Stop / Voice off > Close meeting > Join in > memo / keep open > everything else.
 Commands always go to the Advisor, whoever holds the floor.
+
+MEETING_SPEC §11 extends the same machine rather than adding side rules: raised hands (a queue the Advisor serves
+when the current speaker finishes; the owner's tap always wins), the agenda waiting for the owner's answer before
+the options (concurrence, or "continue the meeting"), time-aware moderation of a long one-to-one, and total silence
+once "Thank you, everyone." has been said, until the owner starts something new.
 """
 
 from __future__ import annotations
@@ -57,6 +62,8 @@ STOP_NOW = re.compile(
 )
 COVERED = "I covered that earlier: {recap}"
 DRIFT_TURNS = 4  # §6: after about four one-to-one turns off the charter
+ONE_TO_ONE_S = 120.0  # §11.10: a one-to-one of about two minutes while others still have findings to give
+THANKS = "Thank you, everyone."  # §11.11: after this line, total silence until the owner starts something new
 
 
 def finish_or_stop(speaker_name: str) -> str:
@@ -104,6 +111,17 @@ class Floor:
     closing_asked: str | None = None  # "finish or stop now?" asked about this speaker
     said: list[tuple[str, str]] = field(default_factory=list)  # (speaker, line) said aloud, newest last
     answers: dict[str, tuple[str, str]] = field(default_factory=dict)  # answer key -> (speaker, one-line recap)
+    # §11.5: agents with a raised hand, in the order they raised it; the Advisor gives each the floor in turn
+    hands: list[str] = field(default_factory=list)
+    # §11.6, §11.13: the agenda waits for the owner's answer before the options ("concur" | "continue"), for this run
+    waiting: tuple[str, str] | None = None
+    # §11.10: when the current one-to-one began (during a meeting), and the agents she will not ask about again
+    agent_since: float | None = None
+    moderated: set[str] = field(default_factory=set)
+    one_to_one_s: float = ONE_TO_ONE_S
+    # §11.11: "Thank you, everyone." is on its way (lines before it may still be said), then total silence
+    hush_pending: bool = False
+    hushed: bool = False
 
     # ------------------------------------------------------------------------------------------------ transitions
     def talk_to(self, agent: str, *, handed: bool = False) -> None:
@@ -112,13 +130,15 @@ class Floor:
             self.state = FloorState.ADVISOR  # a new one-to-one after the meeting closed: the table is open again
         if self.agent != agent:
             self.one_to_one = 0
+        if self.agent != agent or self.state is not FloorState.AGENT:
+            self.agent_since = self.clock() if self.in_meeting or self.meeting else None
         self.state, self.agent, self.handed = FloorState.AGENT, agent, handed
         if self.pending is not None and not handed:
             self.pending.paused = True  # newest request wins: a talk request pauses a pending proposal
 
     def back(self) -> None:
         """ "Back to the Advisor", her name, a command or a decision: the floor returns to her."""
-        self.agent, self.handed, self.one_to_one = None, False, 0
+        self.agent, self.handed, self.one_to_one, self.agent_since = None, False, 0, None
         if self.state is FloorState.AGENT:
             self.state = FloorState.ROUND if self.meeting else FloorState.ADVISOR
 
@@ -142,6 +162,8 @@ class Floor:
         self.closing_asked = None
         self.one_to_one = 0
         self.said, self.answers = [], {}  # "covered earlier" counts within one meeting: a new one reports afresh
+        self.hands, self.waiting, self.agent_since, self.moderated = [], None, None, set()
+        self.hush_pending = self.hushed = False
 
     def closing(self) -> None:
         self.state, self.agent, self.handed, self.closing_asked = FloorState.CLOSING, None, False, None
@@ -151,6 +173,51 @@ class Floor:
         self.state, self.agent, self.handed = FloorState.CLOSED, None, False
         self.meeting, self.pending, self.closing_asked = None, None, None
         self.approved = False
+        self.hands, self.waiting, self.agent_since = [], None, None
+
+    # ------------------------------------------------------------------------------------------- §11 extensions
+    def raise_hand(self, agent: str) -> None:
+        """§11.5: an agent raises a hand to respond to a finding (✋ on its face). Once per agent until served."""
+        if self.in_meeting and agent != HOST and agent not in self.hands:
+            self.hands.append(agent)
+
+    def give_hand(self, agent: str) -> None:
+        """The Advisor gives a raised hand the floor ("Devil's Advocate, you had a point?"): its hand comes down."""
+        if agent in self.hands:
+            self.hands.remove(agent)
+
+    def tap(self, agent: str) -> None:
+        """§11.5: the owner's choice always wins. Tapping a face, even while hands are raised, gives that agent the
+        floor; the raised hands wait (the Advisor serves them when the agenda resumes)."""
+        self.talk_to(agent)
+
+    def wait_for_owner(self, run_id: str, kind: str) -> None:
+        """§11.6 "Do you agree with the findings…?" / §11.13 "Shall we pick up from the options?": the agenda waits."""
+        self.waiting = (run_id, kind)
+
+    def owner_answered(self) -> tuple[str, str] | None:
+        """The owner answered: what the agenda was waiting for (and it no longer waits)."""
+        waiting, self.waiting = self.waiting, None
+        return waiting
+
+    def moderation_due(self, others: list[str]) -> bool:
+        """§11.10: a one-to-one of about two minutes while `others` still have findings ready: the Advisor steps in
+        once per agent ("Carry on" means she never asks again about that agent in this meeting)."""
+        agent = self.talking_to
+        if not others or agent is None or agent in self.moderated or self.agent_since is None or not self.meeting:
+            return False
+        if self.clock() - self.agent_since < self.one_to_one_s:
+            return False
+        self.moderated.add(agent)
+        return True
+
+    def thanks_coming(self) -> None:
+        """§11.11: the closing ends on "Thank you, everyone."; after it is said, total silence."""
+        self.hush_pending = True
+
+    def wake(self) -> None:
+        """The owner starts something new: the silence after the meeting ends."""
+        self.hush_pending = self.hushed = False
 
     # ---------------------------------------------------------------------------------------------------- queries
     @property
@@ -211,8 +278,10 @@ class Floor:
 
         The same line is never spoken twice in a row. An answer that would repeat an earlier answer word-for-word is
         replaced by "I covered that earlier: <one-line recap>". CLOSED: agents say nothing."""
-        if not line.strip() or not self.may_speak(speaker):
+        if not line.strip() or not self.may_speak(speaker) or self.hushed:
             return None
+        if self.hush_pending and THANKS in line:
+            self.hush_pending, self.hushed = False, True  # this line is the last until the owner starts again
         key = _key(line)
         if self.said and _key(self.said[-1][1]) == key:
             return None
@@ -240,4 +309,6 @@ class Floor:
             "depth": self.depth,
             "pending": self.pending.question if self.pending else None,
             "keep_going": self.keep_going,
+            "hands": list(self.hands),
+            "waiting": self.waiting[1] if self.waiting else None,
         }
