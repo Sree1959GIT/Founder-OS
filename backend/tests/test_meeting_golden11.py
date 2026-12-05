@@ -111,7 +111,8 @@ async def test_g14_talk_from_home_goes_to_the_boardroom_and_the_team_stays_seate
     try:
         await asyncio.sleep(0.05)
         await say(session, "Can I speak to Market Scout?")
-        await said_after(wire, 0, lambda t: t == f"{boardroom.hand_over_to('market_scout')} {meet.to_boardroom('market_scout')}", 15)
+        handed = f"{boardroom.hand_over_to('market_scout')} {meet.to_boardroom('market_scout')}"
+        await said_after(wire, 0, lambda t: t == handed, 15)
         moved = [m for m in wire.of("turn") if m["outcome"].get("talking_to") == "market_scout"]
         assert moved and moved[-1]["outcome"]["go_to"] == "boardroom"  # the app moves there
         await say(session, "Back to the Advisor")

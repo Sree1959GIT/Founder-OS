@@ -153,7 +153,7 @@ async def test_g23_the_team_stays_seated_through_one_to_one_presentation_and_han
     ],
 )
 async def test_g23_each_bring_back_phrase_restores_the_table(finance: Any, said: str) -> None:
-    session, wire, manager, voices = golden(finance, "cloud_only")
+    session, wire, manager, _voices = golden(finance, "cloud_only")
     await session.start()
     try:
         await asyncio.sleep(0.05)
@@ -213,7 +213,8 @@ async def test_g24_hand_over_acknowledgement_from_a_one_to_one(
         await said_after(wire, mark, lambda t: t.startswith(boardroom.hand_over_to("devils_advocate")), 3)
         took = asyncio.get_running_loop().time() - asked
         assert took < 1.5, took  # within about a second
-        at = next(i for i, t in enumerate(texts(wire)[mark:]) if t.startswith(boardroom.hand_over_to("devils_advocate")))
+        handed = boardroom.hand_over_to("devils_advocate")
+        at = next(i for i, t in enumerate(texts(wire)[mark:]) if t.startswith(handed))
         assert says(wire)[mark + at][0] == HOST  # the Advisor's line
         await wait_for(lambda: any(w == "devils_advocate" for w, _ in says(wire)[mark:]), 15)
         await asyncio.sleep(2.5)  # long enough for Market Scout's answer to have been ready
@@ -275,7 +276,7 @@ async def test_g25_the_estimate_is_said_after_lets_take_this_to_the_boardroom(
         await said_after(wire, mark, lambda t: "This should cost about ₹" in t, 15)
         line = next(t for t in texts(wire)[mark:] if "This should cost about ₹" in t)
         assert line.startswith(meet.TO_BOARDROOM)  # right after "Let's take this to the boardroom."
-        assert "–" in line
+        assert "\u2013" in line  # a range
         no_loops(wire, voices)
     finally:
         await session.close()
@@ -289,8 +290,14 @@ def _metric_agent() -> AgentResult:
         "value": 14.3,
         "unit": "months",
         "as_of": "2026-10-31",
-        "lineage": {"metric": "runway", "sql": [], "source_files": ["ledger.csv"], "source_rows": [], "formula": "",
-                    "period": "2026-08..2026-10"},
+        "lineage": {
+            "metric": "runway",
+            "sql": [],
+            "source_files": ["ledger.csv"],
+            "source_rows": [],
+            "formula": "",
+            "period": "2026-08..2026-10",
+        },
     }
     return AgentResult(
         agent_id="fa",
@@ -362,7 +369,8 @@ async def test_g27_leave_during_the_closing_question_then_continue(finance: Any,
         after = texts(wire)[mark:]
         assert boardroom.THANKS not in after and boardroom.CLOSE_REMIND not in after  # it completed quietly
         assert not any("memo" in t.lower() for t in after)
-        assert manager.session(session.session_id).asked is None or manager.session(session.session_id).asked.kind != "close_next"
+        asked = manager.session(session.session_id).asked
+        assert asked is None or asked.kind != "close_next"  # nothing waits on return
         # Return: Continue the meeting starts normally.
         mark = len(texts(wire))
         await say(session, "Continue the meeting")
