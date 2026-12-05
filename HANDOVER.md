@@ -11,7 +11,18 @@
 - **Review:** every PR must pass the 4 gates in "Review gates" below
 - **Last updated:** 2026-12-05 afternoon (MEETING_SPEC §11.14–11.19 built; PR #21 updated)
 
-## Current session (MEETING_SPEC §11.14–11.19, founder re-test 5 Dec afternoon; started 2026-12-05 11:05 UTC, branch `claude/sweet-bell-2u1i4m`)
+## Current session (MEETING_SPEC §11.20–11.24, founder test 5 Dec on 35f54e3; started 2026-12-05 17:14 UTC, branch `claude/sweet-bell-2u1i4m`)
+Founder test: one-to-one questions started a new run ("Team: Devil's Advocate.") with no meeting context, so "repeat what you said" gave "I don't know; I'd need a leading option"; "I want to hire five people in Dubai" replaced the whole meeting. Root fix: ONE meeting record (built on `Floor.snapshot()` and `Charter.as_dict()`) is the context every agent turn reads, persisted per workspace so §8/G11 can build on it next. The floor stays the only owner of who speaks.
+- [ ] 1. 11.20 `MeetingRecord` (charter, findings with figures and sources, challenge and replies, options and leading option, last ~10 turns); every in-meeting agent turn reads it; one-to-one answers are turns inside the meeting (no "Team: …"); "repeat what you said" / "what did X say?" answered from the record
+- [ ] 2. 11.21 related follow-ups stay in the meeting (scenario by the right agent, same team seated, no new proposal); a clearly different decision gets "That's a new question. Shall we finish Dubai first, or park it and start this one?"
+- [ ] 3. 11.22 agreement phrases; 11.23 "speak to a/the <agent>", filler lines removed
+- [ ] 4. 11.24 transcripts `data/<workspace>/meetings/<date>-<topic>.md`; `scripts/meeting_sim.py` (fakes in CI, real backend + local model on the PC) with the 5 Dec sequence
+- [ ] 5. Goldens G28–G32 (approval ON, both policies); earlier goldens; full checks; self-review; HANDOVER Windows checklist; PR; CI
+
+### Progress log
+- 17:14 Oriented (HANDOVER, GOAL_PROMPT, spec §11.20–11.24, floor, manager one-to-one path, runner prompt, voice speaker). Repro in code: `_ask_one` starts a solo run whose only input is the question; its `team.proposed` is narrated "Team: <agent>."; an in-meeting decision goes to `_agree`, which replaces the meeting.
+
+## Earlier session (MEETING_SPEC §11.14–11.19, founder re-test 5 Dec afternoon; started 2026-12-05 11:05 UTC, branch `claude/sweet-bell-2u1i4m`)
 Founder re-test: G13, G15, G17, G18, G20 pass; G14, G16, G19, G21 failed (F79, F80, F82). Scope: §11.14–11.19 (F78–F83), keeping §1–7, §9, §11.1–11.13. §8 and G11 stay the next session. The floor stays the only owner of who speaks, and now also of who is seated.
 - [x] 1. F79 root fix: the floor holds the meeting roster (`Floor.roster`); seats come only from it (outcome + voice `seats` event), never from the run that is speaking; "bring the others back" phrases; full roster outside a meeting
 - [x] 2. F80 hand-over acknowledgement "Sure, I'll hand over to <agent>." for every phrasing and from a one-to-one; the previous agent's answer still coming is dropped
