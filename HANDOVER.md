@@ -11,7 +11,21 @@
 - **Review:** every PR must pass the 4 gates in "Review gates" below
 - **Last updated:** 2026-12-04 (M7g-2b rebuilt to MEETING_SPEC; PR #21 updated)
 
-## Current session (M7g-2b rebuild to MEETING_SPEC, started 2026-12-04 14:27 UTC, branch `claude/sweet-bell-2u1i4m`)
+## Current session (MEETING_SPEC §11, founder re-test 5 Dec; started 2026-12-05 08:05 UTC, branch `claude/sweet-bell-2u1i4m`)
+Scope: `docs/design/MEETING_SPEC.md` §11 (F64–F77), keeping §1–7 and §9. §8 and G11 stay the next session. The floor state machine stays the only owner of who speaks (raised hands, owner tap priority, concurrence, silence are floor state).
+- [ ] 1. 11.1 instant acknowledgement (floor holder, ~1 s) and the once-per-session model notice
+- [ ] 2. 11.2 proposal names members only; 11.3 talk from Home goes to the boardroom, the table stays seated in a meeting
+- [ ] 3. 11.4 highlight follows playback (client schedules say/hand events at their audio time; no highlight while preparing)
+- [ ] 4. 11.5 follow-up question, raised hands (floor queue), owner tap wins; 11.6 concurrence before options
+- [ ] 5. 11.8 no "on screen" filler, one silence prompt; 11.9 exact talk-to routing; 11.10 time-aware moderation
+- [ ] 6. 11.11 closing order and total silence; 11.12 cost estimate and check-in with Continue; 11.13 continue a kept-open meeting
+- [ ] 7. 11.7 charter card from the boardroom's opening; frontend hands, Continue buttons
+- [ ] 8. Goldens G1–G10, G12 updated, G13–G21 new (approval ON, both policies); full checks; self-review; HANDOVER; PR; CI
+
+### Progress log
+- 08:05 Oriented (HANDOVER, GOAL_PROMPT, spec §11, floor, boardroom, voice session); plan written.
+
+## Previous session (M7g-2b rebuild to MEETING_SPEC, started 2026-12-04 14:27 UTC, branch `claude/sweet-bell-2u1i4m`)
 Scope: `docs/design/MEETING_SPEC.md` §1–7 and §9 (founder, 4 Dec), F59–F63. §8 (memory across days) and G11 are the NEXT session (a seam is left). Golden conversations G1–G10, G12 with team approval ON.
 - [x] 1. Role cards as data (`app/agents/role_cards.json`), read into every agent turn (§3)
 - [x] 2. ONE floor state machine (`app/conversation/floor.py`: ADVISOR, AGENT(x), ROUND, CLOSING, CLOSED) owns who speaks; the ad-hoc session flags it replaces are removed (§5)
