@@ -355,6 +355,24 @@ async def test_g20_continue_a_kept_open_meeting_without_intros(finance: Any, pol
         await session.close()
 
 
+async def test_continue_typed_with_voice_off_gives_the_options(finance: Any) -> None:
+    session, wire, manager, _voices = golden(finance)
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await meeting(session, wire)
+        await say(session, "Let's park it")
+        await said_after(wire, 0, lambda t: t.endswith(boardroom.THANKS), 15)
+        recap = await manager.turn(session.session_id, "Continue the meeting")
+        assert recap.reply.startswith(boardroom.WELCOME_BACK)
+        options = await manager.turn(session.session_id, "Yes")  # typed: the options come as the reply
+        assert options.reply.startswith("The options.") and options.reply.endswith(boardroom.DECIDE_ASK)
+        assert manager.session(session.session_id).floor.waiting is None
+        assert manager.cost.run_id is None  # a closed meeting's cost check-in never outlives it
+    finally:
+        await session.close()
+
+
 # --- G21 talk-to routing is exact -------------------------------------------------------------------------------------
 @pytest.mark.parametrize("policy", POLICIES)
 @pytest.mark.parametrize(

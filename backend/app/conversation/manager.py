@@ -872,6 +872,10 @@ class ConversationManager:
         command = boardroom.meeting_command(text)
         if self.spec11 and CONTINUE_MEETING.match(plain(text).replace("\u2019", "'")):
             return self.continue_meeting(session.id)
+        if self.spec11 and session.floor.waiting is not None:
+            concluded = self._conclude_typed(session, text)
+            if concluded is not None:
+                return concluded
         if command == "close" and self._closing(session):
             # F58: one closing summary. The button pressed again, or the words said again, while she waits for
             # "memo or keep open" (or after the meeting closed) change nothing and say nothing.
@@ -1466,6 +1470,7 @@ class ConversationManager:
             outcome = self._reply(session, rules, reply, session.run_id)
             if stopped or session.run_id:
                 session.floor.closed()
+                self._end_cost()
                 return outcome.model_copy(update={"meeting": "closed"})
             session.floor.back()
             session.floor.state = FloorState.ADVISOR  # nothing was open: the floor is simply hers again
@@ -1495,6 +1500,7 @@ class ConversationManager:
             session.asked = asked
             return None
         session.floor.closed()
+        self._end_cost()
         rules = Classified(kind="answerable_now", by="rules")
         decision = self.orchestrator.runs.get(asked.ref)
         actions = ""
@@ -1530,8 +1536,22 @@ class ConversationManager:
         session.floor.wait_for_owner(run.run_id, "continue")
         session.run_id = session.decision_run_id = run.run_id
         self.kept_meeting = None
+        self._end_cost()  # a continued meeting starts its own check-in, never a past meeting's
         outcome = self._reply(session, rules, boardroom.recap(run.result), run.run_id)
         return outcome.model_copy(update={"go_to": "boardroom", "meeting": "open", "kind": "continue"})
+
+    def _conclude_typed(self, session: Session, text: str) -> TurnOutcome | None:
+        """§11.6 / §11.13 typed (voice off): the agenda's question answered with a yes gives the options and the
+        recommendation as the reply. (With voice on, the voice session speaks them and never gets here.)"""
+        answered = self.owner_answers_agenda(session.id, text)
+        run = self.orchestrator.runs.get(answered[0]) if answered else None
+        if run is None or run.result is None:
+            return None
+        lines = boardroom.conclusion_lines(run.result, depth=session.floor.depth or session.depth or "quick")
+        reply = " ".join(line.text for line in lines)
+        if not reply:
+            return None
+        return self._reply(session, Classified(kind="answerable_now", by="rules"), reply, run.run_id)
 
     def owner_answers_agenda(self, session_id: str, text: str) -> tuple[str, str] | None:
         """§11.6 / §11.13: the agenda waits for the owner. A clear yes or agreement: (run, kind) and the options
@@ -1767,6 +1787,12 @@ class ConversationManager:
         _, high_amount = self._money(high)
         return f"This should cost about {sign}{low_amount}\u2013{high_amount}."
 
+    def _end_cost(self) -> None:
+        """The meeting is over: its check-in ends with it, and any cloud call still waiting at the gate goes on (on
+        the local model if the owner said no)."""
+        self.cost.event.set()
+        self.cost = CostCheck()
+
     async def _cost_gate(self) -> None:
         """Every cloud call passes here. Past the estimate she asks once ("We've used about ₹30 so far. Shall I
         continue?"); no further cloud call until the owner says yes or presses Continue. A "no" finishes locally."""
@@ -1778,13 +1804,15 @@ class ConversationManager:
         spent = self.orchestrator.router.spent_usd - cost.start
         if spent < cost.high:
             return
+        session = self.sessions.get(cost.session_id or "")
+        if session is None or not session.floor.in_meeting:
+            self._end_cost()  # nobody left to ask: the check-in belonged to a meeting that has ended
+            return
         if not cost.asked:
             cost.asked = True
-            session = self.sessions.get(cost.session_id or "")
-            if session is not None:
-                sign, amount = self._money(spent)
-                session.asked = Asked(kind="cost", ref=cost.run_id)
-                self._say(session, f"We've used about {sign}{amount} so far. Shall I continue?", kind="cost_check")
+            sign, amount = self._money(spent)
+            session.asked = Asked(kind="cost", ref=cost.run_id)
+            self._say(session, f"We've used about {sign}{amount} so far. Shall I continue?", kind="cost_check")
         await cost.event.wait()
         if cost.local:
             raise LLMUnavailable("the owner chose to finish this meeting on the local model")

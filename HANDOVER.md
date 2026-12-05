@@ -13,18 +13,19 @@
 
 ## Current session (MEETING_SPEC §11, founder re-test 5 Dec; started 2026-12-05 08:05 UTC, branch `claude/sweet-bell-2u1i4m`)
 Scope: `docs/design/MEETING_SPEC.md` §11 (F64–F77), keeping §1–7 and §9. §8 and G11 stay the next session. The floor state machine stays the only owner of who speaks (raised hands, owner tap priority, concurrence, silence are floor state).
-- [ ] 1. 11.1 instant acknowledgement (floor holder, ~1 s) and the once-per-session model notice
-- [ ] 2. 11.2 proposal names members only; 11.3 talk from Home goes to the boardroom, the table stays seated in a meeting
-- [ ] 3. 11.4 highlight follows playback (client schedules say/hand events at their audio time; no highlight while preparing)
-- [ ] 4. 11.5 follow-up question, raised hands (floor queue), owner tap wins; 11.6 concurrence before options
-- [ ] 5. 11.8 no "on screen" filler, one silence prompt; 11.9 exact talk-to routing; 11.10 time-aware moderation
-- [ ] 6. 11.11 closing order and total silence; 11.12 cost estimate and check-in with Continue; 11.13 continue a kept-open meeting
-- [ ] 7. 11.7 charter card from the boardroom's opening; frontend hands, Continue buttons
-- [ ] 8. Goldens G1–G10, G12 updated, G13–G21 new (approval ON, both policies); full checks; self-review; HANDOVER; PR; CI
+- [x] 1. 11.1 instant acknowledgement (floor holder, ~1 s) and the once-per-session model notice
+- [x] 2. 11.2 proposal names members only; 11.3 talk from Home goes to the boardroom, the table stays seated in a meeting
+- [x] 3. 11.4 highlight follows playback (client schedules say/hand events at their audio time; no highlight while preparing)
+- [x] 4. 11.5 follow-up question, raised hands (floor queue), owner tap wins; 11.6 concurrence before options
+- [x] 5. 11.8 no "on screen" filler, one silence prompt; 11.9 exact talk-to routing; 11.10 time-aware moderation
+- [x] 6. 11.11 closing order and total silence; 11.12 cost estimate and check-in with Continue; 11.13 continue a kept-open meeting
+- [x] 7. 11.7 charter card from the boardroom's opening; frontend hands, Continue buttons
+- [x] 8. Goldens G1–G10, G12 updated, G13–G21 new (approval ON, both policies); full checks; self-review; HANDOVER; PR; CI
 
 ### Progress log
 - 08:05 Oriented (HANDOVER, GOAL_PROMPT, spec §11, floor, boardroom, voice session); plan written.
 - 08:40 Backend §11 built behind `VOICE_SPEC11` (default on; older suites keep §1-7): floor hands / waiting / moderation / hush, agenda with follow-up, raised hands and concurrence, closing order and silence, cost gate in the router, continue a kept-open meeting; acknowledgement and model notice in the voice. Goldens G1-G10, G12 moved to §11; G13-G21 in `tests/test_meeting_golden11.py` (all pass, both policies). Frontend: playback-timed say events, ✋ on faces, seats stay in a meeting, charter from the boardroom's opening, Continue buttons; vitest 164.
+- 09:35 Extra tests (silence question, no on-screen filler, moderation Carry on / Yes; §11 floor units); full suite 1854 passed. Self-review (/code-review, 3cbfebe..HEAD): 7 findings, 4 fixed: a past meeting's cost check-in could hold or localise later cloud calls (it now ends with the meeting and is never waited on without an open meeting); typed "Continue the meeting" + "Yes" now gives the options with voice off; a backchannel no longer breaks the silence after "Thank you, everyone."; a continued meeting starts a fresh check-in. 2 nits left: the estimate ignores per-agent routes (Open questions); `hush_pending` can linger after a typed close (harmless: the next owner turn wakes it). Windows checklist written.
 
 ## Previous session (M7g-2b rebuild to MEETING_SPEC, started 2026-12-04 14:27 UTC, branch `claude/sweet-bell-2u1i4m`)
 Scope: `docs/design/MEETING_SPEC.md` §1–7 and §9 (founder, 4 Dec), F59–F63. §8 (memory across days) and G11 are the NEXT session (a seam is left). Golden conversations G1–G10, G12 with team approval ON.
@@ -329,6 +330,7 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - Join in resumes the whole cut line (prefixed "As I was saying, "), not the exact word it stopped on.
 
 ## Open questions for founder
+- **(§11.12) Cost estimate.** It is a heuristic in code: each cloud agent plus the Advisor at about 8,000 input and 1,200 output tokens at the default cloud model's price (an agent with its own model route is still priced at the default). Tell us after G19 if the range is far off.
 - **(§8 seam)** The decision record will live in the vault per workspace; confirm the folder name (`vault/<workspace>/decisions/<topic>/record.md` proposed).
 - **(F8) Answering the slow-agent offer by voice.** The offer is spoken, but the answer is by button only ("Continue on Qwen on our server" / "Keep waiting"). Saying "continue on Qwen" would need a new turn type in the lane's classifier; worth it in M7b with the Boardroom, or now?
 - **(F12) "Cost nothing" aloud.** An all-Qwen decision shows "This decision cost nothing…" but does not say it, so the spoken flow stays short. Say if you want it spoken too.
@@ -471,4 +473,4 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | M7b Decision Room UI redesign | [Sree1959GIT/Founder-OS#17](https://github.com/Sree1959GIT/Founder-OS/pull/17) | **Major** | ACCEPTED (SM, 2026-12-02), Major; MD1–MD8, MC1–MC8, MC10, MB2, AM-S5, AM-S8 pass on Windows (Edge) and phone; MD9 partly (F36 → M7c); MC9 partly (F40 → M7g); F35, F37–F41 carried to M7g |
 | M7g-1 The meeting comes alive | [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) | Medium | PASSED (SM, 2026-12-02), Medium; G1, G2, G4–G6, G8–G10 pass; G3 partly (F44), G7 partly (F49); merged PR #19 |
 | M7g-2a The conversation | [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) | Medium | PASSED (SM, 2026-12-03), Medium; A1–A7, A9, R1–R6 pass; merged PR #20; carried: F54, A8 name flow re-check (→ M7g-2b) |
-| M7g-2b The meeting | [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21) | **Major** | Founder re-test 2026-12-04: F55–F58 blocking, fixed in the fix round of 4 Dec; then rebuilt the same day to MEETING_SPEC §1–7, §9 (F59–F63). AWAITING FOUNDER: checklist "M7g-2b rebuild" (G1–G10) |
+| M7g-2b The meeting | [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21) | **Major** | Founder re-test 2026-12-04: F55–F58 blocking, fixed in the fix round of 4 Dec; then rebuilt the same day to MEETING_SPEC §1–7, §9 (F59–F63). then 2026-12-05 re-test: G1, G2, G9, G10 pass; F64–F77 built to MEETING_SPEC §11. AWAITING FOUNDER: checklist "MEETING_SPEC §11" (G13–G21 + short G1–G10 re-run) |

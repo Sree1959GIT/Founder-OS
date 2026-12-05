@@ -971,7 +971,8 @@ class VoiceSession:
         if self.config.spec11:
             floor = self.manager.session(self.session_id).floor
             command = boardroom.meeting_command(text)
-            if not (command == "close" and floor.state.value in ("closing", "closed")):
+            repeat_close = command == "close" and floor.state.value in ("closing", "closed")
+            if not repeat_close and not is_noise(text) and lane_rules(text) != "backchannel":
                 floor.wake()  # §11.11: the owner starts something new: the silence after the meeting ends
             if self._moderating is not None and await self._moderation_answer(text, turn):
                 return
