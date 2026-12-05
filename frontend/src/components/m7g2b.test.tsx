@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BoardroomStage, CLOSE_WORDS } from "@/components/boardroom/Boardroom";
 import { ResizeHandle } from "@/components/layout/ResizeHandle";
-import { figureClass } from "@/lib/boardroom";
+import { FULL_ROSTER, figureClass } from "@/lib/boardroom";
 import { BOOT_KEY, STORAGE_KEY } from "@/lib/persist";
 import { spread } from "@/lib/priorities";
 import { onBoot } from "@/lib/restart";
@@ -58,7 +58,8 @@ vi.mock("@/lib/voiceContext", async (orig) => ({ ...(await orig<typeof import("@
 vi.mock("@/lib/workspace", async (orig) => ({
   ...(await orig<typeof import("@/lib/workspace")>()),
   useWorkspace: () => ({
-    state: { turns: [], runs: { r1: run }, sending: false, meetingClosed: ws.closed },
+    // §11.15: the floor's roster while the meeting is open; after close, none (the full roster shows).
+    state: { turns: [], runs: { r1: run }, sending: false, meetingClosed: ws.closed, seats: ws.closed ? null : run.order.map((id) => run.agents[id]?.type ?? id) },
     send: ws.send,
     currentRun: run,
     decisionRun: null,
@@ -100,10 +101,10 @@ describe("F50: closing the meeting", () => {
     expect(ws.send).toHaveBeenCalledWith(CLOSE_WORDS);
   });
 
-  it("once closed, the agents leave the table and only the Advisor stays", () => {
+  it("once closed, the meeting's team leaves the table: the full roster shows again (§11.15)", () => {
     ws.closed = true;
     render(<BoardroomStage>{null}</BoardroomStage>);
-    expect(seatTypes()).toEqual(["advisor"]);
+    expect(seatTypes()).toEqual(["advisor", ...FULL_ROSTER]);
     expect(screen.queryByTestId("close-meeting")).not.toBeInTheDocument();
   });
 });

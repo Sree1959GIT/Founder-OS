@@ -6,9 +6,10 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { VoiceClient, type Charter, type VoiceBargeIn, type VoiceLine, type VoiceMode, type VoiceState, type VoiceTurnMetric } from "@/lib/voice";
+import { VoiceClient, type Charter, type PresenterCard, type VoiceBargeIn, type VoiceLine, type VoiceMode, type VoiceState, type VoiceTurnMetric } from "@/lib/voice";
+import { leftBoardroom, type TurnOutcome } from "@/lib/api";
 import { memberOf } from "@/components/boardroom/faces";
-import { useWorkspace } from "@/lib/workspace";
+import { seatsIn, useWorkspace } from "@/lib/workspace";
 
 export const STATE_WORDS: Record<VoiceState, string> = {
   off: "Voice off",
@@ -71,6 +72,8 @@ export interface VoiceApi {
   charter: Charter | null;
   /** §11.5: the agents with a raised hand (✋ on their face), in order. */
   hands: string[];
+  /** §11.18: the card of the line being heard (shown beside its speaker's face while it speaks), or null. */
+  presenting: PresenterCard | null;
   /** §11.13: a meeting kept open in this workspace, or null ("Continue the meeting"). */
   kept: { runId: string; objective: string } | null;
   continueMeeting: () => void;
@@ -111,7 +114,7 @@ export function typingIn(target: EventTarget | null): boolean {
 }
 
 export function VoiceProvider({ children }: { children: ReactNode }) {
-  const { state, spoken, send } = useWorkspace();
+  const { state, spoken, send, dispatch } = useWorkspace();
   const client = useRef<VoiceClient | null>(null);
   const [voice, setVoice] = useState<VoiceState>("off");
   const [mode, setMode] = useState<VoiceMode>("ptt");
@@ -133,6 +136,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const [note, setNote] = useState("");
   const [charter, setCharter] = useState<Charter | null>(null);
   const [hands, setHands] = useState<string[]>([]);
+  const [presenting, setPresenting] = useState<PresenterCard | null>(null);
   const [kept, setKept] = useState<{ runId: string; objective: string } | null>(null);
   const [costAsk, setCostAsk] = useState("");
   const charterRef = useRef(charter);
@@ -146,6 +150,18 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   talkingRef.current = talkingTo;
   const spokenRef = useRef(spoken);
   spokenRef.current = spoken;
+  // §11.15, §11.19: an outcome with no words of the owner's (a face tapped, the boardroom left) still says who is
+  // seated and whether the meeting was kept open.
+  const seated = useCallback(
+    (outcome: TurnOutcome) => {
+      const seats = seatsIn(outcome as unknown as Record<string, unknown>);
+      if (seats !== undefined) dispatch({ type: "seats", seats });
+      if (outcome.meeting === "kept" || outcome.meeting === "closed") dispatch({ type: "meeting", closed: true });
+    },
+    [dispatch],
+  );
+  const seatedRef = useRef(seated);
+  seatedRef.current = seated;
   const sessionRef = useRef(state.sessionId);
   sessionRef.current = state.sessionId;
   const modeRef = useRef(mode);
@@ -188,6 +204,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         setMissed(false);
         setUnsure("");
         if (text.trim()) spokenRef.current(text, outcome);
+        else seatedRef.current(outcome); // a face tapped, or the boardroom left: the table still follows the floor
         if (text.trim()) setCostAsk(""); // any answer ends the check-in question on screen
         if (outcome.meeting === "kept") {
           const objective = charterRef.current?.objective ?? "";
@@ -201,6 +218,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         setNote("");
         if (text.startsWith("As I was saying")) restoreMode(); // Join in with nothing said: she carries on
         setSpeaker({ id: line?.speaker ?? "advisor", name: line?.name ?? "Advisor" });
+        setPresenting(line?.card ?? null); // §11.18: in step with the voice; the next line replaces or clears it
         const raised = line?.hand;
         const given = line?.gives;
         if (raised || given) setHands((h) => [...h.filter((a) => a !== given), ...(raised && !h.includes(raised) ? [raised] : [])]);
@@ -253,10 +271,39 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     setMuted(false);
     setSpeaker({ id: "advisor", name: "Advisor" });
     setIntroducing(false);
+    setPresenting(null);
   }, []);
 
   useEffect(() => () => client.current?.stop(), []);
   useEffect(() => client.current?.setQuiet(state.quiet), [state.quiet]);
+
+  // MEETING_SPEC §11.19: leaving the boardroom while she waits for "memo or keep open?" keeps the meeting open quietly.
+  // The backend decides (nothing changes at any other moment); the voice socket tells it, else the REST call.
+  const sessionIdRef = useRef(state.sessionId);
+  sessionIdRef.current = state.sessionId;
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let was = window.location.hash;
+    const onHash = () => {
+      const now = window.location.hash;
+      const left = was.startsWith("#/boardroom") && !now.startsWith("#/boardroom");
+      was = now;
+      if (!left) return;
+      setPresenting(null);
+      if (client.current) client.current.leftBoardroom();
+      else if (sessionIdRef.current) {
+        void leftBoardroom(sessionIdRef.current)
+          .then((outcome) => {
+            if (!outcome) return;
+            seatedRef.current(outcome);
+            if (outcome.meeting === "kept") setKept({ runId: outcome.run_id ?? "", objective: charterRef.current?.objective ?? "" });
+          })
+          .catch(() => undefined); // the backend is down: nothing waits on return anyway
+      }
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
 
   const switchMode = useCallback((next: VoiceMode) => {
     setMode(next);
@@ -442,6 +489,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       note,
       charter,
       hands,
+      presenting,
       kept,
       continueMeeting,
       costAsk,
@@ -449,7 +497,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       depth,
       setDepth,
     }),
-    [charter, hands, kept, continueMeeting, costAsk, continueSpend, depth, setDepth, voice, mode, level, heard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, greet, note],
+    [charter, hands, presenting, kept, continueMeeting, costAsk, continueSpend, depth, setDepth, voice, mode, level, heard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, greet, note],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

@@ -1,5 +1,5 @@
 /** M7b Boardroom: who is speaking, what each seat says under its face, and the live caption. Words only, no maths. */
-import { useWorkspace, type AgentView, type RunView, type Turn } from "@/lib/workspace";
+import { teamOf, useWorkspace, type AgentView, type RunView, type Turn } from "@/lib/workspace";
 import { cn } from "@/lib/utils";
 
 export type SeatTone = "done" | "working" | "next" | "slow" | "switched" | "failed" | "idle";
@@ -77,6 +77,39 @@ export function seatedRun(current: RunView | null, decision: RunView | null, clo
   const solo = current !== decision && Object.keys(current.agents).length <= 1 && (current.proposedTeam?.length ?? 0) <= 1;
   const team = decision !== null && Object.keys(decision.agents).length > 1;
   return !closed && solo && team ? decision : current;
+}
+
+/**
+ * MEETING_SPEC §11.15 (F79): outside a meeting the boardroom shows the full roster: every advisor a team can draw on,
+ * in seat order (§4: Librarian, Financial Analyst, Market Scout, then the others).
+ */
+export const FULL_ROSTER = [
+  "librarian",
+  "financial_analyst",
+  "market_scout",
+  "people_ops",
+  "revenue_customer",
+  "regulatory_tax",
+  "prioritiser",
+  "perspective_lens",
+  "devils_advocate",
+  "memo_writer",
+];
+
+/**
+ * §11.15: who sits at the table. In a meeting, exactly the floor's roster (from the backend), whoever is speaking: a
+ * one-to-one, a presentation or a hand-over never changes it. Outside a meeting (null), the full roster. Agent cards
+ * from the runs only add each seat's status, never a seat.
+ */
+export function rosterSeats(roster: string[] | null | undefined): string[] {
+  return Array.isArray(roster) ? roster.filter((t) => t && t !== "advisor") : FULL_ROSTER;
+}
+
+/** The newest card of each agent type across the runs on the table (the decision first, the newest run over it). */
+export function agentsByType(runs: (RunView | null)[]): Map<string, AgentView> {
+  const byType = new Map<string, AgentView>();
+  for (const run of runs) for (const a of teamOf(run)) byType.set(a.type, a);
+  return byType;
 }
 
 /** Founder F25: the planner chooses 2 to 8 agents; the table never shows more seats than that. */

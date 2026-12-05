@@ -255,6 +255,8 @@ export interface TurnOutcome {
   spoken?: string;
   /** M7g-2b (F50): "closed" once the meeting ends: the team leaves the table; the decision stays open. */
   meeting?: string | null;
+  /** MEETING_SPEC §11.15: the meeting's roster seated at the table (from the floor); null outside a meeting. */
+  seats?: string[] | null;
 }
 
 export interface TeamEdit {
@@ -471,6 +473,10 @@ export const fetchMetric = (name: string, signal?: AbortSignal) =>
 
 export const postTurn = (text: string, sessionId: string | null) =>
   send<TurnOutcome>("/api/conversation/turn", "POST", { text, session_id: sessionId });
+/** MEETING_SPEC §11.19: the owner left the boardroom; during "memo or keep open?" the meeting is kept open quietly. */
+export const leftBoardroom = (sessionId: string) =>
+  send<TurnOutcome | null>(`/api/conversation/${sessionId}/left`, "POST", {});
+
 export const setQuiet = (sessionId: string, quiet: boolean) =>
   send<{ quiet: boolean }>(`/api/conversation/${sessionId}/quiet`, "POST", { quiet });
 export const answerAmendment = (sessionId: string, id: string, accept: boolean) =>

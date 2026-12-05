@@ -41,6 +41,33 @@ export interface VoiceLine {
   hand: string | null;
   /** §11.5: the Advisor gives this raised hand the floor with this line (its hand comes down). */
   gives: string | null;
+  /** §11.18: what the speaker presents while this line is heard (beside its face). */
+  card?: PresenterCard | null;
+}
+
+/** MEETING_SPEC §11.18 (F81): the presenter card. Figures exactly as the engine gave them; up to three key points. */
+export interface PresenterCard {
+  speaker: string;
+  title: string;
+  figures: { label: string; value: number; unit: string; as_of?: string }[];
+  source: string;
+  points: string[];
+}
+
+/** A card from the wire, or null when it is not one (a malformed card is never shown). */
+export function presenterCard(raw: unknown): PresenterCard | null {
+  if (!raw || typeof raw !== "object") return null;
+  const c = raw as Record<string, unknown>;
+  if (typeof c.speaker !== "string") return null;
+  const figures = Array.isArray(c.figures)
+    ? c.figures.flatMap((f) => {
+        const x = f as Record<string, unknown>;
+        return typeof x.value === "number" ? [{ label: String(x.label ?? ""), value: x.value, unit: String(x.unit ?? ""), as_of: String(x.as_of ?? "") }] : [];
+      })
+    : [];
+  const points = Array.isArray(c.points) ? c.points.map(String).slice(0, 3) : [];
+  if (!figures.length && !points.length) return null;
+  return { speaker: c.speaker, title: String(c.title ?? ""), figures: figures.slice(0, 3), source: String(c.source ?? ""), points };
 }
 
 /** §11.4: how long until a line arriving now is heard: the audio already queued plays first. */
@@ -272,6 +299,11 @@ export class VoiceClient {
     this.control({ type: "greet", hour, place });
   }
 
+  /** MEETING_SPEC §11.19: the owner left the boardroom (during "memo or keep open?" the meeting is kept open). */
+  leftBoardroom(): void {
+    this.control({ type: "left_boardroom" });
+  }
+
   /** M7g-2a (brief item 3): a face tapped: only that agent comes ("advisor": back to the Advisor). */
   talkTo(agent: string): void {
     this.control({ type: "talk_to", agent });
@@ -342,6 +374,7 @@ export class VoiceClient {
           about: typeof m.about === "string" ? m.about : null,
           hand: typeof m.hand === "string" ? m.hand : null,
           gives: typeof m.gives === "string" ? m.gives : null,
+          card: presenterCard(m.card),
         };
         // §11.4: the face lights up (and the caption changes) when the line is heard, not when it arrives: its audio
         // plays after what is already queued. Cut speech (an interrupt) cancels lines not yet heard.

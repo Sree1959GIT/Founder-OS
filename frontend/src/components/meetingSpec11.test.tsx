@@ -65,7 +65,8 @@ vi.mock("@/lib/voiceContext", async (orig) => ({ ...(await orig<typeof import("@
 vi.mock("@/lib/workspace", async (orig) => ({
   ...(await orig<typeof import("@/lib/workspace")>()),
   useWorkspace: () => ({
-    state: { turns: [], runs: { r1: meeting, r2: solo }, sending: false, meetingClosed: ws.closed },
+    // §11.15: the floor's roster while the meeting is open.
+    state: { turns: [], runs: { r1: meeting, r2: solo }, sending: false, meetingClosed: ws.closed, seats: ws.closed ? null : ["librarian", "financial_analyst", "devils_advocate"] },
     send: ws.send,
     currentRun: ws.current,
     decisionRun: meeting,
