@@ -617,7 +617,7 @@ class ConversationManager:
                 if event.type == "run.finished":
                     self._finished(session, run_id, event)
                     return
-                team_run = run is not None and not run.solo and run_id not in session.exploring
+                team_run = run is not None and bool(getattr(run, "agree", False)) and not run.solo
                 if event.type == "team.approved" and team_run:
                     session.team_ran = session.team_ran or getattr(run, "approved", True) is not False
                 if event.type == "team.approved" and not asked:
@@ -2252,8 +2252,9 @@ class ConversationManager:
             counsel = session.counsel = Counsel(first=text)
         elif plain_question and not decision:
             return None
-        counsel.hear(text, decision, session.explored)
-        if counsel.ready():
+        # After "What's the decision you're weighing, then?" his answer is the decision, whatever its shape.
+        counsel.hear(text, decision or "decision" in counsel.asked, session.explored)
+        if counsel.ready() or ("decision" in counsel.asked and counsel.question):
             counsel.confirming = True
             session.asked = Asked(kind="intent")
             return self._reply(session, rules, counsel.confirm_line(), session.run_id)
