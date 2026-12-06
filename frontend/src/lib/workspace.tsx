@@ -602,6 +602,7 @@ export const EVENT_TYPES = [
   "run.finished",
   "run.progress",
   "turn.classified",
+  "turn.understood",
   ...LANE_EVENTS,
 ];
 

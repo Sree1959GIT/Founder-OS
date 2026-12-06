@@ -314,3 +314,33 @@ async def test_g54_a_misheard_turn_brings_one_offer_and_yes_switches(finance: An
         assert not manager.orchestrator.runs
     finally:
         await session.close()
+
+
+async def test_g55_a_scripted_meeting_on_the_generation_path_never_repeats(finance: Any) -> None:
+    """§12.12 on the live path: a model words every line; one that tries to repeat itself is caught by code."""
+    openers = iter(["Right,", "Okay,", "So,", "Alright,", "Now,", "Good,"] * 40)
+
+    def model(messages: list[Any], tools: Any, schema: Any) -> str:
+        gist = str(messages[-1].content).split("The gist of what to say now: ", 1)[-1].rsplit("\nSay it.", 1)[0]
+        if "Already said" in str(messages[-1].content) and next(openers) == "Now,":
+            return "Right, as I said."  # a repeat-prone model: must never reach the room twice
+        return f"{next(openers)} {gist[:1].lower()}{gist[1:]}"
+
+    session, wire, manager, voices = golden(finance, "always")
+    words = FakeProvider(default=model)
+    manager.speech = Speech(lambda: words, timeout_s=2.0)
+    with_router(manager, {**JOURNEY, "I agree": {"action": "agree_team"}})
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await to_the_boardroom(session, wire, manager)
+        await wait_for(lambda: manager.session(session.session_id).floor.waiting is not None, 30)
+        await say(session, "I agree")
+        await said_after(wire, 0, lambda t: boardroom.DECIDE_ASK[1:] in t, 30)
+        lines = [m["text"] for m in wire.of("say") if m.get("lane") != "answer" and not is_fixed(m["text"])]
+        assert manager.speech.generated >= 5  # the model path was used
+        assert len(lines) == len(set(lines)), [t for t in lines if lines.count(t) > 1]
+        assert not [t for t in lines if t in spec_examples()]
+        no_loops(wire, voices)
+    finally:
+        await session.close()
