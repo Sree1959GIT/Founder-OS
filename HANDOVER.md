@@ -374,6 +374,9 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - (M7g-3) Quick/Thorough with a time estimate.
 - (M7g-3) Geopolitical Analyst.
 
+## Decisions made (MEETING_SPEC §12, 2026-12-06 evening)
+- 2026-12-06: owner turns are understood by an LLM intent router (MEETING_SPEC §12); keyword matching stays only as the fallback and for safety commands; WeKnora deferred, retrieval behind one interface. Founder decision.
+
 ## Decisions made this session (MEETING_SPEC §11.32–11.40, 2026-12-06)
 - "Add the X" is an add-member request only in an open meeting; during the proposal it edits the proposed team as before.
 - Status lines stay on the bus marked `chatter` (the Agents window still needs them) rather than being removed.
