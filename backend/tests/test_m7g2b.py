@@ -441,7 +441,7 @@ async def test_r5_after_no_the_financial_analyst_answers_not_the_advisor(finance
         await session.control({"type": "text", "text": "Should we open an office in Dubai?"})
         await wait_for(lambda: any("shall I add" in t for t in said(wire)), 15)
         await session.control({"type": "text", "text": "No."})
-        await wait_for(lambda: "Just the Financial Analyst, then. Let's take this to the boardroom." in said(wire), 15)
+        await wait_for(lambda: "Just the Financial Analyst, then. Let's go to the boardroom." in said(wire), 15)
         outcome = wire.of("turn")[-1]["outcome"]
         await finished(manager, outcome["run_id"])
         await wait_for(lambda: any(t.startswith("My proposal is") for t in said(wire)), 15)

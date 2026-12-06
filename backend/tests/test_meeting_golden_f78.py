@@ -280,7 +280,7 @@ async def test_g25_the_estimate_is_said_after_lets_take_this_to_the_boardroom(
         await say(session, TEAM_TURN)
         await said_after(wire, mark, lambda t: "This should cost about ₹" in t, 15)
         line = next(t for t in texts(wire)[mark:] if "This should cost about ₹" in t)
-        assert line.startswith(meet.TO_BOARDROOM)  # right after "Let's take this to the boardroom."
+        assert line.startswith(meet.TO_BOARDROOM)  # right after "Let's go to the boardroom."
         assert "\u2013" in line  # a range
         no_loops(wire, voices)
     finally:

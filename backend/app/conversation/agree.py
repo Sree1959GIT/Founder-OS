@@ -21,7 +21,7 @@ from app.conversation.classifier import plain, thinking_of
 from app.voice.cast import HOST, Cast, load_cast, name_of
 
 ANYONE_ELSE = "Anyone else, or fewer?"
-TO_BOARDROOM = "Let's take this to the boardroom."
+TO_BOARDROOM = "Let's go to the boardroom."  # §11.25 (F98)
 WORTH_IT = "That's worth a proper discussion."
 BACK_TO_ADVISOR = "Sure, I'm back. What shall we look at?"
 HELD = "Okay, I'll hold the team back. Tell me when you'd like to look at it."

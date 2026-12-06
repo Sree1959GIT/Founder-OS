@@ -1155,7 +1155,7 @@ async def h1(ch: Channel, r: Result) -> None:
 
 # --- M7g-2a: the conversation (founder brief docs/design/M7G2_BRIEF.md items 2, 3, 5, 6) --------------------------
 ANYONE_ELSE = "Anyone else, or fewer?"
-TO_BOARDROOM = "Let's take this to the boardroom."
+TO_BOARDROOM = "Let's go to the boardroom."
 
 
 def _lane_kind(ch: Channel, kind: str, mark: int = 0) -> list[dict[str, Any]]:

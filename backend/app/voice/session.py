@@ -73,7 +73,7 @@ from app.voice.meeting import (
 from app.voice.meeting import no as said_no
 from app.voice.meeting import yes as said_yes
 from app.voice.metrics import BargeIn, TurnMetric, VoiceMetrics
-from app.voice.spoken import Segment, metric_lead, spoken_text, summarise, team_line
+from app.voice.spoken import Segment, metric_lead, speakable, spoken_text, summarise, team_line
 from app.voice.stt import STT
 from app.voice.tts import TTS, for_speech, speech_chunks
 from app.voice.turn_taking import TurnVerdict, decide
@@ -337,6 +337,9 @@ class VoiceSession:
         self._intro_left: list[str] = []  # F47: the agents a skipped introduction did not reach
         self._intro_run: str | None = None
         self._close_remind: asyncio.Task[Any] | None = None  # F58: the one reminder of the closing question
+        # §11.25 (F98, F100): where the owner's screen is. No agent ever speaks on Home: before an introduction or any
+        # agent's line the app is told to go to the boardroom.
+        self.place = "home"
         self._closing_choice: str | None = None  # §5: "finish the point, or stop now?" asked about this speaker
         self._close_held: list[_Say] = []  # the lines paused while she asks it
         self._finish_or_move: list[_Say] | None = None  # F49: the cut summary, while she asks "finish, or move on?"
@@ -389,6 +392,9 @@ class VoiceSession:
     async def _emit(self, message: dict[str, Any] | bytes) -> None:
         if self._closed:
             return
+        turn = isinstance(message, dict) and message.get("type") == "turn"
+        if turn and (message.get("outcome") or {}).get("go_to") == "boardroom":  # type: ignore[union-attr]
+            self.place = "boardroom"  # §11.25: the app moves there with this outcome
         try:
             await self.send(message)
         except Exception:  # the socket closed under us: the session ends with it
@@ -474,7 +480,9 @@ class VoiceSession:
                 self._resume_agenda()
             await self._say("conversation", outcome.reply, None, None, keep=True, first=True)
             await self._talk_opening(outcome.talking_to, None)
-        elif kind == "left_boardroom" and self.config.spec11:
+        elif kind == "left_boardroom":
+            self.place = "home"
+        if kind == "left_boardroom" and self.config.spec11:
             # §11.19: the owner left the boardroom. During "memo or keep open?" the meeting is kept open quietly.
             outcome = self.manager.left_meeting(self.session_id)
             if outcome is not None:
@@ -486,6 +494,7 @@ class VoiceSession:
         elif kind == "greet":
             hour = message.get("hour")
             place = "boardroom" if message.get("place") == "boardroom" else "home"
+            self.place = place
             await self._greet(int(hour) if isinstance(hour, int | float) and 0 <= hour < 24 else 12, place)
         elif kind == "playback_stopped" and self.barge is not None:
             flushed = message.get("flush_ms")
@@ -1370,6 +1379,11 @@ class VoiceSession:
             return False
         # Founder re-test T2: an answer is the same answer whatever its case and marks ("Yes?", "Restart!").
         said, text = text, plain(text)
+        if self.config.spec11:
+            # §11.25/§11.26 (F98, F103): with the floor in charge, the team is agreed only through the conversation
+            # (the manager's "Anyone else, or fewer?" answer, which moves to the boardroom), and nothing is queued or
+            # offered on the side. The legacy shortcuts ("Running it now.", "ask it", "the risks") are off.
+            return False
         run_id = self.offers.approval_run
         if run_id and (_APPROVE.match(text) or _HOLD.match(text)):
             approve = bool(_APPROVE.match(text))
@@ -1495,6 +1509,8 @@ class VoiceSession:
             return  # the lane says it was cancelled, failed or held back
         if run_id in self._stopped or run.cancel_requested:
             return  # founder re-test S1: a run the founder stopped is never summarised
+        if self.config.spec11 and getattr(run, "approved", True) is False:
+            return  # §11.26 (F99): never "I held the team back because it was not approved."
         spoken = summarise(result)
         # M7g-2a: the agent the founder asked for alone answers in its own voice. M7g-2b (founder re-test R5): so does
         # the one agent a decision was agreed with ("No." to "shall I add Market Scout?").
@@ -1606,8 +1622,13 @@ class VoiceSession:
         card: dict[str, Any] | None = None,
         kind: str = "",
     ) -> None:
+        if self.config.spec11:
+            # §11.31 (F106): speech, never read-out text: no lists, headings, markdown, source tags or internal notes.
+            text, spoken = speakable(text), speakable(spoken)
         if self.quiet or not text.strip():
             return
+        if self.config.spec11 and (intro or speaker != HOST) and self.place != "boardroom":
+            await self.go_to_boardroom()
         if turn is not None:
             self._turn_said.add(turn.id)
         if lane == "answer" and run_id is not None and run_id in self._stopped:
@@ -1967,6 +1988,11 @@ class VoiceSession:
             self._says.put_nowait(s)
         return any(s.intro and s.epoch == self.epoch for s in waiting)
 
+    async def go_to_boardroom(self) -> None:
+        """§11.25: the app moves to the boardroom (before any introduction or agent line)."""
+        self.place = "boardroom"
+        await self._emit({"type": "go_to", "place": "boardroom"})
+
     async def _greet(self, hour: int, place: str = "home") -> None:
         """M7g-1 (brief items 1, 2): entering the Boardroom with nothing open. Once per conversation."""
         self._hour = hour
@@ -2036,6 +2062,8 @@ class VoiceSession:
                 if session is not None and event.run_id == session.run_id and event.data.get("needs_approval"):
                     self.offers.approval_run = event.run_id
                 continue
+            if event.type == "queue.offered" and self.config.spec11:
+                continue  # §11.26: never a queued-question offer beside the floor
             if event.type == "queue.offered":
                 self.offers.queue_id = event.data.get("queue_id")
                 await self._answers_idle.wait()  # after the summary of the run that has just ended, not before it

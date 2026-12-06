@@ -78,7 +78,7 @@ function Home({ health, agentsOpen, toggleAgents }: { health: HealthState; agent
   const route = useRoute();
   const boardroom = route.path === "boardroom";
   // M7g-2a (brief item 1, F45): a decision stays on Home with the Advisor until its team is agreed; then the lane says
-  // "Let's take this to the boardroom" and the page moves (workspace `go_to`, or the team panel's approval).
+  // "Let's go to the boardroom" and the page moves (workspace `go_to`, or the team panel's approval).
   if (!boardroom) return <Welcome health={health} />;
   return <Workspace agentsOpen={agentsOpen} toggleAgents={toggleAgents} />;
 }
