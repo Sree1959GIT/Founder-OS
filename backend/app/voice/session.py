@@ -124,6 +124,18 @@ CHANGE_REMINDER_END = "Say yes to restart with it."  # how `change_reminder` end
 QUEUED = "I'll keep that for when this run finishes."  # the lane's reply to a question asked mid-run
 STILL_WORKING = "Still working on it."
 SAY_AGAIN = "Okay. Say it again."
+# MEETING_SPEC §12.8: the one offer of cloud transcription, and its answers (said in the moment, §12.12)
+STT_SWITCHED = "Done. I'm using cloud transcription now, so say that again and I should catch it."
+STT_STAY = "Okay, I'll stay on the local one. Speak a little slower and I'll do my best."
+
+
+def stt_offer(provider: str) -> str:
+    return (
+        "Sorry, I'm not catching you well. Shall I switch to cloud transcription? It's more accurate, but your voice "
+        f"goes to {provider}."
+    )
+
+
 UNSURE = "I'm not sure I heard that right. If the words on screen are what you said, say yes. If not, say it again."
 APPROVAL_ASK = "This needs your approval. Say approve, or hold it."
 HAND_WAIT_MAX_S = 8.0  # §11.35: a raised hand waits at most this long for the line being heard to end
@@ -221,6 +233,9 @@ class VoiceConfig:
     ack_after_s: float = 0.8  # §11.1: no word for the owner's turn by then: the floor holder acknowledges it
     silence_ask_s: float = 20.0  # §11.8: "Anything else you'd like to discuss on this?" once after this silence
     one_to_one_s: float = 120.0  # §11.10: a one-to-one this long while others have findings ready
+    # MEETING_SPEC §12.8: a spoken turn the local Whisper is less sure of than this brings one offer of cloud
+    # transcription, when the member's cloud provider can transcribe and privacy allows (0: never offer).
+    cloud_stt_below: float = 0.0
 
 
 @dataclass
@@ -312,6 +327,9 @@ class VoiceSession:
         self._answers_idle = asyncio.Event()
         self._answers_idle.set()
         self._unsure: str | None = None  # words read back to the founder ("Did you say ...?"), awaiting yes or no
+        # §12.8: where cloud transcription would come from (None: never offered), and the one offer's state
+        self.cloud_stt: Callable[[], STT | None] | None = None
+        self._stt_offer: str | None = None  # None | "asked" | "answered"
         self._barge_seq = -1  # the stretch of speech the current barge-in record is about
         self._still_said: set[str] = set()  # runs that have had their one "still working" line
         # Founder re-test S2: each offer is said once. An offer is "said" when its first audio goes out; one that a
@@ -855,6 +873,9 @@ class VoiceSession:
     async def _sure_of(self, text: str, confidence: float) -> str:
         """The words to act on, or nothing yet (founder re-test R6). A turn the recogniser was unsure of is read back
         first: yes takes it as heard, no drops it, and anything else is simply the founder saying it again."""
+        offered = await self._cloud_stt_turn(text, confidence)
+        if offered is not None:
+            return offered
         pending, self._unsure = self._unsure, None
         if pending is not None and is_noise(text):
             self._unsure = pending  # founder re-test U1, U2: a listening noise neither confirms nor drops it
@@ -873,6 +894,34 @@ class VoiceSession:
         line = UNSURE if extract_figures(text) else f"Did you say: {text.rstrip('.!? ')}? Say yes, or say it again."
         await self._say("conversation", line, None, None, keep=True, first=True)
         return ""
+
+    async def _cloud_stt_turn(self, text: str, confidence: float) -> str | None:
+        """§12.8: the answer to the one offer of cloud transcription, or the offer itself when the local recogniser was
+        unsure and the member's cloud provider can transcribe. None: carry on with the turn as heard."""
+        if self._stt_offer == "asked":
+            self._stt_offer = "answered"
+            words = plain(text)
+            if _HEARD_RIGHT.match(words) or _APPROVE.match(words):
+                candidate = self.cloud_stt() if self.cloud_stt is not None else None
+                if candidate is not None:
+                    self.stt = candidate
+                    await self._say("conversation", STT_SWITCHED, None, None, keep=True, first=True)
+                    return ""
+            if _HEARD_WRONG.match(words) or _HOLD.match(words):
+                await self._say("conversation", STT_STAY, None, None, keep=True, first=True)
+                return ""
+            return None
+        if self._stt_offer is not None or not self.config.cloud_stt_below or confidence >= self.config.cloud_stt_below:
+            return None
+        if self.cloud_stt is None or is_noise(text):
+            return None
+        candidate = self.cloud_stt()
+        if candidate is None or candidate is self.stt:
+            return None
+        self._stt_offer = "asked"
+        provider = getattr(candidate, "provider", "the cloud")
+        await self._say("conversation", stt_offer(provider), None, None, keep=True, first=True)
+        return ""  # the misheard turn is not acted on: he says it again once the offer is answered
 
     def _worth_asking(self, text: str) -> bool:
         """Not a listening noise, and not a plain answer to something on offer: those cost nothing if misheard."""

@@ -15,7 +15,7 @@ import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 from loguru import logger
@@ -201,3 +201,81 @@ def confidence_of(segments: list[object]) -> float:
 
 def _iter(segments: Iterable[object]) -> list[object]:
     return list(segments)  # faster-whisper decodes lazily: the work happens here
+
+
+# --- MEETING_SPEC §12.8: cloud transcription, offered when the local Whisper keeps mishearing -----------------------
+# Hosts whose OpenAI-compatible API also transcribes audio, and the Whisper model to ask for there.
+TRANSCRIBE_MODELS = {"api.groq.com": "whisper-large-v3", "api.openai.com": "whisper-1"}
+
+
+def wav_bytes(samples: np.ndarray, rate: int = IN_RATE) -> bytes:
+    """16-bit mono PCM WAV of float32 samples in [-1, 1]."""
+    import io
+    import wave
+
+    pcm = (np.clip(np.asarray(samples, dtype=np.float32), -1.0, 1.0) * 32767).astype("<i2").tobytes()
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return out.getvalue()
+
+
+class CloudWhisperSTT:
+    """Whisper on the member's own cloud provider (OpenAI-compatible `audio/transcriptions`, e.g. Groq's
+    whisper-large-v3). Only used after the owner says yes to the offer, and only when the privacy setting allows
+    cloud. Blocking, like the local recogniser: callers run it in a thread."""
+
+    device = "cloud"
+
+    def __init__(self, base_url: str, api_key: str, model: str, *, provider: str = "cloud", prompt: str = "",
+                 timeout_s: float = 20.0, transport: Any = None) -> None:  # fmt: skip
+        self.name = f"{provider} {model}"
+        self.provider = provider
+        self.model = model
+        self.note = ""
+        self.prompt = prompt
+        self.terms: list[str] = []
+        self._url = base_url.rstrip("/") + "/audio/transcriptions"
+        self._key = api_key
+        self._timeout = timeout_s
+        self._transport = transport
+
+    def transcribe(self, samples: np.ndarray) -> Transcript:
+        import httpx
+
+        started = time.perf_counter()
+        prompt = ", ".join([p for p in (self.prompt, ", ".join(self.terms)) if p])
+        with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            response = client.post(
+                self._url,
+                headers={"Authorization": f"Bearer {self._key}"},
+                files={"file": ("turn.wav", wav_bytes(samples), "audio/wav")},
+                data={
+                    "model": self.model,
+                    "language": "en",
+                    "response_format": "json",
+                    **({"prompt": prompt} if prompt else {}),
+                },
+            )
+            response.raise_for_status()
+            text = str(response.json().get("text", "")).strip()
+        return Transcript(text, (time.perf_counter() - started) * 1000, samples.size * 1000 / IN_RATE)
+
+
+def cloud_stt_from(provider: Any, prompt: str = "") -> CloudWhisperSTT | None:
+    """The member's cloud provider, when it can transcribe (Groq, OpenAI): else None, and nothing is offered."""
+    from urllib.parse import urlparse
+
+    from app.llm.cloud import OpenAICompatibleProvider
+
+    if not isinstance(provider, OpenAICompatibleProvider):
+        return None
+    base = str(getattr(provider, "_base_url", ""))
+    model = TRANSCRIBE_MODELS.get(urlparse(base).hostname or "")
+    if model is None:
+        return None
+    label = "Groq" if "groq" in base else "OpenAI"
+    return CloudWhisperSTT(base, str(provider._key), model, provider=label, prompt=prompt)

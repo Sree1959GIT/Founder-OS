@@ -266,3 +266,51 @@ async def test_g53_a_scripted_meeting_never_repeats_a_line_or_reads_the_spec_wor
         no_loops(wire, voices)
     finally:
         await session.close()
+
+
+# --- §12.8: cloud transcription, offered once -------------------------------------------------------------------------
+def test_cloud_whisper_sends_the_turn_to_the_members_provider() -> None:
+    import httpx
+    import numpy as np
+
+    from app.llm.cloud import OpenAICompatibleProvider
+    from app.voice.stt import cloud_stt_from
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"text": "opening an office in Dubai"})
+
+    groq = OpenAICompatibleProvider("gsk-test", "llama", name="groq", base_url="https://api.groq.com/openai/v1")
+    stt = cloud_stt_from(groq, prompt="Indian English")
+    assert stt is not None and stt.model == "whisper-large-v3" and stt.provider == "Groq"
+    stt._transport = httpx.MockTransport(handler)
+    heard = stt.transcribe(np.zeros(16000, dtype=np.float32))
+    assert heard.text == "opening an office in Dubai"
+    assert seen[0].url.path.endswith("/audio/transcriptions") and seen[0].headers["authorization"] == "Bearer gsk-test"
+    other = OpenAICompatibleProvider("k", "m", name="openrouter", base_url="https://openrouter.ai/api/v1")
+    assert cloud_stt_from(other) is None  # cannot transcribe: never offered
+
+
+async def test_g54_a_misheard_turn_brings_one_offer_and_yes_switches(finance: Any) -> None:
+    from types import SimpleNamespace
+
+    from app.voice.session import STT_SWITCHED
+
+    session, wire, manager, _voices = golden(finance, "always")
+    session.config.cloud_stt_below = 0.4
+    cloud = SimpleNamespace(provider="Groq", transcribe=lambda samples: None)
+    session.cloud_stt = lambda: cloud
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        assert await session._sure_of("opening an all-patient delay", 0.2) == ""  # not acted on
+        await said_after(wire, 0, lambda t: "cloud transcription" in t and "Groq" in t, 10)
+        assert await session._sure_of("Yes, please", 0.9) == ""
+        await said_after(wire, 0, lambda t: t == STT_SWITCHED, 10)
+        assert session.stt is cloud
+        assert await session._sure_of("another unsure turn", 0.1) == "another unsure turn"  # offered once only
+        assert not manager.orchestrator.runs
+    finally:
+        await session.close()

@@ -94,6 +94,7 @@ class VoiceService:
             echo_gate=s.voice_echo_gate,
             still_working_s=s.voice_still_working_s,
             confirm_below=s.voice_confirm_below,
+            cloud_stt_below=s.voice_stt_cloud_below,
             intros=s.voice_intros,
             meeting=s.voice_meeting,
             read_back=s.voice_read_back,

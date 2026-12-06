@@ -210,6 +210,9 @@ class Settings(BaseSettings):
     voice_stt_vocabulary: bool = True
     # A spoken turn Whisper is less sure of than this (0 to 1) is read back before it is acted on. 0: never ask.
     voice_confirm_below: float = Field(default=0.45, ge=0, le=1)
+    # MEETING_SPEC §12.8: a spoken turn Whisper is less sure of than this brings ONE offer of cloud transcription
+    # (Whisper large-v3 on the member's Groq key, or OpenAI's), only when privacy allows cloud. 0: never offer.
+    voice_stt_cloud_below: float = Field(default=0.4, ge=0, le=1)
     # M7g-2a (brief item 4, F37): no routine read-back ("Did you say …?"). True: turns below the line are read back.
     voice_read_back: bool = False
     # M7g-1: the team joins one by one with one-line introductions, each agent in its own voice (voices.json).
