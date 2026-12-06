@@ -926,6 +926,10 @@ class VoiceSession:
         if command != "close" or floor.state.value in ("closing", "closed"):
             return False
         if not (self.speaking() or self._current is not None):
+            if self.config.spec11 and _queued(self._says):
+                # 6 Dec simulator: "Close the meeting" is acknowledged within a second, never behind lines waiting
+                # to be said (they are over: the meeting is closing).
+                await self._interrupt("close")
             return False  # nobody is mid-point: the meeting closes at once
         # She speaks up at once: the speech pauses (kept, to finish or to carry on) and she asks about the line the
         # owner is hearing now (the first one cut: the audio plays behind the lines being made).
@@ -2180,6 +2184,10 @@ def _words(text: str) -> list[str]:
     for word in re.findall(r"[a-z0-9']+", text.lower().replace("\u2019", "'")):
         out.extend(_CONTRACTIONS.get(word, word).split())
     return out
+
+
+def _queued(queue: asyncio.Queue[Any]) -> bool:
+    return not queue.empty()
 
 
 def _drain(queue: asyncio.Queue[_Say]) -> list[_Say]:

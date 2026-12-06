@@ -22,8 +22,8 @@ answered); the simulator also writes what it heard, and a short report counting:
 - silences over 3 s: from the founder's turn to the first line after it
 
 Output: `<out>/report.md`, `<out>/sim-<n>-<script>.md` and, when this script started the backend, the backend's own
-transcripts under `<out>/data/default/meetings/`. Exit code 0; with `--strict`, 1 when any count above (other than
-silences) is not zero.
+transcripts under `<out>/data/meeting_sim/meetings/` (the simulator's own workspace, never yours). Exit code 0;
+with `--strict`, 1 when any count above (other than silences, and slow close on a real model) is not zero.
 """
 
 from __future__ import annotations
@@ -53,17 +53,31 @@ CONCUR = "Do you agree with the findings, or should we look into something?"
 DECIDE = "Would you like to decide, ask more, or park it?"
 CLOSE_ASK = "Shall I write the memo, or keep this open for later?"
 THANKS = "Thank you, everyone."
+# Legacy lines beside the floor (MEETING_SPEC §11.25-11.26): counted as filler.
+LEGACY = (
+    "I'll keep that for when this run finishes",
+    "once this run finishes",
+    "Your next question is ready",
+    "I held the team back",
+    "Running it now.",
+    "This needs your approval",
+)
 FILLER = (
     "The answer is ready",
     "Want me to go on?",
     "Want me to go through the risks?",
     "Anyway, shall I bring in the team?",
     "I've put that on screen",
+    *LEGACY,
 )
 NEW_RUN = ("Team:", DEEPER, PROPOSAL)
 # Lines the founder's own request brings again (a second hand-over to the same agent): not a loop
 ASKED_AGAIN = ("Sure, I'll hand over to", "Let me look at that", "Okay, let's finish", "Let's go to the boardroom")
+# Lines that acknowledge a turn but are not its answer: the next scripted turn waits for the answer itself (6 Dec).
+ACKS = ("Let me look at that", "Let me check", "Sure, I'll hand over to", "That's one for")
 SILENCE_S = 3.0
+CLOSE_ACK_S = 1.0  # "Close the meeting" is acknowledged within a second (founder, 6 Dec)
+WORKSPACE = "meeting_sim"  # the simulator's own workspace: never the founder's vault
 
 
 @dataclass
@@ -72,12 +86,23 @@ class Step:
     expect: str | None = None  # the agent type that must answer this turn ("advisor" for her)
     until: str | None = None  # wait for a line containing this (else: the expected speaker, then quiet)
     timeout: float = 240.0
+    then: str = ""  # §11.30: said right after `say` with a short pause (two sentences, one turn after §11.28)
+
+
+# §11.31: on Home she explores first (one question per turn) and confirms the real decision before the deeper look.
+def intent(first: str) -> list[Step]:
+    return [
+        Step(first, "advisor", until="?"),
+        Step("Our clients there keep asking for local support", "advisor", until="?"),
+        Step("We'd want it running before March", "advisor", until="Is that it?"),
+        Step("Yes, that's it", "advisor", until=DEEPER),
+    ]
 
 
 # The founder's 5 Dec sequence (MEETING_SPEC §11.24), in the founder's own words.
 SCRIPTS: dict[str, list[Step]] = {
     "dubai_5dec": [
-        Step("Should we open an office in Dubai?", "advisor", until=DEEPER),
+        *intent("Should we open an office in Dubai?"),
         Step("Yes", "advisor", until=PROPOSAL),
         Step("Good to go", "advisor", until=CONCUR, timeout=900),
         Step("I agree", "advisor", until=DECIDE, timeout=600),
@@ -90,7 +115,7 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Write the memo", "advisor", until=THANKS, timeout=300),
     ],
     "dubai_talk_to": [
-        Step("Should we open an office in Dubai?", "advisor", until=DEEPER),
+        *intent("Should we open an office in Dubai?"),
         Step("Sounds good", "advisor", until=PROPOSAL),
         Step("Let's do it", "advisor", until=CONCUR, timeout=900),
         Step("I agree", "advisor", until=DECIDE, timeout=600),
@@ -102,6 +127,27 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Let's finish Dubai first", "advisor"),
         Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=120),
         Step("Keep it open", "advisor", until=THANKS, timeout=300),
+    ],
+    # §11.30: the founder's messy 6 Dec session: talk-to during the run, "you didn't take me to the boardroom", a
+    # misheard "speed to Prioritiser", two sentences with a short pause, restart the meeting.
+    "messy_6dec": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Add the Prioritiser", "advisor", until="Let's go to the boardroom"),
+        Step("You didn't take me to the boardroom", "advisor", until="Let's go to the boardroom"),
+        Step("speed to Prioritiser", "prioritiser"),
+        Step("What should we do first?", "prioritiser"),
+        Step("I want to speak to the", "financial_analyst", then="Financial Analyst"),
+        Step("What is our runway?", "financial_analyst"),
+        Step("Back to the Advisor", "advisor"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Keep it open", "advisor", until=THANKS, timeout=300),
+        Step("Can I restart the meeting?", "advisor", until="What should we focus on this time?"),
+        Step("The hiring plan for Dubai", "advisor", until="Shall we bring back the team"),
+        Step("Bring back the same team", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until="Let's go to the boardroom", timeout=300),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=600),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300),
     ],
 }
 
@@ -128,6 +174,7 @@ class Backend:
         env = dict(os.environ)
         env.update(
             DATA_DIR=str(self.data_dir),
+            WORKSPACE_ID=WORKSPACE,
             VAULT_PATH=str(self.data_dir / "vault"),
             VOICE_MODELS_DIR=str(ROOT / "data" / "models"),
             TEAM_APPROVAL=self.approval,
@@ -199,6 +246,7 @@ class Meeting:
     turns: list[tuple[float, str]] = field(default_factory=list)  # (when, the founder's words)
     misroutes: list[str] = field(default_factory=list)
     silences: list[str] = field(default_factory=list)
+    slow_close: list[str] = field(default_factory=list)
     timeouts: list[str] = field(default_factory=list)
     meeting_open: list[tuple[int, int]] = field(default_factory=list)  # heard-index ranges while a meeting is open
 
@@ -263,7 +311,9 @@ async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake
             mark = len(m.heard)
             m.turns.append((m.now(), step.say))
             sent = time.monotonic()
-            await ws.send(json.dumps({"type": "text", "text": step.say}))
+            # §11.28: with end of speech at about 1.2 s, two sentences said with a short pause are one turn.
+            words = f"{step.say} {step.then}".strip() if step.then else step.say
+            await ws.send(json.dumps({"type": "text", "text": words}))
             ok = await wait_step(m, step, mark, settle)
             if not ok:
                 m.timeouts.append(f"{step.say!r}: no answer in {step.timeout:.0f} s")
@@ -272,6 +322,8 @@ async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake
                 gap = after[0].at - (sent - m.started)
                 if gap > SILENCE_S:
                     m.silences.append(f"{gap:.1f} s after {step.say!r}")
+                if step.say.lower().startswith("close the meeting") and gap > CLOSE_ACK_S:
+                    m.slow_close.append(f"{gap:.1f} s to acknowledge {step.say!r}")
             if step.expect is not None:
                 speakers = [h.speaker for h in after]
                 answered = step.expect in speakers
@@ -288,6 +340,11 @@ async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake
     return m
 
 
+def answers(h: Heard, expect: str) -> bool:
+    """A line by the addressed agent that is its answer, not an acknowledgement ("Let me look at that…")."""
+    return h.speaker == expect and not h.text.startswith(ACKS)
+
+
 async def wait_step(m: Meeting, step: Step, mark: int, settle: float) -> bool:
     """Until the expected line (or the expected speaker, then `settle` s of quiet), within the step's timeout."""
     deadline = time.monotonic() + step.timeout
@@ -297,7 +354,7 @@ async def wait_step(m: Meeting, step: Step, mark: int, settle: float) -> bool:
             if any(step.until in h.text for h in after):
                 await asyncio.sleep(max(0.0, max(h.ends for h in after) - m.now()) + settle)
                 return True
-        elif after and (step.expect is None or any(h.speaker == step.expect for h in after)):
+        elif after and (step.expect is None or any(answers(h, step.expect) for h in after)):
             quiet = m.now() - max(h.ends for h in after)  # everything said has been heard, then a pause
             if quiet >= settle:
                 return True
@@ -315,14 +372,22 @@ def transcript(m: Meeting) -> str:
 
 
 def report(meetings: list[Meeting], backend: str, out: Path) -> tuple[str, int]:
-    totals = {"loops": 0, "misroutes": 0, "filler": 0, "new runs in a meeting": 0, "silences > 3 s": 0, "timeouts": 0}
+    totals = {
+        "loops": 0,
+        "misroutes": 0,
+        "filler": 0,
+        "new runs in a meeting": 0,
+        "slow close": 0,
+        "silences > 3 s": 0,
+        "timeouts": 0,
+    }
     lines = [
         f"# Meeting simulator report ({datetime.now(UTC).strftime('%Y-%m-%d %H:%M')} UTC)",
         "",
         f"Backend: {backend}. Meetings: {len(meetings)}.",
         "",
-        "| # | Script | Loops | Misroutes | Filler | New runs in a meeting | Silences > 3 s | Timeouts |",
-        "|---|---|---|---|---|---|---|---|",
+        "| # | Script | Loops | Misroutes | Filler | New runs in a meeting | Slow close | Silences > 3 s | Timeouts |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     details: list[str] = []
     for m in meetings:
@@ -331,6 +396,7 @@ def report(meetings: list[Meeting], backend: str, out: Path) -> tuple[str, int]:
             "misroutes": m.misroutes,
             "filler": m.filler(),
             "new runs in a meeting": m.new_runs(),
+            "slow close": m.slow_close,
             "silences > 3 s": m.silences,
             "timeouts": m.timeouts,
         }
@@ -344,12 +410,21 @@ def report(meetings: list[Meeting], backend: str, out: Path) -> tuple[str, int]:
         lines += ["## Details", "", *details, ""]
     lines += [f"Transcripts: `{out}`", ""]
     strict_failures = sum(v for k, v in totals.items() if k not in ("silences > 3 s",))
+    if "slow close" in totals and not backend.startswith("started here (fake"):
+        strict_failures -= totals["slow close"]  # timing on a real model is reported, not failed
     return "\n".join(lines), strict_failures
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
-    parser.add_argument("--url", help="a running backend (e.g. http://127.0.0.1:8000); default: start one here")
+    parser.add_argument(
+        "--url",
+        help="a running backend; it writes into THAT backend's workspace, so it needs --use-its-workspace "
+        "(default: start a backend here on its own data folder and workspace)",
+    )
+    parser.add_argument(
+        "--use-its-workspace", action="store_true", help="allow --url to write meetings and memos into its workspace"
+    )
     parser.add_argument("--fake", action="store_true", help="start the backend with fake models (CI)")
     parser.add_argument("--runs", type=int, default=1, help="meetings per script")
     parser.add_argument("--script", nargs="*", default=["dubai_5dec"], help=f"scripts: {', '.join(SCRIPTS)}")
@@ -372,6 +447,12 @@ def main(argv: list[str] | None = None) -> int:
     settle = args.settle if args.settle is not None else (1.0 if args.fake else 3.0)
     backend: Backend | None = None
     try:
+        if args.url and not args.use_its_workspace:
+            parser.error(
+                "--url writes the simulated meetings and memos into that backend's workspace (6 Dec: a Dubai memo "
+                "in the founder's vault). Leave out --url to use the simulator's own workspace, or add "
+                "--use-its-workspace."
+            )
         if args.url:
             base = args.url.rstrip("/")
             wait_for_health(base)
@@ -394,9 +475,9 @@ def main(argv: list[str] | None = None) -> int:
                 (out / f"sim-{number}-{script}.md").write_text(transcript(m), encoding="utf-8")
                 meetings.append(m)
         if backend is not None and args.fake:
-            meetings_dir = backend.data_dir / "default" / "meetings"
+            meetings_dir = backend.data_dir / WORKSPACE / "meetings"
             if meetings_dir.is_dir():
-                shutil.copytree(meetings_dir, out / "data" / "default" / "meetings", dirs_exist_ok=True)
+                shutil.copytree(meetings_dir, out / "data" / WORKSPACE / "meetings", dirs_exist_ok=True)
         text, failures = report(meetings, label, out)
         (out / "report.md").write_text(text, encoding="utf-8")
         print(text)
