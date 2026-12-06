@@ -29,7 +29,7 @@ Base: `main` + PR #21's branch `claude/sweet-bell-2u1i4m` merged in (bce92d3), b
 ### Progress log
 - Oriented; spec §12 added from the founder's two messages; merged PR #21's branch as the base.
 - Built §12.1–12.12 (above), committed 56ae16f; then §12.8 cloud transcription.
-- Wrap-up: backend 2122 passed, 1 skipped (incl. 54 new §12 tests), plus G55 (a scripted meeting on the generation path never repeats a line); ruff check and format clean; frontend: listens for the new `turn.understood` event (CI's F8d check caught it); vitest 181, eslint/tsc/build clean. Self-review: two fixes (the router's own replies are not generated twice; no figure the model was not given is said in any reply).
+- Wrap-up: backend 2122 passed, 1 skipped (incl. 54 new §12 tests), plus G55 (a scripted meeting on the generation path never repeats a line); ruff check and format clean; frontend: listens for the new `turn.understood` event (CI's F8d check caught it); vitest 181, eslint/tsc/build clean. CI green on all 5 jobs at 0d2f7a3 (ubuntu, windows, arm64, frontend, Playwright). Self-review: two fixes (the router's own replies are not generated twice; no figure the model was not given is said in any reply).
 - 12.9 accuracy: the pipeline with a perfect model scores 68/68 and the floor's check never refuses a correct understanding (68/68). **The real model's accuracy is not measured yet** (no Ollama or cloud key in this container): run `python scripts/intent_eval.py` (and `--cloud`) on the PC and put the line here.
 
 ## Earlier session (MEETING_SPEC §11.32–11.40, founder test 6 Dec on 0a37aea; started 2026-12-06 10:54 UTC, branch `claude/sweet-bell-2u1i4m`)
