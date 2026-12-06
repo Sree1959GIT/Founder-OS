@@ -19,6 +19,8 @@ export interface HealthResponse {
   currency: string;
   checked_at: string;
   dependencies: DependencyStatus[];
+  /** M7g-2b (F43): new each time the backend starts. */
+  boot?: string;
 }
 
 export interface SourceRef {
@@ -249,6 +251,12 @@ export interface TurnOutcome {
   go_to?: string | null;
   /** M7g-2a: the one agent the founder asked for ("advisor": back to the Advisor and the whole team). */
   talking_to?: string | null;
+  /** M7g-2b (F50): the closing summary, as it is said aloud (its figures are code's). */
+  spoken?: string;
+  /** M7g-2b (F50): "closed" once the meeting ends: the team leaves the table; the decision stays open. */
+  meeting?: string | null;
+  /** MEETING_SPEC §11.15: the meeting's roster seated at the table (from the floor); null outside a meeting. */
+  seats?: string[] | null;
 }
 
 export interface TeamEdit {
@@ -465,6 +473,10 @@ export const fetchMetric = (name: string, signal?: AbortSignal) =>
 
 export const postTurn = (text: string, sessionId: string | null) =>
   send<TurnOutcome>("/api/conversation/turn", "POST", { text, session_id: sessionId });
+/** MEETING_SPEC §11.19: the owner left the boardroom; during "memo or keep open?" the meeting is kept open quietly. */
+export const leftBoardroom = (sessionId: string) =>
+  send<TurnOutcome | null>(`/api/conversation/${sessionId}/left`, "POST", {});
+
 export const setQuiet = (sessionId: string, quiet: boolean) =>
   send<{ quiet: boolean }>(`/api/conversation/${sessionId}/quiet`, "POST", { quiet });
 export const answerAmendment = (sessionId: string, id: string, accept: boolean) =>
@@ -642,6 +654,9 @@ export const putSettings = (update: Partial<SettingsView>) => send<SettingsView>
 export const fetchPriorities = () => request<PrioritiesView>("/api/priorities");
 export const putPriorities = (criteria: Criterion[], options: ScoredOption[]) =>
   send<PrioritiesView>("/api/priorities", "PUT", { criteria, options });
+/** M7g-2b (F41): take one entry off the Prioritisation Matrix (the last one too). */
+export const removePriority = (name: string) =>
+  send<PrioritiesView>(`/api/priorities/options/${encodeURIComponent(name)}`, "DELETE");
 
 /** Reads a run's Advisor text as it is written. Resolves with the final result (or null if the run ended without one). */
 export async function streamRun(

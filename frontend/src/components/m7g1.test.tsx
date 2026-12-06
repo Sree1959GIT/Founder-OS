@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BoardroomStage } from "@/components/boardroom/Boardroom";
+import { FULL_ROSTER } from "@/lib/boardroom";
 import { TopBar } from "@/components/layout/TopBar";
 import { AgentVoices, YouCard } from "@/components/panels/YouCard";
 import type { RunView } from "@/lib/workspace";
@@ -48,6 +49,9 @@ const voice = {
   joinIn: vi.fn(),
   skipIntro: vi.fn(),
   meetTeam: vi.fn(),
+  introLeft: [] as string[],
+  continueIntros: vi.fn(),
+  sendText: vi.fn(() => false),
   greet: vi.fn(),
   speaker: { id: "market_scout", name: "Market Scout" },
   introTeam: [] as string[],
@@ -59,6 +63,7 @@ const voice = {
   disconnect: vi.fn(),
   saying: "I'll see who else is out there.",
   heard: "",
+  lastHeard: "",
   missed: false,
   unsure: "",
   error: null,
@@ -68,7 +73,8 @@ const voice = {
 vi.mock("@/lib/voiceContext", async (orig) => ({ ...(await orig<typeof import("@/lib/voiceContext")>()), useVoice: () => voice }));
 vi.mock("@/lib/workspace", async (orig) => ({
   ...(await orig<typeof import("@/lib/workspace")>()),
-  useWorkspace: () => ({ state: { turns: [], runs: current ? { r1: current } : {}, sending: false }, send: vi.fn(), currentRun: current, decisionRun: null }),
+  // §11.15: in a meeting the seats are the floor's roster (the team at work here); none open: null.
+  useWorkspace: () => ({ state: { turns: [], runs: current ? { r1: current } : {}, sending: false, seats: ((r: { order: string[]; agents: Record<string, { type: string }> } | null) => (r ? r.order.map((id) => r.agents[id]?.type ?? id) : null))(current) }, send: vi.fn(), currentRun: current, decisionRun: null }),
 }));
 
 beforeEach(() => {
@@ -108,11 +114,11 @@ describe("the LIVE bar", () => {
     expect(screen.queryByTestId("meet-team-again")).not.toBeInTheDocument();
   });
 
-  it("nothing open: only the Advisor at the table, the opening by name, and the greeting asked for", async () => {
+  it("nothing open: the full roster at the table (§11.15), the opening by name, and the greeting asked for", async () => {
     current = null;
     Object.assign(voice, { voice: "listening", saying: "", speaker: { id: "advisor", name: "Advisor" } });
     render(<BoardroomStage>{null}</BoardroomStage>);
-    expect(within(screen.getByTestId("boardroom-table")).getAllByTestId("seat")).toHaveLength(1);
+    expect(within(screen.getByTestId("boardroom-table")).getAllByTestId("seat")).toHaveLength(1 + FULL_ROSTER.length);
     await waitFor(() => expect(screen.getByTestId("caption-bar")).toHaveTextContent("Good afternoon, Sreedhar."));
     expect(api.fetchOpening).toHaveBeenCalledWith(new Date().getHours(), "boardroom");
     expect(voice.greet).toHaveBeenCalled();

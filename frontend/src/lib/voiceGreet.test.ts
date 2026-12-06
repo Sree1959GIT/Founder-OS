@@ -105,3 +105,16 @@ describe("F51: the greeting asked for while the mic is being allowed", () => {
     expect(FakeSocket.last?.sent ?? []).toEqual([]);
   });
 });
+
+describe("F58: Voice off always silences her", () => {
+  it("pressed while the voice is still starting: no socket is opened, so nothing can be said", async () => {
+    const allow = stubBrowser();
+    const client = new VoiceClient(handlers() as never);
+    const started = client.start(null, "duplex");
+    client.stop(); // Voice off, then Voice off again (a double click)
+    client.stop();
+    allow();
+    await started;
+    expect(FakeSocket.last).toBeNull();
+  });
+});

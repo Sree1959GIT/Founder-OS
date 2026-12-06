@@ -184,6 +184,10 @@ class Settings(BaseSettings):
     voice_stt: Literal["faster_whisper", "fake"] = "faster_whisper"
     voice_stt_model: str = "small.en"
     voice_stt_cpu_model: str = "base.en"
+    # MEETING_SPEC §11.33 (F108): the next larger Whisper model, tried first on the GPU when it fits (enough free video
+    # memory beside Ollama); small.en stays the fallback. Empty: never try it.
+    voice_stt_larger_model: str = "medium.en"
+    voice_stt_larger_min_free_gb: float = Field(default=2.5, ge=0)
     voice_stt_device: Literal["auto", "cuda", "cpu"] = "auto"
     voice_stt_compute_type: str = "auto"
     # kokoro: Kokoro-82M ONNX on CPU (leaves the shared GPU to qwen3:8b and Whisper). fake: tests.
@@ -197,7 +201,7 @@ class Settings(BaseSettings):
     # silero: Silero VAD v6 (ONNX, bundled with faster-whisper). energy: an RMS threshold (fallback, tests).
     voice_vad: Literal["silero", "energy"] = "silero"
     voice_vad_threshold: float = Field(default=0.5, gt=0, lt=1)
-    voice_end_silence_ms: int = Field(default=400, ge=100, le=3000)
+    voice_end_silence_ms: int = Field(default=1200, ge=100, le=3000)
     voice_barge_in_ms: int = Field(default=1000, ge=100, le=5000)
     voice_partial_interval_ms: int = Field(default=0, ge=0, le=5000)
     # While FounderOS speaks, sound below this share of the founder's own speech level is its own echo (0: off).
@@ -210,6 +214,18 @@ class Settings(BaseSettings):
     voice_read_back: bool = False
     # M7g-1: the team joins one by one with one-line introductions, each agent in its own voice (voices.json).
     voice_intros: bool = True
+    # M7g-2b (brief items 1, 3): agents report their own findings at the table, one challenge round, the Advisor sums
+    # up. False: the Advisor's single spoken summary, as before.
+    voice_meeting: bool = True
+    # MEETING_SPEC §11 (founder re-test 5 Dec): instant acknowledgement, model notice, raised hands, concurrence before
+    # the options, the new closing order and total silence, cost check-in, continue a kept-open meeting.
+    voice_spec11: bool = True
+    # §11.31 (F106): on Home the Advisor converses (explores, confirms the real decision) before "Want a deeper look?".
+    voice_converse: bool = True
+    # §11.8: after an answer, this many seconds of silence bring one "Anything else you'd like to discuss on this?".
+    voice_silence_ask_s: float = Field(default=20.0, ge=0, le=600)
+    # §11.10: a one-to-one this long, while others have findings ready, brings one moderation question.
+    voice_one_to_one_s: float = Field(default=120.0, ge=10, le=3600)
     # M7g-2a (brief item 2): a decision's team is proposed and agreed with the founder before it starts.
     conversation_agree_team: bool = True
     # During a team run the voice is silent after its opening turn, but for one "Still working on it." after this

@@ -135,7 +135,27 @@ class KokoroTTS:
         # Kokoro's British voices start with "b": their words are phonemised as British English.
         lang = "en-gb" if chosen.startswith("b") else "en-us"
         samples, rate = self._kokoro.create(text, voice=chosen, speed=self.speed, lang=lang)
-        return resample(np.asarray(samples, dtype=np.float32), int(rate), OUT_RATE)
+        return level(resample(np.asarray(samples, dtype=np.float32), int(rate), OUT_RATE))
+
+
+TARGET_RMS = 0.08  # §11.29 (F104): every voice at about the same loudness (Kokoro's voices differ by up to ~2x)
+PEAK = 0.95
+
+
+def level(audio: np.ndarray, target: float = TARGET_RMS) -> np.ndarray:
+    """One line brought to the common loudness: scaled to `target` RMS over its voiced part, never clipping. Silence
+    (or near-silence) is returned as it is."""
+    if audio.size == 0:
+        return audio
+    voiced = audio[np.abs(audio) > 0.01]
+    if voiced.size < 32:
+        return audio
+    rms = float(np.sqrt(np.mean(np.square(voiced, dtype=np.float64))))
+    peak = float(np.max(np.abs(audio)))
+    if rms <= 0 or peak <= 0:
+        return audio
+    gain = min(target / rms, PEAK / peak, 8.0)
+    return (audio * gain).astype(np.float32)
 
 
 class CachedTTS:

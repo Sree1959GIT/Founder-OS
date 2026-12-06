@@ -1,0 +1,106 @@
+"""`scripts/meeting_sim.py` (MEETING_SPEC §11.24): the counts in its report. The end-to-end run against the real
+backend with fake models is a CI step (`python scripts/meeting_sim.py --fake --strict`)."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def sim() -> Any:  # the script, loaded as a module
+    spec = importlib.util.spec_from_file_location("meeting_sim", ROOT / "scripts" / "meeting_sim.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["meeting_sim"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_report_counts_loops_filler_and_new_runs_in_a_meeting(tmp_path: Path) -> None:
+    m = sim()
+    meeting = m.Meeting("dubai_5dec", 1)
+    lines = [
+        ("advisor", "Our objective: Should we open an office in Dubai? Let's hear from each of you."),
+        ("advisor", "Sure, I'll hand over to Devil's Advocate."),
+        ("devils_advocate", "The office costs more than planned because rents keep rising."),
+        ("devils_advocate", "The office costs more than planned because rents keep rising."),  # twice in a row
+        ("advisor", "Sure, I'll hand over to Devil's Advocate."),  # asked again: not a loop
+        ("advisor", "So the question is whether to hire. Want a deeper look? I can have the team work on it."),
+        ("advisor", "The answer is ready. Want me to go on?"),
+        ("advisor", "Thank you, everyone."),
+        ("advisor", "Team: Market Scout."),  # after the meeting closed: not inside it
+    ]
+    for n, (who, text) in enumerate(lines):
+        meeting.heard.append(m.Heard(float(n), who, text, float(n)))
+    meeting.meeting_open.append((0, 7))
+    assert meeting.loops() == ["twice in a row: The office costs more than planned because rents keep rising."]
+    assert meeting.filler() == ["The answer is ready. Want me to go on?"]
+    assert len(meeting.new_runs()) == 1 and "deeper look" in meeting.new_runs()[0]
+    text, failures = m.report([meeting], "test", tmp_path)
+    assert "| 1 | dubai_5dec | 1 | 0 | 1 | 1 | 0 | 0 |" in text and failures == 3
+    assert "Totals: loops 1" in text
+
+
+def test_the_scripts_use_the_founders_phrases() -> None:
+    m = sim()
+    said = [s.say for s in m.SCRIPTS["dubai_5dec"]]
+    assert said[:4] == [  # §11.31: she explores and confirms the intent before the deeper look
+        "Should we open an office in Dubai?",
+        "Our clients there keep asking for local support",
+        "We'd want it running before March",
+        "Yes, that's it",
+    ]
+    assert said[7:12] == [
+        "I want to speak to Devil's Advocate",
+        "Repeat what you said",
+        "I want to speak to the Financial Analyst",
+        "I want to hire five people in Dubai",
+        "Devil's Advocate, your take?",
+    ]
+    assert m.main(["--list"]) == 0
+
+
+def test_the_6_dec_messy_script_and_the_simulators_own_workspace(capsys: Any) -> None:
+    m = sim()
+    said = [s.say for s in m.SCRIPTS["messy_6dec"]]
+    for phrase in (
+        "You didn't take me to the boardroom",
+        "speed to Prioritiser",
+        "Can I restart the meeting?",
+        "Bring back the same team",
+    ):
+        assert phrase in said
+    assert any(s.then for s in m.SCRIPTS["messy_6dec"])  # two sentences with a short pause
+    assert m.WORKSPACE != "default"
+    with pytest.raises(SystemExit):  # --url would write into that backend's workspace (the founder's vault, 6 Dec)
+        m.main(["--url", "http://127.0.0.1:9", "--fake"])
+    assert "use-its-workspace" in capsys.readouterr().err
+
+
+def test_an_acknowledgement_is_not_the_answer() -> None:
+    m = sim()
+    assert not m.answers(m.Heard(0.0, "prioritiser", "Let me look at that…", 0.0), "prioritiser")
+    assert m.answers(m.Heard(0.0, "prioritiser", "Start with hiring.", 0.0), "prioritiser")
+    assert not m.answers(m.Heard(0.0, "advisor", "Start with hiring.", 0.0), "prioritiser")
+
+
+def test_the_6_dec_afternoon_script_covers_the_floor_items() -> None:
+    m = sim()
+    said = [s.say for s in m.SCRIPTS["floor_6dec_pm"]]
+    for phrase in (
+        "Can I get response from Financial Analyst?",  # §11.32
+        "Can I have Devil's Advocate comment on that?",  # §11.32
+        "I want Financial Analyst to answer my question",  # §11.32
+        "I want to speak to the Prioritiser",  # §11.36
+        "I'm thinking of hiring three people for my support team in Dubai",  # §11.37
+        "Can I get the Perspective Lens for this meeting?",  # §11.40
+        "I have a question",  # §11.35
+    ):
+        assert phrase in said
+    assert "That's one for" in m.FILLER and "is waiting for a cloud model" in m.FILLER  # §11.37, §11.38

@@ -9,7 +9,7 @@ Any cloud failure falls back to the local provider, and the completion records `
 from __future__ import annotations
 
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Literal
 
 from loguru import logger
@@ -52,13 +52,30 @@ class LLMRouter:
         self.routes = routes or {}  # agent type -> its own provider; None means this type stays local
         self.ledger = ledger
         self.names: NameIndex | None = None  # set by the agent stack: what the privacy filter pseudonymises
+        # MEETING_SPEC §11.12: the estimated cloud spend so far (USD, this process), and a gate every cloud call passes
+        # first: the meeting's cost check-in holds cloud calls there until the owner says to continue. A gate that
+        # raises `LLMUnavailable` sends the call to the local model instead.
+        self.spent_usd = 0.0
+        self.cloud_gate: Callable[[], Awaitable[None]] | None = None
+        # MEETING_SPEC §11.39 (F114): the first usage or rate limit in a meeting switches the team to the local model,
+        # announced once; while `stay_local` is set no call is tried against the limit again. `on_limit(provider)` is
+        # told of each limit hit (the conversation manager announces the switch and sets `stay_local`).
+        self.stay_local = False
+        self.on_limit: Callable[[str], None] | None = None
+
+    def _limited(self, provider: LLMProvider, exc: LLMError) -> None:
+        if fallback_reason(exc) == "rate_limit" and self.on_limit is not None:
+            try:
+                self.on_limit(provider.name)
+            except Exception:  # the announcement must never break the call that is falling back
+                logger.exception("The usage-limit notice failed")
 
     def _cloud_for(self, agent_type: str) -> LLMProvider | None:
         return self.routes.get(agent_type, self.cloud)
 
     def chain(self, privacy: Privacy, *, needs_tools: bool = False, agent_type: str = "") -> list[LLMProvider]:
         """Providers to try in order. Local agents never see a cloud provider (PRD R2)."""
-        if privacy == "local" or not self.cloud_allowed:
+        if privacy == "local" or not self.cloud_allowed or self.stay_local:
             return [self.local]
         cloud = self._cloud_for(agent_type)
         if cloud is None or (needs_tools and not cloud.supports_tools):
@@ -99,6 +116,7 @@ class LLMRouter:
             cost = 0.0
         elif usage is not None and self.ledger is not None:
             cost = self.ledger.estimate(provider.model, usage)
+            self.spent_usd += cost or 0.0
         if completion is not None:
             completion.fallback_from = failed_from or completion.fallback_from
             completion.est_cost_usd = cost
@@ -149,6 +167,8 @@ class LLMRouter:
             report = FilterReport()
             started = time.perf_counter()
             try:
+                if provider.is_cloud and self.cloud_gate is not None:
+                    await self.cloud_gate()
                 payload, report = self._payload(provider, messages)
                 completion = await provider.complete(payload, tools=tools, json_schema=json_schema)
             except LLMError as exc:
@@ -157,6 +177,7 @@ class LLMRouter:
                     raise
                 logger.warning("LLM {} failed, falling back to {}: {}", provider.name, chain[i + 1].name, exc)
                 failed, reason = provider.name, fallback_reason(exc)
+                self._limited(provider, exc)
                 continue
             self._record(provider, agent_type, started, report, completion, failed)
             if failed:
@@ -183,6 +204,8 @@ class LLMRouter:
             started = False
             restorer = StreamRestorer(self.names if provider.is_cloud else None)
             try:
+                if provider.is_cloud and self.cloud_gate is not None:
+                    await self.cloud_gate()
                 payload, report = self._payload(provider, messages)
                 async for chunk in await provider.complete(payload, tools=tools, json_schema=json_schema, stream=True):
                     started = True
@@ -207,6 +230,7 @@ class LLMRouter:
                     raise
                 logger.warning("LLM {} failed, falling back to {}: {}", provider.name, chain[i + 1].name, exc)
                 failed, reason = provider.name, fallback_reason(exc)
+                self._limited(provider, exc)
 
     def can_search_web(self, privacy: Privacy, agent_type: str) -> bool:
         return any(p.is_cloud and p.supports_web_search for p in self.chain(privacy, agent_type=agent_type))

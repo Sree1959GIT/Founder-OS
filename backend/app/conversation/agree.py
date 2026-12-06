@@ -21,7 +21,7 @@ from app.conversation.classifier import plain, thinking_of
 from app.voice.cast import HOST, Cast, load_cast, name_of
 
 ANYONE_ELSE = "Anyone else, or fewer?"
-TO_BOARDROOM = "Let's take this to the boardroom."
+TO_BOARDROOM = "Let's go to the boardroom."  # §11.25 (F98)
 WORTH_IT = "That's worth a proper discussion."
 BACK_TO_ADVISOR = "Sure, I'm back. What shall we look at?"
 HELD = "Okay, I'll hold the team back. Tell me when you'd like to look at it."
@@ -62,13 +62,26 @@ _HIRES = re.compile(
 )
 # A place the founder explored: the capitalised words after "in", "about", "on" ("What's the situation in Dubai?").
 _PLACE = re.compile(r"\b(?:in|about|on|for|around|with)\s+(?:the\s+)?(?P<place>[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*){0,2})")
-_SHOULD = re.compile(r"^(?:(?:so|ok|okay|and|now|then)[,\s]+)*(?:should|shall)\s+(?:we|i)\s+(?P<what>.+?)\s*\??$", re.I)
+_SHOULD = re.compile(
+    r"^(?:(?:so|ok|okay|and|now|then)[,\s]+)*(?:should|shall|can|could)\s+(?:we|i)\s+(?P<what>.+?)\s*\??$", re.I
+)
+# F55: typed in lower case, "Can we open dubai office?" still names a place: the word before "office".
+_OFFICE_WORD = re.compile(
+    r"\bopen(?:ing)?\s+(?:an?\s+|the\s+|our\s+)?(?:(?:small|new|big|first|second)\s+)?(?P<place>[a-z][\w'-]+)\s+office\b",
+    re.I,
+)
+_NOT_PLACES = {"an", "a", "the", "our", "small", "new", "big", "local", "sales", "regional", "satellite", "branch"}
 
 
 def place_in(text: str) -> str:
     """The place or subject an exploring question is about: "What's the situation in Dubai?" -> "Dubai"."""
     found = [m["place"] for m in _PLACE.finditer(text.strip())]
-    return found[-1].strip() if found else ""
+    if found:
+        return found[-1].strip()
+    office = _OFFICE_WORD.search(text)
+    if office is not None and office["place"].lower() not in _NOT_PLACES:
+        return office["place"][:1].upper() + office["place"][1:]
+    return ""
 
 
 def _as_action(what: str) -> str:
@@ -105,6 +118,10 @@ def restate(text: str, place: str = "") -> Restated:
             return Restated(question, f"So the question is: {question.rstrip('.!? ')}. {WORTH_IT}")
         what = should["what"]
     action = _as_action(what)
+    place = place or place_in(text)
+    if place and place.lower() in action.lower() and place not in action:
+        action = re.sub(rf"\b{re.escape(place.lower())}\b", place, action, flags=re.I)  # "dubai" -> "Dubai"
+        action = re.sub(rf"^open {re.escape(place)} office$", f"open an office in {place}", action)
     if place and place.lower() not in action.lower():
         action = f"{action} in {place}"
     return Restated(f"Should we {action}?", f"So the question is whether to {action}. {WORTH_IT}")
@@ -171,6 +188,17 @@ def team_names(team: list[str]) -> str:
     return _joined([the(name_of(a)) for a in dict.fromkeys(team)])
 
 
+def names_proposal(team: list[str]) -> str:
+    """§11.2: "I'd bring in the Financial Analyst, Market Scout and Devil's Advocate. Anyone else, or fewer?" """
+    members = [a for a in dict.fromkeys(team) if a]
+    return f"I'd bring in {team_names(members)}. {ANYONE_ELSE}" if members else ""
+
+
+def to_boardroom(agent: str) -> str:
+    """§11.3: talking to an agent from Home: "Let's go to the boardroom; Market Scout is there." """
+    return f"Let's go to the boardroom; {the(name_of(agent))} is there."
+
+
 def talk_opening(agent: str, cast: Cast | None = None) -> str:
     """What an agent says when the founder asks for it alone (brief item 3), in its own role."""
     return (cast or load_cast()).get(agent).open
@@ -188,7 +216,9 @@ _HOLD = re.compile(
     re.I,
 )
 _GO = re.compile(
-    r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|fine|good|great|perfect|right|no|nope|nah|all good|looks good|sounds good|"
+    # §11.22 (F88): "Good to go", "I'm good to go" agree the team as well
+    r"^(?:(?:(?:i'm |i am |we're |we are |all )?good to go|all set|"
+    r"yes|yeah|yep|yup|sure|ok|okay|fine|good|great|perfect|right|no|nope|nah|all good|looks good|sounds good|"
     r"that's fine|that is fine|that's good|that works|that's perfect|that's everyone|that's all|that's it|"
     r"no one else|nobody else|no,? that's fine|go|go ahead|let's go|let's do it|let's start|start|start it|"
     r"please do|do it|carry on|go on|thanks|thank you|bring them in|that's the team|approve|approved|run it)\b"

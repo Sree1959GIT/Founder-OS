@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 
 from app.deps import VaultDep
@@ -88,6 +88,33 @@ def put_priorities(request: ScoringRequest, vault: VaultDep) -> dict[str, Any]:
     rel = vault.vault.write_note(PRIORITIES_NOTE, None, frontmatter=frontmatter, body=_body(request))
     vault.apply_changes({rel})
     return _view(request.criteria, request.options)
+
+
+@router.delete("/options/{name}")
+def remove_option(name: str, vault: VaultDep) -> dict[str, Any]:
+    """M7g-2b (F41): take one entry off the Matrix, the last one too. The weights stay; the ranking is recomputed."""
+    view = get_priorities(vault)
+    if "warning" in view:
+        raise HTTPException(status_code=409, detail=view["warning"])
+    criteria = [Criterion(**c) for c in view["criteria"]]
+    options = [ScoredOption(**o) for o in view["options"]]
+    kept = [o for o in options if o.name != name]
+    if len(kept) == len(options):
+        raise HTTPException(status_code=404, detail=f"No entry named {name!r}")
+    frontmatter = {
+        "title": "Priorities",
+        "tags": ["priorities"],
+        "criteria": [c.model_dump() for c in criteria],
+        "options": [o.model_dump() for o in kept],
+    }
+    body = (
+        _body(ScoringRequest(criteria=criteria, options=kept))
+        if kept
+        else "# Priorities\n\nWritten by the Prioritisation Matrix. No initiatives yet.\n"
+    )
+    rel = vault.vault.write_note(PRIORITIES_NOTE, None, frontmatter=frontmatter, body=body)
+    vault.apply_changes({rel})
+    return _view(criteria, kept)
 
 
 def add_initiative(vault: Any, name: str, *, decision: str = "", memo: str = "") -> bool:

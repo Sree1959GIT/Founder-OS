@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
 
@@ -21,6 +22,10 @@ class OverallStatus(StrEnum):
     DEGRADED = "degraded"
 
 
+# M7g-2b (F43): new each time the backend starts, so an open tab can tell it restarted and reload its meeting.
+BOOT_ID = uuid.uuid4().hex[:12]
+
+
 class HealthResponse(BaseModel):
     status: OverallStatus
     version: str
@@ -28,6 +33,7 @@ class HealthResponse(BaseModel):
     currency: str
     checked_at: datetime
     dependencies: list[DependencyStatus]
+    boot: str = BOOT_ID
 
 
 def overall_status(dependencies: list[DependencyStatus]) -> OverallStatus:

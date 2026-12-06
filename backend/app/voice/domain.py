@@ -20,6 +20,11 @@ AGENT_NAMES = [spec.title for spec in REGISTRY.values()]
 METRIC_NAMES = [m.label for m in METRICS.values()]
 TERMS = [
     "FounderOS",
+    "Prioritiser",
+    "boardroom",
+    "lakh",
+    "crore",
+    "rupees",
     "Advisor",
     "Verifier",
     "Dubai",
@@ -39,10 +44,14 @@ TERMS = [
     "kill criteria",
 ]
 # Whisper reads the prompt as what was said just before: sentences in the founder's own register work best.
+# §11.33 (F108): the founder speaks Indian English; the prompt is in that register, with his own boardroom sentences.
 PROMPT = (
-    "FounderOS. The founder talks to the Advisor about the company: runway, burn, churn, MRR, gross margin, hires. "
-    "Should we open a Dubai office? Re-run the Financial Analyst, assume three hires. Make it a two person team. "
-    "Redo the Devil's Advocate. What is our runway? Stop the team. Restart with my change. Yes. Yeah. Yes, please. No."
+    "FounderOS. The founder speaks Indian English with the Advisor and the team about the company: runway, burn, "
+    "churn, MRR, gross margin, hires, lakhs and crores of rupees. Should we open a Dubai office? I'm thinking of "
+    "hiring three people for my support team in Dubai. I want to speak to the Prioritiser. Can I get response from "
+    "Financial Analyst? Can I have Devil's Advocate comment on that? Bring in the Prioritiser. Re-run the Financial "
+    "Analyst, assume three hires. Make it a two person team. What is our runway? Close the meeting. Yes. Yeah. "
+    "Yes, please. No."
 )
 HOTWORDS = ", ".join(dict.fromkeys([*TERMS, *AGENT_NAMES, *(n.split(" (")[0] for n in METRIC_NAMES)]))
 
@@ -128,3 +137,46 @@ def count_reading(text: str, *, counts: bool, percents: bool) -> tuple[str, str]
         unit = "person" if n == 1 else "people"
         return f"Did you mean {_SAID.get(n, str(n))} {unit}?", f"Assume {n} {'hire' if n == 1 else 'hires'}"
     return None
+
+
+_TERM_STOP = {
+    "should",
+    "would",
+    "could",
+    "we",
+    "our",
+    "the",
+    "a",
+    "an",
+    "of",
+    "in",
+    "to",
+    "for",
+    "and",
+    "or",
+    "is",
+    "are",
+    "open",
+    "make",
+    "take",
+    "with",
+    "this",
+    "that",
+    "what",
+    "how",
+    "my",
+    "i",
+    "it",
+    "be",
+    "on",
+    "at",
+    "by",
+}
+
+
+def meeting_terms(objective: str, seated: list[str]) -> list[str]:
+    """§11.33 (F108): the words a meeting adds to what the recogniser expects: the seated agents' names and the
+    objective's key words ("Dubai", "office", "support", "team")."""
+    names = [REGISTRY[a].title for a in seated if a in REGISTRY]
+    words = [w for w in re.findall(r"[A-Za-z][A-Za-z'&-]{2,}", objective) if w.lower() not in _TERM_STOP]
+    return list(dict.fromkeys([*names, *words]))[:20]

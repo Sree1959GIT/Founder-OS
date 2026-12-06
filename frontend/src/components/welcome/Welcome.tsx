@@ -93,11 +93,40 @@ function AdvisorOnHome() {
   );
 }
 
+/** §11.28 (F101): what the microphone heard, live while the owner speaks, then the last turn with "Correct it":
+ * a misheard turn is typed right and sent again (the newest request wins). */
+export function HeardLine({ onCorrect }: { onCorrect: (said: string) => void }) {
+  const voice = useVoice();
+  if (!voice.on) return null;
+  const live = voice.heard.trim();
+  const last = voice.lastHeard.trim();
+  if (!live && !last) return null;
+  return (
+    <p className="flex flex-wrap items-center gap-2 px-2 text-sm text-muted-foreground" data-testid="heard-line" aria-live="polite">
+      <span>
+        {live ? "Hearing" : "Heard"}: <span className="text-foreground">“{live || last}”</span>
+      </span>
+      {!live ? (
+        <button
+          type="button"
+          onClick={() => {
+            onCorrect(last);
+            document.getElementById("welcome-ask")?.focus();
+          }}
+          className="min-h-[32px] rounded-full border border-border-strong px-3 text-xs text-foreground hover:bg-accent"
+        >
+          Correct it
+        </button>
+      ) : null}
+    </p>
+  );
+}
+
 export function Welcome({ health }: { health: HealthState }) {
   const { send, state, decisionRun } = useWorkspace();
   const voice = useVoice();
   const [text, setText] = useState("");
-  const [depth, setDepth] = useState<"quick" | "thorough">("thorough");
+  const { depth, setDepth } = voice; // MEETING_SPEC §2: the time box of the next meeting
 
   const call = (question: string) => {
     const q = question.trim();
@@ -116,7 +145,27 @@ export function Welcome({ health }: { health: HealthState }) {
     <main className="flex min-h-[calc(100vh-61px)] w-full flex-col bg-background text-foreground" data-testid="welcome">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-14 px-4 pb-20 pt-8 sm:px-8 md:pt-14">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {decisionRun ? (
+          {voice.kept ? (
+            // MEETING_SPEC §11.13: a meeting kept open is continued with the same team, without introductions.
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-border bg-card py-1 pl-4 pr-1 text-[14px]" data-testid="kept-meeting">
+              <span>
+                You kept a meeting open{voice.kept.objective ? <>: <strong className="font-semibold">{voice.kept.objective}</strong></> : null}.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  unlockAudio();
+                  voice.continueMeeting();
+                  window.location.hash = "#/boardroom";
+                }}
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-foreground px-4 text-[13px] font-semibold text-background"
+                data-testid="continue-meeting-home"
+              >
+                Continue the meeting
+                <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+              </button>
+            </p>
+          ) : decisionRun ? (
             // Founder F22: an unfinished decision is offered in one line; it is never reopened by itself.
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-border bg-card py-1 pl-4 pr-1 text-[14px]" data-testid="open-decision">
               <span>
@@ -169,6 +218,7 @@ export function Welcome({ health }: { health: HealthState }) {
               </Button>
             </div>
           </form>
+          <HeardLine onCorrect={(said) => setText(said)} />
           <AdvisorOnHome />
           {voice.error ? (
             <p role="alert" className="text-sm text-danger">
@@ -203,13 +253,13 @@ export function Welcome({ health }: { health: HealthState }) {
                       depth === d ? "bg-foreground font-semibold text-background" : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    {d === "quick" ? "Quick · ~1 min" : "Thorough · ~4 min"}
+                    {d === "quick" ? "Quick · ~5 min" : "Thorough · ~15 min"}
                   </button>
                 ))}
               </div>
-              {depth === "quick" ? (
-                <p className="text-xs text-muted-foreground">Quick arrives in a coming update. Today every team is thorough.</p>
-              ) : null}
+              <p className="text-xs text-muted-foreground">
+                {depth === "quick" ? "About 5 minutes of talk: a guide, never a limit." : "About 15 minutes of talk, with a pre-mortem."}
+              </p>
             </div>
           </div>
         </section>

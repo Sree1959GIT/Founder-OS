@@ -38,6 +38,9 @@ const voice = {
   joinIn: vi.fn(),
   skipIntro: vi.fn(),
   meetTeam: vi.fn(),
+  introLeft: [] as string[],
+  continueIntros: vi.fn(),
+  sendText: vi.fn(() => false),
   greet: vi.fn(),
   speaker: { id: "advisor", name: "Advisor" },
   introTeam: [] as string[],
@@ -49,6 +52,7 @@ const voice = {
   disconnect: vi.fn(),
   saying: "Open through a partner first.",
   heard: "",
+  lastHeard: "",
   missed: false,
   unsure: "",
   error: null,
@@ -62,7 +66,8 @@ vi.mock("@/lib/voiceContext", async (orig) => ({
 }));
 vi.mock("@/lib/workspace", async (orig) => ({
   ...(await orig<typeof import("@/lib/workspace")>()),
-  useWorkspace: () => ({ state: { turns: [], runs: { r1: run }, sending: false }, send: vi.fn(), currentRun: run, decisionRun: null }),
+  // §11.15: in a meeting the seats are the floor's roster: here, the planner's team.
+  useWorkspace: () => ({ state: { turns: [], runs: { r1: run }, sending: false, seats: teamSeats(run.order.map((id) => run.agents[id]).filter((a) => a !== undefined)).map((a) => a.type) }, send: vi.fn(), currentRun: run, decisionRun: null }),
 }));
 
 beforeEach(() => {

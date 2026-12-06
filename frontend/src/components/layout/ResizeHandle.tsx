@@ -3,6 +3,10 @@ import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from "react"
 import { cn } from "@/lib/utils";
 
 const STEP = 16;
+/** M7g-2b (F39): two presses this close in time and place are a double-click (the browser's own `dblclick` may never
+ * come, because the press is taken over for the drag). */
+export const DOUBLE_MS = 450;
+const DOUBLE_PX = 6;
 
 interface Props {
   /** Which panel this handle sizes: the left one grows to the right, the right one grows to the left. */
@@ -30,6 +34,10 @@ export function ResizeHandle({ side, label, width, min, max, onResize, onReset, 
   resizeRef.current = onResize;
   const stopRef = useRef<() => void>(() => undefined);
   const grow = side === "left" ? 1 : -1;
+  const lastDown = useRef<{ t: number; x: number } | null>(null);
+  const resetAt = useRef(0);
+  const resetRef = useRef(onReset);
+  resetRef.current = onReset;
 
   useEffect(() => () => stopRef.current(), []);
 
@@ -37,6 +45,15 @@ export function ResizeHandle({ side, label, width, min, max, onResize, onReset, 
     if (e.button !== 0) return;
     e.preventDefault();
     stopRef.current();
+    const now = performance.now();
+    const last = lastDown.current;
+    if (last && now - last.t < DOUBLE_MS && Math.abs(e.clientX - last.x) < DOUBLE_PX) {
+      lastDown.current = null;
+      resetAt.current = now;
+      resetRef.current(); // F39: double-click the edge: back to the default width
+      return;
+    }
+    lastDown.current = { t: now, x: e.clientX };
     drag.current = { x: e.clientX, width };
     const move = (ev: globalThis.PointerEvent) => {
       if (!drag.current) return;
@@ -81,7 +98,9 @@ export function ResizeHandle({ side, label, width, min, max, onResize, onReset, 
       onDoubleClick={(e) => {
         e.preventDefault();
         stopRef.current();
-        onReset();
+        // The press path may have reset it already (a browser that sends both): reset once.
+        if (performance.now() - resetAt.current > DOUBLE_MS) onReset();
+        lastDown.current = null;
       }}
       onKeyDown={key}
       className={cn(
