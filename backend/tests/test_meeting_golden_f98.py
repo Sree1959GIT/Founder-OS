@@ -257,7 +257,7 @@ async def test_g36_restart_the_meeting_with_the_team_from_last_time(finance: Any
 
 @pytest.mark.parametrize("policy", POLICIES)
 async def test_g36_can_we_discuss_again_with_a_different_team(finance: Any, policy: str) -> None:
-    session, wire, manager, _voices = golden(finance, policy)
+    session, wire, _manager, _voices = golden(finance, policy)
     await session.start()
     try:
         await asyncio.sleep(0.05)

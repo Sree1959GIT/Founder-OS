@@ -1024,7 +1024,7 @@ class VoiceSession:
                     turn.kind = "not_now"
                     await self._say("conversation", KEPT_FOR_LATER, None, turn, keep=True, first=True)
                     return
-                if waiting[1] == "concur" and command is None and intent_of(text) != "talk_to":
+                if waiting[1] == "concur" and command is None and not self.manager.aside_of_floor(text):
                     # "Should we look into something?": the owner's point is answered first, then the options.
                     concur_after = waiting[0]
                     floor.owner_answered()
@@ -1313,8 +1313,14 @@ class VoiceSession:
         """The owner's point is answered first, then the options (§11.6)."""
         await self._idle_after_turn(turn)
         floor = self.manager.session(self.session_id).floor
-        if floor.meeting == run_id and floor.state.value in ("round", "agent"):
-            await self._conclude(run_id, turn)
+        if floor.meeting != run_id or floor.state.value not in ("round", "agent"):
+            return
+        if floor.talking_to is not None and not floor.handed:
+            # 6 Dec simulator: the owner turned to an agent meanwhile (not the Advisor's own hand-over). The
+            # options wait, never said over the one-to-one; concurrence is asked for again once she has the floor.
+            floor.waiting = (run_id, "concur")
+            return
+        await self._conclude(run_id, turn)
 
     async def _idle_after_turn(self, turn: TurnMetric, limit_s: float = 120.0) -> None:
         """Waits until what this turn started has been said: its run done, nothing queued, the audio over."""

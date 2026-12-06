@@ -258,6 +258,8 @@ class Meeting:
         out: list[str] = []
         seen: dict[str, int] = {}
         for i, h in enumerate(self.heard):
+            if h.text.startswith("Our objective:"):
+                seen = {}  # a new meeting opens (§11.27 restart): its agenda is said afresh, not again
             key = " ".join(h.text.lower().split())
             if i and key == " ".join(self.heard[i - 1].text.lower().split()):
                 out.append(f"twice in a row: {h.text}")

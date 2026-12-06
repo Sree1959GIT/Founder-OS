@@ -176,3 +176,9 @@ def test_the_home_prompt_is_the_advisors_spoken_role_card() -> None:
     prompt = home_prompt()
     assert "1 to 3 short sentences" in prompt and "Never echo" in prompt and "No lists" in prompt
     assert isinstance(Message.system(prompt), Message)
+
+
+def test_the_app_converses_by_default() -> None:
+    from app.config import Settings
+
+    assert Settings.model_fields["voice_converse"].default is True

@@ -2046,6 +2046,13 @@ class ConversationManager:
             return None
         return self._reply(session, Classified(kind="answerable_now", by="rules"), reply, run.run_id)
 
+    def aside_of_floor(self, text: str) -> bool:
+        """A turn that is not the owner's point on the findings: a talk-to (as heard: "speed to Prioritiser") or a
+        request to move to the boardroom (§11.25, §11.28)."""
+        if intent_of(text) == "talk_to" or TO_BOARDROOM_ASK.search(text) or RESTART_MEETING.search(plain(text)):
+            return True
+        return self.talk_request(heard_talk(text)) is not None
+
     def owner_answers_agenda(self, session_id: str, text: str) -> tuple[str, str] | None:
         """§11.6 / §11.13: the agenda waits for the owner. A clear yes or agreement: (run, kind) and the options
         follow now. A "no" to picking up: the floor is the Advisor's. Anything else: None (the turn is taken as itself;
@@ -2358,6 +2365,9 @@ class ConversationManager:
         session.floor.wake()
         if session.record is not None:
             self._shelve_record(session)
+        words = focus.strip().rstrip(".!? ")
+        if words and not (thinking_of(words) or is_decision_question(words) or intent_of(words) == "decision"):
+            focus = f"What should we decide about {words[:1].lower()}{words[1:]}?"  # "the hiring plan for Dubai"
         outcome = self._agree(session, focus, accepted=True, include=team)
         if team and outcome.run_id:
             session.preset[outcome.run_id] = team

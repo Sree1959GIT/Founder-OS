@@ -38,7 +38,7 @@ jobs:
         run: pytest -q
       - name: Meeting simulator (MEETING_SPEC 11.24, real backend with fake models)
         working-directory: .
-        run: python scripts/meeting_sim.py --fake --strict --script dubai_5dec dubai_talk_to --out meeting-sim
+        run: python scripts/meeting_sim.py --fake --strict --script dubai_5dec dubai_talk_to messy_6dec --out meeting-sim
       - name: Keep the simulator's transcripts
         if: always()
         uses: actions/upload-artifact@v4

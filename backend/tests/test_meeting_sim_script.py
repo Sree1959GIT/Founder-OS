@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -48,7 +50,13 @@ def test_the_report_counts_loops_filler_and_new_runs_in_a_meeting(tmp_path: Path
 def test_the_scripts_use_the_founders_phrases() -> None:
     m = sim()
     said = [s.say for s in m.SCRIPTS["dubai_5dec"]]
-    assert said[4:9] == [
+    assert said[:4] == [  # §11.31: she explores and confirms the intent before the deeper look
+        "Should we open an office in Dubai?",
+        "Our clients there keep asking for local support",
+        "We'd want it running before March",
+        "Yes, that's it",
+    ]
+    assert said[7:12] == [
         "I want to speak to Devil's Advocate",
         "Repeat what you said",
         "I want to speak to the Financial Analyst",
@@ -56,3 +64,27 @@ def test_the_scripts_use_the_founders_phrases() -> None:
         "Devil's Advocate, your take?",
     ]
     assert m.main(["--list"]) == 0
+
+
+def test_the_6_dec_messy_script_and_the_simulators_own_workspace(capsys: Any) -> None:
+    m = sim()
+    said = [s.say for s in m.SCRIPTS["messy_6dec"]]
+    for phrase in (
+        "You didn't take me to the boardroom",
+        "speed to Prioritiser",
+        "Can I restart the meeting?",
+        "Bring back the same team",
+    ):
+        assert phrase in said
+    assert any(s.then for s in m.SCRIPTS["messy_6dec"])  # two sentences with a short pause
+    assert m.WORKSPACE != "default"
+    with pytest.raises(SystemExit):  # --url would write into that backend's workspace (the founder's vault, 6 Dec)
+        m.main(["--url", "http://127.0.0.1:9", "--fake"])
+    assert "use-its-workspace" in capsys.readouterr().err
+
+
+def test_an_acknowledgement_is_not_the_answer() -> None:
+    m = sim()
+    assert not m.answers(m.Heard(0.0, "prioritiser", "Let me look at that…", 0.0), "prioritiser")
+    assert m.answers(m.Heard(0.0, "prioritiser", "Start with hiring.", 0.0), "prioritiser")
+    assert not m.answers(m.Heard(0.0, "advisor", "Start with hiring.", 0.0), "prioritiser")

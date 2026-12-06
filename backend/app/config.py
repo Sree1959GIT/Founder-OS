@@ -216,6 +216,8 @@ class Settings(BaseSettings):
     # MEETING_SPEC §11 (founder re-test 5 Dec): instant acknowledgement, model notice, raised hands, concurrence before
     # the options, the new closing order and total silence, cost check-in, continue a kept-open meeting.
     voice_spec11: bool = True
+    # §11.31 (F106): on Home the Advisor converses (explores, confirms the real decision) before "Want a deeper look?".
+    voice_converse: bool = True
     # §11.8: after an answer, this many seconds of silence bring one "Anything else you'd like to discuss on this?".
     voice_silence_ask_s: float = Field(default=20.0, ge=0, le=600)
     # §11.10: a one-to-one this long, while others have findings ready, brings one moderation question.

@@ -65,6 +65,7 @@ def build_conversation(settings: Settings, orchestrator: AgentOrchestrator, fina
         quiet=settings.conversation_quiet,
         agree_team=settings.conversation_agree_team,
         spec11=settings.voice_spec11,
+        converse=settings.voice_converse,
     )
     # MEETING_SPEC §11.24: each meeting's transcript and record go to data/<workspace>/meetings/
     manager.meetings_dir = settings.workspace_data_dir() / "meetings"
