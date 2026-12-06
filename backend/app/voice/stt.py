@@ -162,7 +162,7 @@ class FasterWhisperSTT:
             condition_on_previous_text=False,
             without_timestamps=True,
             initial_prompt=self.prompt or None,
-            hotwords=with_terms(self.hotwords, self.terms) or None,
+            hotwords=with_terms(self.hotwords, getattr(self, "terms", [])) or None,
         )
         parts = _iter(segments)
         text = " ".join(s.text.strip() for s in parts).strip()

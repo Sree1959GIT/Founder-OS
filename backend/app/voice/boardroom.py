@@ -163,6 +163,26 @@ def finding(agent: Any, currency: str = "USD") -> list[str]:
 
 MAX_CARD_FIGURES = 3
 MAX_CARD_POINTS = 3
+HEADLINE_WORDS = 12
+BULLET_WORDS = 12
+# §11.34: a slide bullet is the main clause of a sentence; the reasoning after these is what the agent says aloud.
+_CLAUSE_END = re.compile(
+    r";|\s[\u2013\u2014]\s|,\s(?:so|which|because|but|while|and that)\s|\s(?:because|whereas)\s", re.I
+)
+
+
+def slide_text(sentence: str, words: int = BULLET_WORDS) -> str:
+    """§11.34 (F109): a sentence as a short slide line: its main clause, no closing full stop, at most `words` words.
+    A figure stays as the sentence had it (the sentence was already checked against the engine)."""
+    text = sentence.strip()
+    cut = _CLAUSE_END.search(text)
+    if cut is not None and cut.start() > 12:
+        text = text[: cut.start()]
+    text = text.rstrip(" .,;:")
+    parts = text.split()
+    if len(parts) > words:
+        text = " ".join(parts[:words]).rstrip(" ,;:") + "…"
+    return text
 
 
 def presenter_card(agent: Any) -> dict[str, Any] | None:
@@ -194,12 +214,18 @@ def presenter_card(agent: Any) -> dict[str, Any] | None:
         label = str(getattr(citation, "heading", "") or getattr(citation, "path", ""))
         if label and label not in sources:
             sources.append(label)
-    points = [s for s in statements(agent) if not _DISCLAIMER.search(s)][:MAX_CARD_POINTS]
-    if not figures and not points:
+    said = [s for s in statements(agent) if not _DISCLAIMER.search(s)]
+    if not figures and not said:
         return None
+    # §11.34 (F109): a small slide. A one-line headline, the key figure (exact, from the engine) and up to three short
+    # bullets; the agent explains what they mean rather than reading them out.
+    headline = slide_text(said[0], HEADLINE_WORDS) if said else str(figures[0]["label"])
+    points = [slide_text(s) for s in said[1 : 1 + MAX_CARD_POINTS]]
     return {
         "speaker": getattr(agent, "type", ""),
         "title": getattr(agent, "name", ""),
+        "headline": headline,
+        "key": figures[0] if figures else None,
         "figures": figures,
         "source": " · ".join(sources[:2]) if sources else "",
         "points": points,

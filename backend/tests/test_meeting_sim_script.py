@@ -100,6 +100,7 @@ def test_the_6_dec_afternoon_script_covers_the_floor_items() -> None:
         "I want to speak to the Prioritiser",  # §11.36
         "I'm thinking of hiring three people for my support team in Dubai",  # §11.37
         "Can I get the Perspective Lens for this meeting?",  # §11.40
+        "I have a question",  # §11.35
     ):
         assert phrase in said
     assert "That's one for" in m.FILLER and "is waiting for a cloud model" in m.FILLER  # §11.37, §11.38

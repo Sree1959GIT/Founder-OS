@@ -53,6 +53,8 @@ const voice = {
   hush: vi.fn(),
   skip: vi.fn(),
   joinIn: vi.fn(),
+  raiseHand: vi.fn(),
+  handUp: false,
   skipIntro: vi.fn(),
   meetTeam: vi.fn(),
   introLeft: [] as string[],
@@ -98,7 +100,7 @@ beforeEach(() => {
   ws.current = meeting;
   ws.seats = TEAM;
   ws.closed = false;
-  Object.assign(voice, { voice: "listening", speaker: { id: "advisor", name: "Advisor" }, presenting: null, hands: [] });
+  Object.assign(voice, { voice: "listening", speaker: { id: "advisor", name: "Advisor" }, presenting: null, hands: [], handUp: false });
 });
 
 const seatTypes = () => within(screen.getByTestId("boardroom-table")).getAllByTestId("seat").map((s) => s.getAttribute("data-type"));
@@ -208,5 +210,32 @@ describe("G27 (§11.19, F83): leaving the boardroom", () => {
     (client as unknown as { control: (m: unknown) => void }).control = (m) => sent.push(m);
     client.leftBoardroom();
     expect(sent).toEqual([{ type: "left_boardroom" }]);
+  });
+});
+
+describe("§11.34 (F109): the presenter card is a small slide", () => {
+  it("shows a headline, one key figure and short bullets", () => {
+    const slide: PresenterCard = { ...CARD, headline: "We can afford a small office", figures: [...CARD.figures, { label: "Burn", value: 50000, unit: "USD" }], points: ["Cash is steady this quarter"] };
+    Object.assign(voice, { voice: "speaking", speaker: { id: "financial_analyst", name: "Financial Analyst" }, presenting: slide });
+    render(<BoardroomStage>{null}</BoardroomStage>);
+    const card = within(screen.getByTestId("boardroom-table")).getByTestId("presenter-card");
+    expect(within(card).getByTestId("presenter-headline")).toHaveTextContent("We can afford a small office");
+    expect(within(card).getByTestId("presenter-figures")).toHaveTextContent("Runway14.30 mo");
+    expect(within(card).getByTestId("presenter-figures")).not.toHaveTextContent("Burn"); // the key figure only
+    expect(within(card).getAllByRole("listitem")).toHaveLength(1);
+    expect(presenterCard({ speaker: "x", headline: "Only a headline" })?.headline).toBe("Only a headline");
+  });
+});
+
+describe("§11.35 (F110): the owner raises a hand", () => {
+  it("the Raise hand button asks for the floor, and the hand shows on the owner's place while it is up", () => {
+    const { rerender } = render(<BoardroomStage>{null}</BoardroomStage>);
+    expect(screen.queryByTestId("owner-hand")).not.toBeInTheDocument();
+    screen.getByTestId("raise-hand").click();
+    expect(voice.raiseHand).toHaveBeenCalled();
+    Object.assign(voice, { handUp: true });
+    rerender(<BoardroomStage>{null}</BoardroomStage>);
+    expect(screen.getByTestId("owner-hand")).toHaveTextContent("You have your hand up");
+    expect(screen.getByTestId("raise-hand")).toHaveAttribute("aria-pressed", "true");
   });
 });

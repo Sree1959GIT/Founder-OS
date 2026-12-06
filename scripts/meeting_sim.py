@@ -177,6 +177,8 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("I want Financial Analyst to answer my question", "financial_analyst"),
         Step("I want to speak to the Prioritiser", "prioritiser"),
         Step("Can I get the Perspective Lens for this meeting?", "perspective_lens"),
+        Step("I have a question", "advisor", until="you have your hand up. Go ahead."),  # §11.35
+        Step("What did the Financial Analyst say?", None),
         Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
         Step("Write the memo", "advisor", until=THANKS, timeout=300),
     ],

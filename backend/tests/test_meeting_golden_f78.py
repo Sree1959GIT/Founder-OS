@@ -320,10 +320,10 @@ def test_g26_the_card_holds_the_engines_figures_its_source_and_three_points() ->
     assert card is not None
     assert card["figures"] == [{"label": "Runway", "value": 14.3, "unit": "months", "as_of": "2026-10-31"}]
     assert card["source"] == "ledger.csv (2026-08..2026-10) · Dubai rents"
-    assert card["points"] == [
-        "We can afford a small office if local rents stay flat.",
-        "Our cash position is steady this quarter.",
-    ]
+    # §11.34 (F109): a small slide: a one-line headline, the key figure and short bullets, never the spoken sentences.
+    assert card["headline"] == "We can afford a small office if local rents stay flat"
+    assert card["key"] == card["figures"][0]
+    assert card["points"] == ["Our cash position is steady this quarter"]
     assert len(card["points"]) <= 3 and card["speaker"] == "financial_analyst"
 
 
@@ -339,7 +339,8 @@ async def test_g26_each_finding_carries_its_speakers_card_timed_with_the_voice(f
         for m in cards:
             assert m["card"]["speaker"] == m["speaker"] != HOST  # beside the face that is speaking
             assert "starts_in_ms" in m  # shown when the line is heard, faded when it ends (client)
-            assert 1 <= len(m["card"]["points"]) <= 3
+            assert m["card"]["headline"] and len(m["card"]["points"]) <= 3
+            assert not any(p.endswith(".") for p in m["card"]["points"])  # slide bullets, not the spoken sentences
         assert not any(m.get("card") for m in wire.of("say") if m.get("speaker") == HOST)
         no_loops(wire, voices)
     finally:

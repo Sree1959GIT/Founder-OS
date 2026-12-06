@@ -50,7 +50,8 @@ PROMPT = (
     "churn, MRR, gross margin, hires, lakhs and crores of rupees. Should we open a Dubai office? I'm thinking of "
     "hiring three people for my support team in Dubai. I want to speak to the Prioritiser. Can I get response from "
     "Financial Analyst? Can I have Devil's Advocate comment on that? Bring in the Prioritiser. Re-run the Financial "
-    "Analyst, assume three hires. What is our runway? Close the meeting. Yes. Yeah. Yes, please. No."
+    "Analyst, assume three hires. Make it a two person team. What is our runway? Close the meeting. Yes. Yeah. "
+    "Yes, please. No."
 )
 HOTWORDS = ", ".join(dict.fromkeys([*TERMS, *AGENT_NAMES, *(n.split(" (")[0] for n in METRIC_NAMES)]))
 

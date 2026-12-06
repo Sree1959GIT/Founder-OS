@@ -49,6 +49,8 @@ export interface VoiceLine {
 export interface PresenterCard {
   speaker: string;
   title: string;
+  /** §11.34 (F109): the slide's one-line headline. */
+  headline?: string;
   figures: { label: string; value: number; unit: string; as_of?: string }[];
   source: string;
   points: string[];
@@ -66,8 +68,9 @@ export function presenterCard(raw: unknown): PresenterCard | null {
       })
     : [];
   const points = Array.isArray(c.points) ? c.points.map(String).slice(0, 3) : [];
-  if (!figures.length && !points.length) return null;
-  return { speaker: c.speaker, title: String(c.title ?? ""), figures: figures.slice(0, 3), source: String(c.source ?? ""), points };
+  const headline = typeof c.headline === "string" ? c.headline : "";
+  if (!figures.length && !points.length && !headline) return null;
+  return { speaker: c.speaker, title: String(c.title ?? ""), headline, figures: figures.slice(0, 3), source: String(c.source ?? ""), points };
 }
 
 /** §11.4: how long until a line arriving now is heard: the audio already queued plays first. */
@@ -105,6 +108,8 @@ export interface VoiceHandlers {
   onSay: (lane: string, text: string, line?: VoiceLine) => void;
   /** M7g-1: the Advisor gave the member the floor ("Yes, Sreedhar, go ahead."). */
   onJoinIn?: () => void;
+  /** §11.35: the owner's hand is up (shown on the owner's place) or down (the Advisor gave the floor). */
+  onHand?: (up: boolean) => void;
   /** MEETING_SPEC §2: the meeting opened with this charter. */
   onMeeting?: (charter: Charter) => void;
   /** §11.13: a meeting kept open in this workspace ("Continue the meeting"). */
@@ -277,6 +282,11 @@ export class VoiceClient {
     this.control({ type: "join_in" });
   }
 
+  /** §11.35 (F110): ✋ Raise hand. The speaker finishes the line, then the Advisor gives the owner the floor. */
+  raiseHand(): void {
+    this.control({ type: "raise_hand" });
+  }
+
   skipIntro(): void {
     this.control({ type: "skip_intro" });
   }
@@ -408,6 +418,9 @@ export class VoiceClient {
         break;
       case "join_in":
         this.on.onJoinIn?.();
+        break;
+      case "hand":
+        this.on.onHand?.(m.up === true);
         break;
       case "meeting":
         if (m.charter && typeof m.charter === "object") this.on.onMeeting?.(m.charter as Charter);

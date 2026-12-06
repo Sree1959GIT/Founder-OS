@@ -187,6 +187,7 @@ function usePresenter(seats: Seat[], speaking: string | null): { card: Presenter
 }
 
 export function PresenterCardView({ card, shown, className, style }: { card: PresenterCard; shown: boolean; className?: string; style?: CSSProperties }) {
+  const key = card.figures[0];
   return (
     <aside
       aria-label={`${card.title || memberOf(card.speaker).name} is presenting`}
@@ -202,14 +203,16 @@ export function PresenterCardView({ card, shown, className, style }: { card: Pre
       data-speaker={card.speaker}
     >
       <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{card.title || memberOf(card.speaker).name}</p>
-      {card.figures.length ? (
-        <dl className="mt-1.5 flex flex-col gap-1" data-testid="presenter-figures">
-          {card.figures.map((f) => (
-            <div key={`${f.label}-${f.value}`} className="flex items-baseline justify-between gap-2">
-              <dt className="text-[12px] text-muted-foreground">{f.label}</dt>
-              <dd className="num whitespace-nowrap text-[15px] font-semibold text-foreground">{metricValue(f.value, f.unit)}</dd>
-            </div>
-          ))}
+      {card.headline ? (
+        // §11.34 (F109): a small slide: the headline, the key figure (exact, from the engine), up to three bullets.
+        <p className="mt-1 line-clamp-2 text-[14px] font-semibold leading-snug text-foreground" data-testid="presenter-headline">
+          {card.headline}
+        </p>
+      ) : null}
+      {key ? (
+        <dl className="mt-1.5" data-testid="presenter-figures">
+          <dt className="text-[12px] text-muted-foreground">{key.label}</dt>
+          <dd className="num whitespace-nowrap text-[22px] font-semibold leading-tight text-foreground">{metricValue(key.value, key.unit)}</dd>
         </dl>
       ) : null}
       {card.points.length ? (
@@ -231,6 +234,7 @@ export function PresenterCardView({ card, shown, className, style }: { card: Pre
 /** Desktop: the oval glass table with the topic in the middle and one seat per agent around it (founder F25). */
 function Table({ question, seats, speaking, voiceSeat }: { question: string; seats: Seat[]; speaking: string | null; voiceSeat: string | null }) {
   const presenter = usePresenter(seats, speaking);
+  const { handUp } = useVoice();
   const at = presenter.card ? seats.findIndex((s) => s.id === presenter.card?.speaker) : -1;
   const places = seatPositions(seats.length);
   const size = seatSize(seats.length);
@@ -254,6 +258,15 @@ function Table({ question, seats, speaking, voiceSeat }: { question: string; sea
           );
         })}
       </ul>
+      {handUp ? (
+        // §11.35: the owner's place, at the near edge of the table, with the hand up until the Advisor gives the floor.
+        <p
+          className="absolute bottom-1 left-2 z-20 flex items-center gap-1.5 rounded-full border border-signal bg-card px-3 py-1.5 text-[13px] font-semibold text-foreground"
+          data-testid="owner-hand"
+        >
+          <span aria-hidden="true">✋</span> You have your hand up
+        </p>
+      ) : null}
       {presenter.card && at >= 0 ? (
         // Beside the face, on the side towards the middle of the table.
         <PresenterCardView
@@ -432,6 +445,18 @@ function CaptionBar({ line, who, seats, speaking, canClose }: { line: string; wh
         >
           <Hand aria-hidden="true" className="h-4 w-4" />
           Join in
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          className={cn("h-11 gap-1.5 rounded-full", voice.handUp && "ring-2 ring-signal-soft")}
+          title="Raise your hand: the speaker finishes the sentence, then the Advisor gives you the floor."
+          aria-pressed={voice.handUp}
+          onClick={() => void voice.raiseHand()}
+          data-testid="raise-hand"
+        >
+          <span aria-hidden="true">✋</span>
+          Raise hand
         </Button>
         {voice.introducing ? (
           <Button type="button" variant="outline" className="h-11 gap-1.5 rounded-full" onClick={voice.skipIntro} data-testid="skip-intro">

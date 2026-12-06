@@ -54,6 +54,9 @@ export interface VoiceApi {
   skip: () => void;
   /** M7g-1: ✋ Join in (also Space while someone speaks, in the Boardroom). */
   joinIn: () => Promise<void>;
+  /** §11.35: ✋ Raise hand, and whether the owner's hand is up now. */
+  raiseHand: () => Promise<void>;
+  handUp: boolean;
   /** M7g-1: the team being introduced (in order), the faces that have joined so far, and whether it is under way. */
   introTeam: string[];
   joined: string[];
@@ -139,6 +142,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const [note, setNote] = useState("");
   const [charter, setCharter] = useState<Charter | null>(null);
   const [hands, setHands] = useState<string[]>([]);
+  const [handUp, setHandUp] = useState(false);
   const [presenting, setPresenting] = useState<PresenterCard | null>(null);
   const [kept, setKept] = useState<{ runId: string; objective: string } | null>(null);
   const [costAsk, setCostAsk] = useState("");
@@ -235,6 +239,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         }
       },
       onJoinIn: () => setNote(""),
+      onHand: (up) => setHandUp(up),
       onMeeting: (next) => {
         setCharter(next);
         setHands([]);
@@ -379,6 +384,12 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       client.current?.joinIn();
     }
   }, [ensureHandsFree]);
+  const raiseHand = useCallback(async () => {
+    if (await ensureHandsFree()) {
+      setHandUp(true);
+      client.current?.raiseHand();
+    }
+  }, [ensureHandsFree]);
   const meetTeam = useCallback(async () => {
     setIntroLeft([]);
     if (await ensureHandsFree()) client.current?.meetTeam();
@@ -482,6 +493,8 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       speaker,
       skip,
       joinIn,
+      raiseHand,
+      handUp,
       introTeam,
       joined,
       introducing,
@@ -502,7 +515,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       depth,
       setDepth,
     }),
-    [charter, hands, presenting, kept, continueMeeting, costAsk, continueSpend, depth, setDepth, voice, mode, level, heard, lastHeard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, greet, note],
+    [charter, hands, presenting, kept, continueMeeting, costAsk, continueSpend, depth, setDepth, voice, mode, level, heard, lastHeard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, raiseHand, handUp, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, greet, note],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

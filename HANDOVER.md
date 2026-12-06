@@ -7,20 +7,22 @@
 
 ## Quick status
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
-- **Next milestone:** **M7g-2b "the meeting"** (Major gate) on `claude/sweet-bell-2u1i4m`, PR [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21): rebuilt on 4 Dec to `docs/design/MEETING_SPEC.md` §1–7 and §9, and on 5 Dec to §11 (F64–F77), §11.14–11.19 (F78–F83) and §11.20–11.24 (F84–F89), and on 6 Dec to §11.25–11.31 (legacy paths removed, boardroom move, restart, natural Advisor). AWAITING the founder: checklist "Windows verification checklist (MEETING_SPEC §11.25–11.31)" below. Next session: MEETING_SPEC §8 (memory across days) and G11. Then M7c. M7g-2a PASSED (2026-12-03). M7b ACCEPTED. v1 (M0–M6) ACCEPTED, tagged `v1.0-local`.
+- **Next milestone:** **M7g-2b "the meeting"** (Major gate) on `claude/sweet-bell-2u1i4m`, PR [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21): rebuilt on 4 Dec to `docs/design/MEETING_SPEC.md` §1–7 and §9, and on 5 Dec to §11 (F64–F77), §11.14–11.19 (F78–F83) and §11.20–11.24 (F84–F89), and on 6 Dec to §11.25–11.31 (legacy paths removed, boardroom move, restart, natural Advisor). and §11.32–11.40 (floor hand-overs, absent agent seated, turns not runs, no chatter, announced local fallback, STT, slide card, raise hand). AWAITING the founder: checklist "Windows verification checklist (MEETING_SPEC §11.32–11.40)" below. Next session: MEETING_SPEC §8 (memory across days) and G11. Then M7c. M7g-2a PASSED (2026-12-03). M7b ACCEPTED. v1 (M0–M6) ACCEPTED, tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-12-06 (MEETING_SPEC §11.25–11.31 built; PR #21 updated)
+- **Last updated:** 2026-12-06 (MEETING_SPEC §11.32–11.40 built, P1–P5)
 
 ## Current session (MEETING_SPEC §11.32–11.40, founder test 6 Dec on 0a37aea; started 2026-12-06 10:54 UTC, branch `claude/sweet-bell-2u1i4m`)
 Founder test: steps 1, 2, 5, 6 passed. Failed in the boardroom: the floor (respond requests, an absent agent, talking over an add request, stop needing several presses), questions became new runs with memo text, status chatter, silent fallback to Qwen, STT for the founder's accent.
-- [ ] 1. P1 the floor: 11.32 respond/answer requests hand over and the new agent answers the earlier question; 11.36 an absent agent is seated ("isn't at the table yet. I'll bring them in." + "Prioritiser here."), its own face and voice, never the Advisor's; 11.40 add-member phrases stop the speaker and give the new member the floor; one stop press
-- [ ] 2. P2 11.37 questions in a meeting are turns (no "That's one for…", no new run cost line, no memo text, 1–3 sentences); 11.38 status chatter only in the Agents window; echo and numbered lists
-- [ ] 3. P3 11.39 announced fallback to the local model, the meeting stays local, one offer to switch back
-- [ ] 4. P4 11.33 Whisper English + Indian-English prompt + agent names and key terms
-- [ ] 5. P5 (only if P1–P4 green) 11.34 slide card, 11.35 raise hand
+- [x] 1. P1 the floor: 11.32 respond/answer requests hand over and the new agent answers the earlier question; 11.36 an absent agent is seated ("isn't at the table yet. I'll bring them in." + "Prioritiser here."), its own face and voice, never the Advisor's; 11.40 add-member phrases stop the speaker and give the new member the floor; one stop press
+- [x] 2. P2 11.37 questions in a meeting are turns (no "That's one for…", no new run cost line, no memo text, 1–3 sentences); 11.38 status chatter only in the Agents window; echo and numbered lists
+- [x] 3. P3 11.39 announced fallback to the local model, the meeting stays local, one offer to switch back
+- [x] 4. P4 11.33 Whisper English + Indian-English prompt + agent names and key terms
+- [x] 5. P5 (only if P1–P4 green) 11.34 slide card, 11.35 raise hand
 - [ ] 6. Goldens + simulator scripts (approval ON, both policies), Playwright 11.36, full checks, self-review, HANDOVER Windows checklist, PR #21 description, CI
 
 ### Progress log
+- 12:00 P5 built: 11.34 slide card, 11.35 raise hand (G44 in `test_meeting_golden_f110.py`, vitest in `meetingSpecF78.test.tsx`, simulator step in `floor_6dec_pm`).
+- 11:40 P1–P4 built, committed (fcf16a7, e15310b) and pushed. Goldens G38–G43 (`test_meeting_golden_f107/f112/f114.py`), `test_stt_1133.py`, simulator script `floor_6dec_pm` (fake: all zeros; CI runs it), Playwright `e2e/meeting-1136.spec.ts` (2 tests; fails without the boardroom fix), vitest for chatter. 11.39 is not exercised by the fake simulator (no usage limit there); G43 covers it.
 - 10:54 Oriented. Root causes: "Can I get response from X" / "Can I have X comment on that" / "I want X to answer my question" match no talk-to form, so they fall to the follow-up check ("That's a new question…") or the current agent; the boardroom lights the Advisor when the speaker has no seat (`BoardroomStage` speakerSeat fallback), and a talk-to an absent agent never adds it to the roster; a related decision in a meeting goes through `_meeting_follow_up` with "That's one for …" and a solo run whose memo-style answer and cost line are said.
 
 ## Earlier session (MEETING_SPEC §11.25–11.31, founder test 6 Dec on f006bd7; started 2026-12-06 06:38 UTC, branch `claude/sweet-bell-2u1i4m`)
@@ -211,6 +213,16 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 | Partial-milestone PRs and bug-fix PRs | Light |
 
 ## Current state (2026-12-06)
+- **MEETING_SPEC §11.32–11.40 (founder test 6 Dec on 0a37aea, F107–F115), branch `claude/sweet-bell-2u1i4m`, PR #21:**
+  - **11.32:** `manager.respond_words` reads "Can I get a response from X", "Can I have X comment on that", "I want X to answer my question", "What does X think?"; the floor goes to X, who answers the earlier question (or "What do you make of what Y just said: …" for "comment on that"). Only in an open meeting.
+  - **11.36:** a talk-to an agent not seated: `floor.add_member`, "The Prioritiser isn't at the table yet. I'll bring them in." then, in her voice, "Prioritiser here." (`TurnOutcome.opening`). Boardroom: a speaking agent without a seat gets one (`withSpeaker`), and the Advisor's face lights only for the Advisor.
+  - **11.40:** "Add the X" / "Bring in the X" / "Can I get the X for this meeting?" mid-discussion: the speaker is stopped, "Sure, I'll bring in the X." and X has the floor. During the proposal ("Anyone else, or fewer?") it still edits the team. One stop press drops all waiting lines of that speaker and stops a solo answer run.
+  - **11.37:** a related question in a meeting is a turn: no "That's one for…", no new team, no cost line of its own; the agent is told to answer in 1–3 spoken sentences (`MEETING_TURN`) and the answer is condensed in code (`spoken.meeting_turn`: memo labels, emoji, at most 3 sentences).
+  - **11.38:** team/step/wave/approval narration, "The answer is ready…" and the spend line are marked `chatter: true`: shown in the Agents window, never spoken or added to the conversation (`VoiceSession._spoken_line`, `workspace.tsx laneTurn`). The assumption question is skipped in §11. Home echo: "So you're hearing…" restatements dropped (`counsel.SO_RESTATE`, more ECHO verbs). Inline numbered lists and "as follows" are not read aloud.
+  - **11.39:** on a provider usage limit in a meeting, `LLMRouter.on_limit` → "We're hitting the Groq usage limit, so I'm switching the team to the local model for now. Answers may be a little slower." once per meeting; `router.stay_local` keeps every call local (no retries of the cloud); after 60 s clear, once: "Groq is available again. Shall I switch back?". Closing the meeting ends it.
+  - **11.33:** `VOICE_STT_LARGER_MODEL=medium.en` is tried first on CUDA when at least `VOICE_STT_LARGER_MIN_FREE_GB=2.5` GB VRAM is free (else `small.en` as before); the Indian-English prompt has the founder's sentences; hotwords add the meeting's objective terms and seated agents' names per turn. `scripts/download_voice_models.py` fetches the larger model too.
+  - **11.34 (P5):** the presenter card is a small slide (`boardroom.presenter_card`: `headline`, `key` figure exact from the engine, up to three bullets cut to their main clause by `slide_text`, no full stops); the client shows the headline, the one key figure large, the bullets and the source. The agent still says its own 1–2 checked sentences, which now differ from the slide's short lines; a model-worded "what this means" explanation was not added (it would need a model call per finding).
+  - **11.35 (P5):** "✋ Raise hand" button in the boardroom bar, or "I want to speak" / "I have a question" / "Can I say something?" spoken during a line (or typed in a meeting): `{"type":"hand","up":true}` at once (the client shows "✋ You have your hand up" at the near edge of the table); the line being heard plays to its end (at most 8 s), then Join in runs with "Sreedhar, you have your hand up. Go ahead." ahead of any agent's queued hand; what was waiting resumes after the owner is answered. "Excuse me" still interrupts at once (G32).
 - **MEETING_SPEC §11.25–11.31 (founder test 6 Dec on f006bd7, F98–F106), branch `claude/sweet-bell-2u1i4m`, PR #21:**
   - **Legacy paths removed with `VOICE_SPEC11` on (Priority 1):**
     1. `VoiceSession._voice_command` approved the team itself on a spoken "yes"/"go ahead" when team approval was ON ("Running it now."), bypassing the manager: no `go_to`, so the team was introduced on Home. Off under §11 (also its "ask it" / "drop it" queue answers and the "risks" offer); the team is agreed only through the manager's "Anyone else, or fewer?" answer.
@@ -361,7 +373,13 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - (M7g-3) Quick/Thorough with a time estimate.
 - (M7g-3) Geopolitical Analyst.
 
-## Decisions made this session (MEETING_SPEC §11.25–11.31, 2026-12-06)
+## Decisions made this session (MEETING_SPEC §11.32–11.40, 2026-12-06)
+- "Add the X" is an add-member request only in an open meeting; during the proposal it edits the proposed team as before.
+- Status lines stay on the bus marked `chatter` (the Agents window still needs them) rather than being removed.
+- The usage-limit switch is announced and offered at most once per meeting, so a limit hit again after switching back stays quiet (the team just goes local).
+- The larger Whisper model is chosen at start-up by free VRAM, never mid-meeting.
+
+## Decisions made earlier (MEETING_SPEC §11.25–11.31, 2026-12-06)
 - The team is agreed only through the conversation under §11; the voice's own approval shortcut is off (it was the path that introduced the team on Home).
 - A question during a run is answered now, from the numbers and the notes (a lookup beside the team), never queued.
 - The Advisor's Home chat confirms after two answers (or three questions); the model words her turns, code decides when to confirm and checks every line. Behind `VOICE_CONVERSE` (on).
@@ -450,9 +468,22 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - **(M7a) Prices for members' models.** A model with no known price is counted at $15/$75 per million tokens so the cap still protects the member, which overstates cheap models (Groq, OpenRouter). Should M7f/M7c let members type the price, or should we keep a fuller price table?
 
 ## Next steps (2026-12-06)
-1. **M7g-2b** (Major gate): founder runs "Windows verification checklist (MEETING_SPEC §11.25–11.31)" below, then merges PR #21 or sends findings (attach `data\meeting_sim\<time>\report.md` and the transcript that went wrong). Earlier checklist for reference: "Windows verification checklist (MEETING_SPEC §11.20–11.24)" below (G28–G32, the 5 Dec sequence, `meeting_sim.py`), then merges PR #21 or sends findings (attach `data\meeting_sim\<time>\report.md` and the transcript of the meeting that went wrong).
+1. **M7g-2b** (Major gate): founder runs "Windows verification checklist (MEETING_SPEC §11.32–11.40)" below , then merges PR #21 or sends findings (attach `data\meeting_sim\<time>\report.md` and the transcript that went wrong). Earlier checklist for reference: "Windows verification checklist (MEETING_SPEC §11.20–11.24)" below (G28–G32, the 5 Dec sequence, `meeting_sim.py`), then merges PR #21 or sends findings (attach `data\meeting_sim\<time>\report.md` and the transcript of the meeting that went wrong).
 2. **Next session: MEETING_SPEC §8 and G11** (memory across days). The in-meeting part is built: `app/conversation/record.py` `MeetingRecord` is persisted as `data/<ws>/meetings/<date>-<topic>.json` (charter, floor snapshot, findings with figures and sources, challenge and replies, options, leading option, scenarios, talk). Next: load the latest record of a decision on "What's happening with Dubai?" / "Can I hire two people instead?" in a new process (recap "Last time we leaned towards …"), give each agent its own section (found with sources and date, still missing) so it does only the new part, and copy the decision record into the vault (`vault/decisions/`), deleted with the workspace (M7e).
 3. **M7c** (invite login, per-member workspaces), then M7d, M7e, M7f; F36 goes with M7c.
+
+## Windows verification checklist (MEETING_SPEC §11.32–11.40, founder test of 6 Dec on 0a37aea, Major gate, about 20 minutes)
+Setup: `git pull` on `claude/sweet-bell-2u1i4m`; run `.venv\Scripts\python.exe scripts\download_voice_models.py` once (it fetches the larger Whisper model, `medium.en`), then `run.bat`, Edge, team approval ON (`cloud_only` with your Groq key), voice on. Hold a Dubai meeting with the Financial Analyst and Market Scout (no Prioritiser).
+1. **Respond (§11.32):** after the Financial Analyst speaks, say "Can I get a response from the Market Scout?", then "Can I have the Financial Analyst comment on that?", then "I want the Market Scout to answer my question". Expected: each time the named agent speaks next and answers (never "That's a new question…", never the agent who was speaking).
+2. **Absent agent (§11.36):** say "I want to speak to the Prioritiser". Expected: "The Prioritiser isn't at the table yet. I'll bring them in.", her seat appears, then "Prioritiser here." in her own voice with **her** face lit; the Advisor's face is never lit for her line.
+3. **Add a member (§11.40):** while someone is speaking, say "Add the People and Ops advisor". Expected: the speaker stops, "Sure, I'll bring in the People & Ops.", a new seat, and People & Ops speaks next. Press stop once while an agent talks: all of that agent's speech stops.
+4. **Turns, not runs (§11.37):** say "I'm thinking of hiring three people for my support team in Dubai". Expected: one agent answers in 1–3 natural sentences; no "That's one for…", no "Owner:", "First steps:", emoji numbers, and no cost line in the conversation.
+5. **No chatter (§11.38):** throughout, nothing like "Team: …", "… is waiting for a cloud model", "… are done; three to go", "The answer is ready…", "This decision cost about …" is spoken or shown in the conversation (they are still in the Agents window). On Home, no "So you're hearing…" echo; a numbered list is never read out with numbers.
+6. **Fallback (§11.39):** if Groq hits its limit during the meeting: "We're hitting the Groq usage limit, so I'm switching the team to the local model for now…", said once; the meeting stays on Qwen; later at most once "Groq is available again. Shall I switch back?". (Hard to force; skip if it does not happen.)
+7. **Your accent (§11.33):** the log line `STT medium.en on cuda` at start-up if 2.5 GB VRAM was free (else `small.en`). Speak the step 1–3 phrases naturally: agent names and "Prioritiser", "lakh", "crore" should be heard right.
+8. **Slide card (§11.34):** while an agent presents, the card beside its face reads like a slide: a bold headline, one big figure, up to three short bullets; the agent does not read the bullets out word for word.
+9. **Raise hand (§11.35):** while an agent is talking, press **✋ Raise hand** (or say "I have a question"). Expected: "✋ You have your hand up" shows at once, the agent finishes the sentence, then "Sreedhar, you have your hand up. Go ahead."; after your question the meeting carries on. "Excuse me" still stops the speaker at once.
+10. **Simulator:** `.venv\Scripts\python.exe scripts\meeting_sim.py --script dubai_5dec dubai_talk_to messy_6dec floor_6dec_pm`. Expected: loops, misroutes, filler, new runs in a meeting all 0.
 
 ## Windows verification checklist (MEETING_SPEC §11.25–11.31, founder test of 6 Dec on f006bd7, Major gate, about 20 minutes)
 Setup: `git pull` on `claude/sweet-bell-2u1i4m`, `setup.bat` (nothing new to install), `run.bat`, Edge, team approval ON (`cloud_only` with your Groq key), voice on. Use these exact words.

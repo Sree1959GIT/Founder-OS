@@ -54,6 +54,7 @@ from app.voice.meeting import (
     ASK_SAY_AS,
     FINISH,
     GOT_IT,
+    HAND_UP,
     HUSH,
     HUSHED_NOTE,
     INTRO_REST,
@@ -63,8 +64,10 @@ from app.voice.meeting import (
     MOVE_ON,
     RESUME,
     STOP_WORK,
+    Line,
     Meeting,
     check_name,
+    hand_ack,
     join_ack,
     named,
     opening,
@@ -123,6 +126,7 @@ STILL_WORKING = "Still working on it."
 SAY_AGAIN = "Okay. Say it again."
 UNSURE = "I'm not sure I heard that right. If the words on screen are what you said, say yes. If not, say it again."
 APPROVAL_ASK = "This needs your approval. Say approve, or hold it."
+HAND_WAIT_MAX_S = 8.0  # §11.35: a raised hand waits at most this long for the line being heard to end
 CUT_KEEP_S = 3.0  # lines cut by a barge-in stay available this long, for a Join in that is recognised afterwards
 NAME_ROUNDS = 3  # "Did I say it right?" is asked at most this many times
 # The first advisors met when the member asks to meet the team with no decision open (as on the Welcome screen).
@@ -328,6 +332,7 @@ class VoiceSession:
         self._cut: tuple[float, list[_Say]] = (0.0, [])  # what the last interrupt dropped, and when
         self._joined: list[_Say] | None = None  # Join in: the lines to resume once the member has been answered
         self._join_timer: asyncio.Task[Any] | None = None
+        self._hand_timer: asyncio.Task[Any] | None = None  # §11.35: the owner's raised hand, until the line ends
         self._naming: str | None = None  # asking the member's name: "name", "check" or "say_as"
         self._name_rounds = 0
         self._hour = 12
@@ -461,6 +466,8 @@ class VoiceSession:
             await self._skip()
         elif kind == "join_in":
             await self._join_in("button")
+        elif kind == "raise_hand":
+            await self._raise_hand("button")
         elif kind == "depth" and message.get("depth") in ("quick", "thorough"):
             self.manager.set_depth(self.session_id, str(message["depth"]))  # §2: Quick or Thorough
         elif kind == "skip_intro":
@@ -501,7 +508,11 @@ class VoiceSession:
             if isinstance(flushed, int | float):
                 self.barge.client_flush_ms = float(flushed)
         elif kind == "text" and str(message.get("text", "")).strip():
-            self._spawn(self._turn(str(message["text"]).strip(), self.clock(), None))
+            typed = str(message["text"]).strip()
+            if self.config.spec11 and HAND_UP.match(plain(typed)) and self._in_meeting():
+                await self._raise_hand("typed")  # §11.35: typed in the boardroom, the same as the button
+                return
+            self._spawn(self._turn(typed, self.clock(), None))
 
     async def audio(self, data: bytes) -> None:
         now = self.clock()
@@ -762,6 +773,15 @@ class VoiceSession:
             await self._interrupt("hush")
             await self._emit({"type": "hushed", "text": HUSHED_NOTE})
             await self._set_state("listening" if self.config.mode == "duplex" else "idle")
+            return
+        if words and self.config.spec11 and HAND_UP.match(words) and self._naming is None:
+            # §11.35 (F110): "I have a question" during someone's line raises the owner's hand: the line is finished.
+            if self.barge is not None and paused:
+                self.barge.verdict, self.barge.by, self.barge.text = "backchannel", "raise_hand", heard.text
+                self.metrics.barge_ins.append(self.barge)
+            await self._raise_hand("phrase", paused=paused, seq=seq)
+            if not paused:
+                await self._set_state("listening" if self.config.mode == "duplex" else "idle")
             return
         if words and JOIN_IN.match(words) and self._naming is None:
             # "Excuse me", "I have a point": the same as the Join in button.
@@ -1869,10 +1889,45 @@ class VoiceSession:
         if was_speaking and not waiting and not self.ptt_active:
             await self._set_state(self._idle_state())
 
-    async def _join_in(self, by: str) -> None:
+    def _in_meeting(self) -> bool:
+        return bool(self.manager.session(self.session_id).floor.in_meeting)
+
+    async def _raise_hand(self, by: str, *, paused: bool = False, seq: int | None = None) -> None:
+        """§11.35 (F110): the owner raises a hand (✋ on the owner's place). The speaker finishes the line being heard,
+        then the Advisor gives the owner the floor ahead of any agent's raised hand ("Sreedhar, you have your hand
+        up. Go ahead."); what was waiting is said after the owner has been answered, as after a Join in."""
+        if self._hand_timer is not None:
+            return  # already up
+        await self._emit({"type": "hand", "up": True, "by": by})
+        busy = self.speaking() or self._current is not None or not self._says.empty()
+        if not busy:
+            await self._give_owner_hand(by)
+            return
+        now = self.paused_at if paused and self.paused_at is not None else self.clock()
+        ends = [end for end, s in self._playing if end > now and s.epoch == self.epoch]
+        wait = min(min(ends) - now, HAND_WAIT_MAX_S) if ends else 0.0
+        if paused:
+            await self._resume(seq)  # the line carries on to its end
+        self._hand_timer = self._spawn(self._hand_wait(wait, by))
+
+    async def _hand_wait(self, wait: float, by: str) -> None:
+        if wait > 0:
+            await asyncio.sleep(wait)
+        self._hand_timer = None
+        await self._give_owner_hand(by)
+
+    async def _give_owner_hand(self, by: str) -> None:
+        await self._join_in(by, ack=hand_ack(self.meeting.profiles.load()))
+        await self._emit({"type": "hand", "up": False, "by": by})
+
+    async def _join_in(self, by: str, ack: Line | None = None) -> None:
         """M7g-1 (brief item 5): the member asks for the floor. The speaker stops politely, the Advisor gives the
         floor ("Yes, Sreedhar, go ahead."), and what was cut off is said again once the member has been answered.
         The team's research and number work are never touched."""
+        if self._hand_timer is not None and ack is None:
+            self._hand_timer.cancel()  # Join in wins over a raised hand: the floor is given at once
+            self._hand_timer = None
+            await self._emit({"type": "hand", "up": False, "by": by})
         if self._naming is not None:
             # M7g-2a (F44): she is waiting for the member's name. Join in only quietens her and listens: there is no
             # "go ahead" and nothing to resume, and the answer still counts as the name.
@@ -1888,7 +1943,7 @@ class VoiceSession:
         # Lines of a run the member stopped, and the Advisor's own "go ahead", are never resumed.
         resume = [s for s in resume if not self._dropped(s) and s.text not in self._acks_given]
         self._joined = [*(self._joined or []), *resume]
-        line = join_ack(self.meeting.profiles.load())
+        line = ack or join_ack(self.meeting.profiles.load())
         self._acks_given.add(line.text)
         await self._say("conversation", line.text, None, None, keep=True, first=True, spoken=line.spoken)
         await self._emit({"type": "join_in", "by": by, "resume": len(self._joined)})

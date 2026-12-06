@@ -29,6 +29,12 @@ JOIN_IN = re.compile(
     r"can i say something|can i jump in|i'd like to add something)\b[\s.!,?]*(please)?[\s.!?]*$",
     re.I,
 )
+# §11.35 (F110): the owner raises a hand. The speaker finishes the line first (Join in interrupts at once).
+HAND_UP = re.compile(
+    r"^(i want to speak|i'd like to speak|i would like to speak|i have a question|i've got a question|"
+    r"can i say something|may i say something|can i ask something|can i ask a question)\b[\s.!,?]*(please)?[\s.!?]*$",
+    re.I,
+)
 # Speech only, never the work (brief item 5).
 HUSH = re.compile(
     r"^(ok(ay)?,?\s+)?(stop|quiet|be quiet|quiet please|hush|shh+|stop talking|stop speaking|that's enough)"
@@ -100,6 +106,11 @@ def opening(profile: Profile, hour: int, place: str = "home") -> Line:
         f"Good {part_of_day(hour)}, {{name}}. Would you like to meet the team, or shall we get started on a decision?",
         profile,
     )
+
+
+def hand_ack(profile: Profile) -> Line:
+    """§11.35: the Advisor gives the owner's raised hand the floor, ahead of any agent's hand."""
+    return named("{name}, you have your hand up. Go ahead.", profile)
 
 
 def join_ack(profile: Profile) -> Line:
