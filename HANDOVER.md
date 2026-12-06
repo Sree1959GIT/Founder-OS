@@ -18,9 +18,10 @@ Founder test: steps 1, 2, 5, 6 passed. Failed in the boardroom: the floor (respo
 - [x] 3. P3 11.39 announced fallback to the local model, the meeting stays local, one offer to switch back
 - [x] 4. P4 11.33 Whisper English + Indian-English prompt + agent names and key terms
 - [x] 5. P5 (only if P1–P4 green) 11.34 slide card, 11.35 raise hand
-- [ ] 6. Goldens + simulator scripts (approval ON, both policies), Playwright 11.36, full checks, self-review, HANDOVER Windows checklist, PR #21 description, CI
+- [x] 6. Goldens + simulator scripts (approval ON, both policies), Playwright 11.36, full checks, self-review, HANDOVER Windows checklist, PR #21 description, CI
 
 ### Progress log
+- 12:40 Wrap-up: backend 2068 passed, 1 skipped; ruff clean; vitest 181; eslint/tsc/build clean; Playwright 22/22; simulator `floor_6dec_pm` all 0; CI green on all 5 jobs (556ecb9). Self-review: 2 findings, fixed. PR #21 description updated. Next: founder runs the §11.32–11.40 Windows checklist.
 - 12:00 P5 built: 11.34 slide card, 11.35 raise hand (G44 in `test_meeting_golden_f110.py`, vitest in `meetingSpecF78.test.tsx`, simulator step in `floor_6dec_pm`).
 - 11:40 P1–P4 built, committed (fcf16a7, e15310b) and pushed. Goldens G38–G43 (`test_meeting_golden_f107/f112/f114.py`), `test_stt_1133.py`, simulator script `floor_6dec_pm` (fake: all zeros; CI runs it), Playwright `e2e/meeting-1136.spec.ts` (2 tests; fails without the boardroom fix), vitest for chatter. 11.39 is not exercised by the fake simulator (no usage limit there); G43 covers it.
 - 10:54 Oriented. Root causes: "Can I get response from X" / "Can I have X comment on that" / "I want X to answer my question" match no talk-to form, so they fall to the follow-up check ("That's a new question…") or the current agent; the boardroom lights the Advisor when the speaker has no seat (`BoardroomStage` speakerSeat fallback), and a talk-to an absent agent never adds it to the roster; a related decision in a meeting goes through `_meeting_follow_up` with "That's one for …" and a solo run whose memo-style answer and cost line are said.
