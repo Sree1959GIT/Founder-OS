@@ -197,7 +197,7 @@ class Settings(BaseSettings):
     # silero: Silero VAD v6 (ONNX, bundled with faster-whisper). energy: an RMS threshold (fallback, tests).
     voice_vad: Literal["silero", "energy"] = "silero"
     voice_vad_threshold: float = Field(default=0.5, gt=0, lt=1)
-    voice_end_silence_ms: int = Field(default=400, ge=100, le=3000)
+    voice_end_silence_ms: int = Field(default=1200, ge=100, le=3000)
     voice_barge_in_ms: int = Field(default=1000, ge=100, le=5000)
     voice_partial_interval_ms: int = Field(default=0, ge=0, le=5000)
     # While FounderOS speaks, sound below this share of the founder's own speech level is its own echo (0: off).

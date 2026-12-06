@@ -49,6 +49,7 @@ const voice = {
   disconnect: vi.fn(),
   saying: "",
   heard: "",
+  lastHeard: "",
   missed: false,
   unsure: "",
   error: null,

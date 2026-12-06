@@ -52,6 +52,7 @@ const voice = {
   disconnect: vi.fn(),
   saying: "Open through a partner first.",
   heard: "",
+  lastHeard: "",
   missed: false,
   unsure: "",
   error: null,

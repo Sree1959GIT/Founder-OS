@@ -296,3 +296,29 @@ def test_heard_talk_mends_only_the_verb() -> None:
     assert heard_talk("I want to speed to the Prioritiser") == "I want to speak to the Prioritiser"
     assert heard_talk("talk too the Librarian") == "I want to talk to the Librarian"
     assert heard_talk("What is our runway?") == "What is our runway?"
+
+
+# --- §11.28, §11.29 settings ----------------------------------------------------------------------------------------
+def test_end_of_speech_waits_about_1_2_seconds() -> None:
+    from app.config import Settings
+
+    assert Settings.model_fields["voice_end_silence_ms"].default == 1200
+
+
+def test_the_prioritiser_has_a_clear_female_voice_and_voices_are_levelled() -> None:
+    import numpy as np
+
+    from app.voice.cast import load_cast
+    from app.voice.tts import TARGET_RMS, level
+
+    cast = load_cast()
+    assert cast.voice("prioritiser") not in ("af_nicole",) and cast.voice("prioritiser").startswith("af_")
+    voices = [cast.voice(a) for a in ("advisor", "prioritiser", "librarian", "market_scout", "financial_analyst")]
+    assert len(set(voices)) == len(voices)
+    t = np.linspace(0, 1, 24000, dtype=np.float32)
+    soft, loud = 0.02 * np.sin(440 * t), 0.6 * np.sin(440 * t)
+    for line in (soft, loud):
+        out = level(line.astype(np.float32))
+        voiced = out[np.abs(out) > 0.01]
+        assert abs(float(np.sqrt(np.mean(voiced**2))) - TARGET_RMS) < 0.02 and float(np.max(np.abs(out))) <= 0.95
+    assert not level(np.zeros(100, dtype=np.float32)).any()

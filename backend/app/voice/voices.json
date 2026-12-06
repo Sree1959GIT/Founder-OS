@@ -65,8 +65,8 @@
     "open": "Regulatory and Tax here. Which rules or taxes shall I check?"
   },
   "prioritiser": {
-    "voice": "af_nicole",
-    "accent": "US, female",
+    "voice": "af_sarah",
+    "accent": "US, female (clear; af_nicole was too soft, F104)",
     "intro": "The Prioritiser weighs the options against your goals.",
     "hello": "Hi. I'll rank what matters most.",
     "role": "to rank the options",

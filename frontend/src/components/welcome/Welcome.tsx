@@ -93,6 +93,35 @@ function AdvisorOnHome() {
   );
 }
 
+/** §11.28 (F101): what the microphone heard, live while the owner speaks, then the last turn with "Correct it":
+ * a misheard turn is typed right and sent again (the newest request wins). */
+export function HeardLine({ onCorrect }: { onCorrect: (said: string) => void }) {
+  const voice = useVoice();
+  if (!voice.on) return null;
+  const live = voice.heard.trim();
+  const last = voice.lastHeard.trim();
+  if (!live && !last) return null;
+  return (
+    <p className="flex flex-wrap items-center gap-2 px-2 text-sm text-muted-foreground" data-testid="heard-line" aria-live="polite">
+      <span>
+        {live ? "Hearing" : "Heard"}: <span className="text-foreground">“{live || last}”</span>
+      </span>
+      {!live ? (
+        <button
+          type="button"
+          onClick={() => {
+            onCorrect(last);
+            document.getElementById("welcome-ask")?.focus();
+          }}
+          className="min-h-[32px] rounded-full border border-border-strong px-3 text-xs text-foreground hover:bg-accent"
+        >
+          Correct it
+        </button>
+      ) : null}
+    </p>
+  );
+}
+
 export function Welcome({ health }: { health: HealthState }) {
   const { send, state, decisionRun } = useWorkspace();
   const voice = useVoice();
@@ -189,6 +218,7 @@ export function Welcome({ health }: { health: HealthState }) {
               </Button>
             </div>
           </form>
+          <HeardLine onCorrect={(said) => setText(said)} />
           <AdvisorOnHome />
           {voice.error ? (
             <p role="alert" className="text-sm text-danger">

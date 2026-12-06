@@ -63,6 +63,7 @@ const voice = {
   disconnect: vi.fn(),
   saying: "I'll see who else is out there.",
   heard: "",
+  lastHeard: "",
   missed: false,
   unsure: "",
   error: null,

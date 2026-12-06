@@ -186,7 +186,7 @@ _HEARD_WRONG = re.compile(r"^(no|nope|nah|wrong|that's wrong|i didn't|i did not)
 class VoiceConfig:
     mode: str = "ptt"  # ptt | duplex
     vad_threshold: float = 0.5
-    end_silence_ms: float = 400
+    end_silence_ms: float = 400  # the app sets VOICE_END_SILENCE_MS (1200 since §11.28, F101); tests keep 400
     # Speech over FounderOS that lasts this long stops it without waiting for the words. Founder re-test R1: a
     # listening noise of up to about a second ("uh-huh", "right") is a backchannel, so it must be able to resume.
     barge_in_ms: float = 1000

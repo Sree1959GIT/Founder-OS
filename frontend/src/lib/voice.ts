@@ -86,6 +86,12 @@ export interface Charter {
   constraints: string[];
 }
 
+/** §11.25: Home is only the Advisor and the owner; the team is always met in the boardroom. */
+export function toBoardroom(): void {
+  if (typeof window === "undefined") return;
+  if (["", "#", "#/"].includes(window.location.hash)) window.location.hash = "#/boardroom";
+}
+
 export interface VoiceHandlers {
   onState: (state: VoiceState) => void;
   onReady: (sessionId: string, status: Record<string, unknown>) => void;
@@ -380,6 +386,8 @@ export class VoiceClient {
         // plays after what is already queued. Cut speech (an interrupt) cancels lines not yet heard.
         const fallback = typeof m.starts_in_ms === "number" ? m.starts_in_ms : 0;
         const wait = heardIn(this.nextTime, this.playCtx?.currentTime ?? 0, this.playCtx ? 0 : fallback);
+        // §11.25: no agent ever speaks on Home (belt and braces: the backend sends `go_to` first).
+        if (line.intro || line.speaker !== "advisor") toBoardroom();
         const show = () => this.on.onSay(line.lane, line.text, line);
         if (wait < 30) show();
         else {
@@ -391,6 +399,10 @@ export class VoiceClient {
         }
         break;
       }
+      case "go_to":
+        // §11.25 (F98): the team is met in the boardroom: the app moves there before any introduction or agent line.
+        if (m.place === "boardroom") toBoardroom();
+        break;
       case "kept":
         this.on.onKept?.({ runId: String(m.run_id ?? ""), objective: String(m.objective ?? "") });
         break;

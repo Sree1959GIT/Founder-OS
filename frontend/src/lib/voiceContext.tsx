@@ -28,6 +28,8 @@ export interface VoiceApi {
   on: boolean;
   level: number;
   heard: string;
+  /** §11.28 (F101): the last turn as the recogniser heard it (stays after it was sent, so it can be corrected). */
+  lastHeard: string;
   /** What the Advisor is saying now (for the live caption). */
   saying: string;
   missed: boolean;
@@ -120,6 +122,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState<VoiceMode>("ptt");
   const [level, setLevel] = useState(0);
   const [heard, setHeard] = useState("");
+  const [lastHeard, setLastHeard] = useState("");
   const [saying, setSaying] = useState("");
   const [missed, setMissed] = useState(false);
   const [unsure, setUnsure] = useState("");
@@ -187,6 +190,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       onPartial: setHeard,
       onTranscript: (text) => {
         setHeard(text);
+        if (text.trim()) setLastHeard(text.trim());
         if (text.trim()) setMissed(false);
       },
       onMissed: () => {
@@ -458,6 +462,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       on: voice !== "off" && voice !== "error",
       level,
       heard,
+      lastHeard,
       saying,
       missed,
       unsure,
@@ -497,7 +502,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       depth,
       setDepth,
     }),
-    [charter, hands, presenting, kept, continueMeeting, costAsk, continueSpend, depth, setDepth, voice, mode, level, heard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, greet, note],
+    [charter, hands, presenting, kept, continueMeeting, costAsk, continueSpend, depth, setDepth, voice, mode, level, heard, lastHeard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, greet, note],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
