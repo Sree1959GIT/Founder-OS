@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -26,7 +27,7 @@ from app.agents.decision_frame import _place, classify_decision, inputs_question
 from app.agents.events import AgentEvent, EventBus, EventType
 from app.agents.graph import AgentOrchestrator, RunContext, TeamEdit
 from app.agents.registry import REGISTRY
-from app.agents.runtime import Plan, _instance, single_metric
+from app.agents.runtime import Plan, _instance, provider_label, single_metric
 from app.agents.verifier import extract_figures, split_sentences
 from app.conversation import agree as meet
 from app.conversation.classifier import (
@@ -390,6 +391,18 @@ FAST_SYSTEM = (
 )
 
 
+LIMIT_SWITCH = (
+    "We're hitting the {provider} usage limit, so I'm switching the team to the local model for now. Answers may be a "
+    "little slower."
+)
+LIMIT_BACK = "{provider} is available again. Shall I switch back?"
+LIMIT_CLEAR_S = 60.0  # a per-minute limit has cleared after about a minute
+MEETING_TURN = (
+    "This is your turn in the meeting, said aloud to the owner: answer in 1 to 3 short natural sentences. No headings, "
+    "labels, lists, emoji or memo sections. Give a figure only if it comes from the numbers above, and say it plainly."
+)
+
+
 def not_at_table(agent: str) -> str:
     """§11.36: "The Prioritiser isn't at the table yet. I'll bring them in." """
     name = meet.the(meet.name_of(agent))
@@ -600,6 +613,14 @@ class ConversationManager:
         # §11.24: data/<workspace>/meetings, where each meeting's record and transcript are written (None: memory only)
         self.meetings_dir: Path | None = None
         self.records: dict[str, MeetingRecord] = {}  # meeting run -> its record once closed or parked (to continue it)
+        # §11.39 (F114): a usage or rate limit in a meeting moves the team to the local model, announced once; after
+        # `limit_clear_s` she may offer once to switch back. (provider label, when it started)
+        self.local_since: tuple[str, float] | None = None
+        self.limit_clear_s = LIMIT_CLEAR_S
+        self.limit_announced: set[str] = set()  # meetings told of the switch (once each)
+        self.limit_offered: set[str] = set()  # meetings offered the switch back (once each)
+        self.clock: Callable[[], float] = time.monotonic
+        orchestrator.router.on_limit = self._usage_limit
 
     # --- sessions --------------------------------------------------------------------------------------------------
     def session(self, session_id: str | None = None) -> Session:
@@ -652,9 +673,22 @@ class ConversationManager:
         team line and one line a stage, not every step)."""
         if session.quiet:
             return
+        if self.spec11 and self._status_line(type_, text, extra):
+            # §11.38 (F113): status chatter belongs in the Agents window only: never spoken, never in the conversation.
+            extra = {**extra, "chatter": True}
+        else:
+            session.local.add("lane", text)
         session.narration.append(text)
-        session.local.add("lane", text)
         self._emit(session, type_, text=text, **extra)
+
+    @staticmethod
+    def _status_line(type_: str, text: str, extra: dict[str, Any]) -> bool:
+        """§11.38: "Team: …", "… is waiting for a cloud model.", "Groq hit its per-minute limit…", "The Verifier sent …
+        back…", "… are done; three to go.", "The answer is ready…": the team's progress, not conversation."""
+        kind = extra.get("kind")
+        if type_ == "narration" and kind in ("team", "approval", "step", "wave"):
+            return True
+        return type_ == "recap" and text.startswith("The answer is ready")
 
     # --- runs ------------------------------------------------------------------------------------------------------
     def _same_decision(self, run_id: str) -> Plan | None:
@@ -730,7 +764,9 @@ class ConversationManager:
                 if event.type == "team.approved" and not asked:
                     asked = True
                     # A metric lookup rests on no assumption to question (founder review 9): only a decision is asked.
-                    if self._is_decision(run_id) and not redo:
+                    if self._is_decision(run_id) and not redo and not self.spec11:
+                        # §11.38: not under the floor: the long "While the team works, … tell me what … would cost"
+                        # request is never said (the owner asks for exact figures when they want them).
                         self._say(session, await self._assumption_question(session, run_id), kind="question")
                 if event.type == "agent.slow":
                     self._slow_offer(session, run_id, event)
@@ -797,6 +833,11 @@ class ConversationManager:
         result = run.result if run is not None else None
         if result is None or not result.agents or not (result.spend.cloud_used or self._is_decision(run_id)):
             return
+        in_meeting = session.floor.in_meeting or run_id == session.floor.meeting
+        if self.spec11 and run is not None and (getattr(run, "solo", None) or in_meeting):
+            # §11.37, §11.38 (F112, F113): a turn in the meeting is not a run with its own cost line; the meeting's cost
+            # line on screen is enough (never "This decision cost about ₹…" after each answer).
+            return
         currency, rate = self.orchestrator.currency_rate()
         if session.quiet:
             return
@@ -809,7 +850,8 @@ class ConversationManager:
             usd=result.spend.usd,
             currency=currency,
             calls=result.spend.cloud_calls,
-            spoken=result.spend.cloud_used,  # all on Qwen: shown, not said (nothing to pay, and voice stays brief)
+            spoken=result.spend.cloud_used and not self.spec11,  # all on Qwen: shown, not said
+            chatter=self.spec11,  # §11.38: never "This decision cost about ₹…" in the conversation after an answer
         )
 
     def _grouped_line(self, session: Session, run_id: str, event: AgentEvent) -> str:
@@ -923,6 +965,7 @@ class ConversationManager:
             self._say(session, f"{recap} {offer}".strip(), "recap", status=str(status or "done"), offer=offer)
         if status in (None, "done"):
             self._spend(session, run_id)
+            self._maybe_switch_back(session)
         session.agreeing.pop(run_id, None)
         session.staying.pop(run_id, None)
         place = session.exploring.pop(run_id, None)
@@ -1103,6 +1146,8 @@ class ConversationManager:
         (founder decision 2026-11-14): a typed "stop" stops the team at once, a spoken one is asked about first,
         because a recogniser can hear "stop" in a noise."""
         session = self.session(session_id)
+        if self.orchestrator.router.stay_local and not any(s.floor.in_meeting for s in self.sessions.values()):
+            self._back_to_cloud()  # §11.39: the local switch was for that meeting only
         if self.spec11 and talk_target(text) is None:
             mended = heard_talk(text)
             who = talk_target(mended) if mended != text else None
@@ -1329,6 +1374,8 @@ class ConversationManager:
             return self._cost_answered(session, asked, text)
         if asked.kind == "new_question":
             return self._new_question_answered(session, asked, text)
+        if asked.kind == "switch_back":
+            return self._switch_back_answered(session, asked, text)
         yes = self._yes_no(asked, text)
         if yes is None:
             if is_noise(text):
@@ -2017,7 +2064,8 @@ class ConversationManager:
             outcome = self._ask_one(session, text)
         if outcome.run_id and outcome.started_run:
             session.scenario_runs[outcome.run_id] = text
-        reply = "" if was == agent else boardroom.hand_over(agent)
+        # §11.37 (F112): the right agent simply answers, as a turn; never "That's one for the People & Ops."
+        reply = "" if was == agent or self.spec11 else boardroom.hand_over(agent)
         return outcome.model_copy(update={"reply": reply, "talking_to": agent, "kind": "answerable_now"})
 
     def _short_topic(self, session: Session, record: MeetingRecord) -> str:
@@ -2048,9 +2096,63 @@ class ConversationManager:
             return self._reply(session, rules, f"Okay, let's finish {topic} first.", session.run_id)
         return None  # not an answer: the turn is taken as itself
 
+    # --- §11.39 announced fallback to the local model ------------------------------------------------------------
+    def _usage_limit(self, provider: str) -> None:
+        """A cloud call hit a usage or rate limit. The first time in a meeting the Advisor says once, at the next pause,
+        that the team moves to the local model; from then on no call is tried against the limit in this meeting."""
+        router = self.orchestrator.router
+        if not self.spec11 or router.stay_local:
+            return
+        meeting = [s for s in self.sessions.values() if s.floor.in_meeting]
+        if not meeting:
+            return  # outside a meeting each call falls back on its own, as before
+        router.stay_local = True
+        label = provider_label(provider)
+        self.local_since = (label, self.clock())
+        for session in meeting:
+            if session.floor.meeting in self.limit_announced:
+                continue  # once per meeting: after a switch back, a new limit moves the team back quietly
+            self.limit_announced.add(session.floor.meeting or "")
+            self._say(session, LIMIT_SWITCH.format(provider=label), kind="limit")
+
+    def _maybe_switch_back(self, session: Session) -> None:
+        """Once the limit has cleared she may offer, once: "Groq is available again. Shall I switch back?"."""
+        router = self.orchestrator.router
+        if not router.stay_local or self.local_since is None or session.asked is not None:
+            return
+        label, since = self.local_since
+        if not session.floor.in_meeting or self.clock() - since < self.limit_clear_s:
+            return
+        if session.floor.meeting in self.limit_offered:
+            return  # offered once per meeting
+        self.limit_offered.add(session.floor.meeting or "")
+        session.asked = Asked(kind="switch_back")
+        self._say(session, LIMIT_BACK.format(provider=label), kind="limit")
+
+    def _switch_back_answered(self, session: Session, asked: Asked, text: str) -> TurnOutcome | None:
+        yes = self._yes_no(asked, text)
+        if yes is None:
+            return None  # not an answer: the turn is taken as itself (the team stays local)
+        rules = Classified(kind="answerable_now", by="rules")
+        label = self.local_since[0] if self.local_since is not None else "the cloud model"
+        if yes:
+            self._back_to_cloud()
+            return self._reply(session, rules, f"Okay, switching the team back to {label}.", session.run_id)
+        return self._reply(session, rules, "Okay, we'll stay on the local model.", session.run_id)
+
+    def _back_to_cloud(self) -> None:
+        self.orchestrator.router.stay_local = False
+        self.local_since = None
+
     def _record_block(self, session: Session, agent: str) -> str:
         record = self.meeting_record(session.id)
-        return record.prompt_block(agent) if record is not None else ""
+        if record is None:
+            return ""
+        block = record.prompt_block(agent)
+        if self.spec11:
+            # §11.37 (F112): a question in the meeting is a turn, not a new run: a natural spoken answer.
+            block = f"{block}\n{MEETING_TURN}".strip()
+        return block
 
     def _meeting_run(self, session: Session) -> RunContext | None:
         if not session.floor.in_meeting or session.floor.meeting is None:
@@ -2104,8 +2206,8 @@ class ConversationManager:
             outcome = TurnOutcome(session_id=session.id, run_id=started.run_id, started_run=True, talking_to=owner)
         else:
             outcome = self._ask_one(session, text)
-        if same:
-            return outcome  # already handed over: the agent simply answers the follow-up
+        if same or self.spec11:
+            return outcome  # §11.37: the agent simply answers (never "That's one for the …")
         session.local.add("lane", boardroom.hand_over(owner))
         return outcome.model_copy(update={"reply": boardroom.hand_over(owner), "kind": "answerable_now"})
 

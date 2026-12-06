@@ -57,13 +57,25 @@ class LLMRouter:
         # raises `LLMUnavailable` sends the call to the local model instead.
         self.spent_usd = 0.0
         self.cloud_gate: Callable[[], Awaitable[None]] | None = None
+        # MEETING_SPEC §11.39 (F114): the first usage or rate limit in a meeting switches the team to the local model,
+        # announced once; while `stay_local` is set no call is tried against the limit again. `on_limit(provider)` is
+        # told of each limit hit (the conversation manager announces the switch and sets `stay_local`).
+        self.stay_local = False
+        self.on_limit: Callable[[str], None] | None = None
+
+    def _limited(self, provider: LLMProvider, exc: LLMError) -> None:
+        if fallback_reason(exc) == "rate_limit" and self.on_limit is not None:
+            try:
+                self.on_limit(provider.name)
+            except Exception:  # the announcement must never break the call that is falling back
+                logger.exception("The usage-limit notice failed")
 
     def _cloud_for(self, agent_type: str) -> LLMProvider | None:
         return self.routes.get(agent_type, self.cloud)
 
     def chain(self, privacy: Privacy, *, needs_tools: bool = False, agent_type: str = "") -> list[LLMProvider]:
         """Providers to try in order. Local agents never see a cloud provider (PRD R2)."""
-        if privacy == "local" or not self.cloud_allowed:
+        if privacy == "local" or not self.cloud_allowed or self.stay_local:
             return [self.local]
         cloud = self._cloud_for(agent_type)
         if cloud is None or (needs_tools and not cloud.supports_tools):
@@ -165,6 +177,7 @@ class LLMRouter:
                     raise
                 logger.warning("LLM {} failed, falling back to {}: {}", provider.name, chain[i + 1].name, exc)
                 failed, reason = provider.name, fallback_reason(exc)
+                self._limited(provider, exc)
                 continue
             self._record(provider, agent_type, started, report, completion, failed)
             if failed:
@@ -217,6 +230,7 @@ class LLMRouter:
                     raise
                 logger.warning("LLM {} failed, falling back to {}: {}", provider.name, chain[i + 1].name, exc)
                 failed, reason = provider.name, fallback_reason(exc)
+                self._limited(provider, exc)
 
     def can_search_web(self, privacy: Privacy, agent_type: str) -> bool:
         return any(p.is_cloud and p.supports_web_search for p in self.chain(privacy, agent_type=agent_type))

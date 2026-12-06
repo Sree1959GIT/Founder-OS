@@ -42,6 +42,12 @@ def vram_used_gb() -> float | None:
         return None
 
 
+def free_vram_gb() -> float | None:
+    """§11.33: video memory still free on GPU 0 (None without NVML or a GPU)."""
+    used, total = vram_used_gb(), vram_total_gb()
+    return None if used is None or total is None else round(total - used, 3)
+
+
 def vram_total_gb() -> float | None:
     try:
         nvml = importlib.import_module("pynvml")
@@ -130,6 +136,9 @@ class VoiceService:
                         download_root=s.voice_models_path() / "whisper",
                         prompt=PROMPT if s.voice_stt_vocabulary else "",
                         hotwords=HOTWORDS if s.voice_stt_vocabulary else "",
+                        larger_model=s.voice_stt_larger_model,
+                        free_gb=free_vram_gb(),
+                        larger_min_free_gb=s.voice_stt_larger_min_free_gb,
                     )
                     stt_after = vram_used_gb()
                     if stt_before is not None and stt_after is not None:

@@ -388,11 +388,21 @@ def test_f12_the_advisor_says_the_cost_at_the_end_in_the_member_currency(client:
     spend = SpendReport(usd=0.012, cloud_calls={"Gemini": 4}, local_parts=True)
     orchestrator.runs["run_cost"] = SimpleNamespace(result=SimpleNamespace(agents=[object()], spend=spend))
     session = manager.session()
-    manager._spend(session, "run_cost")
-    said = [e for e in manager.bus.history() if e.type == "spend"]
-    assert said[-1].data["text"] == "This decision cost about ₹1: Gemini 4 calls; Qwen parts free."
-    assert said[-1].data["spoken"] is True and said[-1].data["usd"] == 0.012
-    assert session.narration == [] or "cost" not in session.narration[-1]  # the "ready" line stays the last one
+    spec11 = manager.spec11
+    try:
+        manager.spec11 = False  # before MEETING_SPEC §11.38: the cost was said after the answer
+        manager._spend(session, "run_cost")
+        said = [e for e in manager.bus.history() if e.type == "spend"]
+        assert said[-1].data["text"] == "This decision cost about ₹1: Gemini 4 calls; Qwen parts free."
+        assert said[-1].data["spoken"] is True and said[-1].data["usd"] == 0.012
+        assert session.narration == [] or "cost" not in session.narration[-1]  # the "ready" line stays the last one
+        # §11.38 (F113): never "This decision cost about ₹…" after each answer, spoken or in the conversation.
+        manager.spec11 = True
+        manager._spend(session, "run_cost")
+        said = [e for e in manager.bus.history() if e.type == "spend"]
+        assert said[-1].data["spoken"] is False and said[-1].data["chatter"] is True
+    finally:
+        manager.spec11 = spec11
 
 
 def test_f12_the_memo_says_what_the_decision_cost(client: TestClient) -> None:

@@ -48,7 +48,7 @@ from app.profile import Profile
 from app.voice import boardroom
 from app.voice.audio import FRAME_MS, IN_RATE, OUT_RATE, FrameBuffer, float_to_pcm16, pcm16_to_float, rms
 from app.voice.cast import HOST
-from app.voice.domain import corrected
+from app.voice.domain import corrected, meeting_terms
 from app.voice.meeting import (
     ASK_NAME,
     ASK_SAY_AS,
@@ -608,6 +608,7 @@ class VoiceSession:
 
         async def run() -> None:
             try:
+                self._bias_stt()
                 heard = await asyncio.to_thread(self.stt.transcribe, samples)
                 if heard.text and self.endpointer.in_speech:
                     await self._emit({"type": "partial", "text": heard.text})
@@ -727,6 +728,7 @@ class VoiceSession:
                 await self._set_state("listening" if self.config.mode == "duplex" else "idle")
             return
         await self._set_state("thinking")
+        self._bias_stt()
         heard = await asyncio.to_thread(self.stt.transcribe, samples)
         heard.text = corrected(heard.text)  # a command's opening, repaired by code (founder re-test R6)
         await self._emit(
@@ -1143,6 +1145,14 @@ class VoiceSession:
             self.offers.amendment_id = self.offers.queue_id = None
 
     # --------------------------------------------------------------------------------- MEETING_SPEC §11 helpers
+    def _bias_stt(self) -> None:
+        """§11.33 (F108): in a meeting the recogniser also expects its agents' names and key terms ("Dubai", "support
+        team"). Outside a meeting, only the standing vocabulary."""
+        if not hasattr(self.stt, "terms"):
+            return
+        floor = self.manager.session(self.session_id).floor
+        self.stt.terms = meeting_terms(floor.objective, floor.seats() or []) if floor.in_meeting else []
+
     def _hands_heard(self, item: _Say) -> None:
         floor = self.manager.session(self.session_id).floor
         if item.hand:
@@ -2145,7 +2155,7 @@ class VoiceSession:
                 text = str(event.data.get("text", ""))
                 await self._say("conversation", text, event.run_id, None, keep=True, first=True, script=True)
                 continue
-            if kind in ("explore_question", "focus", "time", "resume"):
+            if kind in ("explore_question", "focus", "time", "resume", "limit"):  # §11.39: at the next pause
                 await self._answers_idle.wait()  # after the short answer, never over it
                 await self._say("conversation", str(event.data.get("text", "")), event.run_id, None, keep=True)
                 continue
@@ -2161,6 +2171,8 @@ class VoiceSession:
         team, then nothing while they work (no line per agent or stage, no Verifier line, no figure, no assumption
         question: the screen has all of that), and a run that ended without an answer."""
         data = event.data
+        if self.config.spec11 and data.get("chatter") is True:
+            return ""  # §11.38 (F113): status chatter is never spoken (the Agents window has it)
         if event.type == "recap":
             # A finished run's summary is spoken by `_speak_answer`, and a held-back team by its own line; a
             # cancelled or failed run has only this one.

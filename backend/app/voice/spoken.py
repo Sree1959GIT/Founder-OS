@@ -489,6 +489,17 @@ _INTERNAL = (
     re.compile(r"\bwritten without the language model(?:\.\s*|,\s*(?:and|so)?\s*)([a-z])?", re.I),
 )
 _ORDINAL_LEAD = re.compile(r"\b(?:Firstly|Secondly|Thirdly|Lastly|Finally),\s*([a-z])?", re.I)
+# §11.38 (F113): "ranks the options as follows: 1. Pilot 2. Wait" is never read out as a numbered list.
+_AS_FOLLOWS = re.compile(r"\s+as follows\s*:", re.I)
+_INLINE_NUMBER = re.compile(r"(?:(?<=[\s:;,.!?])|^)\s*\(?(?P<n>\d{1,2})[.)]\s+(?=[A-Za-z])")
+# Emoji and keycaps ("2\ufe0f\u20e3", "✅", "👉"): never said.
+_EMOJI = re.compile(r"\d?\ufe0f?\u20e3|[\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff]\ufe0f?")
+# §11.37 (F112): memo labels at the start of a sentence ("Owner: You…", "Trade-off: …", "First steps: …").
+_MEMO_LABEL = re.compile(
+    r"(?:(?<=[.!?])\s+|^)(?:owner|trade-?offs?|first steps?|next steps?|recommendation|bottom line|risks?|summary|"
+    r"answer|option[s]?|why|decision|verdict|cost|timing|so what)\s*:\s*",
+    re.I,
+)
 
 
 def _upper(match: re.Match[str]) -> str:
@@ -503,6 +514,8 @@ def speakable(text: str) -> str:
         return text
     out = _LINK.sub(r"\1", text)
     out = _SOURCE_TAG.sub("", out)
+    out = _EMOJI.sub("", out)
+    out = _AS_FOLLOWS.sub(":", out)
     for internal in _INTERNAL:
         out = internal.sub(lambda m: "" if m.group(0).startswith(",") else " " + _upper(m), out)
     out = _HEADING.sub("", out)
@@ -519,8 +532,26 @@ def speakable(text: str) -> str:
         out = _EMPHASIS.sub(r"\2", out)
     out = out.replace("*", "").replace("`", "")
     out = _ORDINAL_LEAD.sub(lambda m: (m.group(1) or "").upper(), out)
+    numbers = {m["n"] for m in _INLINE_NUMBER.finditer(out)}
+    if {"1", "2"} <= numbers:  # an inline list: "1. Pilot 2. Wait" -> "Pilot. Wait"
+        out = _INLINE_NUMBER.sub(lambda m: " " if m["n"] == "1" else ". ", out)
+        out = re.sub(r"([.!?:;])\s*\.\s", r"\1 ", out)
+        out = re.sub(r"\.\s+([a-z])", lambda m: ". " + m.group(1).upper(), out)
     out = re.sub(r"\s+([.,!?;:])", r"\1", out)
     out = re.sub(r"([.!?])[.!?]+", r"\1", out)
     out = re.sub(r":\s*\.", ".", out)
     out = re.sub(r"\s{2,}", " ", out).strip()
     return out[:1].upper() + out[1:] if out else out
+
+
+def meeting_turn(text: str, limit: int = 3) -> str:
+    """§11.37 (F112): an agent's answer inside an open meeting, as a spoken turn: no memo labels ("Owner:",
+    "Trade-off:", "First steps:"), lists, emoji or markdown, and at most `limit` sentences."""
+    out = speakable(text)
+    if not out:
+        return out
+    out = _MEMO_LABEL.sub(lambda m: " " if m.group(0)[:1].isspace() else "", out).strip()
+    out = re.sub(r"(^|[.!?]\s+)([a-z])", lambda m: m.group(1) + m.group(2).upper(), out)
+    sentences = [p.strip() for p in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\"'])", out) if p.strip()]
+    kept = " ".join(s[:1].upper() + s[1:] for s in sentences[:limit])
+    return kept if re.search(r"[.!?]$", kept) else f"{kept}."

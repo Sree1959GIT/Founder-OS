@@ -40,11 +40,15 @@ MAX_QUESTIONS = 3  # she confirms once two answers are in, and at the latest aft
 # "So you want to…", "You said…", "It sounds like you're…", "What I'm hearing is…": never his words back (§11.31 a).
 ECHO = re.compile(
     r"^\s*(?:so,?\s+)?(?:you(?:'re| are)?\s+(?:said|saying|want|wanting|mentioned|telling me|thinking|looking|"
-    r"considering|asking)|it\s+sounds\s+like\s+you|sounds\s+like\s+you|what\s+i(?:'m| am)\s+hearing|"
+    r"considering|asking|hearing|seeing|getting|feeling|finding|noticing|getting|worried|keen|planning)|"
+    r"it\s+sounds\s+like\s+you|sounds\s+like\s+you|what\s+i(?:'m| am)\s+hearing|"
     r"if\s+i\s+understand|"
     r"so\s+the\s+question\s+is|let\s+me\s+(?:make\s+sure|recap|summari[sz]e)|in\s+other\s+words)\b",
     re.I,
 )
+# §11.31 a (F113 "still seen"): "So you're hearing that from the clients themselves.": a statement that opens on "So"
+# and restates what he said (a question that opens on "So, …?" is fine).
+SO_RESTATE = re.compile(r"^\s*so,?\s+(?:you|your|you're|they|they're|the|it's|that's|this|we|we're|clients?)\b", re.I)
 LISTY = re.compile(
     r"^\s*(?:[-*•]|\d+[.)]|#+)\s|\b(?:firstly|secondly|thirdly|key considerations|in summary)\b", re.I | re.M
 )
@@ -128,7 +132,7 @@ def natural(text: str, owner: str = "") -> str:
     if not line or LISTY.search(text or "") or TEAM_TALK.search(line):
         return ""
     sentences = [s.strip() for s in split_sentences(line) if s.strip()]
-    sentences = [s for s in sentences if not ECHO.match(s)]
+    sentences = [s for s in sentences if not ECHO.match(s) and not (SO_RESTATE.match(s) and not s.endswith("?"))]
     asks = [i for i, s in enumerate(sentences) if s.endswith("?")]
     if not asks:
         return ""

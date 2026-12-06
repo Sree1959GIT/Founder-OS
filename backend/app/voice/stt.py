@@ -54,6 +54,7 @@ class FakeSTT:
     note: str = ""
     heard: list[int] = field(default_factory=list)  # sample counts, so tests can check what reached the STT
     confidences: list[float] = field(default_factory=list)  # one per script line; missing means sure
+    terms: list[str] = field(default_factory=list)  # §11.33: the meeting's key terms, as the real recogniser gets them
 
     def transcribe(self, samples: np.ndarray) -> Transcript:
         started = time.perf_counter()
@@ -105,18 +106,25 @@ class FasterWhisperSTT:
         cpu_threads: int = 8,
         prompt: str = "",
         hotwords: str = "",
+        larger_model: str = "",
+        free_gb: float | None = None,
+        larger_min_free_gb: float = 2.5,
     ) -> None:
         from faster_whisper import WhisperModel
 
         self.note = ""
         # Founder re-test R6: the recogniser is told what it is likely to hear (agent and metric names, "Dubai",
-        # "hires", "runway"). Empty strings turn that off.
+        # "hires", "runway"). Empty strings turn that off. §11.33: the meeting's own key terms are added per turn.
         self.prompt, self.hotwords = prompt.strip(), hotwords.strip()
+        self.terms: list[str] = []
         if device in ("auto", "cuda"):
             add_cuda_dll_dirs()
         attempts: list[tuple[str, str, str]] = []
+        gpu_type = "int8_float16" if compute_type == "auto" else compute_type
+        if device in ("auto", "cuda") and fits_larger(larger_model, model, free_gb, larger_min_free_gb):
+            attempts.append((larger_model, "cuda", gpu_type))  # §11.33 (F108): the next larger model, when it fits
         if device in ("auto", "cuda"):
-            attempts.append((model, "cuda", "int8_float16" if compute_type == "auto" else compute_type))
+            attempts.append((model, "cuda", gpu_type))
         if device in ("auto", "cpu"):
             attempts.append((cpu_model if device == "auto" else model, "cpu", "int8"))
         errors: list[str] = []
@@ -154,13 +162,24 @@ class FasterWhisperSTT:
             condition_on_previous_text=False,
             without_timestamps=True,
             initial_prompt=self.prompt or None,
-            hotwords=self.hotwords or None,
+            hotwords=with_terms(self.hotwords, self.terms) or None,
         )
         parts = _iter(segments)
         text = " ".join(s.text.strip() for s in parts).strip()
         return Transcript(
             text, (time.perf_counter() - started) * 1000, samples.size * 1000 / IN_RATE, confidence_of(parts)
         )
+
+
+def fits_larger(larger: str, model: str, free_gb: float | None, min_free_gb: float) -> bool:
+    """§11.33: try the larger Whisper model only on a GPU with room for it beside Ollama (unknown memory: no)."""
+    return bool(larger) and larger != model and free_gb is not None and free_gb >= min_free_gb
+
+
+def with_terms(hotwords: str, terms: list[str]) -> str:
+    """The standing vocabulary plus the meeting's key terms (§11.33), each once, in that order."""
+    words = [w.strip() for w in hotwords.split(",") if w.strip()]
+    return ", ".join(dict.fromkeys([*words, *(t.strip() for t in terms if t.strip())]))
 
 
 def confidence_of(segments: list[object]) -> float:

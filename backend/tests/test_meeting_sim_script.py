@@ -88,3 +88,18 @@ def test_an_acknowledgement_is_not_the_answer() -> None:
     assert not m.answers(m.Heard(0.0, "prioritiser", "Let me look at that…", 0.0), "prioritiser")
     assert m.answers(m.Heard(0.0, "prioritiser", "Start with hiring.", 0.0), "prioritiser")
     assert not m.answers(m.Heard(0.0, "advisor", "Start with hiring.", 0.0), "prioritiser")
+
+
+def test_the_6_dec_afternoon_script_covers_the_floor_items() -> None:
+    m = sim()
+    said = [s.say for s in m.SCRIPTS["floor_6dec_pm"]]
+    for phrase in (
+        "Can I get response from Financial Analyst?",  # §11.32
+        "Can I have Devil's Advocate comment on that?",  # §11.32
+        "I want Financial Analyst to answer my question",  # §11.32
+        "I want to speak to the Prioritiser",  # §11.36
+        "I'm thinking of hiring three people for my support team in Dubai",  # §11.37
+        "Can I get the Perspective Lens for this meeting?",  # §11.40
+    ):
+        assert phrase in said
+    assert "That's one for" in m.FILLER and "is waiting for a cloud model" in m.FILLER  # §11.37, §11.38

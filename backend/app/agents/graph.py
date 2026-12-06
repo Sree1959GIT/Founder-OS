@@ -536,6 +536,12 @@ class AgentOrchestrator:
             # M7g-2a: the agent the founder asked for answers in its own words (its own prompt and tools, checked by
             # the Verifier like any agent's answer); the Advisor does not rewrite it.
             text = results[0].text.strip()
+            if str(getattr(run.context, "meeting", "") or ""):
+                # §11.37 (F112): inside an open meeting the answer is a turn, said in 1-3 natural sentences: never
+                # memo-style text ("Owner: You… Trade-off… First steps: 2️⃣…"), on screen or aloud.
+                from app.voice.spoken import meeting_turn  # the voice package imports the agents: kept local
+
+                text = meeting_turn(text) or text
             await run.deltas.put(text)
             run.timings["advise"] = _ms(started)
             return {"answer": text, "advisor": {"provider": results[0].provider, "model": results[0].model}}

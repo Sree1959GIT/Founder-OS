@@ -184,6 +184,10 @@ class Settings(BaseSettings):
     voice_stt: Literal["faster_whisper", "fake"] = "faster_whisper"
     voice_stt_model: str = "small.en"
     voice_stt_cpu_model: str = "base.en"
+    # MEETING_SPEC §11.33 (F108): the next larger Whisper model, tried first on the GPU when it fits (enough free video
+    # memory beside Ollama); small.en stays the fallback. Empty: never try it.
+    voice_stt_larger_model: str = "medium.en"
+    voice_stt_larger_min_free_gb: float = Field(default=2.5, ge=0)
     voice_stt_device: Literal["auto", "cuda", "cpu"] = "auto"
     voice_stt_compute_type: str = "auto"
     # kokoro: Kokoro-82M ONNX on CPU (leaves the shared GPU to qwen3:8b and Whisper). fake: tests.

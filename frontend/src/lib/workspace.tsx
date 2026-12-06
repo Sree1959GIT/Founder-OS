@@ -359,6 +359,9 @@ function laneTurn(original: WorkspaceState, event: AgentEvent): WorkspaceState {
   // §11.15: every lane event says who is seated (the floor's roster).
   const seats = seatsIn(data);
   const state = seats === undefined || sameSeats(original.seats, seats) ? original : { ...original, seats };
+  // MEETING_SPEC §11.38 (F113): status chatter ("Team: …", "… is waiting for a cloud model.", "The answer is ready…",
+  // the cost after each answer) belongs in the Agents window only, never in the conversation.
+  if (data.chatter === true) return state;
   if (event.type === "spend") {
     // Founder F12: what the decision cost, in the member's currency, as one lane line.
     const turn: Turn = { id, role: "lane", text: data.text as string, kind: "recap" };

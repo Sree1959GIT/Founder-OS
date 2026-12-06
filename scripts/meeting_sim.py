@@ -68,13 +68,26 @@ FILLER = (
     "Want me to go through the risks?",
     "Anyway, shall I bring in the team?",
     "I've put that on screen",
+    # §11.37-11.38 (F112, F113): status chatter and the old hand-over before a new run
+    "That's one for",
+    "is waiting for a cloud model",
+    "finished on Qwen",
+    "The Verifier sent",
+    "This decision cost",
+    "While the team works",
     *LEGACY,
 )
 NEW_RUN = ("Team:", DEEPER, PROPOSAL)
 # Lines the founder's own request brings again (a second hand-over to the same agent): not a loop
 ASKED_AGAIN = ("Sure, I'll hand over to", "Let me look at that", "Okay, let's finish", "Let's go to the boardroom")
 # Lines that acknowledge a turn but are not its answer: the next scripted turn waits for the answer itself (6 Dec).
-ACKS = ("Let me look at that", "Let me check", "Sure, I'll hand over to", "That's one for")
+ACKS = (
+    "Let me look at that",
+    "Let me check",
+    "Sure, I'll hand over to",
+    "Sure, I'll bring in",
+    "isn't at the table yet",
+)
 SILENCE_S = 3.0
 CLOSE_ACK_S = 1.0  # "Close the meeting" is acknowledged within a second (founder, 6 Dec)
 WORKSPACE = "meeting_sim"  # the simulator's own workspace: never the founder's vault
@@ -147,6 +160,24 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Bring back the same team", "advisor", until=PROPOSAL),
         Step("Good to go", "advisor", until="Let's go to the boardroom", timeout=300),
         Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=600),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300),
+    ],
+    # §11.32-11.40 (F107-F115): the founder's 6 Dec afternoon session: respond requests, an agent not at the table, a
+    # related question as a turn (no new run, no "That's one for"), adding a member mid-discussion.
+    "floor_6dec_pm": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("I agree", "advisor", until=DECIDE, timeout=600),
+        Step("I'm thinking of hiring three people for my support team in Dubai", None),
+        Step("I want to speak to the Market Scout", "market_scout"),
+        Step("What would three support hires cost us?", "market_scout"),
+        Step("Can I get response from Financial Analyst?", "financial_analyst"),
+        Step("Can I have Devil's Advocate comment on that?", "devils_advocate"),
+        Step("I want Financial Analyst to answer my question", "financial_analyst"),
+        Step("I want to speak to the Prioritiser", "prioritiser"),
+        Step("Can I get the Perspective Lens for this meeting?", "perspective_lens"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
         Step("Write the memo", "advisor", until=THANKS, timeout=300),
     ],
 }
