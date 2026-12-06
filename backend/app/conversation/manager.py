@@ -47,6 +47,7 @@ from app.conversation.classifier import (
     thinking_of,
 )
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
+from app.conversation.counsel import Counsel, fallback_turn, home_prompt, natural
 from app.conversation.floor import TIME_OFFER, Floor, FloorState
 from app.conversation.record import MeetingRecord
 from app.conversation.topic import is_decision_question
@@ -88,6 +89,12 @@ _SAME_TEAM = re.compile(
     re.I,
 )
 _OTHER_TEAM = re.compile(r"\b(?:different|new|another|other|fresh|change)\b", re.I)
+
+
+_CORRECTION = re.compile(
+    r"^(?:(?:no|nope|not quite|not really|not exactly|well|actually|sort of|kind of|almost|close|rather)[,.!\s]+)+",
+    re.I,
+)
 
 
 def restart_team_question(names: str) -> str:
@@ -283,6 +290,11 @@ _YES_BY_KIND = {
         re.I,
     ),
 }
+_YES_BY_KIND["intent"] = re.compile(
+    r"^(?:(?:yes|yeah|yep|yup|exactly|spot on|precisely|correct|right|that's it|that's right|pretty much|"
+    r"more or less|basically|i think so)\b[\s.!,]*){1,3}(?:that's it|that's right|it is)?[\s.!]*$",
+    re.I,
+)
 _NO_BY_KIND = {"queue": re.compile(r"^(?:drop|skip) it[\s.!]*$", re.I)}
 FAST_SYSTEM = (
     "You are the quick voice of FounderOS, speaking while a team of agents works. Reply in one short sentence, to "
@@ -376,6 +388,8 @@ class Session:
         self.record: MeetingRecord | None = None
         self.voiced = False  # a voice session says this session's lines (and notes them in the record as said)
         self.scenario_runs: dict[str, str] = {}  # §11.21: run -> the follow-up it answers as a scenario on the record
+        self.counsel: Counsel | None = None  # §11.31: the exploring conversation on Home, before any team
+        self.confirmed: set[str] = set()  # §11.31: decision runs whose intent was confirmed: just "Want a deeper look?"
         self.last_team: list[str] = []  # §11.27: the team of the last meeting agreed in this session
         self.preset: dict[str, list[str]] = {}  # §11.27: run -> the team from last time, proposed as it was
         self.team_ran = False  # §11.23: a team has met in this session: "Anyway, shall I bring in the team?" is over
@@ -449,12 +463,16 @@ class ConversationManager:
         agree_team: bool = False,
         offer_deeper: bool = True,
         spec11: bool = False,
+        converse: bool = False,
     ) -> None:
         self.orchestrator = orchestrator
         # MEETING_SPEC §11 (founder re-test 5 Dec): the proposal names the members only, talk-to from Home goes to the
         # boardroom, a tap in a meeting is announced by the Advisor, the close runs in its new order and a kept-open
         # meeting can be continued. Off: the §1-7 behaviour the older suites test.
         self.spec11 = spec11
+        # §11.31 (F106): on Home the Advisor explores and confirms the real decision before "Want a deeper look?".
+        # Off: a decision is restated and offered at once (the §1-§11.30 journey the older goldens test).
+        self.converse = converse
         self.owner_name: Callable[[], str] = lambda: ""  # the member's first name (the voice sets it from the profile)
         # §11.13: the last meeting kept open in this workspace: (run, objective, depth), to continue it
         self.kept_meeting: tuple[str, str, str] | None = None
@@ -1185,6 +1203,8 @@ class ConversationManager:
             return None
         if asked.kind == "team":
             return self._team_answered(session, asked, text)
+        if asked.kind == "intent":
+            return self._intent_answered(session, asked, text)
         if asked.kind in ("restart_focus", "restart_team"):
             return self._restart_answered(session, asked, text)
         if asked.kind == "close_next":
@@ -1341,6 +1361,11 @@ class ConversationManager:
             reply = "" if spoken else NOTHING_TO_STOP
             return self._reply(session, Classified(kind=kind, by="rules"), reply, session.run_id)
         intent = intent_of(text)
+        home = not session.talking_to and not session.floor.in_meeting
+        if self.converse and self.spec11 and self.agree_team and home:
+            counselled = await self._counsel(session, text, intent)
+            if counselled is not None:
+                return counselled
         handed = self._hand_over(session, text, intent)
         if handed is not None:
             return handed
@@ -2167,6 +2192,8 @@ class ConversationManager:
             line = session.agreeing.get(run_id) or meet.restate(self.orchestrator.runs[run_id].message).line
             offer = mode == "offer" or (self.spec11 and session.team_ran)  # §11.23: no "Anyway, …" after a meeting
             text = f"{line} {DEEPER}" if offer else RETURN_TO_PROPOSAL
+            if run_id in session.confirmed:
+                text = DEEPER  # §11.31: the intent was confirmed in her own words; no restating it again
             session.asked = Asked(kind="deeper", ref=run_id)
             self._say(session, text, kind="deeper")
             return
@@ -2202,6 +2229,95 @@ class ConversationManager:
         team = [{"type": i.type, "name": i.name} for i in run.plan.team]
         names = ", ".join(i.name for i in run.plan.team)
         self._say(session, f"Team: {names}.", kind="team", team=team, topic=topic)
+
+    # --- §11.31: the Advisor converses on Home before any team ------------------------------------------------------
+    async def _counsel(self, session: Session, text: str, intent: str | None) -> TurnOutcome | None:
+        """One turn of the exploring conversation, or None when the turn is not part of it (a plain question is
+        answered as itself; the conversation waits)."""
+        rules = Classified(kind="answerable_now", by="rules")
+        decision = intent == "decision" or is_decision_question(text) or thinking_of(text) is not None
+        plain_question = single_metric(text) or intent == "explore" or (clear_request(text) and not decision)
+        counsel = session.counsel
+        if counsel is None:
+            vague = not plain_question and not extract_figures(text) and len(text.split()) >= 3
+            if not (decision or vague) or talk_target(text) is not None:
+                return None
+            counsel = session.counsel = Counsel(first=text)
+        elif plain_question and not decision:
+            return None
+        counsel.hear(text, decision, session.explored)
+        if counsel.ready():
+            counsel.confirming = True
+            session.asked = Asked(kind="intent")
+            return self._reply(session, rules, counsel.confirm_line(), session.run_id)
+        aspect = counsel.next_aspect()
+        if aspect is not None:
+            counsel.asked.append(aspect)
+        elif not counsel.question:
+            counsel.asked.append("decision")
+        line = await self._counsel_line(session, counsel, text, aspect)
+        return self._reply(session, rules, line, session.run_id)
+
+    async def _counsel_line(self, session: Session, counsel: Counsel, text: str, aspect: str | None) -> str:
+        """The model's words for her next turn (checked by `natural`), else her own."""
+        fallback = fallback_turn(counsel, aspect)
+        provider = self.fast or self.orchestrator.router.local
+        if provider is None or aspect is None:
+            return fallback
+        context = self.global_context()
+        facts = [f"Currency: {context.currency}."]
+        if context.latest_month:
+            facts.append(f"Books up to {context.latest_month}.")
+        if session.explored:
+            facts.append(f"He asked about {session.explored} just before.")
+        if self.kept_meeting is not None:
+            facts.append(f"A meeting kept open: {self.kept_meeting[1]}")
+        talk = "\n".join(f"{t.role}: {t.text}" for t in session.local.recent()[-8:])
+        want = {
+            "why": "what prompted this now",
+            "outcome": "the outcome he wants",
+            "timing": "when he needs to decide",
+            "limits": "what would rule it out (money, people, time)",
+        }[aspect]
+        user = (
+            f"Workspace facts:\n{chr(10).join(facts)}\n\nConversation so far:\n{talk}\n\n"
+            f"He just said: {text}\nYou still need to learn: {want}. Reply as the Advisor, out loud."
+        )
+        messages = [Message.system(home_prompt()), Message.user(user)]
+        try:
+            completion = await asyncio.wait_for(provider.complete(messages), timeout=max(self.fast_timeout_s, 6.0))
+        except Exception as exc:  # the conversation never depends on the model
+            logger.info("Advisor on Home using her own words: {}", type(exc).__name__)
+            return fallback
+        line = natural(completion.text or "", owner=text)
+        return line if line and not extract_figures(line) else fallback
+
+    def _intent_answered(self, session: Session, asked: Asked, text: str) -> TurnOutcome | None:
+        """ "Sounds like the real question is … Is that it?": yes offers the deeper look; a correction is taken as the
+        new question and confirmed again; a plain no asks what it is, then."""
+        counsel = session.counsel
+        rules = Classified(kind="answerable_now", by="rules")
+        if counsel is None:
+            return None
+        yes = self._yes_no(asked, text)
+        if yes:
+            session.counsel = None
+            question = f"Should we {counsel.whether().removeprefix('whether to ')}?"
+            outcome = self._agree(session, question if counsel.question else text)
+            if outcome.run_id:
+                session.confirmed.add(outcome.run_id)
+            return outcome
+        corrected = _CORRECTION.sub("", text).strip() or text
+        decision = intent_of(corrected) == "decision" or is_decision_question(corrected)
+        if decision or thinking_of(corrected) is not None:
+            counsel.question, counsel.when = "", ""
+            counsel.hear(corrected, True, session.explored)
+            session.asked = Asked(kind="intent")
+            return self._reply(session, rules, counsel.confirm_line(), session.run_id)
+        if yes is False:
+            counsel.question, counsel.confirming = "", False
+            return self._reply(session, rules, "Okay. What's the real question, then?", session.run_id)
+        return None  # something else: taken as itself, and the conversation carries on
 
     def _last_team(self, session: Session) -> list[str]:
         """The team of the meeting before (this session's last agreed team, else the last meeting record's seats)."""
