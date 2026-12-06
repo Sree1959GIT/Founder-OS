@@ -774,7 +774,7 @@ class VoiceSession:
             await self._emit({"type": "hushed", "text": HUSHED_NOTE})
             await self._set_state("listening" if self.config.mode == "duplex" else "idle")
             return
-        if words and self.config.spec11 and HAND_UP.match(words) and self._naming is None:
+        if words and self.config.spec11 and HAND_UP.match(words) and self._naming is None and self._in_meeting():
             # §11.35 (F110): "I have a question" during someone's line raises the owner's hand: the line is finished.
             if self.barge is not None and paused:
                 self.barge.verdict, self.barge.by, self.barge.text = "backchannel", "raise_hand", heard.text

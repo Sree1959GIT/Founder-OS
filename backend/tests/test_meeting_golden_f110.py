@@ -110,3 +110,24 @@ async def test_g44_raise_hand_button_goes_ahead_of_the_agents_hands(finance: Any
         no_loops(wire, voices)
     finally:
         await session.close()
+
+
+@pytest.mark.parametrize("policy", POLICIES)
+async def test_g44_on_home_i_have_a_question_is_an_ordinary_turn(finance: Any, policy: str) -> None:
+    session, wire, _manager, voices = golden(finance, policy)
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        mark = len(texts(wire))
+        await session.control({"type": "text", "text": "I have a question"})
+        await wait_for(lambda: len(texts(wire)) > mark, 15)
+        await asyncio.sleep(0.3)
+        assert not wire.of("hand") and HAND_LINE not in texts(wire)
+        session.stt.script = ["I have a question."]
+        session.stt.heard = []
+        await session._utterance(np.full(8000, 0.1, dtype=np.float32), session.clock(), 500.0, paused=False)
+        await asyncio.sleep(0.5)
+        assert not wire.of("hand") and HAND_LINE not in texts(wire)
+        no_loops(wire, voices)
+    finally:
+        await session.close()

@@ -238,7 +238,10 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
           setIntroducing(false); // the introduction is over (or was cut short by an answer)
         }
       },
-      onJoinIn: () => setNote(""),
+      onJoinIn: () => {
+        setNote("");
+        setHandUp(false); // the floor was given
+      },
       onHand: (up) => setHandUp(up),
       onMeeting: (next) => {
         setCharter(next);
