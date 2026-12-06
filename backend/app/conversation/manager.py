@@ -1456,12 +1456,21 @@ class ConversationManager:
     def _clarify(self, session: Session, u: Understood, reason: str = "") -> TurnOutcome:
         rules = Classified(kind="answerable_now", by="model")
         line = u.reply if u.action == "clarify" and u.reply.strip().endswith("?") else ""
+        if line:
+            return self._reply(session, rules, self._generated(line), session.run_id)
         if not line:
             if reason in ("no agent named", "no such agent"):
                 line = "Sure. Who would you like to hear from?"
             else:
                 line = "Sorry, I'm not quite with you. Could you put that another way?"
         return self._reply(session, rules, speakable_reply(line), session.run_id)
+
+    def _generated(self, line: str) -> str:
+        """A line the understanding step already wrote in her words (§12.12): spoken as it is, not generated twice."""
+        said = speakable_reply(line)
+        if self.speech is not None:
+            self.speech.rendered.append(said)
+        return said
 
     def _member_words(self, agents: list[str]) -> str:
         names = [meet.the(meet.name_of(a)) for a in (self.agent_named(x) for x in agents) if a and a != "advisor"]
@@ -1475,15 +1484,15 @@ class ConversationManager:
         async def say(canonical: str) -> TurnOutcome:
             return await self._turn(session, canonical, spoken, routed=True)
 
+        if u.reply and not keeps_figures(u.reply, known):
+            u = u.model_copy(update={"reply": ""})  # PRD §3: a figure she was not given is never said
         agent = self.agent_named(u.agent) if u.agent else None
         name = meet.the(meet.name_of(agent)) if agent and agent != "advisor" else ""
         match u.action:
             case "chat":
-                if single_metric(text) or intent_of(text) == "fact" or (u.reply and not keeps_figures(u.reply, known)):
+                if single_metric(text) or intent_of(text) == "fact" or not u.reply.strip():
                     return await say(text)  # §12.6: a figure the owner asks for comes from the engine
-                if not u.reply.strip():
-                    return await say(text)
-                return self._reply(session, rules, speakable_reply(u.reply), session.run_id)
+                return self._reply(session, rules, self._generated(u.reply), session.run_id)
             case "clarify":
                 return self._clarify(session, u)
             case "confirm_intent" | "new_decision" if not session.floor.in_meeting:
@@ -1568,9 +1577,8 @@ class ConversationManager:
             if u.reply.strip().endswith("?")
             else f"So the question is {counsel.whether()}. Is that right?"
         )
-        return self._reply(
-            session, Classified(kind="answerable_now", by="model"), speakable_reply(line), session.run_id
-        )
+        said = self._generated(line) if u.reply.strip().endswith("?") else speakable_reply(line)
+        return self._reply(session, Classified(kind="answerable_now", by="model"), said, session.run_id)
 
     async def _spoken_naturally(self, session: Session, outcome: TurnOutcome, text: str) -> TurnOutcome:
         """§12.12: her reply said in the moment; §12.3: the one "understanding is limited" note."""
