@@ -82,6 +82,8 @@ class VaultService:
         self._start_lock = threading.Lock()
         self._started = False
         self.watching = False
+        # MEETING_SPEC §12.11: the app turns on the agents' own brains (tests leave them off)
+        self.brains_enabled = False
         self._stop: asyncio.Event | None = None
         self._watch_task: asyncio.Task[None] | None = None
 

@@ -77,6 +77,7 @@ from app.agents.verifier import (
 from app.decision.base import DecisionError, DecisionService
 from app.engine.hybrid_rag import bm25_tokens
 from app.engine.lineage import Lineage
+from app.knowledge import brains
 from app.llm.base import Completion, LLMError, Message, StreamChunk, ToolCall, ToolSpec, Usage
 from app.llm.presets import PRESETS
 from app.llm.router import LLMRouter
@@ -649,6 +650,8 @@ class AgentRunner:
                 # MEETING_SPEC §3: the role card is read at every turn (data, `role_cards.json`).
                 spec.prompt()
                 + role_cards.prompt_block(spec.name)
+                # MEETING_SPEC §12.11: its own brain first (what it found before, what it still lacks), then the vault
+                + brains.brain_block(self.ctx_factory(inst.id).vault, spec.name, user_message)
                 + await self._data_context(spec)
                 + _decisions_context(result)
                 + framed
@@ -709,6 +712,7 @@ class AgentRunner:
             result.text = RULE_TEXT[spec.name]
         self._finish_specialist(spec, inst, result)
         _keep_used_sources(result, vault_checker(self.ctx_factory(inst.id)))
+        brains.remember_result(self.ctx_factory(inst.id).vault, spec.name, user_message, result)  # §12.11
         return self._finish(inst, result, started)
 
     def _meeting_block(self) -> str:

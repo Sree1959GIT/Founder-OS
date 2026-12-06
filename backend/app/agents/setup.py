@@ -16,6 +16,9 @@ from app.conversation.manager import ConversationManager
 from app.decision.base import DecisionLog, DecisionProvider, DecisionService, FakeDecisionProvider, LLMDecisionProvider
 from app.decision.jev import JevProvider
 from app.decision.laya import LayaProvider
+from app.knowledge.layers import AdvisorBrain
+from app.knowledge.memory import MeetingMemory
+from app.knowledge.retrieval import VaultRetriever
 from app.llm.names import name_sources
 from app.llm.privacy import NameIndex
 from app.llm.router import LLMRouter, build_fast_provider, build_router
@@ -41,7 +44,9 @@ def build_decisions(settings: Settings, router: LLMRouter) -> DecisionService:
     return DecisionService(provider, log, fallback=fallback, min_confidence=settings.decision_min_confidence)
 
 
-def build_conversation(settings: Settings, orchestrator: AgentOrchestrator, finance: Any) -> ConversationManager:
+def build_conversation(
+    settings: Settings, orchestrator: AgentOrchestrator, finance: Any, vault: Any = None
+) -> ConversationManager:
     def global_context() -> GlobalContext:
         months: list[str] = []
         try:
@@ -66,6 +71,14 @@ def build_conversation(settings: Settings, orchestrator: AgentOrchestrator, fina
         agree_team=settings.conversation_agree_team,
         spec11=settings.voice_spec11,
         converse=settings.voice_converse,
+        # §12: the fake provider (demo, browser tests) cannot understand anything, so it keeps the §1-11 rules
+        intent=settings.voice_intent and settings.llm_provider != "fake",
+        natural_speech=settings.voice_natural_speech and settings.llm_provider != "fake",
+        brain=AdvisorBrain(
+            VaultRetriever(vault) if vault is not None else None,
+            MeetingMemory(settings.workspace_data_dir() / "meetings"),
+            settings.workspace_vault_dir(),
+        ),
     )
     # MEETING_SPEC §11.24: each meeting's transcript and record go to data/<workspace>/meetings/
     manager.meetings_dir = settings.workspace_data_dir() / "meetings"

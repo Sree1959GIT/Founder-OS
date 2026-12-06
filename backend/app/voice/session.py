@@ -242,6 +242,7 @@ class _Say:
     gives: str | None = None  # §11.5: the Advisor gives this raised hand the floor with this line
     card: dict[str, Any] | None = None  # §11.18: what the speaker presents (engine figures, source, key points)
     kind: str = ""  # the agenda line's kind (report, challenge, reply…), for the meeting record (§11.20)
+    words: str = ""  # MEETING_SPEC §12.12: the line as said in the moment (`text` stays the gist the logic reads)
 
 
 @dataclass
@@ -1746,9 +1747,17 @@ class VoiceSession:
             if allowed != item.text:
                 item = dataclasses.replace(item, text=allowed, spoken="")
                 spoken = for_speech(allowed)
+            speech = self.manager.speech
+            if speech is not None and item.lane != "answer" and not item.spoken:
+                # §12.12: said in the moment, from the style guide (fixed lines and agents' own findings as they are)
+                who = "the Advisor" if item.speaker == HOST else self.meeting.cast.get(item.speaker).name
+                words = await speech.render(item.text, speaker=who)
+                if words != item.text:
+                    item = dataclasses.replace(item, words=words)
+                    spoken = for_speech(words)
             # §11.20, §11.24: what is said goes on the meeting record and into its transcript.
             if not item.intro:  # the introductions are not part of the meeting's talk
-                self.manager.note_said(self.session_id, item.speaker, item.text, item.run_id, item.kind)
+                self.manager.note_said(self.session_id, item.speaker, item.words or item.text, item.run_id, item.kind)
             self._current = item
             try:
                 await self._speak(item, spoken)
@@ -1831,7 +1840,7 @@ class VoiceSession:
                 "hand": item.hand,
                 "gives": item.gives,
                 "lane": item.lane,
-                "text": item.text,
+                "text": item.words or item.text,
                 "run_id": item.run_id,
                 # M7g-1: the caption names the speaker; an introduction lights up the face it is about.
                 "speaker": item.speaker,

@@ -222,6 +222,13 @@ class Settings(BaseSettings):
     voice_spec11: bool = True
     # §11.31 (F106): on Home the Advisor converses (explores, confirms the real decision) before "Want a deeper look?".
     voice_converse: bool = True
+    # MEETING_SPEC §12.1-12.3: every owner turn is understood by one model call (JSON intent), validated by the floor.
+    # False: the keyword rules of §1-11 read every turn (they stay as the fallback and for safety commands).
+    voice_intent: bool = True
+    # §12.12: the Advisor's lines are said in the moment from a style guide (fixed: safety, closing, cost check-in).
+    voice_natural_speech: bool = True
+    # §12.11: each agent keeps its own brain in vault/<ws>/agents/<agent>/ (found before, still missing, notes).
+    agent_brains: bool = True
     # §11.8: after an answer, this many seconds of silence bring one "Anything else you'd like to discuss on this?".
     voice_silence_ask_s: float = Field(default=20.0, ge=0, le=600)
     # §11.10: a one-to-one this long, while others have findings ready, brings one moderation question.

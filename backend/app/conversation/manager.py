@@ -50,8 +50,11 @@ from app.conversation.classifier import (
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
 from app.conversation.counsel import Counsel, fallback_turn, home_prompt, natural
 from app.conversation.floor import TIME_OFFER, Floor, FloorState
+from app.conversation.intent import LIMITED, IntentRouter, TurnState, Understood, check, safety
 from app.conversation.record import MeetingRecord
+from app.conversation.speech import Speech, numbers
 from app.conversation.topic import is_decision_question
+from app.knowledge.layers import AdvisorBrain
 from app.llm.base import LLMError, LLMProvider, LLMUnavailable, Message, Usage
 from app.llm.spend import symbol
 from app.voice import boardroom
@@ -509,6 +512,8 @@ class Session:
         self.voiced = False  # a voice session says this session's lines (and notes them in the record as said)
         self.scenario_runs: dict[str, str] = {}  # §11.21: run -> the follow-up it answers as a scenario on the record
         self.counsel: Counsel | None = None  # §11.31: the exploring conversation on Home, before any team
+        self.limited_said = False  # §12.3: "my understanding is limited" is said once per session
+        self.limited_now = False  # …and this turn's reply carries it
         self.confirmed: set[str] = set()  # §11.31: decision runs whose intent was confirmed: just "Want a deeper look?"
         self.last_team: list[str] = []  # §11.27: the team of the last meeting agreed in this session
         self.preset: dict[str, list[str]] = {}  # §11.27: run -> the team from last time, proposed as it was
@@ -566,6 +571,45 @@ def either_or(answer: str) -> str:
     return match["choice"].strip()
 
 
+def as_question(decision: str) -> str:
+    """ "whether to open a Dubai office" / "open a Dubai office" -> "Should we open a Dubai office?" """
+    d = decision.strip().rstrip(".?! ")
+    if re.match(r"^(?:should|shall|can|could|do|does|is|are|will|would)\b", d, re.I):
+        return f"{d[:1].upper()}{d[1:]}?"
+    d = re.sub(
+        r"^(?:the question is\s+)?(?:whether\s+(?:or not\s+)?(?:to|we should|we|i should)\s+)", "", d, flags=re.I
+    )
+    return f"Should we {d[:1].lower()}{d[1:]}?"
+
+
+def keeps_figures(reply: str, known: str) -> bool:
+    """§12.6 / PRD §3: a model's line may only say a figure it was given, word for word."""
+    have = set(numbers(known))
+    return all(n in have for n in numbers(reply))
+
+
+def speakable_reply(line: str) -> str:
+    return " ".join(line.split())
+
+
+class _UnderstandingModel(LLMProvider):
+    """§12.7: the understanding step's model, chosen per call: the fast cloud model through the router when privacy
+    allows (privacy filter and local fallback included), else the local fast model, else the local model."""
+
+    name = "understanding"
+    supports_tools = False
+
+    def __init__(self, manager: ConversationManager) -> None:
+        self.manager = manager
+
+    async def _complete(self, messages, tools, json_schema):  # type: ignore[no-untyped-def]
+        router = self.manager.orchestrator.router
+        if self.manager._cloud_for_understanding():
+            return await router.complete("cloud", messages, json_schema=json_schema, agent_type="advisor")
+        local = self.manager.fast or router.local
+        return await local.complete(messages, json_schema=json_schema)
+
+
 class ConversationError(ValueError):
     """The founder acted on something that is gone or not on offer (the API answers 409)."""
 
@@ -584,8 +628,24 @@ class ConversationManager:
         offer_deeper: bool = True,
         spec11: bool = False,
         converse: bool = False,
+        intent: bool = False,
+        natural_speech: bool = False,
+        brain: AdvisorBrain | None = None,
     ) -> None:
         self.orchestrator = orchestrator
+        # MEETING_SPEC §12.1-12.3: every owner turn goes through ONE understanding step (a model call returning JSON);
+        # the floor validates and carries it out. Off: the keyword rules of §1-11 read every turn (older suites).
+        self.router: IntentRouter | None = (
+            IntentRouter(self._understanding_provider, fast_timeout_s) if intent else None
+        )
+        # §12.12: the Advisor's lines are said in the moment from a style guide, not read from templates.
+        self.speech: Speech | None = (
+            Speech(self._understanding_provider, timeout_s=fast_timeout_s, names=[s.title for s in REGISTRY.values()])
+            if natural_speech
+            else None
+        )
+        # §12.10: knowledge (the vault), memory (earlier meetings) and the agents' brains behind every turn.
+        self.brain = brain
         # MEETING_SPEC §11 (founder re-test 5 Dec): the proposal names the members only, talk-to from Home goes to the
         # boardroom, a tap in a meeting is announced by the Advisor, the close runs in its new order and a kept-open
         # meeting can be continued. Off: the §1-7 behaviour the older suites test.
@@ -1172,13 +1232,18 @@ class ConversationManager:
             outcome = await self._turn(session, text, spoken)
         if session.kept_quietly and outcome.meeting is None:
             outcome = outcome.model_copy(update={"meeting": "kept"})  # §11.19: kept open on the way out
+        outcome = await self._spoken_naturally(session, outcome, text)
         record = self.meeting_record(session.id)
         if record is not None and not session.voiced and outcome.reply:
             # Voice off: the reply is what is "said"; with voice on the voice notes each line as it is heard.
             record.note(outcome.talking_to or session.floor.holder(), outcome.reply, floor=session.floor.holder_state())
         return self._seated(session, outcome)
 
-    async def _turn(self, session: Session, text: str, spoken: bool) -> TurnOutcome:
+    async def _turn(self, session: Session, text: str, spoken: bool, *, routed: bool = False) -> TurnOutcome:
+        if self.router is not None and not routed:
+            understood = await self._route(session, text, spoken)
+            if understood is not None:
+                return understood
         running = self._running(session)
         command = boardroom.meeting_command(text)
         if self.spec11 and CONTINUE_MEETING.match(plain(text).replace("\u2019", "'")):
@@ -1301,6 +1366,222 @@ class ConversationManager:
             case _:
                 outcome = self._enqueue(session, classified, running, text)
         return outcome
+
+    # --- MEETING_SPEC §12: the intent pipeline ---------------------------------------------------------------------
+    def _understanding_provider(self) -> LLMProvider | None:
+        """§12.7: the fast cloud model when the privacy setting allows (through the router, so the privacy filter and
+        the fallback apply), otherwise the local fast model, else the local model. Never a cloud call while the
+        meeting's cost check-in is due or waiting (§11.12)."""
+        return _UnderstandingModel(self) if self.orchestrator.router is not None else None
+
+    def _cloud_for_understanding(self) -> bool:
+        router = self.orchestrator.router
+        if not router.cloud_allowed or router.stay_local or router.cloud is None:
+            return False
+        cost = self.cost
+        due = cost.asked or cost.local or router.spent_usd - cost.start >= cost.high > 0
+        return not (cost.run_id is not None and not cost.go and due)
+
+    def _turn_state(self, session: Session) -> TurnState:
+        floor = session.floor
+        running = self._running(session)
+        pending = floor.pending.question if floor.pending is not None else ""
+        team: list[str] = list(floor.seats() or [])
+        if not team and running is not None and running.plan is not None and self._pending_agreement(running):
+            team = [i.type for i in running.plan.team]
+        record = self.meeting_record(session.id)
+        decision = pending or (record.objective if record is not None else "")
+        if not decision and session.counsel is not None:
+            decision = session.counsel.question
+        return TurnState(
+            place="boardroom" if floor.in_meeting or session.talking_to else "home",
+            holder=floor.holder(),
+            pending=pending if self._pending_agreement(running) or session.asked is not None else "",
+            asked=session.asked.kind if session.asked is not None else "",
+            team=team,
+            roster=[a for a in REGISTRY if a != "planner"],
+            in_meeting=floor.in_meeting,
+            closing=self._closing(session),
+            talking_to=session.talking_to or "",
+            decision=decision,
+        )
+
+    async def _route(self, session: Session, text: str, spoken: bool) -> TurnOutcome | None:
+        """§12.1-12.3: one understanding step, validated by the floor, carried out by the existing handlers. None: the
+        turn goes to the keyword rules (a safety command they own, a direct answer to a narrow question, or the model
+        was unavailable)."""
+        assert self.router is not None
+        kind = safety(text)
+        if kind is not None:
+            # §12.3: never waits for the model, always wins. "I would like to close the meeting right now" and "Stop
+            # the meeting" close it like "Close the meeting".
+            if (
+                kind == "close"
+                and boardroom.meeting_command(text) is None
+                and (session.floor.in_meeting or self._closing(session) or session.record is not None)
+            ):
+                return await self._turn(session, "Close the meeting.", spoken, routed=True)
+            return None
+        if session.asked is not None and session.asked.kind not in ("team", "deeper", "resume", "intent", "close_next"):
+            return None  # a narrow question of her own (cost, stop, a number, park-or-finish …) takes a direct answer
+        if is_noise(text) and session.asked is None:
+            return None
+        state = self._turn_state(session)
+        talk = "\n".join(f"{t.role}: {t.text}" for t in session.local.recent()[-10:])
+        record = self.meeting_record(session.id)
+        layers = self.brain.layers(text, topic=state.decision) if self.brain is not None else None
+        understood = await self.router.understand(
+            text,
+            state,
+            talk=talk,
+            layers=layers.prompt_block() if layers is not None else "",
+            record=record.prompt_block() if record is not None else "",
+        )
+        if understood is None:
+            if not session.limited_said:
+                session.limited_said = True
+                session.limited_now = True
+            return None
+        self._emit(session, "turn.understood", action=understood.action, agent=understood.agent, text=text,
+                   confidence=understood.confidence)  # fmt: skip
+        reason = check(understood, state, self.agent_named)
+        if reason is not None:
+            logger.info("Understood {} but the floor says no ({}): asking", understood.action, reason)
+            return self._clarify(session, understood, reason)
+        known = (
+            f"{text}\n{layers.prompt_block() if layers is not None else ''}\n{record.prompt_block() if record else ''}"
+        )
+        return await self._carry_out(session, understood, text, spoken, known)
+
+    def _clarify(self, session: Session, u: Understood, reason: str = "") -> TurnOutcome:
+        rules = Classified(kind="answerable_now", by="model")
+        line = u.reply if u.action == "clarify" and u.reply.strip().endswith("?") else ""
+        if not line:
+            if reason in ("no agent named", "no such agent"):
+                line = "Sure. Who would you like to hear from?"
+            else:
+                line = "Sorry, I'm not quite with you. Could you put that another way?"
+        return self._reply(session, rules, speakable_reply(line), session.run_id)
+
+    def _member_words(self, agents: list[str]) -> str:
+        names = [meet.the(meet.name_of(a)) for a in (self.agent_named(x) for x in agents) if a and a != "advisor"]
+        return meet.team_names([self.agent_named(x) or x for x in agents]) if names else ""
+
+    async def _carry_out(self, session: Session, u: Understood, text: str, spoken: bool, known: str) -> TurnOutcome:
+        """The floor carries out what the owner meant. Where a §1-11 handler already does it, the action is handed to
+        that handler in its own canonical words, so every rule of who speaks and who is seated still holds."""
+        rules = Classified(kind="answerable_now", by="model")
+
+        async def say(canonical: str) -> TurnOutcome:
+            return await self._turn(session, canonical, spoken, routed=True)
+
+        agent = self.agent_named(u.agent) if u.agent else None
+        name = meet.the(meet.name_of(agent)) if agent and agent != "advisor" else ""
+        match u.action:
+            case "chat":
+                if single_metric(text) or intent_of(text) == "fact" or (u.reply and not keeps_figures(u.reply, known)):
+                    return await say(text)  # §12.6: a figure the owner asks for comes from the engine
+                if not u.reply.strip():
+                    return await say(text)
+                return self._reply(session, rules, speakable_reply(u.reply), session.run_id)
+            case "clarify":
+                return self._clarify(session, u)
+            case "confirm_intent" | "new_decision" if not session.floor.in_meeting:
+                return self._confirm_intent(session, u, text)
+            case "new_decision":
+                record = self.meeting_record(session.id)
+                topic = self._short_topic(session, record) if record is not None else "this"
+                session.asked = Asked(kind="new_question", ref=session.floor.meeting or "", text=u.decision or text)
+                return self._reply(session, rules, new_question(topic), session.run_id)
+            case "offer_deeper_look" | "agree_team":
+                if session.asked is not None or self._pending_agreement(self._running(session)):
+                    return await say("Yes.")
+                question = self._question_of(session, u, text)
+                return self._agree(session, question) if question else self._clarify(session, u, "no decision")
+            case "propose_team":
+                question = self._question_of(session, u, text)
+                if not question:
+                    return self._clarify(session, u, "no decision")
+                running = self._running(session)
+                if running is not None and self._pending_agreement(running):
+                    self._drop_proposal(session, running)
+                session.counsel = None
+                include = [a for a in (self.agent_named(x) for x in u.add) if a and a != "advisor"]
+                outcome = self._agree(session, question, accepted=True, include=include or None)
+                if outcome.run_id:
+                    session.confirmed.add(outcome.run_id)
+                return outcome
+            case "change_team":
+                parts = []
+                if u.keep_only:
+                    parts.append(f"Just {self._member_words(u.keep_only)}")
+                if u.add or (agent and not u.remove and not u.keep_only):
+                    parts.append(f"Add {self._member_words(u.add or [u.agent])}")
+                if u.remove:
+                    parts.append(f"Without {self._member_words(u.remove)}")
+                return await say(", ".join(p for p in parts if p.split(maxsplit=1)[-1]) + ".")
+            case "go_to_boardroom":
+                return await say("Take me to the boardroom.")
+            case "talk_to":
+                if u.refers_to.strip():
+                    return await say(f"Can I have {name} respond to {u.refers_to.strip().rstrip('?.')}?")
+                return await say(f"I want to speak to {name}.")
+            case "owner_wants_floor":
+                session.floor.back() if session.floor.state is FloorState.AGENT else None
+                return self._reply(session, rules, "Of course. Go ahead, I'm listening.", session.run_id)
+            case "stop_speaking" | "none":
+                return self._reply(session, Classified(kind="backchannel", by="model"), "", session.run_id)
+            case "scenario":
+                return self._scenario_turn(session, text, agent if agent and agent != "advisor" else None)
+            case "restart_meeting":
+                return await say("Can I restart the meeting?")
+            case "close_meeting":
+                return await say("Close the meeting.")
+            case "memo_or_keep_open":
+                return await say("Keep it open." if u.memo == "keep" else "Write the memo.")
+            case "repeat":
+                return await say(f"What did {name} say?" if name else "Repeat what you said.")
+        return await say(text)  # pragma: no cover - every action is matched above
+
+    def _question_of(self, session: Session, u: Understood, text: str) -> str:
+        """The decision as a question, in clean words: the model's own wording, else what was confirmed."""
+        decision = (u.decision or "").strip()
+        if not decision and session.counsel is not None and session.counsel.question:
+            return f"Should we {session.counsel.whether().removeprefix('whether to ')}?"
+        if not decision:
+            return ""
+        return as_question(decision)
+
+    def _confirm_intent(self, session: Session, u: Understood, text: str) -> TurnOutcome:
+        """§12.4: the decision paraphrased cleanly in her own words (never a template filled with his raw words),
+        then "Is that right?"; a yes offers the deeper look (§1.2)."""
+        question = self._question_of(session, u, text)
+        if not question:
+            return self._clarify(session, u, "no decision")
+        counsel = session.counsel or Counsel(first=text)
+        counsel.said.append(text)
+        counsel.question, counsel.when, counsel.confirming = question, "", True
+        session.counsel = counsel
+        session.asked = Asked(kind="intent")
+        line = (
+            u.reply.strip()
+            if u.reply.strip().endswith("?")
+            else f"So the question is {counsel.whether()}. Is that right?"
+        )
+        return self._reply(
+            session, Classified(kind="answerable_now", by="model"), speakable_reply(line), session.run_id
+        )
+
+    async def _spoken_naturally(self, session: Session, outcome: TurnOutcome, text: str) -> TurnOutcome:
+        """§12.12: her reply said in the moment; §12.3: the one "understanding is limited" note."""
+        reply = outcome.reply
+        if session.limited_now:
+            session.limited_now = False
+            reply = f"{LIMITED} {reply}".strip()
+        if self.speech is not None and reply and not outcome.spoken and outcome.talking_to in (None, "advisor"):
+            self.speech.owner_name = self.owner_name()
+            reply = await self.speech.render(reply, situation=f"The owner just said: {text}")
+        return outcome if reply == outcome.reply else outcome.model_copy(update={"reply": reply})
 
     def _leave(self, session: Session, running: RunContext | None) -> TurnOutcome:
         """Founder W4: "Ok, I will leave it as it is." keeps things as they are: a change still on its card is
@@ -1976,6 +2257,8 @@ class ConversationManager:
 
     def note_said(self, session_id: str, speaker: str, text: str, run_id: str | None = None, kind: str = "") -> None:
         """A line the floor allowed and the voice is saying: it goes on the record and into the transcript."""
+        if self.speech is not None:
+            self.speech.note(text)  # §12.12: never the same phrasing twice in a meeting, whoever said it
         session = self.sessions.get(session_id)
         record = self.meeting_record(session_id)
         if session is None or record is None:
@@ -2050,9 +2333,17 @@ class ConversationManager:
         if not self._related(session, text, record.objective):
             session.asked = Asked(kind="new_question", ref=record.meeting_id, text=text)
             return self._reply(session, rules, new_question(self._short_topic(session, record)), session.run_id)
+        return self._scenario_turn(session, text)
+
+    def _scenario_turn(self, session: Session, text: str, agent: str | None = None) -> TurnOutcome:
+        """§11.21: a follow-up inside the decision at the table, answered by the agent whose part it is (`agent`, or by
+        the role cards' topics) as a turn on the same record; the team stays seated."""
+        floor = session.floor
         seated = floor.seats() or []
-        agent = boardroom.owner_of(text, seated) or (
-            "financial_analyst" if "financial_analyst" in seated or not seated else seated[0]
+        agent = (
+            agent
+            or boardroom.owner_of(text, seated)
+            or ("financial_analyst" if "financial_analyst" in seated or not seated else seated[0])
         )
         was = floor.talking_to
         floor.talk_to(agent, handed=True)  # the floor passes to the agent whose part it is; the team stays seated
@@ -2539,7 +2830,9 @@ class ConversationManager:
             pending = session.floor.pending
             line = session.agreeing.get(run_id) or meet.restate(self.orchestrator.runs[run_id].message).line
             restated = pending is not None and pending.accepted
-            text = meet.names_proposal(team) if restated else f"{line} {meet.names_proposal(team)}"
+            # §12.5: with the intent pipeline, each member comes with one line on why ("… for the numbers").
+            members = meet.proposal(team) if self.router is not None else meet.names_proposal(team)
+            text = members if restated else f"{line} {members}"
         else:
             line = session.agreeing.get(run_id) or meet.restate(self.orchestrator.runs[run_id].message).line
             text = f"{line} {meet.proposal(team)}".strip()

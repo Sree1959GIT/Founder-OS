@@ -101,7 +101,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         orchestrator = build_orchestrator(settings, services, vault_service)
         app.state.event_bus = orchestrator.bus
         app.state.orchestrator = orchestrator
-        app.state.conversation = build_conversation(settings, orchestrator, services)
+        vault_service.brains_enabled = settings.agent_brains  # MEETING_SPEC §12.11: agents keep their own brains
+        app.state.conversation = build_conversation(settings, orchestrator, services, vault_service)
         app.state.base_settings = settings
         app.state.voice = VoiceService(settings)
         # Voice models load in a worker thread: the canvas never waits for them (R4).

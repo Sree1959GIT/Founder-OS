@@ -1,0 +1,201 @@
+"""Sounds like a person, not a script (MEETING_SPEC §12.12).
+
+The quoted lines in §1-11 are examples of what she means, not fixed wording. `Speech.render(line)` takes the line the
+code chose (the gist) and says it in the moment, the way a skilled human advisor would: from one short style guide
+(`prompts/advisor_style.md`), never the same phrasing twice in a meeting, the owner's name used sparingly.
+
+Only a few lines stay word for word (`is_fixed`): the safety lines, "Thank you, everyone." and the cost check-in.
+
+What the generation may not change is checked by code, and a line that fails falls back to a varied form of the
+gist (`vary`), never to a repeat:
+- every figure stays exactly as given and none is added (PRD §3: no LLM arithmetic on financial data);
+- every agent name stays;
+- the line is spoken style (no lists or markdown) and at most a few sentences.
+Speech is already streamed sentence by sentence by the voice (`speech_chunks`), so the first words come quickly.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections import deque
+from pathlib import Path
+from typing import Any
+
+from loguru import logger
+
+from app.agents.verifier import split_sentences
+from app.llm.base import Message
+from app.voice.spoken import speakable
+
+STYLE = Path(__file__).resolve().parent.parent / "agents" / "prompts" / "advisor_style.md"
+MEMORY = 200  # lines remembered for "never the same phrasing twice"
+
+# The few fixed lines (§12.12): safety, closing and the cost check-in. Said word for word, always.
+FIXED_EXACT = {
+    "thank you, everyone.",
+    "stopping the team.",
+    "just to check: shall i stop the team?",
+    "okay, the team carries on.",
+    "the team has already finished, so there's nothing to stop.",
+}
+FIXED_START = re.compile(
+    r"^(?:This should cost about|We've used about|We're hitting the .* usage limit|Sure, I'll hand over to)\b", re.I
+)
+_NUMBER = re.compile(r"(?:[₹$€£]\s?)?\d[\d,]*(?:\.\d+)?\s?(?:%|k|K|m|M|lakh|crore)?")
+_LISTY = re.compile(r"(?m)^\s*(?:[-*•]|\d+[.)])\s+|\*\*|^#+\s")
+ACKS = ("Got it.", "Fair enough.", "Right.", "Okay.", "Sure.", "Ah, okay.", "Mm, good.", "Alright.", "Understood.",
+        "Good.", "I see.", "Makes sense.")  # fmt: skip
+_LEAD_ACK = re.compile(
+    r"^(?:okay|ok|sure|right|got it|fair enough|alright|good|great|understood|i see|ah,? okay|mm,? good|"
+    r"makes sense)[,.!]?\s+",
+    re.I,
+)
+# Common gists with ready alternatives (used when no model is free); the first one not said recently wins.
+VARIANTS: dict[str, tuple[str, ...]] = {
+    "let's go to the boardroom.": ("Let's head to the boardroom.", "Come on through to the boardroom.",
+                                   "Let's move to the boardroom."),
+    "anything else you'd like to discuss on this?": ("Anything else on this you'd like to go into?",
+                                                     "Is there more you want to cover here?",
+                                                     "Anything else on your mind about this?"),
+    "anyone else, or fewer?": ("Want anyone else, or fewer?", "Shall I add anyone, or keep it smaller?",
+                               "Anyone to add or drop?"),
+    "want a deeper look?": ("Shall we take a deeper look?", "Want me to dig into it properly?",
+                            "Worth a deeper look?"),
+    "sorry, i missed that. could you say it again?": ("Sorry, I didn't catch that. Say it again?",
+                                                      "Sorry, that got lost. Could you repeat it?",
+                                                      "I missed that, I'm afraid. Once more?"),
+    "what should we focus on this time?": ("What do you want to focus on this time?",
+                                           "Where should we put our attention this time?"),
+}  # fmt: skip
+
+
+def _key(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9']+", text.lower()))
+
+
+def is_fixed(line: str) -> bool:
+    said = line.strip()
+    return said.lower() in FIXED_EXACT or bool(FIXED_START.match(said))
+
+
+def numbers(text: str) -> list[str]:
+    return [n.replace(" ", "").replace(",", "") for n in _NUMBER.findall(text) if any(c.isdigit() for c in n)]
+
+
+def keeps_facts(original: str, new: str, names: list[str]) -> bool:
+    """Every figure stays (none added), every agent name stays."""
+    if sorted(numbers(original)) != sorted(numbers(new)):
+        return False
+    low = new.lower()
+    return all(n.lower() not in original.lower() or n.lower() in low for n in names)
+
+
+class Speech:
+    """One per conversation manager. `pick()` gives the model to speak with (or None: varied gists only)."""
+
+    def __init__(self, pick: Any = None, *, timeout_s: float = 3.0, names: list[str] | None = None) -> None:
+        self.pick = pick or (lambda: None)
+        self.timeout_s = timeout_s
+        self.names = names or []  # agent display names that must survive generation
+        self.said: deque[str] = deque(maxlen=MEMORY)  # keys of lines said (newest last)
+        self.rendered: deque[str] = deque(maxlen=MEMORY)  # lines this produced (the voice does not render them twice)
+        self.owner_name = ""
+        self._ack = 0
+        self.generated = 0
+        self.fallbacks = 0
+
+    def style(self) -> str:
+        try:
+            return STYLE.read_text(encoding="utf-8")
+        except OSError:
+            return "Speak briefly and naturally, in your own words. Keep every number exactly."
+
+    def note(self, line: str) -> None:
+        """A line that was said (by anyone): it counts for "never the same phrasing twice"."""
+        if line.strip():
+            self.said.append(_key(line))
+
+    def new_meeting(self) -> None:
+        self.said.clear()
+
+    def already(self, line: str) -> bool:
+        return line in self.rendered
+
+    def _fresh(self, line: str) -> bool:
+        return _key(line) not in self.said
+
+    async def render(self, line: str, *, situation: str = "", speaker: str = "the Advisor") -> str:
+        """The line said in the moment. Fixed lines and lines this already produced come back as they are."""
+        if not line.strip() or is_fixed(line) or self.already(line):
+            if line.strip():
+                self.note(line)
+            return line
+        out = await self._generate(line, situation, speaker)
+        if out is None:
+            out = self.vary(line)
+            self.fallbacks += 1
+        else:
+            self.generated += 1
+        out = self._sparing_name(out)
+        self.note(out)
+        self.rendered.append(out)
+        return out
+
+    async def _generate(self, line: str, situation: str, speaker: str) -> str | None:
+        provider = self.pick()
+        if provider is None:
+            return None
+        recent = [s for s in list(self.said)[-12:]]
+        user = (
+            f"You are speaking as {speaker}.\n"
+            + (f"Situation: {situation}\n" if situation else "")
+            + (f"Already said in this meeting (do not reuse these phrasings): {' | '.join(recent)}\n" if recent else "")
+            + f"The gist of what to say now: {line}\nSay it."
+        )
+        try:
+            completion = await asyncio.wait_for(
+                provider.complete([Message.system(self.style()), Message.user(user)]), self.timeout_s
+            )
+        except Exception as exc:  # speech never depends on the model
+            logger.info("Speaking the varied gist ({})", type(exc).__name__)
+            return None
+        text = speakable((completion.text or "").strip().strip('"'))
+        limit = max(3, len(split_sentences(line)) + 1)
+        if (
+            not text
+            or _LISTY.search(completion.text or "")
+            or len(split_sentences(text)) > limit
+            or not keeps_facts(line, text, self.names)
+            or _key(text) == _key(line)
+            or not self._fresh(text)
+            or (line.rstrip().endswith("?") and "?" not in text)
+        ):
+            return None
+        return text
+
+    def vary(self, line: str) -> str:
+        """No model: a different, natural form of the gist, never the same phrasing as one said recently."""
+        for alt in (line, *VARIANTS.get(line.strip().lower(), ())):
+            if alt != line and self._fresh(alt):
+                return alt
+        body = _LEAD_ACK.sub("", line.strip(), count=1)
+        body = body[:1].upper() + body[1:] if body else body
+        for _ in range(len(ACKS)):
+            ack = ACKS[self._ack % len(ACKS)]
+            self._ack += 1
+            candidate = f"{ack} {body}" if body else ack
+            if candidate != line and self._fresh(candidate):
+                return candidate
+        return f"{ACKS[self._ack % len(ACKS)]} {body} (again)".strip()  # pragma: no cover - 12 forms all said
+
+    def _sparing_name(self, line: str) -> str:
+        """The owner's name at most once in a while: dropped when one of the last three lines used it."""
+        name = self.owner_name.strip()
+        if not name or name.lower() not in line.lower():
+            return line
+        if not any(name.lower() in s for s in list(self.said)[-3:]):
+            return line
+        out = re.sub(rf",\s*{re.escape(name)}\b|\b{re.escape(name)},\s*", "", line, flags=re.I)
+        out = re.sub(r"\s{2,}", " ", out).strip()
+        return out[:1].upper() + out[1:] if out else line

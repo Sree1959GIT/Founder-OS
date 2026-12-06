@@ -20,4 +20,5 @@ Agent types you may use:
 - `memo_writer`: writes the decision memo. Only when the founder asks for a memo or to record the decision.
 
 Every decision team includes a `librarian`, and its brief asks what the founder already decided on this topic.
-Prefer fewer, sharper tasks. Two instances of the same type are fine when they answer different questions.
+Prefer fewer, sharper tasks: as few agents as the decision needs (often 2 to 4; more only when the decision truly
+needs them, MEETING_SPEC §12.5). Two instances of the same type are fine when they answer different questions.
