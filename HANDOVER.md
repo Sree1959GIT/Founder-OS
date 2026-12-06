@@ -11,7 +11,19 @@
 - **Review:** every PR must pass the 4 gates in "Review gates" below
 - **Last updated:** 2026-12-06 (MEETING_SPEC §11.25–11.31 built; PR #21 updated)
 
-## Current session (MEETING_SPEC §11.25–11.31, founder test 6 Dec on f006bd7; started 2026-12-06 06:38 UTC, branch `claude/sweet-bell-2u1i4m`)
+## Current session (MEETING_SPEC §11.32–11.40, founder test 6 Dec on 0a37aea; started 2026-12-06 10:54 UTC, branch `claude/sweet-bell-2u1i4m`)
+Founder test: steps 1, 2, 5, 6 passed. Failed in the boardroom: the floor (respond requests, an absent agent, talking over an add request, stop needing several presses), questions became new runs with memo text, status chatter, silent fallback to Qwen, STT for the founder's accent.
+- [ ] 1. P1 the floor: 11.32 respond/answer requests hand over and the new agent answers the earlier question; 11.36 an absent agent is seated ("isn't at the table yet. I'll bring them in." + "Prioritiser here."), its own face and voice, never the Advisor's; 11.40 add-member phrases stop the speaker and give the new member the floor; one stop press
+- [ ] 2. P2 11.37 questions in a meeting are turns (no "That's one for…", no new run cost line, no memo text, 1–3 sentences); 11.38 status chatter only in the Agents window; echo and numbered lists
+- [ ] 3. P3 11.39 announced fallback to the local model, the meeting stays local, one offer to switch back
+- [ ] 4. P4 11.33 Whisper English + Indian-English prompt + agent names and key terms
+- [ ] 5. P5 (only if P1–P4 green) 11.34 slide card, 11.35 raise hand
+- [ ] 6. Goldens + simulator scripts (approval ON, both policies), Playwright 11.36, full checks, self-review, HANDOVER Windows checklist, PR #21 description, CI
+
+### Progress log
+- 10:54 Oriented. Root causes: "Can I get response from X" / "Can I have X comment on that" / "I want X to answer my question" match no talk-to form, so they fall to the follow-up check ("That's a new question…") or the current agent; the boardroom lights the Advisor when the speaker has no seat (`BoardroomStage` speakerSeat fallback), and a talk-to an absent agent never adds it to the roster; a related decision in a meeting goes through `_meeting_follow_up` with "That's one for …" and a solo run whose memo-style answer and cost line are said.
+
+## Earlier session (MEETING_SPEC §11.25–11.31, founder test 6 Dec on f006bd7; started 2026-12-06 06:38 UTC, branch `claude/sweet-bell-2u1i4m`)
 Founder test: simulator clean, but the real app still ran legacy paths beside the floor (team introduced on Home, "once this run finishes" + queued-question card during a run, "I held the team back", "Anyway, shall I bring in the team?", "speed to Prioritiser" became a decision); the Advisor echoes and reads out text instead of conversing.
 - [x] 1. Priority 1: remove every legacy path that bypasses the floor with VOICE_SPEC11 on (listed below as removed); 11.25 "Let's go to the boardroom." + navigation before any agent line; 11.26 talk-to during a run answered at once
 - [x] 2. Priority 2: 11.31 the Advisor converses (explore → confirm intent → "Want a deeper look?"); spoken lines stripped of lists, markdown, source tags, internal notes; G33

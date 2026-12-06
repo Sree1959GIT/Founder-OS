@@ -229,6 +229,94 @@ _TOO = re.compile(r"\b(speak|talk)\s+(?:too|two)\b", re.I)
 _BARE_TALK = re.compile(r"^(?:(?:please|ok|okay|now|so|and)[,\s]+)*(?=(?:speak|talk|chat)\s+(?:to|with)\b)", re.I)
 
 
+# §11.32 (F107): "Can I get response from Financial Analyst?", "Can I have Devil's Advocate comment on that?", "I want
+# Financial Analyst to answer my question", "Let the Market Scout answer", "Devil's Advocate, respond to that". Each is
+# a talk-to that names the question it refers to ("that", "my previous question", "hiring 3 people").
+_R_LEAD = r"^(?:(?:and|so|ok|okay|also|now|then|but|please|hey|right|actually|well|sorry)[,\s]+)*"
+_R_VERB = (
+    r"(?:respond|answer|reply|comment|weigh in|chime in|react|take (?:this|that|it|over)|"
+    r"give (?:us |me )?(?:a |an |their |his |her )?(?:view|take|thoughts?|opinion|answer)|say something)"
+)
+_R_FROM = re.compile(
+    _R_LEAD + r"(?:can|could|may|might)\s+(?:i|we)\s+(?:please\s+)?(?:get|have|hear)\s+(?:a\s+|an\s+|the\s+|some\s+)?"
+    r"(?:response|answer|reply|comment|view|take|input|opinion|thoughts?|word)s?\s+(?:from|of|by)\s+(?P<rest>.+)$",
+    re.I,
+)
+_R_HAVE = re.compile(
+    _R_LEAD + r"(?:(?:can|could|may|might)\s+(?:i|we)\s+(?:please\s+)?(?:have|get|ask)|"
+    r"i(?:'d| would)?\s+(?:just\s+|really\s+)?(?:want|like|need)|let|have|get)\s+(?P<rest>.+)$",
+    re.I,
+)
+_R_SPLIT = re.compile(r"^(?P<who>.+?)\s+(?:to\s+)?" + _R_VERB + r"\b(?P<ref>.*)$", re.I)
+_R_ADDRESS = re.compile(r"^(?P<who>[^,:;.!?]{3,40})\s*[,:;]\s*(?:please\s+)?" + _R_VERB + r"\b(?P<ref>.*)$", re.I)
+_COMMENT_VERB = re.compile(r"\b(?:comment|weigh in|chime in|react|view|take|thoughts?|opinion)\b", re.I)
+# "this", "that", "my previous question", "the last question", "what I asked": the question asked before.
+_REFERS_EARLIER = re.compile(
+    r"^(?:(?:to|on|about|for|regarding)\s+)?(?:this|that|it|(?:my|the|our)\s+(?:(?:previous|last|earlier|first|"
+    r"original|other)\s+)?(?:question|point|query)|what\s+i\s+(?:just\s+)?(?:said|asked)|what\s+was\s+(?:just\s+)?"
+    r"(?:said|asked)|(?:what|the point)\s+\w+\s+(?:just\s+)?(?:said|made))?(?:\s+(?:please|too|as well|now))?$",
+    re.I,
+)
+# §11.40 (F115): "Can I get the Prioritiser for this meeting?", "Add the Prioritiser", "Bring in the Prioritiser",
+# "Bring the Prioritiser in", "I want the Prioritiser in this meeting".
+_PLACE = r"(?:meeting|discussion|table|boardroom|board\s+room|room|call|conversation|team)"
+_ADD_MEMBER = re.compile(
+    _R_LEAD + r"(?:(?:can|could|may)\s+(?:i|we|you)\s+(?:please\s+)?(?:get|have|bring\s+in|add|invite|call\s+in)|"
+    r"(?:please\s+)?(?:add|bring\s+in|invite|call\s+in|get\s+in)|i(?:'d| would)?\s+(?:just\s+|really\s+)?"
+    r"(?:want|like|need)|let'?s\s+(?:get|have|add|bring\s+in))\s+(?:the\s+|our\s+|an?\s+)?(?P<who>.+?)"
+    r"(?:\s+(?:in|into|to|for|at|on|join(?:ing)?)(?:\s+(?:this|the|our))?\s+"
+    + _PLACE
+    + r"|\s+(?:to\s+)?join(?:\s+us)?)"
+    r"[\s.!?]*$",
+    re.I,
+)
+_ADD_BARE = re.compile(
+    _R_LEAD
+    + r"(?:please\s+)?(?:add|bring\s+in|invite|call\s+in)\s+(?:the\s+|our\s+|an?\s+)?(?P<who>[^.!?,]+?)[\s.!?]*$"
+    r"|" + _R_LEAD + r"(?:please\s+)?(?:bring|get|call)\s+(?:the\s+|our\s+|an?\s+)?(?P<who2>[^.!?,]+?)\s+in[\s.!?]*$",
+    re.I,
+)
+
+
+def respond_words(text: str) -> tuple[str, str, bool] | None:
+    """§11.32: (who, the reference, comment) from a respond request; "comment": a view on what was just said was
+    asked for ("comment on that"). None: not that form. The agent is resolved by the manager."""
+    t = text.strip().replace("\u2019", "'").rstrip(" ?.!")
+    match = _R_FROM.match(t)
+    if match is not None:
+        rest = match["rest"].strip()
+        split = re.match(r"^(?P<who>.+?)\s+(?P<ref>(?:on|about|to|regarding|for)\b.*)$", rest, re.I)
+        who, ref = (split["who"], split["ref"]) if split else (rest, "")
+        comment = bool(re.search(r"\b(?:comment|view|take|input|opinion|thoughts?)\b", t[: match.start("rest")], re.I))
+        return who.strip(" ,"), ref.strip(), comment
+    for form in (_R_HAVE, _R_ADDRESS):
+        found = form.match(t)
+        if found is None:
+            continue
+        if form is _R_ADDRESS:
+            who, ref, verb = found["who"], found["ref"], t[found.end("who") : found.start("ref")]
+        else:
+            split = _R_SPLIT.match(found["rest"].strip())
+            if split is None:
+                continue
+            who, ref = split["who"], split["ref"]
+            verb = found["rest"][split.end("who") : split.start("ref")]
+        return who.strip(" ,"), ref.strip(), bool(_COMMENT_VERB.search(verb))
+    return None
+
+
+def add_words(text: str) -> str | None:
+    """§11.40: the member an add request names ("the Prioritiser for this meeting" -> "Prioritiser"), or None."""
+    t = text.strip().replace("\u2019", "'")
+    match = _ADD_MEMBER.match(t)
+    if match is not None:
+        return match["who"].strip(" ,")
+    bare = _ADD_BARE.match(t)
+    if bare is not None:
+        return (bare["who"] or bare["who2"] or "").strip(" ,") or None
+    return None
+
+
 def heard_talk(text: str) -> str:
     """ "speed to Prioritiser" -> "I want to speak to Prioritiser" (the words, mended; not yet checked for an agent)."""
     mended = _TOO.sub(r"\1 to", _MISHEARD_TALK.sub("speak ", text.strip()))
@@ -302,6 +390,22 @@ FAST_SYSTEM = (
 )
 
 
+def not_at_table(agent: str) -> str:
+    """§11.36: "The Prioritiser isn't at the table yet. I'll bring them in." """
+    name = meet.the(meet.name_of(agent))
+    return f"{name[0].upper()}{name[1:]} isn't at the table yet. I'll bring them in."
+
+
+def bring_in(agent: str) -> str:
+    """§11.40: the owner asked to add a member: "Sure, I'll bring in the Prioritiser." """
+    return f"Sure, I'll bring in {meet.the(meet.name_of(agent))}."
+
+
+def arrival(agent: str) -> str:
+    """§11.36: the one line a member says as it sits down (no full introduction): "Prioritiser here." """
+    return f"{meet.name_of(agent)} here."
+
+
 class Amendment(BaseModel):
     id: str
     run_id: str
@@ -345,6 +449,9 @@ class TurnOutcome(BaseModel):
         default="", description="M7g-2b: the reply is code's closing summary; these are its words said aloud"
     )
     meeting: str | None = Field(default=None, description='M7g-2b: "closed" once the meeting ends (the team leaves)')
+    opening: str = Field(
+        default="", description='§11.36: the agent\'s own first line when it joins the table ("Prioritiser here.")'
+    )
     seats: list[str] | None = Field(
         default=None,
         description="§11.15: the meeting's roster (agent types) seated at the table, from the floor; null outside a "
@@ -1031,6 +1138,11 @@ class ConversationManager:
         command = boardroom.meeting_command(text)
         if self.spec11 and CONTINUE_MEETING.match(plain(text).replace("\u2019", "'")):
             return self.continue_meeting(session.id)
+        if command is None and not self._closing(session):
+            # §11.32, §11.40: who speaks next is the owner's choice, from any state (mid-answer, mid-question).
+            chosen = self._respond(session, text) or self._add_member(session, text)
+            if chosen is not None:
+                return chosen
         if self.spec11 and session.floor.waiting is not None:
             concluded = self._conclude_typed(session, text)
             if concluded is not None:
@@ -1459,6 +1571,103 @@ class ConversationManager:
                 return agent, to[1]
         return None
 
+    def respond_request(self, text: str) -> tuple[str, str, bool] | None:
+        """§11.32 (F107): (agent, the reference, comment) for "I want <agent> to answer", "Can I have <agent> respond to
+        this", "<agent>, respond to that", "Let <agent> answer", "Can I get response from <agent>". None: not one."""
+        words = respond_words(text)
+        if words is None:
+            return None
+        who, ref, comment = words
+        agent = self.agent_named(who)
+        if agent is None:
+            named = self._named_first(who)
+            agent = named[0] if named is not None and not named[1] else None
+        if agent is None or agent == "advisor":
+            return None
+        return agent, ref, comment
+
+    def add_request(self, text: str) -> str | None:
+        """§11.40 (F115): the member an add request names ("Can I get the Prioritiser for this meeting?"), or None."""
+        who = add_words(text)
+        if not who:
+            return None
+        agent = self.agent_named(who)
+        return agent if agent not in (None, "advisor") and agent in REGISTRY and REGISTRY[agent].spawnable else None
+
+    def _earlier_question(self, session: Session) -> str:
+        """The owner's last real question in the conversation (never a talk-to, a respond request, a command or a
+        short reply): what "my previous question", "this" and "that" refer to (§11.32)."""
+        record = self.meeting_record(session.id)
+        turns = [s.text for s in record.talk if s.speaker == "founder"] if record is not None else []
+        if not turns:
+            turns = [t.text for t in session.local.recent() if t.role == "founder"]
+        for said in reversed(turns[:-1] if turns else []):
+            if len(said.split()) < 3 or self.respond_request(said) or self.add_request(said) or talk_target(said):
+                continue
+            if self.talk_request(said) is not None or boardroom.meeting_command(said) is not None:
+                continue
+            if _YES.match(plain(said)) or _NO.match(plain(said)) or by_rules(said) in ("backchannel", "stop"):
+                continue
+            return said
+        return ""
+
+    def _referred(self, session: Session, ref: str, comment: bool) -> str:
+        """§11.32: the question a respond request refers to, for the new agent to answer from the meeting record."""
+        ref = re.sub(r"^(?:to|on|about|regarding|for)\s+", "", ref.strip(" ,.?!"), flags=re.I).strip()
+        earlier = self._earlier_question(session)
+        if ref and not _REFERS_EARLIER.match(ref):
+            return ref if ref.endswith("?") else f"{ref[0].upper()}{ref[1:]}?"  # "hiring 3 people"
+        last = next(
+            (s for s in reversed(session.floor.said) if s[0] not in (HOST_AGENT, "advisor")),
+            None,
+        )
+        if comment and last is not None:
+            what = meet.the(meet.name_of(last[0]))
+            point = f'What do you make of what {what} just said: "{last[1]}"'
+            return f"{point} The question was: {earlier}" if earlier else f"{point}?"
+        return earlier or (f'What do you make of "{last[1]}"?' if last is not None else "What is your view?")
+
+    def _respond(self, session: Session, text: str) -> TurnOutcome | None:
+        """§11.32: a hand-over to answer an earlier question, from any state: the current agent stops at once, the
+        Advisor says "Sure, I'll hand over to <agent>.", and the new agent answers the question referred to."""
+        if not self.spec11:
+            return None
+        request = self.respond_request(text)
+        if request is None:
+            return None
+        agent, ref, comment = request
+        question = self._referred(session, ref, comment)
+        session.asked = None  # whatever was being asked is over: the owner chose who speaks
+        return self.talk_to(session.id, agent, question=question)
+
+    def _add_member(self, session: Session, text: str) -> TurnOutcome | None:
+        """§11.40: "Can I get the Prioritiser for this meeting?" during the discussion: the current speaker stops at the
+        end of the sentence, the member joins the table with one line, and has the floor. Outside a meeting it is not
+        this (before the meeting, "Add the Prioritiser" answers "Anyone else, or fewer?")."""
+        if not self.spec11:
+            return None
+        agent = self.add_request(text)
+        if agent is None:
+            return None
+        floor = session.floor
+        seats = floor.seats()
+        if not floor.in_meeting or seats is None or floor.state is FloorState.CLOSING:
+            return None
+        running = self._running(session)
+        self._drop_previous(session, running, agent)
+        session.asked = None
+        rules = Classified(kind="answerable_now", by="rules")
+        if agent in seats:
+            floor.tap(agent)
+            outcome = self._reply(session, rules, boardroom.hand_over_to(agent), session.run_id)
+            self._say(session, meet.talk_opening(agent), kind="talk", speaker=agent)
+            return outcome.model_copy(update={"talking_to": agent})
+        floor.add_member(agent)
+        floor.tap(agent)
+        outcome = self._reply(session, rules, bring_in(agent), session.run_id)
+        self._say(session, arrival(agent), kind="talk", speaker=agent)
+        return outcome.model_copy(update={"talking_to": agent, "opening": arrival(agent)})
+
     def _talk_to(self, session: Session, text: str) -> TurnOutcome | None:
         """ "I just want to speak to the Financial Analyst" (brief item 3): only that agent comes, says hello in its
         own role, and answers what the founder asks next, as itself. A talk request is never a decision. §11.16: any
@@ -1528,23 +1737,35 @@ class ConversationManager:
         if self.spec11:
             self._drop_previous(session, running, agent)
             meeting = session.floor.in_meeting
+            # §11.36 (F111): an agent who is not at the table is brought in: its seat appears, it says one line, and it
+            # answers in its own voice. Never the Advisor speaking as that agent.
+            seats = session.floor.seats()
+            absent = meeting and seats is not None and agent not in seats and session.floor.add_member(agent)
             # §11.5: the owner's choice always wins, even over raised hands. §11.3: the boardroom is the meeting room.
             # §11.16: whatever the phrasing and whoever held the floor, "Sure, I'll hand over to <agent>." first.
             session.floor.tap(agent)
-            reply = (
-                boardroom.hand_over_to(agent)
-                if meeting
-                else f"{boardroom.hand_over_to(agent)} {meet.to_boardroom(agent)}"
-            )
+            if absent:
+                reply = not_at_table(agent)
+            elif meeting:
+                reply = boardroom.hand_over_to(agent)
+            else:
+                reply = f"{boardroom.hand_over_to(agent)} {meet.to_boardroom(agent)}"
             reply = f"{reply} {boardroom.PAUSED}" if paused else reply
-            update: dict[str, Any] = {"talking_to": agent, "go_to": None if meeting else "boardroom"}
+            opening = arrival(agent) if absent else ""
+            update: dict[str, Any] = {
+                "talking_to": agent,
+                "go_to": None if meeting else "boardroom",
+                "opening": opening,
+            }
             if question:
                 # The question said in the same breath: that agent answers it, after the hand-over line.
                 asked = self._ask_one(session, question)
                 session.local.add("lane", reply)
+                if opening:
+                    self._say(session, opening, kind="talk", speaker=agent)
                 return asked.model_copy(update={**update, "reply": reply, "kind": "answerable_now"})
             outcome = self._reply(session, rules, reply, session.run_id)
-            self._say(session, meet.talk_opening(agent), kind="talk", speaker=agent)
+            self._say(session, opening or meet.talk_opening(agent), kind="talk", speaker=agent)
             return outcome.model_copy(update=update)
         session.floor.talk_to(agent)  # AGENT(x); a pending proposal is paused by the floor itself
         reply = f"{meet.talk_reply(agent)} {boardroom.PAUSED}" if paused else meet.talk_reply(agent)

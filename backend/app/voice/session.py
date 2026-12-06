@@ -479,7 +479,7 @@ class VoiceSession:
             if self.config.spec11 and outcome.talking_to == "advisor":
                 self._resume_agenda()
             await self._say("conversation", outcome.reply, None, None, keep=True, first=True)
-            await self._talk_opening(outcome.talking_to, None)
+            await self._talk_opening(outcome.talking_to, None, outcome.opening)
         elif kind == "left_boardroom":
             self.place = "home"
         if kind == "left_boardroom" and self.config.spec11:
@@ -1088,6 +1088,9 @@ class VoiceSession:
             # with its offer at once.
             ack = outcome.reply or ("" if quiet_start else (ACK_METRIC if lookup else ACK_TEAM))
             await self._say("conversation", ack, None, turn, keep=True, first=True)
+            if outcome.opening and outcome.talking_to:
+                # §11.36: the member who has just sat down says its one line, in its own voice, before it answers.
+                await self._say("conversation", outcome.opening, None, turn, keep=True, speaker=outcome.talking_to)
             self._answer(outcome.run_id, turn)
         elif outcome.reply and outcome.amendment_id:
             # Founder re-test T1, T3: a change is offered at once, in whatever stage the run is, and before any
@@ -1123,7 +1126,7 @@ class VoiceSession:
         elif outcome.reply:
             await self._say("conversation", outcome.reply, outcome.run_id, turn, keep=True, first=True)
             if not outcome.started_run:
-                await self._talk_opening(outcome.talking_to, turn)
+                await self._talk_opening(outcome.talking_to, turn, outcome.opening)
         elif (
             outcome.kind == "backchannel"
             and self.offers.more
@@ -1842,6 +1845,14 @@ class VoiceSession:
         cut = await self._interrupt("skip")
         self._cut = (0.0, [])
         waiting = cut[1:] if was_speaking else cut  # the first is the line being heard: that one goes
+        heard = cut[0] if was_speaking and cut else None
+        if self.config.spec11 and heard is not None and not heard.intro:
+            # §11.40 (F115): one press silences that speaker: the rest of its lines go too, and a one-to-one answer of
+            # its still being prepared is never said. Other speakers' lines (and the agenda's) stay.
+            waiting = [w for w in waiting if w.speaker != heard.speaker or w.intro]
+            run = self.manager.orchestrator.runs.get(heard.run_id) if heard.run_id else None
+            if heard.lane == "answer" and run is not None and getattr(run, "solo", None) == heard.speaker:
+                self._stopped.add(run.run_id)
         for s in waiting:
             s.epoch = self.epoch
             self._says.put_nowait(s)
@@ -1983,11 +1994,12 @@ class VoiceSession:
         team = [m.type for m in plan.team] if plan is not None and len(plan.team) >= 2 else ROSTER
         await self._introduce(team, run.run_id if run is not None else None, full=True, turn=turn)
 
-    async def _talk_opening(self, agent: str | None, turn: TurnMetric | None) -> None:
+    async def _talk_opening(self, agent: str | None, turn: TurnMetric | None, opening: str = "") -> None:
         """M7g-2a (brief item 3): the agent the founder asked for opens in its own role and voice, after the Advisor's
-        "Sure, here's the Financial Analyst." (the code review found the opening could come first)."""
+        "Sure, here's the Financial Analyst." (the code review found the opening could come first). §11.36: a member
+        who has just joined the table says only its one line ("Prioritiser here.")."""
         if agent and agent != HOST and agent != "advisor":
-            await self._say("conversation", talk_opening(agent), None, turn, keep=True, speaker=agent)
+            await self._say("conversation", opening or talk_opening(agent), None, turn, keep=True, speaker=agent)
 
     def _intro_playing(self) -> bool:
         """An introduction is being said or waits to be said."""

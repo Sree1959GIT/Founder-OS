@@ -39,6 +39,12 @@ export interface IntroState {
   introducing: boolean;
 }
 
+/** §11.36 (F111): an agent who is speaking but has no seat yet (brought into the meeting) sits down at once. */
+function withSpeaker(seats: Seat[], speaker: string): Seat[] {
+  if (!speaker || speaker === "advisor" || seats.some((s) => s.type === speaker)) return seats;
+  return [...seats, { id: speaker, type: speaker, name: memberOf(speaker).name, status: { text: "speaking", tone: "working" } }];
+}
+
 function seatsOf(
   run: RunView | null,
   decision: RunView | null,
@@ -527,10 +533,10 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
   // §11.15 (F79): seats come from the floor's roster; after close (no roster) the full roster shows again.
   const closed = Boolean(state.meetingClosed);
   const all = seatsOf(run, decision, closed ? null : state.seats, voiceSpeaking, intro);
-  const seats = all.seats;
-  // M7g-1: the voice speaks as whoever says the line: its "Speaking" tag and stop sit under that face (the Advisor's
-  // when the speaker has no seat).
-  const speakerSeat = seats.find((s) => s.type === voice.speaker.id)?.id ?? "advisor";
+  const seats = withSpeaker(all.seats, voiceSpeaking && !intro.introducing ? voice.speaker.id : "");
+  // M7g-1: the voice speaks as whoever says the line: its "Speaking" tag and stop sit under that face. MEETING_SPEC
+  // §11.36 (F111): an agent who speaks always has its own seat; the Advisor's face is never lit for another agent's line.
+  const speakerSeat = seats.find((s) => s.type === voice.speaker.id)?.id ?? (voice.speaker.id === "advisor" ? "advisor" : null);
   const introduced = intro.introducing ? seats.find((s) => s.type === voice.joined[voice.joined.length - 1])?.id : undefined;
   const voiceSeat = voiceSpeaking ? speakerSeat : null;
   // MEETING_SPEC §11.4: a face is highlighted only while its line is heard (playback), never while one is prepared.
