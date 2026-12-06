@@ -11,7 +11,18 @@
 - **Review:** every PR must pass the 4 gates in "Review gates" below
 - **Last updated:** 2026-12-05 evening (MEETING_SPEC §11.20–11.24 built; PR #21 updated)
 
-## Current session (MEETING_SPEC §11.20–11.24, founder test 5 Dec on 35f54e3; started 2026-12-05 17:14 UTC, branch `claude/sweet-bell-2u1i4m`)
+## Current session (MEETING_SPEC §11.25–11.31, founder test 6 Dec on f006bd7; started 2026-12-06 06:38 UTC, branch `claude/sweet-bell-2u1i4m`)
+Founder test: simulator clean, but the real app still ran legacy paths beside the floor (team introduced on Home, "once this run finishes" + queued-question card during a run, "I held the team back", "Anyway, shall I bring in the team?", "speed to Prioritiser" became a decision); the Advisor echoes and reads out text instead of conversing.
+- [ ] 1. Priority 1: remove every legacy path that bypasses the floor with VOICE_SPEC11 on (listed below as removed); 11.25 "Let's go to the boardroom." + navigation before any agent line; 11.26 talk-to during a run answered at once
+- [ ] 2. Priority 2: 11.31 the Advisor converses (explore → confirm intent → "Want a deeper look?"); spoken lines stripped of lists, markdown, source tags, internal notes; G33
+- [ ] 3. 11.27 restart a meeting; 11.28 STT (1.2 s pause, heard text editable, fuzzy talk-to); 11.29 Prioritiser voice, loudness
+- [ ] 4. 11.30 Playwright for 11.25; simulator messy scripts, own workspace, waits for the addressed agent; "Close the meeting" acknowledged within 1 s
+- [ ] 5. Full checks, self-review, HANDOVER Windows checklist, PR #21 description, CI
+
+### Progress log
+- 06:38 Oriented. Root cause of "team introduced on Home": with team approval ON, `VoiceSession._voice_command` approved the team itself ("Running it now.") without the manager, so no `go_to`, and the "Team: …" narration then ran the intros on Home.
+
+## Earlier session (MEETING_SPEC §11.20–11.24, founder test 5 Dec on 35f54e3; started 2026-12-05 17:14 UTC, branch `claude/sweet-bell-2u1i4m`)
 Founder test: one-to-one questions started a new run ("Team: Devil's Advocate.") with no meeting context, so "repeat what you said" gave "I don't know; I'd need a leading option"; "I want to hire five people in Dubai" replaced the whole meeting. Root fix: ONE meeting record (built on `Floor.snapshot()` and `Charter.as_dict()`) is the context every agent turn reads, persisted per workspace so §8/G11 can build on it next. The floor stays the only owner of who speaks.
 - [x] 1. 11.20 `MeetingRecord` (charter, findings with figures and sources, challenge and replies, options and leading option, last ~10 turns); every in-meeting agent turn reads it; one-to-one answers are turns inside the meeting (no "Team: …"); "repeat what you said" / "what did X say?" answered from the record
 - [x] 2. 11.21 related follow-ups stay in the meeting (scenario by the right agent, same team seated, no new proposal); a clearly different decision gets "That's a new question. Shall we finish Dubai first, or park it and start this one?"
