@@ -127,6 +127,7 @@ async def test_g34_you_didnt_take_me_to_the_boardroom_always_navigates(finance: 
             mark = len(wire.messages)
             await say(session, words)
             await wait_for(lambda m=mark: any(moved(x) for x in wire.messages[m:]), 10)
+        await wait_for(lambda: meet.TO_BOARDROOM in texts(wire), 10)  # go_to is sent before the line
         assert meet.TO_BOARDROOM in texts(wire)  # said once (never the same line twice in a row)
         assert not any(DEEPER in t for t in texts(wire))  # never a decision question
     finally:
