@@ -9,7 +9,7 @@
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
 - **Next milestone:** M7g-2a "the conversation" is DONE on `claude/fervent-hawking-1y6uwi` ([Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20), AWAITING the founder's Medium gate: checklist "Windows verification checklist (M7g-2a)" below). Then M7g-2b "the meeting" (Major gate), then M7c. M7g-1 PASSED its Medium gate (2026-12-02, [Sree1959GIT/Founder-OS#19](https://github.com/Sree1959GIT/Founder-OS/pull/19) merged). M7b is ACCEPTED (Major gate 2026-12-02). v1 (M0–M6) is ACCEPTED and tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-12-03 07:25 UTC (M7g-2a fix round after the founder's re-test of 3 Dec: F51, F52, F53, F48 and answers 1–2; awaiting re-test R1–R6 plus A5, A8, A9, A10)
+- **Last updated:** 2026-12-06 (founder feedback 12.11 federated brains and 12.12 sounds like a person recorded in PRD §12, §8, F2 and the M7g-2 brief; see "New founder feedback (6 Dec)"). PR #20 (M7g-2a and its fix round) is merged into `main`; the re-test result R1–R6, A5, A8–A10 is not recorded here yet.
 
 ## Current session (M7g-2a fix round, 2026-12-03 06:50 UTC, same branch; M7g-2b NOT started)
 Founder re-test of 3 Dec: A3, A6, A7 pass; Meet the team no longer starts twice. Fixed, each with tests:
@@ -54,6 +54,7 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 | M7g-1 | The meeting comes alive: name and pronunciation, opening greeting, one-by-one intros, a voice per agent, Join in, face strip in the LIVE bar, F35, F40 | DONE (merged, PR #19; Medium gate PASSED 2026-12-02) | Brief `docs/design/M7G_BRIEF.md`. G3 partly (F44 → M7g-2a), G7 partly (F49 → M7g-2b) |
 | M7g-2a | The conversation: start from Home (F45), explore → intent → agree the team, talk to one agent (F46), natural speech (F37), one voice at a time (F48), ask the name once (F44), reset_demo keeps profile and AI model (F42), Join in restores the mic mode | DONE (PR open, AWAITING the Medium gate) | Brief `docs/design/M7G2_BRIEF.md` §M7g-2a. Medium gate. Checklist A1–A10 below |
 | M7g-2b | The meeting: agents report their own findings, the Advisor moderates, one challenge round, closing the meeting (F50), resume (F47, F49), F38, F39, F41, F43 | NOT STARTED | Brief `docs/design/M7G2_BRIEF.md` §M7g-2b. Major gate; the Members Beta sign-off moves to after M7f |
+| M7g-2c | Federated brains (12.11): one brain per agent in `vault/<ws>/agents/<agent>/`, own brain → shared vault → research only gaps, the Advisor's brain = vault + summary of every agent's brain, one swappable retrieval interface | PROPOSED (founder to confirm place and tier; Medium proposed) | PRD §12 12.11, F2; brief "Founder additions (6 Dec)" |
 | M7g-3 | Parked: richer agent-to-agent debate, short interjections, Quick/Thorough with time estimate, Geopolitical Analyst | PARKED (may move after the beta) | See "Parking lot" |
 | M7c | Invite login and per-member encrypted workspaces | NOT STARTED | |
 | M7d | Oracle Cloud Always Free Arm VM deploy behind Cloudflare HTTPS | NOT STARTED | |
@@ -161,6 +162,11 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 - **F49.** After a Join in she resumes "As I was saying, …"; if the subject changed: "Shall I finish the summary, or move on?" (G7 partly). → **M7g-2b**
 - **F50.** Closing the meeting: "Let's end the discussion" / "Wrap up" / Close meeting; a 2–3 sentence summary, memo or keep open, the agents leave. → **M7g-2b**
 
+## New founder feedback (6 Dec), with proposed target
+- **12.12 Sounds like a person, not a script (PRIORITY).** Quoted lines in the PRD and briefs are examples, not wording. Except a few fixed lines ("Thank you, everyone.", the cost check-in, safety lines), every Advisor and agent line is generated from the situation: short turns, contractions, varied acknowledgements, reacting first, never the same phrasing twice in a meeting, the name used sparingly, light warmth and humour, graceful mishearing ("Sorry, I think I misheard. Did you mean the Dubai office?"). One short style guide in `backend/app/agents/prompts/` drives generation; speech streams sentence by sentence. Tests: no line repeated across a scripted meeting; no spoken line equals a §1–11 example unless fixed. Note: many M5–M7g-2a tests assert exact Advisor strings; they will need to assert intent/fixed lines instead. → **M7g-2b** (proposed)
+- **12.11 router example.** "Can I have somebody else talk to me?" → clarify "Sure. Who would you like to hear from?" (never a decision question). → **M7g-2b** (proposed)
+- **12.11 Federated brains.** Agent brains in `vault/<ws>/agents/<agent>/`; own brain first, then the shared vault, research only for gaps; the Advisor's brain is the whole vault plus a summary of every agent's brain; one retrieval interface with a fake (WeKnora could be swapped in later; adopting it is a separate decision). → **M7g-2c** (proposed)
+
 ## Parking lot
 Once a brief is locked, new founder ideas go here unless they block the gate.
 - (M7g-3) Richer multi-turn agent-to-agent debate.
@@ -192,6 +198,7 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - Join in resumes the whole cut line (prefixed "As I was saying, "), not the exact word it stopped on.
 
 ## Open questions for founder
+- **(12.11 / 12.12, 6 Dec) Where do they go?** Proposed: 12.12 and the clarify example join M7g-2b (it is already a Major session, so 12.12 makes it bigger; the alternative is a separate M7g-2b2 "natural speech" right after it); federated brains become M7g-2c (Medium) after M7g-2b and before M7c. Confirm, or reorder.
 - **(F8) Answering the slow-agent offer by voice.** The offer is spoken, but the answer is by button only ("Continue on Qwen on our server" / "Keep waiting"). Saying "continue on Qwen" would need a new turn type in the lane's classifier; worth it in M7b with the Boardroom, or now?
 - **(F12) "Cost nothing" aloud.** An all-Qwen decision shows "This decision cost nothing…" but does not say it, so the spoken flow stays short. Say if you want it spoken too.
 - **(M7h) Gate tier.** Recorded as Medium (proposed). Confirm.
