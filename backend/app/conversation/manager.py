@@ -3290,7 +3290,7 @@ class ConversationManager:
 
                 found = AgentBrain(root, agent).relevant(question, k=3)
                 # an earlier one-word answer ("OK.") saved in its brain is not a finding to repeat
-                kept = [f for f in found if len(re.findall(r"[a-z]+", _finding(f.text).lower())) >= 4]
+                kept = [f for f in found if len(re.findall(r"[a-z]+", _finding(f.text).lower())) >= 3]
                 if kept:
                     when = f" on {kept[0].date}" if kept[0].date else ""
                     return f"Last time{when} I found this: {_finding(kept[0].text)[:200]}"

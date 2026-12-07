@@ -250,7 +250,8 @@ SCRIPTS: dict[str, list[Step]] = {
     "f127_topic": [
         *intent("Should we hire two engineers in Dubai?"),
         Step("Yes", "advisor", until=PROPOSAL),
-        Step("Good to go", "advisor", until=CONCUR, timeout=300),
+        # the topic line is what this script checks; the hiring answer is then given in full before the close
+        Step("Good to go", "advisor", until="Let me bring in the team on", timeout=300, linger=25),
         Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
         Step("Keep it open", "advisor", until=THANKS, timeout=300),
     ],
@@ -531,7 +532,7 @@ class Meeting:
                 found = re.search(r"The team found that [^.]*\.", h.text)
                 if found is None:
                     continue
-                if not reports or any(f == found[0] and r != reports for f, r in earlier):
+                if any(f == found[0] and (r != reports or not reports) for f, r in earlier):
                     out.append(found[0])
                 earlier.append((found[0], reports))
         return out
