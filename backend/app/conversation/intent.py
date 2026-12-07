@@ -216,13 +216,25 @@ _KEEP_ONLY = re.compile(r"\b(?:just|only|solely)\b", re.I)
 _REMOVE = re.compile(r"\b(?:without|drop|remove|leave out|no need for|not the|minus|skip)\b", re.I)
 
 
+_CORRECTION = re.compile(
+    r"^(?:no|nope|not quite|not really|not exactly|actually|rather|sorry|well)\b|\bit'?s (?:about|more about|really)\b"
+    r"|\bnot (?:an?|the) \w+[.!]?$",
+    re.I,
+)
+
+
 def mend(u: Understood, text: str, state: TurnState, find: Callable[[str], str | None]) -> Understood:
     """F116 (local model 59/68): what a smaller model leaves out, filled from the owner's own words.
 
     - talk_to or repeat with no agent: the agent the turn names (`find`, the fuzzy name matching of 11.28).
     - A team is proposed and not yet agreed: a named agent ("Just the Financial Analyst") changes the team; it is not
       a talk-to. "just/only" keeps that one, "without/drop" removes it, anything else adds it.
+    - F123: while she is confirming what the decision is, a correction ("Not quite, it's about two engineers, not an
+      office.") is confirm_intent with the corrected words, never a new decision.
     """
+    confirming = state.asked == "intent" and not state.in_meeting
+    if u.action == "new_decision" and confirming and _CORRECTION.search(text.strip()):
+        return u.model_copy(update={"action": "confirm_intent", "decision": u.decision or text.strip()})
     if u.action not in ("talk_to", "repeat"):
         return u
     agent = u.agent or find(text) or ""

@@ -502,8 +502,9 @@ def meeting_lines(
     if getattr(result, "status", "done") != "done" or frame is None:
         return []
     people = reporters(result)
-    if len(people) < 2:
-        return []
+    seated = [a for a in getattr(result, "agents", []) or [] if a.type not in SEATED_NOT_REPORTING]
+    if len(people) < 2 and len({a.type for a in seated}) < 2:
+        return []  # F129: two or more at the table always get the round, even when none has a finding
     currency = _currency(result)
     lines: list[Line] = []
     if open_line:
@@ -571,6 +572,7 @@ def closing_summary(result: Any) -> list[str]:
         s
         for s in spoken.lead
         if not s.startswith(("My proposal", "The trade-off", "Part of this", "The costs are", "One warning"))
+        and len(_words(s)) >= 4  # F125: a bare "OK." from the model is not a finding to sum up
     ]
     lines: list[str] = []
     if findings:
@@ -703,11 +705,16 @@ def agenda_lines(
     team = [a.type for a in people]
     target = (owner_of(challenged[0], team) or team[0]) if challenged else None
     followed = False
+    reported: list[str] = []  # F120: a sentence an earlier agent reported is never said again by the next one
     for i, agent in enumerate(people):
         call = f"{agent.name}, what do we know?" if i == 0 else f"{agent.name}?"
         lines.append(Line(HOST, call, "call"))
-        report = " ".join(finding(agent, currency))
+        own = [x for x in finding(agent, currency) if not repeats(x, reported)]
+        reported.extend(finding(agent, currency))
+        report = " ".join(own) or nothing_because(agent)
         hand = "devils_advocate" if agent.type == target else None
+        if hand is not None and repeats(challenged[0], reported):
+            hand = target = None  # F120: its challenge was already said: it speaks in the round instead (F129)
         spoken = _said(report, currency)
         card = presenter_card(agent, f"{report} {spoken}")
         lines.append(Line(agent.type, report, "report", spoken, hand=hand, card=card))
@@ -759,6 +766,7 @@ NOTHING_BECAUSE = {
     "people_ops": "Nothing from me yet; I'd need the roles and salaries you have in mind.",
 }
 NOTHING_FAILED = "I couldn't finish my part in time, so I've nothing solid to add yet."
+NOTHING_NEW = "Nothing new from me beyond what I said earlier."  # F128: asked again, all its findings said
 NOTHING_DEFAULT = "Nothing from me on this yet; I'd need more data to say something useful."
 
 

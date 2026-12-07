@@ -176,7 +176,7 @@ def remember_result(vault: Any, agent: str, question: str, result: Any) -> None:
         text = str(getattr(result, "text", "") or "")
         sources = [c.path for c in getattr(result, "citations", []) or []]
         needs = [m["need"] for m in _NEED.finditer(text)]
-        if text and not needs:
+        if len(re.findall(r"[A-Za-z]+", text)) >= 4 and not needs:  # F128: a bare "OK." is not a finding
             brain.add_found(question, text, sources)
         brain.note_missing(needs)
     except OSError as exc:

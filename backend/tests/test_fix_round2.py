@@ -5,6 +5,7 @@ Each test failed on 34e7e41."""
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -370,3 +371,59 @@ async def test_f121_how_is_it_going_after_the_limit_gets_the_switch_once_and_an_
         assert "On it." not in texts(wire)[mark:]
     finally:
         await session.close()
+
+
+def test_f128_a_bare_ok_is_never_kept_or_repeated_as_a_finding(tmp_path: Any) -> None:
+    from types import SimpleNamespace
+
+    from app.conversation.manager import _finding
+    from app.knowledge.brains import AgentBrain, remember_result
+
+    vault = SimpleNamespace(root=tmp_path, settings=None)
+    brain = AgentBrain(tmp_path, "devils_advocate")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("app.knowledge.brains.enabled", lambda v: True)
+        mp.setattr(AgentBrain, "of", staticmethod(lambda v, a: brain))
+        remember_result(vault, "devils_advocate", "Your take?", SimpleNamespace(text="OK.", citations=[]))
+    assert not brain.found()
+    assert _finding("OK. Sources: the books") == "OK."
+
+
+def test_f125_a_bare_ok_is_never_summed_up_as_what_the_team_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(boardroom, "summarise", lambda result: SimpleNamespace(lead=["OK."]))
+    monkeypatch.setattr(boardroom, "leading_option", lambda result: None)
+    lines = boardroom.closing_summary(SimpleNamespace(verification=None, assumptions_to_confirm=0))
+    assert not any(line.startswith("The team found that") for line in lines)
+
+
+def test_f120_the_findings_round_never_repeats_a_sentence_another_agent_reported() -> None:
+    from types import SimpleNamespace
+
+    caveat = "Costs only; no new revenue is assumed."
+
+    def agent(kind: str, name: str, text: str) -> Any:
+        return SimpleNamespace(type=kind, name=name, status="done", text=text, summary=text, figures=[], citations=[])
+
+    people = [
+        agent("librarian", "Librarian", caveat),
+        agent("regulatory_tax", "Regulatory & Tax", f"{caveat} Check the licence rules with an adviser first."),
+    ]
+    advocate = agent("devils_advocate", "Devil's Advocate", caveat)
+    frame = SimpleNamespace(subject="Dubai office", currency="USD", options=[])
+    result = SimpleNamespace(agents=[*people, advocate], decision_frame=frame, status="done", verification=None)
+    lines = boardroom.agenda_lines(result, open_line=False)
+    said = [line.text for line in lines if line.speaker != HOST]
+    assert sum(caveat in t for t in said) == 1, said
+    assert any(line.speaker == "devils_advocate" for line in lines)  # F129: it still speaks in the round
+
+
+def test_f128_an_agent_that_said_why_it_has_nothing_never_says_the_same_line_again(finance: Any) -> None:
+    _session, _wire, manager, _voices = golden(finance, "always")
+    sid = manager.session(None).id
+    nothing = boardroom.NOTHING_BECAUSE["devils_advocate"]
+    assert manager.own_answer(sid, "devils_advocate", "Your take?") == nothing
+    record = SimpleNamespace(talk=[SimpleNamespace(speaker="devils_advocate", text=nothing)])
+    manager.meeting_record = lambda session_id: record
+    assert manager.own_answer(sid, "devils_advocate", "Your take?") == boardroom.NOTHING_NEW

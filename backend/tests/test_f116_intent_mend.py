@@ -80,6 +80,8 @@ def weak_model(rows: list[dict[str, Any]]) -> FakeProvider:
             agent = ""
         if action == "change_team" and said.startswith("Just"):
             action = "talk_to"
+        if said.startswith("Not quite"):
+            action = "new_decision"  # F123 (7 Dec): a correction while she confirms, read as a new decision
         if said in ("Come again?", "Is it time to let the contractors go?"):
             action = "clarify"
         return json.dumps({"action": action, "agent": agent, "reply": "", "confidence": 0.9})
@@ -108,3 +110,27 @@ async def test_the_apps_understanding_step_mends_a_weak_models_answers(finance: 
     manager.router.pick = lambda: weak
     report = await evaluate(manager.router, rows)
     assert report.correct == report.total, report.lines()
+
+
+# --- F123 (founder test 7 Dec on 34e7e41): a correction while she confirms is confirm_intent -----------------------
+CONFIRMING = TurnState(place="home", asked="intent", decision="Should we open an office in Dubai?")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Not quite, it's about two engineers, not an office.",
+        "No, it's about hiring two engineers.",
+        "Actually it's about the Riyadh lease.",
+    ],
+)
+def test_f123_a_correction_while_confirming_is_confirm_intent(text: str) -> None:
+    got = mend(Understood(action="new_decision"), text, CONFIRMING, named_in)
+    assert got.action == "confirm_intent"
+    assert got.decision
+
+
+def test_f123_a_new_decision_in_a_meeting_stays_a_new_decision() -> None:
+    meeting = TurnState(place="boardroom", in_meeting=True, decision="Dubai office")
+    got = mend(Understood(action="new_decision"), "Should we change our pricing in the UK?", meeting, named_in)
+    assert got.action == "new_decision"

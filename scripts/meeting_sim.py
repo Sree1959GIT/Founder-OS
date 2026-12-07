@@ -43,6 +43,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -54,6 +55,7 @@ CONCUR = "Do you agree with the findings, or should we look into something?"
 DECIDE = "Would you like to decide, ask more, or park it?"
 CLOSE_ASK = "Shall I write the memo, or keep this open for later?"
 THANKS = "Thank you, everyone."
+CLOSING = "Thanks, let's close."  # §11.43: the closing has started
 RECOVERY = "I lost my thread"  # F117/F118: the Advisor's line when a turn failed inside the backend
 # F117/F118: in the backend's log, a turn that failed (recovered or not) or a brain layer left out.
 LOG_ERRORS = ("Owner turn failed", "Voice turn failed", "Voice task failed", "layer failed", "brain failed")
@@ -171,7 +173,7 @@ SCRIPTS: dict[str, list[Step]] = {
         *intent("Should we open an office in Dubai?"),
         Step("Yes", "advisor", until=PROPOSAL),
         Step("Add the Prioritiser", "advisor", until="Let's go to the boardroom"),
-        Step("You didn't take me to the boardroom", "advisor", until="Let's go to the boardroom"),
+        Step("You didn't take me to the boardroom", "advisor", until="boardroom"),
         Step("speed to Prioritiser", "prioritiser"),
         Step("What should we do first?", "prioritiser"),
         Step("I want to speak to the", "financial_analyst", then="Financial Analyst"),
@@ -248,7 +250,7 @@ SCRIPTS: dict[str, list[Step]] = {
     "f127_topic": [
         *intent("Should we hire two engineers in Dubai?"),
         Step("Yes", "advisor", until=PROPOSAL),
-        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("Good to go", "advisor", until=CONCUR, timeout=300),
         Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
         Step("Keep it open", "advisor", until=THANKS, timeout=300),
     ],
@@ -453,7 +455,11 @@ class Meeting:
             if i and key == " ".join(heard[i - 1].text.lower().split()):
                 out.append(f"twice in a row: {h.text}")
             elif key in seen and len(key.split()) > 4 and not h.text.startswith(ASKED_AGAIN):
-                out.append(f"said again: {h.text}")
+                before = heard[seen[key]]
+                # §11.42: the owner spoke over it, so the line is said again from its start once the turn is answered
+                spoken_over = any(before.at <= t < before.ends for t, _ in self.turns)
+                if not spoken_over:
+                    out.append(f"said again: {h.text}")
             seen[key] = i
         return out
 
@@ -493,12 +499,19 @@ class Meeting:
         return out
 
     def after_close(self) -> list[str]:
-        """§11.43: after "Thank you, everyone." nothing is said until the owner speaks again."""
+        """§11.43: after "Thank you, everyone." nothing is said until the owner speaks again; once the closing has
+        started ("Thanks, let's close."), the agenda is over: no agent's finding, no objective, no call on an agent."""
         heard, out = self.said(), []
         for i, h in enumerate(heard):
             if THANKS in h.text:
                 stop = self.next_turn(h.got)
                 out += [f"{x.speaker}: {x.text}" for x in heard[i + 1 :] if x.got < stop]
+            elif h.speaker == "advisor" and h.text.startswith(CLOSING):
+                ended = next((j for j in range(i + 1, len(heard)) if THANKS in heard[j].text), len(heard))
+                for j in range(i + 1, ended):
+                    x = heard[j]
+                    if x.text.startswith("Our objective:") or AGENDA.search(x.text) or self._called(heard, j):
+                        out.append(f"{x.speaker}: {x.text}")
         return out
 
     @staticmethod
@@ -599,27 +612,26 @@ class Meeting:
         return out
 
     def caveats(self) -> list[str]:
-        """F120: a caveat (any sentence) said twice: within one line, or by the same speaker again in the findings
-        round, also in other words ("Costs only; no new revenue is assumed")."""
+        """F120: in the findings round (up to "Do you agree with the findings…?"), a caveat (any sentence) presented
+        again: within one line, or by anyone called on, also in other words ("Costs only; no new revenue is assumed").
+        A one-to-one answer the owner asked for may come back to a finding."""
         heard, out = self.said(), []
         for start, end in self.rooms():
-            spoken: dict[str, list[set[str]]] = {}
-            for h in heard[start : end + 1]:
-                if h.speaker == "advisor" and AGENDA.search(h.text):
-                    if h.text.endswith(CONCUR):
-                        spoken = {}  # the round is over: later answers may come back to a point
-                    continue
-                mine = spoken.setdefault(h.speaker, [])
-                lines = spoken.setdefault(f"{h.speaker}:lines", [])  # type: ignore[arg-type]
-                if h.text.startswith(ASKED_AGAIN) or h.text in lines:
-                    continue  # a whole line again is a loop (counted there), or the owner asked again
-                lines.append(h.text)  # type: ignore[arg-type]
+            spoken: list[set[str]] = []
+            lines: set[tuple[str, str]] = set()
+            for j in range(start, end + 1):
+                h = heard[j]
+                if h.speaker == "advisor" and h.text.endswith(CONCUR):
+                    break  # the round is over: later answers may come back to a point
+                if not self._called(heard, j) or (h.speaker, h.text) in lines:
+                    continue  # only what the round presents; the same speaker's whole line again is a loop
+                lines.add((h.speaker, h.text))
                 for sentence in re.split(r"(?<=[.!?])\s+", h.text):
                     key = _content(sentence)
-                    if len(key) >= 3 and any(_similar(key, k) for k in mine):
+                    if len(key) >= 3 and any(_similar(key, k) for k in spoken):
                         out.append(f"{h.speaker}: {sentence!r}")
                     elif len(key) >= 3:
-                        mine.append(key)
+                        spoken.append(key)
         return out
 
     def silent_seats(self) -> list[str]:
@@ -735,7 +747,11 @@ async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake
             # §11.28: with end of speech at about 1.2 s, two sentences said with a short pause are one turn.
             words = f"{step.say} {step.then}".strip() if step.then else step.say
             await ws.send(json.dumps({"type": "text", "text": words}))
-            ok = await wait_step(m, step, mark, settle)
+
+            async def say(text: str) -> None:
+                await ws.send(json.dumps({"type": "text", "text": text}))
+
+            ok = await wait_step(m, step, mark, settle, say)
             if step.linger:
                 await asyncio.sleep(step.linger)
             if not ok:
@@ -768,11 +784,20 @@ def answers(h: Heard, expect: str) -> bool:
     return h.speaker == expect and not h.text.startswith(ACKS)
 
 
-async def wait_step(m: Meeting, step: Step, mark: int, settle: float) -> bool:
-    """Until the expected line (or the expected speaker, then `settle` s of quiet), within the step's timeout."""
+CLOSE_CHOICE = "finish the point, or stop now?"  # §5: "Close the meeting" said while an agent speaks
+
+
+async def wait_step(m: Meeting, step: Step, mark: int, settle: float, answer: Any = None) -> bool:
+    """Until the expected line (or the expected speaker, then `settle` s of quiet), within the step's timeout. Asked
+    "Shall I let <agent> finish the point, or stop now?" on the way, the owner says "Stop now" (`answer`)."""
     deadline = time.monotonic() + step.timeout
+    chose = False
     while time.monotonic() < deadline:
         after = m.heard[mark:]
+        if answer is not None and not chose and any(h.text.endswith(CLOSE_CHOICE) for h in after):
+            chose = True
+            m.turns.append((m.now(), "Stop now"))
+            await answer("Stop now")
         if step.until is not None:
             if any(step.until in h.text for h in after):
                 if step.at_once:

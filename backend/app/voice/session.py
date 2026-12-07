@@ -1893,7 +1893,7 @@ class VoiceSession:
             if turn is None:
                 self._model_noticed = True
                 new = self._greeting_first(item)
-            elif not text.rstrip().endswith("?"):
+            elif "?" not in text and not _asks_owner(item):
                 self._model_noticed = True
                 notice = dataclasses.replace(item, text=self.model_notice(), spoken="", offer=None, change=None)
                 new = [item, notice]

@@ -29,3 +29,16 @@ describe("F118 the card rule: voice on versus typed", () => {
     expect(answerCard({ run_id: "r3", seats: null }, true)).toBe(true);
   });
 });
+
+// F118 again (founder test 7 Dec on 34e7e41, live path): a spoken turn during the meeting whose outcome carries no
+// seats (a restarted meeting, a turn mid-agenda) still gets no card: the table is seated, or this is the boardroom.
+describe("F118 the live path: the table already seated", () => {
+  it("with the voice on, a run started while the table is seated gets no card, even without seats in the outcome", () => {
+    expect(answerCard({ run_id: "r6", started_run: true }, true, ["financial_analyst", "market_scout"])).toBe(false);
+    expect(answerCard({ run_id: "r7", started_run: true }, true, null, true)).toBe(false);
+  });
+  it("on Home with nobody seated the card stays; typed, it always stays", () => {
+    expect(answerCard({ run_id: "r8", started_run: true }, true, null, false)).toBe(true);
+    expect(answerCard({ run_id: "r9", started_run: true }, false, ["financial_analyst"], true)).toBe(true);
+  });
+});

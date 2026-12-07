@@ -357,8 +357,16 @@ export function inMeeting(data: Record<string, unknown>): boolean {
  * F118: whether a newly started run gets an "Advisor answer" card in the conversation. With the voice on, a meeting run
  * is presented at the table by its agents, so it gets none; typed (voice off), the card is where its answer is read.
  */
-export function answerCard(outcome: Record<string, unknown>, voiced: boolean): boolean {
-  return !(voiced && inMeeting(outcome));
+export function answerCard(
+  outcome: Record<string, unknown>,
+  voiced: boolean,
+  seated: string[] | null | undefined = null,
+  boardroom = false,
+): boolean {
+  // F118 again (7 Dec, live): an outcome may carry no seats (a restarted meeting, a turn mid-agenda), so the table
+  // already seated, or the boardroom page itself, also makes it a meeting run.
+  const atTable = inMeeting(outcome) || (Array.isArray(seated) && seated.length > 0) || boardroom;
+  return !(voiced && atTable);
 }
 
 function sameSeats(a: string[] | null | undefined, b: string[] | null): boolean {
@@ -766,7 +774,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             title = offered && offered.role === "queued" ? offered.text : clean;
           }
         }
-        const card = answerCard(outcome as unknown as Record<string, unknown>, voiced);
+        const card = answerCard(
+          outcome as unknown as Record<string, unknown>,
+          voiced,
+          seatsIn(outcome as unknown as Record<string, unknown>) ?? stateRef.current.seats,
+          !onHome(),
+        );
         if (startedRun && outcome.run_id) follow(outcome.run_id, title, card);
     },
     [follow],

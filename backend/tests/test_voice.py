@@ -195,6 +195,7 @@ async def test_push_to_talk_metric_question_is_acknowledged_then_answered(financ
         "starts_in_ms": 0,
         "hand": None,
         "gives": None,
+        "kind": "",
     }
     assert any("runway" in m["text"].lower() and m["lane"] == "answer" for m in says)
     assert wire.audio and stt.heard[0] > IN_RATE  # the whole fixture reached the STT

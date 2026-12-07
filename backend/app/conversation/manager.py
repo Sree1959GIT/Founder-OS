@@ -361,6 +361,12 @@ UNNAMED = frozenset(
 )
 
 
+def _finding(text: str) -> str:
+    """A brain entry's own words: without its "<agent>: " label and its "Sources: …" tail."""
+    words = re.split(r"\s*\bSources?:", text, maxsplit=1)[0]
+    return words.split(": ", 1)[-1].strip()
+
+
 def unnamed_talk(text: str) -> bool:
     """§11.44 (F126): a talk-to request that names nobody ("I want to speak to the", "Can I talk to someone")."""
     who = talk_target(text.strip().replace("\u2019", "'"))
@@ -734,6 +740,7 @@ class ConversationManager:
         # `limit_clear_s` she may offer once to switch back. (provider label, when it started)
         self.local_since: tuple[str, float] | None = None
         self.limit_clear_s = LIMIT_CLEAR_S
+        self._own_said: dict[tuple[str, str], set[str]] = {}  # F128: findings an agent has given as its own answer
         self.limit_announced: set[str] = set()  # meetings told of the switch (once each)
         self.limit_offered: set[str] = set()  # meetings offered the switch back (once each)
         self.clock: Callable[[], float] = time.monotonic
@@ -3266,20 +3273,32 @@ class ConversationManager:
             leading = boardroom.leading_option(result)
             if leading is not None:
                 return f"I'd start with {leading.name}; it's the smallest step that still tests the decision."
-        if said:
+        used = self._own_said.setdefault((session.id, agent), set())
+        fresh = [x for x in said if x not in used]
+        if said and not fresh:
+            # everything it found has been said: a new sentence, never the same finding again (no loop)
+            return boardroom.NOTHING_NEW
+        if fresh:
             want = set(re.findall(r"[a-z]{4,}", question.lower()))
-            best = max(said, key=lambda x: len(want & set(re.findall(r"[a-z]{4,}", x.lower()))))
+            best = max(fresh, key=lambda x: len(want & set(re.findall(r"[a-z]{4,}", x.lower()))))
+            used.add(best)
             return f"From what I found: {best[0].lower()}{best[1:]}" if best[:1].isupper() else best
         root = self.brain.vault_root if self.brain is not None else None
         if root is not None:
             with contextlib.suppress(Exception):
                 from app.knowledge.brains import AgentBrain
 
-                found = AgentBrain(root, agent).relevant(question, k=1)
-                if found:
-                    when = f" on {found[0].date}" if found[0].date else ""
-                    return f"Last time{when} I found this: {found[0].text.split(': ', 1)[-1][:200]}"
-        return boardroom.NOTHING_BECAUSE.get(agent, boardroom.NOTHING_DEFAULT)
+                found = AgentBrain(root, agent).relevant(question, k=3)
+                # an earlier one-word answer ("OK.") saved in its brain is not a finding to repeat
+                kept = [f for f in found if len(re.findall(r"[a-z]+", _finding(f.text).lower())) >= 4]
+                if kept:
+                    when = f" on {kept[0].date}" if kept[0].date else ""
+                    return f"Last time{when} I found this: {_finding(kept[0].text)[:200]}"
+        nothing = boardroom.NOTHING_BECAUSE.get(agent, boardroom.NOTHING_DEFAULT)
+        record = self.meeting_record(session.id)
+        if record is not None and any(t.speaker == agent and t.text == nothing for t in record.talk):
+            return boardroom.NOTHING_NEW  # it said why in the round: never the same line again
+        return nothing
 
     def _open_decision(self, session: Session) -> RunContext | None:
         """The last decision this session got an answer to, even if a metric was looked up since: what "that
