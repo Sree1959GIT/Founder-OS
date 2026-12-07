@@ -346,7 +346,7 @@ export function seatsIn(data: Record<string, unknown>): string[] | null | undefi
 
 /**
  * F118 (founder test 7 Dec): a run that belongs to a meeting (the agreed team moving to the boardroom, or any run while
- * the table is seated) is presented at the table by its agents, so it gets no "Advisor answer" card in the conversation.
+ * the table is seated) is presented at the table by its agents, so with the voice on it gets no "Advisor answer" card.
  */
 export function inMeeting(data: Record<string, unknown>): boolean {
   const seats = seatsIn(data);
@@ -694,7 +694,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const chain = useRef<Promise<void>>(Promise.resolve());
   // What the lane decided about a turn, typed or spoken (M5: the voice socket sends the same outcome).
   const adopt = useCallback(
-    async (clean: string, outcome: TurnOutcome) => {
+    async (clean: string, outcome: TurnOutcome, voiced = false) => {
         const isNewSession = stateRef.current.sessionId === null;
         // Set at once, not on the next render: a turn chained right behind this one must join the same session,
         // not open a second one (and a second run) of its own.
@@ -758,7 +758,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             title = offered && offered.role === "queued" ? offered.text : clean;
           }
         }
-        if (startedRun && outcome.run_id) follow(outcome.run_id, title, !inMeeting(outcome as unknown as Record<string, unknown>));
+        // F118: with the voice on, a meeting run is presented at the table, so it gets no answer card; typed (voice
+        // off), the card is where its answer is read.
+        const card = !(voiced && inMeeting(outcome as unknown as Record<string, unknown>));
+        if (startedRun && outcome.run_id) follow(outcome.run_id, title, card);
     },
     [follow],
   );
@@ -781,7 +784,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const spoken = useCallback(
     (text: string, outcome: TurnOutcome) => {
       dispatch({ type: "turn", turn: { id: `you-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, role: "you", text } });
-      void adopt(text, outcome);
+      void adopt(text, outcome, true);
     },
     [adopt],
   );
