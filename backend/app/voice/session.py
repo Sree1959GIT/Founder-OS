@@ -385,6 +385,9 @@ class VoiceSession:
         self._model_noticed = False  # §11.1: the Advisor says which model is in use, once per session
         self._turn_said: set[str] = set()  # turns that have had a line queued for them (§11.1 acknowledgement)
         self._agenda_held: list[_Say] = []  # §11.5: the agenda paused by the owner's tap, resumed back with her
+        self._released: TurnMetric | None = None  # §11.42: the turn whose reply has let the agenda go on
+        self._release: asyncio.Task[Any] | None = None
+        self._release_turn: TurnMetric | None = None
         self._moderating: str | None = None  # §11.10: "Shall we come back to <agent> after?" asked about this agent
         self._silence: asyncio.Task[Any] | None = None  # §11.8: the one "Anything else …?" after an answer
         self._heard_at: list[asyncio.TimerHandle] = []  # §11.4: floor changes due when a line's audio is heard
@@ -1402,6 +1405,26 @@ class VoiceSession:
             return
         self._resume_agenda()
 
+    def _before_reply(self, item: _Say) -> bool:
+        """§11.42: an agenda line from before the owner's current turn, which has not been answered yet."""
+        turn = self.current_turn
+        if not self.config.spec11 or turn is None or turn.first_audio_ms is not None or self._released is turn:
+            return False
+        return self._agenda_line(item, turn) and self.manager.session(self.session_id).floor.in_meeting
+
+    async def _release_after(self, turn: TurnMetric) -> None:
+        """The agenda lines held by `_before_reply` go on once the turn's reply has been said (at most once a turn,
+        so a turn with no spoken reply delays the agenda only until it is done)."""
+        await asyncio.sleep(0)
+        await self._idle_after_turn(turn, limit_s=60.0)
+        if self.current_turn is not turn:
+            return  # a newer turn owns the held agenda now: it resumes after that turn's reply
+        self._released = turn
+        floor = self.manager.session(self.session_id).floor
+        if floor.talking_to not in (None, "advisor") and not floor.handed:
+            return
+        self._resume_agenda()
+
     def _stale(self, item: _Say) -> bool:
         """§11.42-11.43: a queued line that no longer fits the state: "Let's go to the boardroom." when the owner is
         already there, or an agenda or agent line once the meeting is closing or closed."""
@@ -1919,6 +1942,14 @@ class VoiceSession:
                 for s in [item, *_drain(self._says)]:
                     self._says.put_nowait(s)
                 await asyncio.sleep(0.05)
+                continue
+            if self._before_reply(item):
+                # §11.42 (Windows CI): an agenda line queued once the owner's turn had begun (or resumed before the
+                # reply was said) waits with the held agenda until the owner has been answered.
+                self._agenda_held.append(item)
+                turn = self.current_turn
+                if self._release is None or self._release.done() or self._release_turn is not turn:
+                    self._release, self._release_turn = self._spawn(self._release_after(turn)), turn
                 continue
             spoken = for_speech(item.spoken or item.text)
             if not spoken:

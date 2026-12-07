@@ -232,6 +232,48 @@ async def test_f124_an_owner_turn_during_the_agenda_is_answered_before_the_next_
 
 
 @pytest.mark.parametrize("policy", POLICIES)
+async def test_f124_an_agenda_line_queued_after_the_owner_spoke_still_waits_for_the_reply(
+    finance: Any, policy: str
+) -> None:
+    """Windows CI (e53df13): on a slow machine the agenda's next lines are queued just after the owner's turn began
+    (or resumed by "back to the Advisor" before the reply was said). They still wait until the owner is answered."""
+    from app.voice.session import _Say
+
+    session, wire, _manager, voices = golden(finance, policy)
+    session.tts.ms_per_word = 150.0
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await say(session, DUBAI)
+        await said_after(wire, 0, lambda t: t.endswith("Want a deeper look? I can have the team work on it."), 15)
+        await say(session, "Yes")
+        await said_after(wire, 0, lambda t: t.endswith("Anyone else, or fewer?"), 15)
+        await say(session, "That's fine")
+        await said_after(wire, 0, lambda t: t.endswith("what do we know?"), 60)
+        await asyncio.sleep(0.2)
+        hold = session._hold_for_owner
+        late = "A late agenda line queued after the owner spoke."
+
+        async def hold_then_queue_late() -> None:
+            await hold()
+            meeting_run = session.manager.session(session.session_id).floor.meeting
+            session._says.put_nowait(_Say("answer", late, meeting_run, None, session.epoch, keep=True, kind="report"))
+            await asyncio.sleep(0.5)  # a slow machine: the reply is worked out after the late line is queued
+
+        session._hold_for_owner = hold_then_queue_late
+        mark = len(wire.of("say"))
+        await say(session, "You didn't take me to the boardroom")
+        await wait_for(lambda: any(m["text"] == late for m in wire.of("say")[mark:]), 90)
+        await asyncio.sleep(0.3)
+        after = [m for m in wire.of("say")[mark:] if not m["intro"]]
+        assert after[0]["text"] != late, [m["text"] for m in after[:3]]  # the reply first, then the agenda
+        assert after[0]["speaker"] == HOST and after[0]["kind"] == "", after[0]
+        no_loops(wire, voices)
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize("policy", POLICIES)
 async def test_f124_after_a_question_to_the_owner_the_room_waits(finance: Any, policy: str) -> None:
     session, wire, _manager, voices = golden(finance, policy)
     await session.start()
