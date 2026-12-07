@@ -72,7 +72,7 @@ def build_conversation(
         spec11=settings.voice_spec11,
         converse=settings.voice_converse,
         # §12: the fake provider (demo, browser tests) cannot understand anything, so it keeps the §1-11 rules
-        intent=settings.voice_intent and settings.llm_provider != "fake",
+        intent=settings.voice_intent and (settings.llm_provider != "fake" or settings.voice_intent_on_fake),
         natural_speech=settings.voice_natural_speech and settings.llm_provider != "fake",
         speech_timeout_s=settings.voice_speech_timeout_s,
         brain=AdvisorBrain(

@@ -228,6 +228,8 @@ class Settings(BaseSettings):
     # MEETING_SPEC §12.1-12.3: every owner turn is understood by one model call (JSON intent), validated by the floor.
     # False: the keyword rules of §1-11 read every turn (they stay as the fallback and for safety commands).
     voice_intent: bool = True
+    # The meeting simulator (fake models): run the understanding step anyway, so the brain and memory are exercised.
+    voice_intent_on_fake: bool = False
     # §12.12: the Advisor's lines are said in the moment from a style guide (fixed: safety, closing, cost check-in).
     voice_natural_speech: bool = True
     # F119: seconds a line may wait for generated speech; slower and it is said as written, and generation rests for

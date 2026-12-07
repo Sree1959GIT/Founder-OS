@@ -43,8 +43,29 @@ def test_the_report_counts_loops_filler_and_new_runs_in_a_meeting(tmp_path: Path
     assert meeting.filler() == ["The answer is ready. Want me to go on?"]
     assert len(meeting.new_runs()) == 1 and "deeper look" in meeting.new_runs()[0]
     text, failures = m.report([meeting], "test", tmp_path)
-    assert "| 1 | dubai_5dec | 1 | 0 | 1 | 1 | 0 | 0 |" in text and failures == 3
-    assert "Totals: loops 1" in text
+    assert "| 1 | dubai_5dec | 0 | 1 | 0 | 1 | 1 | 0 | 0 |" in text and failures == 3
+    assert "Totals: turn errors 0, recoveries 0, loops 1" in text
+
+
+def test_the_report_fails_on_a_recovered_turn_and_on_errors_in_the_backend_log(tmp_path: Path) -> None:
+    """F117/F118: a turn that failed inside the backend fails --strict, even when the Advisor recovered it."""
+    m = sim()
+    meeting = m.Meeting("dubai_5dec", 1)
+    meeting.heard.append(m.Heard(0.0, "advisor", "Sorry, I lost my thread for a moment. Could you say that again?", 0))
+    log = tmp_path / "backend.log"
+    failed = "07:01 | WARNING | The memory layer failed; the turn goes on without it: 'str'"
+    log.write_text(f"{failed}\nok\n", encoding="utf-8")
+    text, failures = m.report([meeting], "test", tmp_path, m.log_errors(log))
+    assert failures == 2 and "turn errors 1, recoveries 1" in text and "backend log: 07:01" in text
+
+
+def test_the_fake_simulator_seeds_a_record_written_by_the_current_code(tmp_path: Path) -> None:
+    import json
+
+    folder = sim().seed_records(tmp_path)
+    (record,) = folder.glob("*.json")
+    data = json.loads(record.read_text(encoding="utf-8"))
+    assert data["options"] and all(isinstance(o, str) for o in data["options"])  # the shape that crashed F117
 
 
 def test_the_scripts_use_the_founders_phrases() -> None:

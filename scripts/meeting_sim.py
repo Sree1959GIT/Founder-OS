@@ -53,6 +53,9 @@ CONCUR = "Do you agree with the findings, or should we look into something?"
 DECIDE = "Would you like to decide, ask more, or park it?"
 CLOSE_ASK = "Shall I write the memo, or keep this open for later?"
 THANKS = "Thank you, everyone."
+RECOVERY = "I lost my thread"  # F117/F118: the Advisor's line when a turn failed inside the backend
+# F117/F118: in the backend's log, a turn that failed (recovered or not) or a brain layer left out.
+LOG_ERRORS = ("Owner turn failed", "Voice turn failed", "Voice task failed", "layer failed", "brain failed")
 # Legacy lines beside the floor (MEETING_SPEC §11.25-11.26): counted as filler.
 LEGACY = (
     "I'll keep that for when this run finishes",
@@ -192,6 +195,33 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def seed_records(data_dir: Path) -> Path:
+    """F117/F118: the workspace already holds a meeting record written by the current code (options as strings, talk,
+    an owner preference) before the first meeting, as on the founder's PC; later meetings also read the earlier ones."""
+    sys.path.insert(0, str(ROOT / "backend"))
+    from app.conversation.record import MeetingRecord  # the code that writes them in the app
+
+    folder = data_dir / WORKSPACE / "meetings"
+    record = MeetingRecord(
+        meeting_id="seed", objective="Should we open an office in Dubai?", workspace=WORKSPACE,
+        started=datetime(2026, 12, 6, 9, 0, tzinfo=UTC), folder=folder,
+    )  # fmt: skip
+    record.options = ["Open in Dubai now", "A travel-led pilot", "Wait a quarter"]
+    record.leading = "A travel-led pilot"
+    record.note("founder", "I'd rather not hire before we have a client there.")
+    record.note("financial_analyst", "Shall I model a smaller team?")
+    record.save()
+    return folder
+
+
+def log_errors(log: Path) -> list[str]:
+    try:
+        text = log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return [line.strip()[:200] for line in text.splitlines() if any(e in line for e in LOG_ERRORS)]
+
+
 class Backend:
     """The real backend on a free port with its own data folder (the Northwind sample data)."""
 
@@ -224,6 +254,9 @@ class Backend:
                 VOICE_TTS="fake",
                 QDRANT_URL="",
                 DEEP_PROVIDER="ollama",
+                # F117/F118: the understanding step runs (the fake gives no JSON, so the rules still decide), so the
+                # Advisor's brain and the memory of earlier meetings are read on every turn, as on the PC.
+                VOICE_INTENT_ON_FAKE="true",
             )
         python = ROOT / ".venv" / "Scripts" / "python.exe"
         exe = str(python if python.is_file() else sys.executable)
@@ -287,6 +320,9 @@ class Meeting:
         return time.monotonic() - self.started
 
     # the counts
+    def recoveries(self) -> list[str]:
+        return [h.text for h in self.heard if RECOVERY in h.text]
+
     def loops(self) -> list[str]:
         out: list[str] = []
         seen: dict[str, int] = {}
@@ -406,8 +442,11 @@ def transcript(m: Meeting) -> str:
     return f"# Simulated meeting {m.number}: {m.script}\n\n" + "\n".join(rows) + "\n"
 
 
-def report(meetings: list[Meeting], backend: str, out: Path) -> tuple[str, int]:
+def report(meetings: list[Meeting], backend: str, out: Path, errors: list[str] | None = None) -> tuple[str, int]:
+    """`errors`: lines of the backend's log where a turn failed (F117/F118); each one fails --strict."""
     totals = {
+        "turn errors": len(errors or []),
+        "recoveries": 0,
         "loops": 0,
         "misroutes": 0,
         "filler": 0,
@@ -421,12 +460,14 @@ def report(meetings: list[Meeting], backend: str, out: Path) -> tuple[str, int]:
         "",
         f"Backend: {backend}. Meetings: {len(meetings)}.",
         "",
-        "| # | Script | Loops | Misroutes | Filler | New runs in a meeting | Slow close | Silences > 3 s | Timeouts |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| # | Script | Recoveries | Loops | Misroutes | Filler | New runs in a meeting | Slow close | Silences > 3 s "
+        "| Timeouts |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     details: list[str] = []
     for m in meetings:
         counts = {
+            "recoveries": m.recoveries(),
             "loops": m.loops(),
             "misroutes": m.misroutes,
             "filler": m.filler(),
@@ -441,6 +482,7 @@ def report(meetings: list[Meeting], backend: str, out: Path) -> tuple[str, int]:
         for key, items in counts.items():
             details += [f"- meeting {m.number} {key}: {item}" for item in items]
     lines += ["", "Totals: " + ", ".join(f"{k} {v}" for k, v in totals.items()), ""]
+    details += [f"- backend log: {line}" for line in errors or []]
     if details:
         lines += ["## Details", "", *details, ""]
     lines += [f"Transcripts: `{out}`", ""]
@@ -495,6 +537,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             data = out / "data" if not args.fake else Path(tempfile.mkdtemp(prefix="meeting_sim_"))
             backend = Backend(data, out / "backend.log", fake=args.fake, approval=args.approval)
+            if args.fake:
+                seed_records(data)
             backend.start()
             base = backend.base
             label = f"started here ({'fake models' if args.fake else 'real local model'}, approval {args.approval})"
@@ -513,7 +557,8 @@ def main(argv: list[str] | None = None) -> int:
             meetings_dir = backend.data_dir / WORKSPACE / "meetings"
             if meetings_dir.is_dir():
                 shutil.copytree(meetings_dir, out / "data" / WORKSPACE / "meetings", dirs_exist_ok=True)
-        text, failures = report(meetings, label, out)
+        errors = log_errors(backend.log) if backend is not None else []
+        text, failures = report(meetings, label, out, errors)
         (out / "report.md").write_text(text, encoding="utf-8")
         print(text)
         return 1 if args.strict and failures else 0
