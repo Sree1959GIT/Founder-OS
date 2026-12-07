@@ -258,16 +258,15 @@ async def test_f124_an_agenda_line_queued_after_the_owner_spoke_still_waits_for_
             await hold()
             meeting_run = session.manager.session(session.session_id).floor.meeting
             session._says.put_nowait(_Say("answer", late, meeting_run, None, session.epoch, keep=True, kind="report"))
-            await asyncio.sleep(0.5)  # a slow machine: the reply is worked out after the late line is queued
+            await asyncio.sleep(3.0)  # a slow machine: the reply is worked out well after the late line is queued
 
         session._hold_for_owner = hold_then_queue_late
         mark = len(wire.of("say"))
         await say(session, "You didn't take me to the boardroom")
-        await wait_for(lambda: any(m["text"] == late for m in wire.of("say")[mark:]), 90)
-        await asyncio.sleep(0.3)
+        await wait_for(lambda: any(m["kind"] and not m["intro"] for m in wire.of("say")[mark:]), 90)
         after = [m for m in wire.of("say")[mark:] if not m["intro"]]
         assert after[0]["text"] != late, [m["text"] for m in after[:3]]  # the reply first, then the agenda
-        assert after[0]["speaker"] == HOST and after[0]["kind"] == "", after[0]
+        assert after[0]["speaker"] == HOST and after[0]["kind"] == "", [(m["speaker"], m["text"][:40], m["kind"]) for m in after[:3]]
         no_loops(wire, voices)
     finally:
         await session.close()

@@ -388,6 +388,7 @@ class VoiceSession:
         self._released: TurnMetric | None = None  # §11.42: the turn whose reply has let the agenda go on
         self._release: asyncio.Task[Any] | None = None
         self._release_turn: TurnMetric | None = None
+        self._turns_running = 0  # owner turns still being worked out (their reply may not be queued yet)
         self._moderating: str | None = None  # §11.10: "Shall we come back to <agent> after?" asked about this agent
         self._silence: asyncio.Task[Any] | None = None  # §11.8: the one "Anything else …?" after an answer
         self._heard_at: list[asyncio.TimerHandle] = []  # §11.4: floor changes due when a line's audio is heard
@@ -970,6 +971,7 @@ class VoiceSession:
             # Close pressed again is ignored by the lane, so it leaves the reminder as it is.
             self._close_remind.cancel()
             self._close_remind = None
+        self._turns_running += 1
         try:
             await self._take_turn(text, end_t, stt_ms, speech_ms)
         except Exception as exc:
@@ -978,6 +980,7 @@ class VoiceSession:
             logger.opt(exception=exc).error("Voice turn failed ({}): the Advisor says the recovery line", exc)
             await self._say("conversation", self.manager.RECOVERY, None, self.current_turn, keep=True, first=True)
         finally:
+            self._turns_running -= 1
             if self.config.spec11 and self._agenda_held and self.current_turn is not None:
                 self._spawn(self._resume_after(self.current_turn))
             if self._joined is not None and self._last_outcome is not None and self._last_outcome.meeting:
@@ -1414,8 +1417,13 @@ class VoiceSession:
 
     async def _release_after(self, turn: TurnMetric) -> None:
         """The agenda lines held by `_before_reply` go on once the turn's reply has been said (at most once a turn,
-        so a turn with no spoken reply delays the agenda only until it is done)."""
+        so a turn with no spoken reply delays the agenda only until it is done). Never before the turn has been
+        worked out: on a slow machine the queue can be empty while the reply is still being written."""
         await asyncio.sleep(0)
+        waited = 0.0
+        while self._turns_running > 0 and self.current_turn is turn and waited < 60.0:
+            await asyncio.sleep(0.05)
+            waited += 0.05
         await self._idle_after_turn(turn, limit_s=60.0)
         if self.current_turn is not turn:
             return  # a newer turn owns the held agenda now: it resumes after that turn's reply
