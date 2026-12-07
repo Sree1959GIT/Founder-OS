@@ -46,7 +46,26 @@ Each fix has a test that fails on the old code and passes now (most in `backend/
 ### Progress log (fix round 2)
 - MEETING_SPEC §11.41–11.45 appended (b128fe3). Simulator extended and baseline run on the old code (counts above). Fixes in da8628b, 743b4b7, 34af3f1 and the wrap-up commit.
 - Here (Linux): `meeting_sim.py --fake --strict --script all` (11 meetings) has **every count at 0**, exit 0. The same simulator on the old code b128fe3: owner not answered first 22, agent answers under 4 words 10, card read out 44, caveat repeated 3, seated but silent 21, placeholder topic 12, contradicts the state 2, findings from a previous meeting 1, loops 3, timeouts 4.
-- **Speech after close is still 0 on the old code in fake mode**: I could not make it fail there, and the founder should know. Tried: closing once the agenda was under way, closing right after "Let's go to the boardroom.", a 3 s stage delay (`FOUNDEROS_STAGE_DELAY_S`) with 25 s of listening after the memo, and counting lines *sent* after the close even if a later flush cut them. In fake mode the old code sends the whole agenda in one burst, and the close flushes it. With a slow team it sends nothing after the memo. The PC's timing (lines sent one by one while the team still works) is what the F125 golden test reproduces with a slow provider: `test_f125_a_second_meeting_closed_while_its_team_works` fails on the old code and passes now. The count now also catches an agenda line that is due to be heard after the closing began and that the close itself did not flush (unit tests in `test_meeting_sim_script.py`).
+- **Speech after close fails on the old code**: on 34e7e41, `meeting_sim.py --fake --strict --script f125_close_restart` gives **speech after close 8** (exit 1). The 8 lines are "Our objective…", "Market Scout, what do we know?", the Scout's finding, "Regulatory & Tax?", its finding, "Anything to add before I sum up?", "Nothing to add." and "Do you agree with the findings…?", all after "Thanks, let's close.", as on the PC. It gives 0 now. The script now does what the founder did: the restarted meeting is closed while its team still works (`FOUNDEROS_STAGE_DELAY_S=4` in `SCRIPT_ENV`), and the owner takes 30 s to answer "memo or keep open?", so the team finishes during the closing. Earlier runs answered at once, and the team finished only after the memo, which the old code also handled. The F125 golden test `test_f125_a_second_meeting_closed_while_its_team_works` also fails on the old code.
+- **Fails before, passes after, item by item** (each test run against a 34e7e41/b128fe3 worktree; all pass now):
+
+  | Item | Fails on the old code |
+  |---|---|
+  | Simulator counts | On 34e7e41, `--script all`: owner not answered first 22, under 4 words 10, card read out 44, caveat repeated 3, contradicts the state 2, previous findings 1, and speech after close 8 (`f125_close_restart`). |
+  | F118 | vitest `f118AnswerCard.test.tsx` (2, one through the real `WorkspaceProvider`). |
+  | F120 | `test_fix_round2.py`: caveat in other words, round dedupe ×2. |
+  | F121 | `test_f121_how_is_it_going_after_the_limit_gets_the_switch_once_and_an_answer`. |
+  | F122 | `test_f122_a_console_that_cannot_encode_still_logs_the_error`. |
+  | F123 | `test_f116_intent_mend.py` F123 cases; `intent_eval.py --fake-qwen` gives 67/68. |
+  | F124 | `test_fix_round2.py` F124 ×4, plus the new late-agenda test ×2 (also fails on e53df13 and 7833ef2). |
+  | F125 | `test_fix_round2.py` F125 ×3 (golden and summary). |
+  | F126 | F126 ×2. |
+  | F127 | F127 ×3. |
+  | F128 | F128 ×5. |
+  | F129 | `test_f129_a_seated_agent_with_nothing_says_why_in_one_line`. |
+  | F130 | `test_meeting_golden_f78.py` g22 ×2. |
+  | §11.41 | `test_11_41_card_points_are_short_notes_never_read_out`, g26 ×3. |
+  | Simulator clock | `test_a_reply_with_the_same_timestamp_as_the_owner_turn_is_the_reply`. |
 - **Fails before, passes after** (old tests run against a b128fe3 worktree):
   - `test_fix_round2.py`: 23 of 26 fail on the old code (F120 ×3, F121, F122 console, F124 ×4, F125 ×3, F126 ×2, F127 ×3, F128 ×5, F129 unit, §11.41). The 3 that pass there are guards: the F129 golden test (every agent in that fixture reports, so the unit test is the one that fails) and the F122 manager-recovery test (that path already logged; the cp1252 console test is the one that fails).
   - F130 and §11.41 golden: `test_meeting_golden_f78.py` g22 ×2 and g26 ×3 fail on the old code.

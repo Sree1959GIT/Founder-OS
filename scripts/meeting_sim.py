@@ -233,8 +233,10 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Bring back the same team", "advisor", until=PROPOSAL),
         # 7 Dec: closed while the restarted meeting's team still works (the founder's run): its findings come after
         Step("Good to go", "advisor", until="Let's go to the boardroom", timeout=300, at_once=True),
-        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
-        Step("Write the memo", "advisor", until=THANKS, timeout=300, linger=8),
+        # The owner takes a while to answer "memo or keep open?" (30 s here): the team finishes during the closing,
+        # as on the PC (FOUNDEROS_STAGE_DELAY_S in SCRIPT_ENV). On 34e7e41 its agenda was then said after the close.
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300, linger=30),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300, linger=10),
     ],
     # F126 (§11.44): a talk request without a clear name is answered with a question, never a guess.
     "f126_no_name": [
@@ -292,6 +294,7 @@ SCRIPTS: dict[str, list[Step]] = {
 }
 # Scripts that need their own fake backend (started for them, with these settings on top).
 SCRIPT_ENV: dict[str, dict[str, str]] = {
+    "f125_close_restart": {"FOUNDEROS_STAGE_DELAY_S": "4"},  # the team is still working when the meeting is closed
     "f120_caveat": {"LLM_FAKE_TEXT": "Costs only; no new revenue is assumed."},
 }
 DEFAULT_SCRIPTS = [
