@@ -662,6 +662,7 @@ class ConversationManager:
         converse: bool = False,
         intent: bool = False,
         natural_speech: bool = False,
+        speech_timeout_s: float | None = None,
         brain: AdvisorBrain | None = None,
     ) -> None:
         self.orchestrator = orchestrator
@@ -672,7 +673,11 @@ class ConversationManager:
         )
         # §12.12: the Advisor's lines are said in the moment from a style guide, not read from templates.
         self.speech: Speech | None = (
-            Speech(self._understanding_provider, timeout_s=fast_timeout_s, names=[s.title for s in REGISTRY.values()])
+            Speech(
+                self._understanding_provider,
+                timeout_s=speech_timeout_s or fast_timeout_s,
+                names=[s.title for s in REGISTRY.values()],
+            )
             if natural_speech
             else None
         )
@@ -1636,7 +1641,7 @@ class ConversationManager:
             reply = f"{LIMITED} {reply}".strip()
         if self.speech is not None and reply and not outcome.spoken and outcome.talking_to in (None, "advisor"):
             self.speech.owner_name = self.owner_name()
-            reply = await self.speech.render(reply, situation=f"The owner just said: {text}")
+            reply = await self.speech.render(reply, situation=f"The owner just said: {text}", hand_on=True)
         return outcome if reply == outcome.reply else outcome.model_copy(update={"reply": reply})
 
     def _leave(self, session: Session, running: RunContext | None) -> TurnOutcome:

@@ -230,6 +230,9 @@ class Settings(BaseSettings):
     voice_intent: bool = True
     # §12.12: the Advisor's lines are said in the moment from a style guide (fixed: safety, closing, cost check-in).
     voice_natural_speech: bool = True
+    # F119: seconds a line may wait for generated speech; slower and it is said as written, and generation rests for
+    # two minutes (so a slow local model never adds a silence before every line).
+    voice_speech_timeout_s: float = Field(default=4.0, gt=0, le=30)
     # §12.11: each agent keeps its own brain in vault/<ws>/agents/<agent>/ (found before, still missing, notes).
     agent_brains: bool = True
     # §11.8: after an answer, this many seconds of silence bring one "Anything else you'd like to discuss on this?".

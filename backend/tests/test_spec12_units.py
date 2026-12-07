@@ -207,7 +207,9 @@ async def test_without_a_model_the_gist_is_varied_and_never_repeated() -> None:
     speech = Speech()
     said = [await speech.render("Anything else you'd like to discuss on this?") for _ in range(6)]
     assert len(set(said)) == 6
-    assert "Anything else you'd like to discuss on this?" not in said
+    # F119: the hand-written alternatives first, then the line as written; an acknowledgement only after both
+    assert said[3] == "Anything else you'd like to discuss on this?"
+    assert said[0] != said[3] and not said[0].startswith(("Got it", "Fair enough"))
 
 
 async def test_a_generated_line_must_keep_every_figure_and_name() -> None:

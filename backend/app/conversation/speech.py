@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,10 @@ VARIANTS: dict[str, tuple[str, ...]] = {
     "sorry, i missed that. could you say it again?": ("Sorry, I didn't catch that. Say it again?",
                                                       "Sorry, that got lost. Could you repeat it?",
                                                       "I missed that, I'm afraid. Once more?"),
+    "everything runs locally on our server.": ("It all runs locally, on our own server.",
+                                               "Everything stays local, on our own server."),
+    "want a deeper look? i can have the team work on it.": ("Want me to have the team take a deeper look?",
+                                                            "Shall I get the team to look into it properly?"),
     "what should we focus on this time?": ("What do you want to focus on this time?",
                                            "Where should we put our attention this time?"),
 }  # fmt: skip
@@ -94,9 +99,22 @@ def keeps_facts(original: str, new: str, names: list[str]) -> bool:
 class Speech:
     """One per conversation manager. `pick()` gives the model to speak with (or None: varied gists only)."""
 
-    def __init__(self, pick: Any = None, *, timeout_s: float = 3.0, names: list[str] | None = None) -> None:
+    # F119 (founder test 7 Dec): a model too slow to speak in time is rested this long; meanwhile lines are said as
+    # written, without waiting for the model on every line.
+    REST_S = 120.0
+
+    def __init__(
+        self,
+        pick: Any = None,
+        *,
+        timeout_s: float = 3.0,
+        names: list[str] | None = None,
+        clock: Any = time.monotonic,
+    ) -> None:
         self.pick = pick or (lambda: None)
         self.timeout_s = timeout_s
+        self.clock = clock
+        self.rest_until = 0.0
         self.names = names or []  # agent display names that must survive generation
         self.said: deque[str] = deque(maxlen=MEMORY)  # keys of lines said (newest last)
         self.rendered: deque[str] = deque(maxlen=MEMORY)  # lines this produced (the voice does not render them twice)
@@ -125,9 +143,16 @@ class Speech:
     def _fresh(self, line: str) -> bool:
         return _key(line) not in self.said
 
-    async def render(self, line: str, *, situation: str = "", speaker: str = "the Advisor") -> str:
-        """The line said in the moment. Fixed lines and lines this already produced come back as they are."""
-        if not line.strip() or is_fixed(line) or self.already(line):
+    async def render(
+        self, line: str, *, situation: str = "", speaker: str = "the Advisor", hand_on: bool = False
+    ) -> str:
+        """The line said in the moment. Fixed lines come back as they are. `hand_on`: the result goes on to be
+        rendered again (the manager's reply, then the voice that says it), and that second pass keeps it as it is,
+        once; the same gist later is a new line."""
+        if self.already(line):
+            self.rendered.remove(line)
+            return line
+        if not line.strip() or is_fixed(line):
             if line.strip():
                 self.note(line)
             return line
@@ -139,10 +164,13 @@ class Speech:
             self.generated += 1
         out = self._sparing_name(out)
         self.note(out)
-        self.rendered.append(out)
+        if hand_on:
+            self.rendered.append(out)
         return out
 
     async def _generate(self, line: str, situation: str, speaker: str) -> str | None:
+        if self.clock() < self.rest_until:
+            return None  # the model was too slow a moment ago: say it now, as written
         provider = self.pick()
         if provider is None:
             return None
@@ -157,8 +185,14 @@ class Speech:
             completion = await asyncio.wait_for(
                 provider.complete([Message.system(self.style()), Message.user(user)]), self.timeout_s
             )
+        except TimeoutError:
+            # F119: on the local model a line that waits for generation is a silence. Rest it for a while.
+            self.rest_until = self.clock() + self.REST_S
+            logger.info("Generated speech took over {:.1f}s: lines are said as written for {:.0f}s", self.timeout_s,
+                        self.REST_S)  # fmt: skip
+            return None
         except Exception as exc:  # speech never depends on the model
-            logger.info("Speaking the varied gist ({})", type(exc).__name__)
+            logger.info("Generated speech unavailable ({}): the line is said as written", type(exc).__name__)
             return None
         text = speakable((completion.text or "").strip().strip('"'))
         limit = max(3, len(split_sentences(line)) + 1)
@@ -175,10 +209,14 @@ class Speech:
         return text
 
     def vary(self, line: str) -> str:
-        """No model: a different, natural form of the gist, never the same phrasing as one said recently."""
-        for alt in (line, *VARIANTS.get(line.strip().lower(), ())):
-            if alt != line and self._fresh(alt):
+        """No model (or too slow): a natural line, never the same phrasing as one said recently. F119: a hand-written
+        alternative first, then the line as written; a short acknowledgement in front only when both were just said
+        (a stock "Fair enough." glued to every line sounded like a gist being read)."""
+        for alt in VARIANTS.get(line.strip().lower(), ()):
+            if self._fresh(alt):
                 return alt
+        if self._fresh(line):
+            return line
         body = _LEAD_ACK.sub("", line.strip(), count=1)
         body = body[:1].upper() + body[1:] if body else body
         for _ in range(len(ACKS)):
