@@ -7,13 +7,12 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 import pytest
 
 from app.conversation.intent import IntentRouter, TurnState, Understood, mend
-from app.conversation.intent_eval import evaluate, load, state_of
+from app.conversation.intent_eval import evaluate, fake_qwen, load, state_of
 from app.conversation.manager import named_in
 from app.llm.fake import FakeProvider
 from tests.test_m7g2b import finance as finance_fixture
@@ -68,25 +67,7 @@ def test_the_phrasings_accept_clarify_for_the_two_ambiguous_turns() -> None:
 
 
 def weak_model(rows: list[dict[str, Any]]) -> FakeProvider:
-    """A model that makes the local model's mistakes of 7 Dec: agents left out of talk_to and repeat, a named member
-    under a proposal read as a talk-to, clarify for the two ambiguous turns; right on everything else."""
-    by_text = {r["text"]: r for r in rows}
-
-    def answer(messages: list[Any], tools: Any, schema: Any) -> str:
-        said = str(messages[-1].content).split("## The owner just said\n", 1)[-1].split("\n\nReturn", 1)[0].strip()
-        row = by_text[said]
-        action, agent = row["action"], row.get("agent", "")
-        if action in ("talk_to", "repeat"):
-            agent = ""
-        if action == "change_team" and said.startswith("Just"):
-            action = "talk_to"
-        if said.startswith("Not quite"):
-            action = "new_decision"  # F123 (7 Dec): a correction while she confirms, read as a new decision
-        if said in ("Come again?", "Is it time to let the contractors go?"):
-            action = "clarify"
-        return json.dumps({"action": action, "agent": agent, "reply": "", "confidence": 0.9})
-
-    return FakeProvider(default=answer)
+    return fake_qwen(rows)  # the app's own fake: `scripts/intent_eval.py --fake-qwen` runs the same model
 
 
 async def test_the_evaluation_with_a_weak_model_is_mended_to_100_percent() -> None:

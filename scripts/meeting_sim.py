@@ -231,7 +231,8 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Can I restart the meeting?", "advisor", until="What should we focus on this time?"),
         Step("The hiring plan for Dubai", "advisor", until="Shall we bring back the team"),
         Step("Bring back the same team", "advisor", until=PROPOSAL),
-        Step("Good to go", "advisor", until="Let me bring in the team", timeout=300, at_once=True),
+        # 7 Dec: closed while the restarted meeting's team still works (the founder's run): its findings come after
+        Step("Good to go", "advisor", until="Let's go to the boardroom", timeout=300, at_once=True),
         Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
         Step("Write the memo", "advisor", until=THANKS, timeout=300, linger=8),
     ],
@@ -419,6 +420,7 @@ class Heard:
     got: float = 0.0  # when the line arrived (it may be heard later, behind other lines)
     card: dict | None = None  # §11.18/11.41: the presenter card shown while it is heard
     cut: bool = False  # interrupted before it was heard (the client flushed its audio)
+    cut_at: float = 0.0  # when it was flushed
 
 
 SECONDS_PER_WORD = 0.35  # a generous speaking pace: a turn is over only once its lines have been heard
@@ -501,19 +503,25 @@ class Meeting:
 
     def after_close(self) -> list[str]:
         """§11.43: after "Thank you, everyone." nothing is said until the owner speaks again; once the closing has
-        started ("Thanks, let's close."), the agenda is over: no agent's finding, no objective, no call on an agent."""
+        started ("Thanks, let's close."), the agenda is over: no agent's finding, no objective, no call on an agent is
+        sent (counted even when the client happens to flush it before it is heard)."""
         heard, out = self.said(), []
         for i, h in enumerate(heard):
             if THANKS in h.text:
                 stop = self.next_turn(h.got)
                 out += [f"{x.speaker}: {x.text}" for x in heard[i + 1 :] if x.got < stop]
             elif h.speaker == "advisor" and h.text.startswith(CLOSING):
-                # by when it was heard: an agenda line queued before the close may still be heard after it
-                thanks = min((x.at for x in heard if THANKS in x.text and x.at > h.at), default=float("inf"))
-                for j, x in enumerate(heard):
-                    if not h.at < x.at < thanks:
+                # Due to be heard after the closing began and not flushed by the close itself. A later owner turn
+                # whose flush happens to cut it is luck, not the fix (on the PC, 7 Dec, these lines were heard after
+                # "Thank you, everyone.").
+                thanks = next((x for x in self.heard if THANKS in x.text and x.got >= h.got), None)
+                stop = self.next_turn(thanks.got) if thanks is not None else float("inf")
+                for j, x in enumerate(self.heard):
+                    if x is h or not h.at < x.at < stop:
                         continue
-                    if x.text.startswith("Our objective:") or AGENDA.search(x.text) or self._called(heard, j):
+                    if x.cut and x.cut_at <= h.got + 1.0:
+                        continue  # the close itself flushed it
+                    if x.text.startswith("Our objective:") or AGENDA.search(x.text) or self._called(self.heard, j):
                         out.append(f"{x.speaker}: {x.text}")
         return out
 
@@ -723,7 +731,7 @@ async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake
                             now = m.now()
                             for h in m.heard:  # §11.42: lines not yet heard are flushed by the client
                                 if h.at > now and not h.cut:
-                                    h.cut = True
+                                    h.cut, h.cut_at = True, now
                         if msg.get("type") == "say" and msg.get("text"):
                             text = str(msg["text"])
                             got = m.now()

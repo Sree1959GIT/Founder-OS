@@ -141,4 +141,12 @@ def test_an_agenda_line_heard_after_the_close_counts_even_if_it_arrived_first() 
     for at, who, text in lines:
         meeting.heard.append(m.Heard(at, who, text, at + 0.5, at))
     meeting.turns = [(0.5, "Close the meeting"), (3.5, "Write the memo")]
+    meeting.heard[0].got = 1.5  # sent after the closing began
     assert meeting.after_close() == ["advisor: Our objective: What should we decide about the hiring plan?"]
+    # sent after the close but flushed by the client before it was heard (7 Dec, old code): still counted
+    late = m.Heard(5.0, "advisor", "Do you agree with the findings, or should we look into something?", 5.5, 0.9)
+    late.cut, late.cut_at = True, 3.5  # queued before the close, flushed only by the next owner turn
+    meeting.heard.append(late)
+    assert len(meeting.after_close()) == 2
+    late.cut_at = 1.1  # flushed by the close itself: not counted
+    assert len(meeting.after_close()) == 1

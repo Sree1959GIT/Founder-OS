@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from app.conversation.intent import IntentRouter, TurnState
+from app.llm.fake import FakeProvider
 
 DATA = Path(__file__).resolve().parents[2] / "tests" / "data" / "intent_phrasings.json"
 ROSTER = [
@@ -77,3 +78,26 @@ async def evaluate(router: IntentRouter, rows: list[dict[str, Any]], pace_s: flo
             got = u.action + (f" ({u.agent})" if u.agent else "")
             report.misses.append((row["text"], row["action"] + (f" ({row['agent']})" if row.get("agent") else ""), got))
     return report
+
+
+def fake_qwen(rows: list[dict[str, Any]]) -> FakeProvider:
+    """The fake qwen: a model that makes the local model's mistakes of 7 Dec (F116, F123): agents left out of talk_to
+    and repeat, a named member
+    under a proposal read as a talk-to, clarify for the two ambiguous turns; right on everything else."""
+    by_text = {r["text"]: r for r in rows}
+
+    def answer(messages: list[Any], tools: Any, schema: Any) -> str:
+        said = str(messages[-1].content).split("## The owner just said\n", 1)[-1].split("\n\nReturn", 1)[0].strip()
+        row = by_text[said]
+        action, agent = row["action"], row.get("agent", "")
+        if action in ("talk_to", "repeat"):
+            agent = ""
+        if action == "change_team" and said.startswith("Just"):
+            action = "talk_to"
+        if said.startswith("Not quite"):
+            action = "new_decision"  # F123 (7 Dec): a correction while she confirms, read as a new decision
+        if said in ("Come again?", "Is it time to let the contractors go?"):
+            action = "clarify"
+        return json.dumps({"action": action, "agent": agent, "reply": "", "confidence": 0.9})
+
+    return FakeProvider(default=answer)

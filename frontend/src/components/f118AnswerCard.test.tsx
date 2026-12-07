@@ -42,3 +42,37 @@ describe("F118 the live path: the table already seated", () => {
     expect(answerCard({ run_id: "r9", started_run: true }, false, ["financial_analyst"], true)).toBe(true);
   });
 });
+
+// F118 again, through the provider itself (the path a spoken turn takes): the table is seated by one turn, and a
+// later spoken turn that starts a run carries no seats. No "Advisor answer" card may join the conversation.
+describe("F118 the live path through the workspace", () => {
+  it("a spoken meeting turn whose outcome has no seats adds no answer card", async () => {
+    const { render, act } = await import("@testing-library/react");
+    const { vi } = await import("vitest");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    vi.stubGlobal("EventSource", undefined);
+    const { WorkspaceProvider, useWorkspace } = await import("@/lib/workspace");
+    const ref: { api?: ReturnType<typeof useWorkspace> } = {};
+    function Probe() {
+      ref.api = useWorkspace();
+      return null;
+    }
+    const api = () => {
+      if (!ref.api) throw new Error("the workspace is not mounted");
+      return ref.api;
+    };
+    window.location.hash = "#/boardroom";
+    render(
+      <WorkspaceProvider>
+        <Probe />
+      </WorkspaceProvider>,
+    );
+    const seat = { session_id: "s1", kind: "answerable_now", reply: "Let's go to the boardroom.", seats: ["financial_analyst", "market_scout"] };
+    await act(async () => api().spoken("Good to go", seat as never));
+    const later = { session_id: "s1", kind: "new_question", reply: "", run_id: "r9", started_run: true };
+    await act(async () => api().spoken("What about a smaller office?", later as never));
+    expect(api().state.turns.some((t) => t.role === "advisor")).toBe(false);
+    window.location.hash = "";
+    vi.unstubAllGlobals();
+  });
+});

@@ -36,6 +36,9 @@ jobs:
         run: ruff check .. && ruff format --check ..
       - name: Pytest
         run: pytest -q
+      - name: Intent eval on the fake qwen (MEETING_SPEC 12.9, must be 68/68)
+        working-directory: .
+        run: python scripts/intent_eval.py --fake-qwen
       - name: Meeting simulator (MEETING_SPEC 11.24, real backend with fake models)
         working-directory: .
         run: python scripts/meeting_sim.py --fake --strict --script all --out meeting-sim
