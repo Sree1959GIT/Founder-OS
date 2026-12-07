@@ -7,6 +7,7 @@ model on the PC; the tests run them against the floor's check (a correct underst
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections import Counter
 from dataclasses import dataclass, field
@@ -54,9 +55,12 @@ class Report:
         return out
 
 
-async def evaluate(router: IntentRouter, rows: list[dict[str, Any]]) -> Report:
+async def evaluate(router: IntentRouter, rows: list[dict[str, Any]], pace_s: float = 0.0) -> Report:
+    """`pace_s` waits between calls, for a cloud key with a low tokens-per-minute limit (Groq's free tier)."""
     report = Report()
-    for row in rows:
+    for i, row in enumerate(rows):
+        if pace_s and i:
+            await asyncio.sleep(pace_s)
         report.total += 1
         report.by_action[row["action"]] += 1
         u = await router.understand(row["text"], state_of(row))

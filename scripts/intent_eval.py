@@ -3,6 +3,7 @@
     python scripts/intent_eval.py                  the local model (Ollama, FAST_LANE_MODEL or the main local model)
     python scripts/intent_eval.py --cloud          the cloud model from .env, when the privacy setting allows it
     python scripts/intent_eval.py --data FILE      another labelled set (same shape as tests/data/intent_phrasings.json)
+    python scripts/intent_eval.py --cloud --pace 17   wait between calls (a free cloud tier's tokens-per-minute cap)
 
 Runs every phrasing once (one understanding call each, as in the app) and prints the accuracy, per action, and each
 miss. Put the total in HANDOVER.md; add every phrasing the founder reports as misread to the data file.
@@ -41,6 +42,7 @@ async def main() -> int:
     parser.add_argument("--cloud", action="store_true", help="use the cloud model (privacy setting permitting)")
     parser.add_argument("--data", type=Path, default=DATA)
     parser.add_argument("--timeout", type=float, default=15.0, help="seconds per understanding call")
+    parser.add_argument("--pace", type=float, default=0.0, help="seconds to wait between calls (rate limits)")
     args = parser.parse_args()
     settings = Settings()
     router = build_router(settings)
@@ -49,7 +51,7 @@ async def main() -> int:
         return 0
     provider: LLMProvider = _Cloud(router) if args.cloud else (build_fast_provider(settings) or router.local)
     rows = load(args.data)
-    report = await evaluate(IntentRouter(lambda: provider, timeout_s=args.timeout), rows)
+    report = await evaluate(IntentRouter(lambda: provider, timeout_s=args.timeout), rows, pace_s=args.pace)
     print(f"Model: {getattr(provider, 'model', '') or provider.name}; phrasings: {len(rows)}")
     print("\n".join(report.lines()))
     return 0
