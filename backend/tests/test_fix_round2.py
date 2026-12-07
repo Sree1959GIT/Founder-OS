@@ -266,7 +266,8 @@ async def test_f124_an_agenda_line_queued_after_the_owner_spoke_still_waits_for_
         await wait_for(lambda: any(m["kind"] and not m["intro"] for m in wire.of("say")[mark:]), 90)
         after = [m for m in wire.of("say")[mark:] if not m["intro"]]
         assert after[0]["text"] != late, [m["text"] for m in after[:3]]  # the reply first, then the agenda
-        assert after[0]["speaker"] == HOST and after[0]["kind"] == "", [(m["speaker"], m["text"][:40], m["kind"]) for m in after[:3]]
+        first = [(m["speaker"], m["text"][:40], m["kind"]) for m in after[:3]]
+        assert after[0]["speaker"] == HOST and after[0]["kind"] == "", first
         no_loops(wire, voices)
     finally:
         await session.close()
