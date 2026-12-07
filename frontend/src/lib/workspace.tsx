@@ -344,6 +344,15 @@ export function seatsIn(data: Record<string, unknown>): string[] | null | undefi
   return Array.isArray(seats) ? seats.map(String) : null;
 }
 
+/**
+ * F118 (founder test 7 Dec): a run that belongs to a meeting (the agreed team moving to the boardroom, or any run while
+ * the table is seated) is presented at the table by its agents, so it gets no "Advisor answer" card in the conversation.
+ */
+export function inMeeting(data: Record<string, unknown>): boolean {
+  const seats = seatsIn(data);
+  return data.go_to === "boardroom" || (Array.isArray(seats) && seats.length > 0);
+}
+
 function sameSeats(a: string[] | null | undefined, b: string[] | null): boolean {
   if (!a || !b) return (a ?? null) === b;
   return a.length === b.length && a.every((x, i) => x === b[i]);
@@ -656,10 +665,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return () => source.close();
   }, []);
 
-  const follow = useCallback((runId: string, message: string) => {
+  const follow = useCallback((runId: string, message: string, card = true) => {
     followed.current.add(runId);
     dispatch({ type: "run", runId, message });
-    dispatch({ type: "turn", turn: { id: `advisor-${runId}`, role: "advisor", runId } });
+    if (card) dispatch({ type: "turn", turn: { id: `advisor-${runId}`, role: "advisor", runId } });
     void (async () => {
       try {
         const result = await streamRun(runId, (text) => dispatch({ type: "delta", runId, text }));
@@ -749,7 +758,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             title = offered && offered.role === "queued" ? offered.text : clean;
           }
         }
-        if (startedRun && outcome.run_id) follow(outcome.run_id, title);
+        if (startedRun && outcome.run_id) follow(outcome.run_id, title, !inMeeting(outcome as unknown as Record<string, unknown>));
     },
     [follow],
   );
