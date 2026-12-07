@@ -30,7 +30,9 @@ Founder note: the boardroom went completely silent; every owner turn after the t
 ### Progress log (fix round 7 Dec)
 - 07:01 Oriented; reproduced F117 in a golden test (fails at the first turn when an earlier record matches the topic).
 - 07:07 F117/F118 fixed (6e73938); answer card kept out of meetings (frontend).
-- 07:11 F116 mended (096c17a); 07:14 F119 speech (1c40938); simulator seeds records and runs the brain under the fake.
+- 07:11 F116 mended (096c17a); 07:14 F119 speech (1c40938); simulator seeds records and runs the brain under the fake (84b9b1d).
+- Shell commands were blocked for a while by the auto-mode safety check (no verdict); resumed once the founder switched mode.
+- Wrap-up: backend 2145 passed, 1 skipped; ruff check and format clean; frontend eslint, tsc, vitest 183, and build clean. Simulator `--fake --strict`, 4 scripts, on a workspace seeded with a record written by the current code: all 0 (turn errors 0, recoveries 0). Negative check: the same simulator on the old `memory.py` reports 12 turn errors and fails `--strict`. Self-review: no findings (no secrets; the recovery outcome never starts a run; `ConversationError` is never raised on the turn path, so the guard does not hide a 409).
 
 ## Earlier session (MEETING_SPEC §12 intent pipeline, started 2026-12-06 evening, branch `claude/sleepy-faraday-x1dmt2`)
 Base: `main` + PR #21's branch `claude/sweet-bell-2u1i4m` merged in (bce92d3), because §12 builds on the §1–11 meeting code that is not on `main` yet. Spec §12.0–12.12 added to `docs/design/MEETING_SPEC.md` (de5b94a).
