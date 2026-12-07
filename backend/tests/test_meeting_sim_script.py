@@ -150,3 +150,20 @@ def test_an_agenda_line_heard_after_the_close_counts_even_if_it_arrived_first() 
     assert len(meeting.after_close()) == 2
     late.cut_at = 1.1  # flushed by the close itself: not counted
     assert len(meeting.after_close()) == 1
+
+
+def test_a_reply_with_the_same_timestamp_as_the_owner_turn_is_the_reply() -> None:
+    """Windows CI: `time.monotonic` ticks every ~15.6 ms there, so an instant reply ("Sure, I'm back.") could carry
+    the owner turn's own timestamp. It is the reply, not "the line being heard", and the agenda after it is fine."""
+    m = sim()
+    meeting = m.Meeting("messy_6dec", 1)
+    lines = [
+        (1.0, 1.0, "advisor", "Our objective: Should we open an office in Dubai before March?"),
+        (10.0, 10.0, "advisor", "Sure, I'm back. What shall we look at?"),
+        (10.0, 12.0, "advisor", "Financial Analyst, what do we know?"),
+    ]
+    for got, at, who, text in lines:
+        meeting.heard.append(m.Heard(at, who, text, at + 1.5, got))
+    meeting.turns = [(0.5, "Good to go"), (10.0, "Back to the Advisor")]
+    assert meeting.not_first() == []
+    assert m.Meeting("x", 1).now() >= 0.0  # the simulator's own clock is the high-resolution one

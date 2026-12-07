@@ -42,6 +42,11 @@ jobs:
       - name: Meeting simulator (MEETING_SPEC 11.24, real backend with fake models)
         working-directory: .
         run: python scripts/meeting_sim.py --fake --strict --script all --out meeting-sim
+      - name: Print the simulator's transcripts when it fails
+        if: failure()
+        working-directory: .
+        shell: bash
+        run: cat meeting-sim/report.md meeting-sim/sim-*.md || true
       - name: Keep the simulator's transcripts
         if: always()
         uses: actions/upload-artifact@v4

@@ -430,7 +430,7 @@ SECONDS_PER_WORD = 0.35  # a generous speaking pace: a turn is over only once it
 class Meeting:
     script: str
     number: int
-    started: float = field(default_factory=time.monotonic)
+    started: float = field(default_factory=time.perf_counter)
     heard: list[Heard] = field(default_factory=list)
     turns: list[tuple[float, str]] = field(default_factory=list)  # (when, the founder's words)
     misroutes: list[str] = field(default_factory=list)
@@ -441,7 +441,9 @@ class Meeting:
     asked_agents: list[tuple[float, str]] = field(default_factory=list)  # (when, agent) a turn asked one agent
 
     def now(self) -> float:
-        return time.monotonic() - self.started
+        # perf_counter: on Windows `time.monotonic` ticks every ~15.6 ms, so a reply sent at once could share the
+        # owner turn's timestamp
+        return time.perf_counter() - self.started
 
     # the counts
     def recoveries(self) -> list[str]:
@@ -567,8 +569,8 @@ class Meeting:
             if not running:
                 continue
             for h in after:
-                if h.at <= t:
-                    continue  # the line being heard ends at its sentence boundary
+                if h.at <= t and h.got < t:
+                    continue  # the line being heard ends at its sentence boundary (one sent after the turn never is)
                 agenda = h.speaker == "advisor" and bool(AGENDA.search(h.text))
                 i = heard.index(h)
                 if agenda or self._called(heard, i):
@@ -754,7 +756,7 @@ async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake
             m.turns.append((m.now(), step.say))
             if step.expect not in (None, "advisor"):
                 m.asked_agents.append((m.now(), str(step.expect)))
-            sent = time.monotonic()
+            sent = time.perf_counter()
             # §11.28: with end of speech at about 1.2 s, two sentences said with a short pause are one turn.
             words = f"{step.say} {step.then}".strip() if step.then else step.say
             await ws.send(json.dumps({"type": "text", "text": words}))
