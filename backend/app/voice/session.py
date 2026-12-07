@@ -946,6 +946,11 @@ class VoiceSession:
             self._close_remind = None
         try:
             await self._take_turn(text, end_t, stt_ms, speech_ms)
+        except Exception as exc:
+            # F117/F118: a bug in a turn never leaves the room silent. The Advisor says one short line, and anything
+            # paused for the owner (the agenda, a cut line) carries on below as after any answered turn.
+            logger.opt(exception=exc).error("Voice turn failed ({}): the Advisor says the recovery line", exc)
+            await self._say("conversation", self.manager.RECOVERY, None, self.current_turn, keep=True, first=True)
         finally:
             if self._joined is not None and self._last_outcome is not None and self._last_outcome.meeting:
                 # The meeting just closed: the cut summary is over too (no resume, no "finish or move on?").

@@ -615,6 +615,9 @@ class ConversationError(ValueError):
 
 
 class ConversationManager:
+    # F117/F118: said by the Advisor when a turn fails, so the room is never silent.
+    RECOVERY = "Sorry, I lost my thread for a moment. Could you say that again?"
+
     def __init__(
         self,
         orchestrator: AgentOrchestrator,
@@ -1204,8 +1207,20 @@ class ConversationManager:
     async def turn(self, session_id: str | None, text: str, *, spoken: bool = False) -> TurnOutcome:
         """`spoken`: the words came from the recogniser, not the keyboard. Only that changes how "stop" is taken
         (founder decision 2026-11-14): a typed "stop" stops the team at once, a spoken one is asked about first,
-        because a recogniser can hear "stop" in a noise."""
+        because a recogniser can hear "stop" in a noise.
+
+        F117/F118: whatever goes wrong inside a turn, the owner hears the Advisor say one short line; a bug never
+        leaves the room silent. The error is logged with its trace."""
         session = self.session(session_id)
+        try:
+            return await self._owner_turn(session, text, spoken)
+        except Exception as exc:
+            logger.opt(exception=exc).error("Owner turn failed ({}): the Advisor says the recovery line", exc)
+            session.local.add("lane", self.RECOVERY)
+            return TurnOutcome(session_id=session.id, kind="answerable_now", classified_by="rules",
+                               reply=self.RECOVERY, run_id=session.run_id)  # fmt: skip
+
+    async def _owner_turn(self, session: Session, text: str, spoken: bool) -> TurnOutcome:
         if self.orchestrator.router.stay_local and not any(s.floor.in_meeting for s in self.sessions.values()):
             self._back_to_cloud()  # §11.39: the local switch was for that meeting only
         if self.spec11 and talk_target(text) is None:
@@ -1429,7 +1444,11 @@ class ConversationManager:
         state = self._turn_state(session)
         talk = "\n".join(f"{t.role}: {t.text}" for t in session.local.recent()[-10:])
         record = self.meeting_record(session.id)
-        layers = self.brain.layers(text, topic=state.decision) if self.brain is not None else None
+        try:
+            layers = self.brain.layers(text, topic=state.decision) if self.brain is not None else None
+        except Exception as exc:  # F117: the brain helps a turn, it never silences one
+            logger.opt(exception=exc).warning("The Advisor's brain failed; the turn goes on without it: {}", exc)
+            layers = None
         understood = await self.router.understand(
             text,
             state,

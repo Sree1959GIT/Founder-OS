@@ -30,6 +30,19 @@ def _date(stem: str) -> str:
     return match.group(1) if match else ""
 
 
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _option(value: Any) -> str:
+    """One option as words: a string as it is, a dict by its label or name."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        return _text(value.get("label") or value.get("name")).strip()
+    return ""
+
+
 class MeetingMemory:
     """Earlier meetings of this workspace, best match first. A missing or damaged file is skipped, never raised."""
 
@@ -42,9 +55,14 @@ class MeetingMemory:
         out: list[tuple[str, dict[str, Any]]] = []
         for path in sorted(self.folder.glob("*.json")):
             try:
-                out.append((path.stem, json.loads(path.read_text(encoding="utf-8"))))
+                rec = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
                 logger.info("Meeting record {} skipped: {}", path.name, exc)
+                continue
+            if isinstance(rec, dict):
+                out.append((path.stem, rec))
+            else:
+                logger.info("Meeting record {} skipped: not an object", path.name)
         return out
 
     def recall(self, query: str, k: int = 2) -> list[Snippet]:
@@ -56,7 +74,7 @@ class MeetingMemory:
         want = words(query)
         scored = []
         for i, (stem, rec) in enumerate(records):
-            topic = words(f"{rec.get('objective', '')} {stem.replace('-', ' ')}")
+            topic = words(f"{_text(rec.get('objective'))} {stem.replace('-', ' ')}")
             scored.append((len(want & topic), i, stem, rec))
         best = [s for s in sorted(scored, key=lambda x: (-x[0], -x[1])) if s[0] > 0][:k]
         if not best and (_VAGUE_TIME.search(query) or not want):
@@ -65,19 +83,22 @@ class MeetingMemory:
 
     @staticmethod
     def _snippet(stem: str, rec: dict[str, Any]) -> Snippet:
-        parts = [f"Meeting: {rec.get('objective', '').strip()}"]
+        """F117: options are plain strings in the records the meeting writes (`MeetingRecord.options`); older or
+        hand-made ones may hold {"label": …}. Both are read; anything else in a field is skipped."""
+        parts = [f"Meeting: {_text(rec.get('objective')).strip()}"]
         if rec.get("leading"):
-            parts.append(f"Leaning towards: {rec['leading']}.")
-        options = [str(o.get("label") or o.get("name") or o) for o in rec.get("options") or [] if o][:3]
+            parts.append(f"Leaning towards: {_text(rec['leading'])}.")
+        raw = rec.get("options")
+        options = [o for o in (_option(x) for x in (raw if isinstance(raw, list) else [])) if o][:3]
         if options:
             parts.append(f"Options: {'; '.join(options)}.")
-        talk = rec.get("talk") or []
-        open_qs = [t.get("text", "") for t in talk if t.get("speaker") != "founder" and t.get("text", "").endswith("?")]
+        raw_talk = rec.get("talk")
+        talk = [t for t in (raw_talk if isinstance(raw_talk, list) else []) if isinstance(t, dict)]
+        said = [(_text(t.get("speaker")), _text(t.get("text"))) for t in talk]
+        open_qs = [text for who, text in said if who != "founder" and text.endswith("?")]
         if open_qs:
             parts.append(f"Last open question: {open_qs[-1]}")
-        prefs = [
-            t.get("text", "") for t in talk if t.get("speaker") == "founder" and _PREFERS.search(t.get("text", ""))
-        ]
+        prefs = [text for who, text in said if who == "founder" and _PREFERS.search(text)]
         if prefs:
             parts.append(f"The owner said: {' / '.join(prefs[-2:])}")
         return Snippet(text=" ".join(parts)[:700], source=f"meeting:{stem}", title="meeting", date=_date(stem),
