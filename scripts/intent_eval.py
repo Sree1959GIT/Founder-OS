@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from app.config import Settings
 from app.conversation.intent import IntentRouter
 from app.conversation.intent_eval import DATA, evaluate, load
+from app.conversation.manager import named_in
 from app.llm.base import LLMProvider
 from app.llm.router import build_fast_provider, build_router
 
@@ -51,7 +52,9 @@ async def main() -> int:
         return 0
     provider: LLMProvider = _Cloud(router) if args.cloud else (build_fast_provider(settings) or router.local)
     rows = load(args.data)
-    report = await evaluate(IntentRouter(lambda: provider, timeout_s=args.timeout), rows, pace_s=args.pace)
+    # F116: as in the app, a talk-to or repeat with no agent is filled from the words the owner used
+    understanding = IntentRouter(lambda: provider, timeout_s=args.timeout, find=named_in)
+    report = await evaluate(understanding, rows, pace_s=args.pace)
     print(f"Model: {getattr(provider, 'model', '') or provider.name}; phrasings: {len(rows)}")
     print("\n".join(report.lines()))
     return 0

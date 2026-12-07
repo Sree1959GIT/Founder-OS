@@ -350,6 +350,35 @@ AGENT_ALIASES: dict[str, tuple[str, ...]] = {
     "devils_advocate": ("devil's advocate", "devils advocate", "advocate"),
     "memo_writer": ("memo writer", "memo"),
 }
+# F116: single words that also mean other things ("the memo", "our finance"): a name only as part of a longer alias.
+_PLAIN_WORDS = {"finance", "financials", "tax", "memo", "people", "revenue", "lens", "analyst", "advocate", "market"}
+
+
+def named_in(text: str) -> str | None:
+    """F116: the agent a turn names anywhere in it ("Just the Financial Analyst", "Speed to Prioritiser", "What did
+    devils advocat say?"): the longest exact alias first, then a sure fuzzy match (11.28) of two or three words."""
+    words = re.findall(r"[a-z&']+", text.lower().replace("\u2019", "'"))
+    for n in (4, 3, 2, 1):
+        for i in range(len(words) - n + 1):
+            chunk = " ".join(words[i : i + n])
+            if n == 1 and chunk in _PLAIN_WORDS:
+                continue
+            for kind, names in AGENT_ALIASES.items():
+                if chunk in names or (chunk.endswith("s") and chunk[:-1] in names and chunk[:-1] not in _PLAIN_WORDS):
+                    return kind
+    for n in (3, 2, 1):
+        for i in range(len(words) - n + 1):
+            if len(words[i]) < 5:
+                continue  # "the", "did", "what": never the start of a heard name
+            fuzzy = fuzzy_agent(" ".join(words[i : i + n]))
+            if fuzzy is None or not fuzzy[3]:
+                continue
+            kind, alias, used, _sure = fuzzy
+            if " ".join(alias.split()[:used]) not in _PLAIN_WORDS:
+                return kind
+    return None
+
+
 STOP_QUESTION = "Just to check: shall I stop the team?"  # M7g-2a (brief item 4): natural, no routine "say yes"
 # Answers to the one yes/no question the lane has open (founder re-test R1, R3, R8). Naming the action again counts
 # as yes ("stop", "restart"); "keep going" counts as no.
@@ -639,7 +668,7 @@ class ConversationManager:
         # MEETING_SPEC §12.1-12.3: every owner turn goes through ONE understanding step (a model call returning JSON);
         # the floor validates and carries it out. Off: the keyword rules of §1-11 read every turn (older suites).
         self.router: IntentRouter | None = (
-            IntentRouter(self._understanding_provider, fast_timeout_s) if intent else None
+            IntentRouter(self._understanding_provider, fast_timeout_s, find=named_in) if intent else None
         )
         # §12.12: the Advisor's lines are said in the moment from a style guide, not read from templates.
         self.speech: Speech | None = (

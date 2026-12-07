@@ -149,7 +149,10 @@
    },
    "action": "confirm_intent",
    "agent": "",
-   "source": "paraphrase"
+   "source": "paraphrase",
+   "also": [
+    "clarify"
+   ]
   },
   {
    "text": "Same as yesterday?",
@@ -750,7 +753,10 @@
    },
    "action": "repeat",
    "agent": "",
-   "source": "paraphrase"
+   "source": "paraphrase",
+   "also": [
+    "clarify"
+   ]
   },
   {
    "text": "Take me to the boardroom",

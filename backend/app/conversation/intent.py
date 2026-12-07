@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -211,6 +212,27 @@ def check(u: Understood, state: TurnState, resolve: Any) -> str | None:
     return None
 
 
+_KEEP_ONLY = re.compile(r"\b(?:just|only|solely)\b", re.I)
+_REMOVE = re.compile(r"\b(?:without|drop|remove|leave out|no need for|not the|minus|skip)\b", re.I)
+
+
+def mend(u: Understood, text: str, state: TurnState, find: Callable[[str], str | None]) -> Understood:
+    """F116 (local model 59/68): what a smaller model leaves out, filled from the owner's own words.
+
+    - talk_to or repeat with no agent: the agent the turn names (`find`, the fuzzy name matching of 11.28).
+    - A team is proposed and not yet agreed: a named agent ("Just the Financial Analyst") changes the team; it is not
+      a talk-to. "just/only" keeps that one, "without/drop" removes it, anything else adds it.
+    """
+    if u.action not in ("talk_to", "repeat"):
+        return u
+    agent = u.agent or find(text) or ""
+    proposal_open = (bool(state.pending) or state.asked in ("team", "restart_team")) and not state.in_meeting
+    if proposal_open and agent:
+        key = "keep_only" if _KEEP_ONLY.search(text) else "remove" if _REMOVE.search(text) else "add"
+        return u.model_copy(update={"action": "change_team", "agent": "", key: [agent]})
+    return u.model_copy(update={"agent": agent}) if agent != u.agent else u
+
+
 # --- the step -------------------------------------------------------------------------------------------------------
 def system_prompt() -> str:
     try:
@@ -223,9 +245,10 @@ class IntentRouter:
     """One model call per owner turn. `pick()` returns the provider to use (fast cloud when privacy allows, else
     local) or None; any failure or a slow answer returns None, and the caller falls back to the §1-11 rules."""
 
-    def __init__(self, pick: Any, timeout_s: float = 4.0) -> None:
+    def __init__(self, pick: Any, timeout_s: float = 4.0, find: Callable[[str], str | None] | None = None) -> None:
         self.pick = pick
         self.timeout_s = timeout_s
+        self.find = find  # F116: the agent a turn names, to fill what the model left out (`mend`)
         self.failures = 0
         self.calls = 0
 
@@ -249,7 +272,8 @@ class IntentRouter:
             raw = parse_json_text(completion.text or "")
             if not isinstance(raw, dict):
                 raise ValueError("not an object")
-            return Understood.model_validate({**raw, "by": "model"})
+            understood = Understood.model_validate({**raw, "by": "model"})
+            return mend(understood, text, state, self.find) if self.find is not None else understood
         except (TimeoutError, LLMError, ValueError, ValidationError, json.JSONDecodeError) as exc:
             self.failures += 1
             logger.info("Understanding step unavailable ({}): falling back to the rules", type(exc).__name__)

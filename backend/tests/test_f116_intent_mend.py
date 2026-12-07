@@ -1,0 +1,92 @@
+"""F116 (founder test 7 Dec, local qwen3:8b 59/68): what a smaller model leaves out is filled from the owner's words.
+
+- talk_to or repeat without an agent: the agent the turn names, by the fuzzy name matching of 11.28.
+- A team proposal is pending: a named agent ("Just the Financial Analyst") is change_team, never a talk-to.
+- "Come again?" may be clarify as well as repeat; "Is it time to let the contractors go?" may be clarify.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+
+from app.conversation.intent import IntentRouter, TurnState, Understood, mend
+from app.conversation.intent_eval import evaluate, load, state_of
+from app.conversation.manager import named_in
+from app.llm.fake import FakeProvider
+
+MEETING = TurnState(place="boardroom", in_meeting=True, decision="Dubai office", roster=["prioritiser"])
+PROPOSED = TurnState(place="home", asked="team", pending="Dubai office", decision="Dubai office")
+
+
+@pytest.mark.parametrize(
+    ("text", "action", "agent"),
+    [
+        ("Speed to Prioritiser", "talk_to", "prioritiser"),
+        ("Can I get a response from People and Ops on hiring three people?", "talk_to", "people_ops"),
+        ("What did devils advocat say?", "repeat", "devils_advocate"),
+        ("Ask the librarien", "talk_to", "librarian"),
+    ],
+)
+def test_a_missing_agent_is_filled_from_the_turn(text: str, action: str, agent: str) -> None:
+    got = mend(Understood(action=action), text, MEETING, named_in)  # type: ignore[arg-type]
+    assert (got.action, got.agent) == (action, agent)
+
+
+def test_repeat_with_no_name_stays_a_repeat_of_the_speaker() -> None:
+    got = mend(Understood(action="repeat"), "Come again?", MEETING, named_in)
+    assert (got.action, got.agent) == ("repeat", "")
+
+
+def test_plain_words_are_not_names() -> None:
+    for text in ("What did the memo say?", "What about our finance numbers?", "Where would the market go?"):
+        assert named_in(text) is None, text
+
+
+@pytest.mark.parametrize(
+    ("text", "key"),
+    [
+        ("Just the Financial Analyst", "keep_only"),
+        ("Without Devil's Advocate, please", "remove"),
+        ("Can we have the Prioritiser as well?", "add"),
+    ],
+)
+def test_a_named_agent_while_a_team_is_proposed_changes_the_team(text: str, key: str) -> None:
+    got = mend(Understood(action="talk_to"), text, PROPOSED, named_in)
+    assert got.action == "change_team" and getattr(got, key) and not got.agent
+
+
+def test_the_phrasings_accept_clarify_for_the_two_ambiguous_turns() -> None:
+    rows = {r["text"]: r for r in load()}
+    assert "clarify" in rows["Come again?"].get("also", [])
+    assert "clarify" in rows["Is it time to let the contractors go?"].get("also", [])
+
+
+def weak_model(rows: list[dict[str, Any]]) -> FakeProvider:
+    """A model that makes the local model's mistakes of 7 Dec: agents left out of talk_to and repeat, a named member
+    under a proposal read as a talk-to, clarify for the two ambiguous turns; right on everything else."""
+    by_text = {r["text"]: r for r in rows}
+
+    def answer(messages: list[Any], tools: Any, schema: Any) -> str:
+        said = str(messages[-1].content).split("## The owner just said\n", 1)[-1].split("\n\nReturn", 1)[0].strip()
+        row = by_text[said]
+        action, agent = row["action"], row.get("agent", "")
+        if action in ("talk_to", "repeat"):
+            agent = ""
+        if action == "change_team" and said.startswith("Just"):
+            action = "talk_to"
+        if said in ("Come again?", "Is it time to let the contractors go?"):
+            action = "clarify"
+        return json.dumps({"action": action, "agent": agent, "reply": "", "confidence": 0.9})
+
+    return FakeProvider(default=answer)
+
+
+async def test_the_evaluation_with_a_weak_model_is_mended_to_100_percent() -> None:
+    rows = load()
+    provider = weak_model(rows)
+    report = await evaluate(IntentRouter(lambda: provider, find=named_in), rows)
+    assert report.correct == report.total, report.lines()
+    assert all(state_of(r) for r in rows)
