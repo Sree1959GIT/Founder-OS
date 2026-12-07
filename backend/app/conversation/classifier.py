@@ -52,7 +52,8 @@ _STATUS = re.compile(
     r"^(what('s| is) the )?(status|progress)( update)?\s*\??$|^where are (we|you)( at| now)?\s*\??$|"
     r"\b(how long (will|does|is) (this|it|that)|how much longer|how far along|still (working|running)|"
     r"are you (done|finished)|is it (done|finished)|who is working|who's working|"
-    r"what are you (doing|working on)|what's happening|which agents)\b",
+    r"what are you (doing|working on)|what's happening|which agents|"
+    r"how('s| is) (it|everything|the meeting) going|how are (we|things) (doing|going))\b",
     re.I,
 )
 # Seen live: "also make it a two person team" was queued as a new question. A change to the running request may

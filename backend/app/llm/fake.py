@@ -47,7 +47,9 @@ class FakeProvider(LLMProvider):
         model: str = "fake-model",
         is_cloud: bool = False,
         supports_tools: bool = True,
+        text: str = "OK.",
     ) -> None:
+        self.text = text  # the reply to a free-text call when nothing else is scripted
         self.script: list[Reply | Responder] = list(script or [])
         self.default = default
         self.name = name
@@ -65,7 +67,7 @@ class FakeProvider(LLMProvider):
         elif self.default is not None:
             entry = self.default
         else:
-            entry = json.dumps(schema_example(json_schema)) if json_schema is not None else "OK."
+            entry = json.dumps(schema_example(json_schema)) if json_schema is not None else self.text
         if callable(entry) and not isinstance(entry, BaseException | Completion):
             entry = entry(messages, tools, json_schema)
         if isinstance(entry, BaseException):

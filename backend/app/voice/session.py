@@ -39,7 +39,7 @@ from loguru import logger
 
 from app.agents.runtime import single_metric
 from app.agents.verifier import extract_figures
-from app.conversation.agree import talk_opening
+from app.conversation.agree import TO_BOARDROOM, talk_opening
 from app.conversation.classifier import by_rules as lane_rules
 from app.conversation.classifier import intent_of, is_filler, is_noise, plain
 from app.conversation.floor import finish_answer, finish_or_stop
@@ -138,6 +138,19 @@ def stt_offer(provider: str) -> str:
 
 UNSURE = "I'm not sure I heard that right. If the words on screen are what you said, say yes. If not, say it again."
 APPROVAL_ASK = "This needs your approval. Say approve, or hold it."
+SHORT_ANSWER_WORDS = 4  # F128: fewer words than this is not an answer ("OK.")
+QUESTION_WAIT_S = 8.0  # §11.42: after "Do you agree with the findings…?" the room waits this long for the owner
+# §11.42: the agenda's own lines (kinds of boardroom.Line): an owner turn is answered before the next one of these
+AGENDA_KINDS = frozenset(
+    ("open", "call", "report", "follow_up", "follow_answer", "give", "challenge", "reply", "note", "phase", "add",
+     "nothing", "concur", "options", "recommendation", "decide", "pre_mortem")
+)  # fmt: skip
+WE_ARE_THERE = "We're in the boardroom now."
+OWNER_QUESTIONS = (
+    boardroom.CONCUR_ASK,
+    boardroom.DECIDE_ASK,
+    boardroom.CLOSE_ASK,
+)  # §11.42: never "Let's go to the boardroom." when already there
 HAND_WAIT_MAX_S = 8.0  # §11.35: a raised hand waits at most this long for the line being heard to end
 CUT_KEEP_S = 3.0  # lines cut by a barge-in stay available this long, for a Join in that is recognised afterwards
 NAME_ROUNDS = 3  # "Did I say it right?" is asked at most this many times
@@ -375,6 +388,12 @@ class VoiceSession:
         self._moderating: str | None = None  # §11.10: "Shall we come back to <agent> after?" asked about this agent
         self._silence: asyncio.Task[Any] | None = None  # §11.8: the one "Anything else …?" after an answer
         self._heard_at: list[asyncio.TimerHandle] = []  # §11.4: floor changes due when a line's audio is heard
+        # §11.42: after a question to the owner nothing else is said until the owner replies or QUESTION_WAIT_S pass:
+        # (when the question's audio ends, how many owner turns there had been)
+        self._owner_asked: tuple[float, int] | None = None
+        self._agenda_heard: str | None = None  # §11.42: the meeting run whose agenda has begun to be heard
+        self._turns_taken = 0  # owner turns so far (numbers them for `_owner_asked`)
+        self._turn_no: dict[str, int] = {}  # turn id -> its number
 
     # ------------------------------------------------------------------------------------------------ lifecycle
     async def start(self) -> None:
@@ -446,6 +465,8 @@ class VoiceSession:
     # ------------------------------------------------------------------------------------------------ input
     async def control(self, message: dict[str, Any]) -> None:
         kind = message.get("type")
+        if kind in ("talk_to", "raise_hand", "join_in", "meet_team", "continue_intros", "skip_intro", "ptt_start"):
+            self._owner_asked = None  # §11.42: the owner answered the question by acting (a tap is a reply too)
         if kind == "ptt_start":
             if self.speaking():
                 await self._barge_in_now("push-to-talk")
@@ -678,6 +699,8 @@ class VoiceSession:
         if self._current is not None and self._current.epoch == self.epoch and not any(self._current is c for c in cut):
             cut.append(self._current)
         cut += [s for s in _drain(self._says) if s.epoch == self.epoch]
+        if any(_asks_owner(s) for s in cut):
+            self._owner_asked = None  # §11.42: a question cut before it was heard was never asked
         self._playing.clear()
         if cut:
             self._cut = (self.clock(), cut)  # a Join in recognised from the words can still resume them
@@ -952,6 +975,8 @@ class VoiceSession:
             logger.opt(exception=exc).error("Voice turn failed ({}): the Advisor says the recovery line", exc)
             await self._say("conversation", self.manager.RECOVERY, None, self.current_turn, keep=True, first=True)
         finally:
+            if self.config.spec11 and self._agenda_held and self.current_turn is not None:
+                self._spawn(self._resume_after(self.current_turn))
             if self._joined is not None and self._last_outcome is not None and self._last_outcome.meeting:
                 # The meeting just closed: the cut summary is over too (no resume, no "finish or move on?").
                 self._joined = None
@@ -1070,6 +1095,8 @@ class VoiceSession:
     async def _take_turn(self, text: str, end_t: float, stt_ms: float | None, speech_ms: float = 0.0) -> None:
         turn = TurnMetric(session_id=self.session_id, mode=self.config.mode, text=text, speech_ms=speech_ms)
         turn.stt_ms = stt_ms
+        self._turns_taken += 1
+        self._turn_no[turn.id] = self._turns_taken
         self.metrics.turns.append(turn)
         self.current_turn = turn
         self._ends[turn.id] = end_t
@@ -1080,6 +1107,8 @@ class VoiceSession:
             return
         if await self._close_choice_turn(text, end_t, stt_ms, speech_ms, turn):
             return
+        if self.config.spec11:
+            await self._hold_for_owner()  # §11.42: the owner's turn comes first
         concur_after: str | None = None
         if self.config.spec11:
             floor = self.manager.session(self.session_id).floor
@@ -1201,7 +1230,12 @@ class VoiceSession:
             if asked is not None and asked.kind == "close_next":
                 self._close_remind = self._spawn(self._remind_close(asked.ref))
         elif outcome.reply:
-            await self._say("conversation", outcome.reply, outcome.run_id, turn, keep=True, first=True)
+            reply = outcome.reply
+            if self.config.spec11 and outcome.go_to == "boardroom" and reply == TO_BOARDROOM and self._in_the_room():
+                # §11.42 (F124): already there: the screen is sent there again, and she never says "Let's go".
+                await self.go_to_boardroom()
+                reply = WE_ARE_THERE
+            await self._say("conversation", reply, outcome.run_id, turn, keep=True, first=True)
             if not outcome.started_run:
                 await self._talk_opening(outcome.talking_to, turn, outcome.opening)
         elif (
@@ -1331,6 +1365,74 @@ class VoiceSession:
             if not (s.run_id == meeting and s.lane == "answer"):
                 self._says.put_nowait(dataclasses.replace(s, epoch=self.epoch))
 
+    def _agenda_line(self, s: _Say, turn: TurnMetric | None = None) -> bool:
+        """A line of the meeting's agenda (not the reply to this turn)."""
+        return s.kind in AGENDA_KINDS and s.turn is not turn and s.lane == "answer"
+
+    async def _hold_for_owner(self) -> None:
+        """§11.42: the owner speaks during the agenda (introductions, findings round, summary): the agenda pauses at
+        once (the line being heard is said again from its start later), the owner's turn is answered, and only then
+        does the agenda resume (`_resume_after`). Lines that no longer fit the state are dropped there."""
+        turn = self.current_turn
+        queued = list(self._says._queue)  # type: ignore[attr-defined]
+        playing = [s for _, s in self._playing] + ([self._current] if self._current is not None else [])
+        heard_until = self.clock()
+        unheard = [s for end, s in self._playing if end > heard_until] + [*queued]
+        if self._current is not None:
+            unheard.append(self._current)
+        if not any(self._agenda_line(s, turn) for s in unheard):
+            return
+        del playing
+        cut = await self._interrupt("owner")
+        kept = [s for s in cut if self._agenda_line(s, turn)]
+        self._agenda_held = [*kept, *self._agenda_held]
+        for s in cut:
+            if not self._agenda_line(s, turn):
+                self._says.put_nowait(dataclasses.replace(s, epoch=self.epoch))
+
+    async def _resume_after(self, turn: TurnMetric) -> None:
+        """§11.42: the agenda resumes once the owner's turn has been answered (its reply said), if the floor is with
+        the Advisor; with an agent it waits for "back to the Advisor" (§11.5). Closing or closed: it is over."""
+        await asyncio.sleep(0)
+        await self._idle_after_turn(turn, limit_s=60.0)
+        if self.current_turn is not turn or not self._agenda_held:
+            return  # a newer turn owns the agenda now
+        floor = self.manager.session(self.session_id).floor
+        if floor.talking_to not in (None, "advisor") and not floor.handed:
+            return
+        self._resume_agenda()
+
+    def _stale(self, item: _Say) -> bool:
+        """§11.42-11.43: a queued line that no longer fits the state: "Let's go to the boardroom." when the owner is
+        already there, or an agenda or agent line once the meeting is closing or closed."""
+        if not self.config.spec11:
+            return False
+        floor = self.manager.session(self.session_id).floor
+        if item.text.startswith(TO_BOARDROOM) and item.speaker == HOST:
+            return self._in_the_room()
+        closing = floor.state.value in ("closing", "closed")
+        if closing and item.kind in AGENDA_KINDS:
+            return True
+        return closing and item.speaker != HOST and not item.intro and item.turn is not self.current_turn
+
+    def _in_the_room(self) -> bool:
+        """§11.42: the owner is in the boardroom with the meeting under way (its agenda has begun to be heard)."""
+        floor = self.manager.session(self.session_id).floor
+        return self._agenda_heard is not None and floor.meeting == self._agenda_heard and floor.in_meeting
+
+    def _waits_for_owner(self, item: _Say) -> bool:
+        """§11.42: after a question to the owner, nothing else until the owner replies or QUESTION_WAIT_S pass."""
+        asked = self._owner_asked
+        if asked is None:
+            return False
+        until, turns = asked
+        if self._turns_taken > turns or self.clock() >= until + QUESTION_WAIT_S:
+            self._owner_asked = None
+            return False
+        if item.text in (boardroom.CLOSE_REMIND, SILENCE_ASK):
+            return False  # the one reminder into the silence is itself the wait for the owner
+        return item.turn is None or self._turn_no.get(item.turn.id, 0) <= turns
+
     async def _drop_others(self, agent: str) -> None:
         """§11.16 (F80): at a hand-over, what another agent still has to say (its one-to-one answer, queued or being
         said) is dropped: after "Sure, I'll hand over to <agent>." only that agent speaks. The agenda's own lines were
@@ -1395,7 +1497,16 @@ class VoiceSession:
         floor = self.manager.session(self.session_id).floor
         for item in boardroom.conclusion_lines(run.result, depth=floor.depth):
             fixed = item.speaker == HOST and item.kind in SCRIPTED
-            await self._say("answer", item.text, run_id, turn, speaker=item.speaker, spoken=item.spoken, script=fixed)
+            await self._say(
+                "answer",
+                item.text,
+                run_id,
+                turn,
+                speaker=item.speaker,
+                spoken=item.spoken,
+                script=fixed,
+                kind=item.kind,
+            )
 
     async def _conclude_after(self, run_id: str, turn: TurnMetric) -> None:
         """The owner's point is answered first, then the options (§11.6)."""
@@ -1609,6 +1720,12 @@ class VoiceSession:
             return  # founder re-test S1: a run the founder stopped is never summarised
         if self.config.spec11 and getattr(run, "approved", True) is False:
             return  # §11.26 (F99): never "I held the team back because it was not approved."
+        session = self.manager.session(self.session_id)
+        closed = run_id in session.superseded or session.floor.state.value in ("closing", "closed")
+        if self.config.spec11 and getattr(run, "agree", False) and not run.reuse and closed:
+            # §11.43 (F125): the meeting was closed while its team worked: nothing of it is said (its findings are on
+            # screen); never "Nothing to add" or "Do you agree…?" after "Thank you, everyone.".
+            return
         spoken = summarise(result)
         # M7g-2a: the agent the founder asked for alone answers in its own voice. M7g-2b (founder re-test R5): so does
         # the one agent a decision was agreed with ("No." to "shall I add Market Scout?").
@@ -1638,7 +1755,12 @@ class VoiceSession:
                 card=item.card,
                 kind=item.kind,
             )
-        for line in [] if table else spoken.lead:
+        lead = [] if table else list(spoken.lead)
+        if self.config.spec11 and run.solo and not table and len(" ".join(lead).split()) < SHORT_ANSWER_WORDS:
+            # F128: an agent asked directly never answers just "OK.": it answers from its findings and brain, or
+            # says what it would need.
+            lead = [self.manager.own_answer(self.session_id, run.solo, run.message)]
+        for line in lead:
             if line != said_early:
                 await self._say("answer", line, run_id, turn, speaker=voice_of)
         if self.config.spec11 and run.solo:
@@ -1764,10 +1886,17 @@ class VoiceSession:
         )
         new = [item]
         if self.config.spec11 and not self._model_noticed and lane == "conversation" and speaker == HOST and not intro:
-            # §11.1: once per session, with her first line, the Advisor says which model is in use. §11.14 (F78): that
-            # first line greets the owner by name, and the notice follows it as a short second sentence.
-            self._model_noticed = True
-            new = self._greeting_first(item)
+            # §11.1: once per session the Advisor says which model is in use. §11.14 (F78): her first line of the
+            # session greets the owner by name, and the notice follows it as a short second sentence.
+            # §11.38 (F130): when her first line is the reply to the owner's question, no "Hello." and no notice stand
+            # in for the reply: the reply comes first, and the notice is added to her first line that asks nothing.
+            if turn is None:
+                self._model_noticed = True
+                new = self._greeting_first(item)
+            elif not text.rstrip().endswith("?"):
+                self._model_noticed = True
+                notice = dataclasses.replace(item, text=self.model_notice(), spoken="", offer=None, change=None)
+                new = [item, notice]
         # A reply to what the founder just said comes before narration that was waiting for them to finish.
         for s in [*new, *waiting] if first else [*waiting, *new]:
             self._says.put_nowait(s)
@@ -1783,7 +1912,13 @@ class VoiceSession:
                 if await self._floor_free():
                     continue
                 item = self._says.get_nowait()  # waited long enough: speak
-            if item.epoch != self.epoch or self.quiet or self._dropped(item):
+            if item.epoch != self.epoch or self.quiet or self._dropped(item) or self._stale(item):
+                continue
+            if self.config.spec11 and self._waits_for_owner(item):
+                # §11.42: the room waits for the owner's answer; a reply to a newer turn can still go in front.
+                for s in [item, *_drain(self._says)]:
+                    self._says.put_nowait(s)
+                await asyncio.sleep(0.05)
                 continue
             spoken = for_speech(item.spoken or item.text)
             if not spoken:
@@ -1883,6 +2018,12 @@ class VoiceSession:
             # §11.6: the agenda stops at "Do you agree with the findings…?" and waits for the owner's answer, from
             # the moment the question is said (a question asked during the findings is not the answer to it).
             self.manager.session(self.session_id).floor.wait_for_owner(item.run_id, "concur")
+        if self.config.spec11 and item.kind in ("open", "call") and item.run_id:
+            self._agenda_heard = item.run_id
+        if self.config.spec11 and _asks_owner(item):
+            # §11.42: a question to the owner: the room waits for the answer (from when its audio ends)
+            ends = self.speaking_until + len((item.spoken or item.text).split()) * 0.35
+            self._owner_asked = (max(ends, now), self._turns_taken)
         if item.hand or item.gives:
             # §11.4, §11.5: the hand goes up (or is given the floor) when the line is heard, not when it is made.
             self._heard_at.append(asyncio.get_running_loop().call_later(starts_in, self._hands_heard, item))
@@ -1900,6 +2041,7 @@ class VoiceSession:
                 "speaker": item.speaker,
                 "name": voice.name,
                 "intro": item.intro,
+                "kind": item.kind,
                 "about": item.about or (item.speaker if item.intro and item.speaker != HOST else None),
                 # §11.18: the presenter card, shown beside the speaker's face while this line is heard
                 **({"card": item.card} if item.card else {}),
@@ -2332,6 +2474,12 @@ def _words(text: str) -> list[str]:
     for word in re.findall(r"[a-z0-9']+", text.lower().replace("\u2019", "'")):
         out.extend(_CONTRACTIONS.get(word, word).split())
     return out
+
+
+def _asks_owner(item: Any) -> bool:
+    """§11.42: a line of hers that ends on a question to the owner."""
+    text = str(getattr(item, "words", "") or getattr(item, "text", ""))
+    return getattr(item, "speaker", None) == HOST and text.rstrip().endswith(OWNER_QUESTIONS)
 
 
 def _queued(queue: asyncio.Queue[Any]) -> bool:

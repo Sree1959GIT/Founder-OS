@@ -12,6 +12,7 @@ or asks the assumption question, under a short timeout, and any reply with a fig
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 import time
 import uuid
@@ -354,6 +355,21 @@ AGENT_ALIASES: dict[str, tuple[str, ...]] = {
 _PLAIN_WORDS = {"finance", "financials", "tax", "memo", "people", "revenue", "lens", "analyst", "advocate", "market"}
 
 
+ASK_WHO = "Sure. Who would you like to hear from?"  # §11.44, §12.11
+UNNAMED = frozenset(
+    ("the", "a", "an", "our", "my", "your", "someone", "somebody", "anyone", "anybody", "one", "um", "uh")
+)
+
+
+def unnamed_talk(text: str) -> bool:
+    """§11.44 (F126): a talk-to request that names nobody ("I want to speak to the", "Can I talk to someone")."""
+    who = talk_target(text.strip().replace("\u2019", "'"))
+    if who is None:
+        return False
+    words = [w for w in re.findall(r"[a-z']+", who.lower()) if w not in UNNAMED]
+    return not words
+
+
 def named_in(text: str) -> str | None:
     """F116: the agent a turn names anywhere in it ("Just the Financial Analyst", "Speed to Prioritiser", "What did
     devils advocat say?"): the longest exact alias first, then a sure fuzzy match (11.28) of two or three words."""
@@ -427,6 +443,10 @@ LIMIT_SWITCH = (
     "We're hitting the {provider} usage limit, so I'm switching the team to the local model for now. Answers may be a "
     "little slower."
 )
+# §11.39 (F121): "How is it going?" in a meeting with no team at work is answered, never taken as a new question.
+MEETING_GOING = "Going well. The team has reported on {topic}; would you like to decide, ask more, or park it?"
+MEETING_WORKING = "The team is still working on {topic}."
+NOTHING_RUNNING = "Nothing is running right now."
 LIMIT_BACK = "{provider} is available again. Shall I switch back?"
 LIMIT_CLEAR_S = 60.0  # a per-minute limit has cleared after about a minute
 MEETING_TURN = (
@@ -998,7 +1018,8 @@ class ConversationManager:
         if event.type == "team.proposed" and run is not None and run.reuse:
             return {"kind": "step"}  # one agent is redoing its part: the team was introduced the first time
         if event.type == "team.proposed":
-            topic = run.plan.frame.subject if run is not None and run.plan is not None and run.plan.frame else ""
+            # §11.45 (F127): the question in plain words ("opening an office in Dubai"), never an option name
+            topic = boardroom.topic_words(run.message) if run is not None else ""
             team = [{"type": i.get("type"), "name": i.get("name")} for i in event.data.get("team", [])]
             return {"kind": "approval" if event.data.get("needs_approval") else "team", "team": team, "topic": topic}
         if event.type == "team.rejected":
@@ -1297,6 +1318,11 @@ class ConversationManager:
         command = boardroom.meeting_command(text)
         if self.spec11 and CONTINUE_MEETING.match(plain(text).replace("\u2019", "'")):
             return self.continue_meeting(session.id)
+        if self.spec11 and command is None and unnamed_talk(text):
+            # §11.44 (F126): "I want to speak to the…" with no clear name: she asks who, never guesses.
+            outcome = self._reply(session, Classified(kind="answerable_now", by="rules"), ASK_WHO, session.run_id)
+            session.asked = Asked(kind="who")
+            return outcome
         if command is None and not self._closing(session):
             # §11.32, §11.40: who speaks next is the owner's choice, from any state (mid-answer, mid-question).
             chosen = self._respond(session, text) or self._add_member(session, text)
@@ -1513,7 +1539,7 @@ class ConversationManager:
             return self._reply(session, rules, self._generated(line), session.run_id)
         if not line:
             if reason in ("no agent named", "no such agent"):
-                line = "Sure. Who would you like to hear from?"
+                line = ASK_WHO
             else:
                 line = "Sorry, I'm not quite with you. Could you put that another way?"
         return self._reply(session, rules, speakable_reply(line), session.run_id)
@@ -1718,6 +1744,12 @@ class ConversationManager:
             return self._new_question_answered(session, asked, text)
         if asked.kind == "switch_back":
             return self._switch_back_answered(session, asked, text)
+        if asked.kind == "who":
+            # §11.44 (F126): the answer to "Who would you like to hear from?": the agent named takes the floor.
+            named = self._named_first(plain(text).strip()) or self._named_first(text.strip())
+            if named is not None and named[0] != "advisor":
+                return self.talk_to(session.id, named[0], question=named[1] if len(named[1].split()) > 2 else "")
+            return None
         yes = self._yes_no(asked, text)
         if yes is None:
             if is_noise(text):
@@ -1852,6 +1884,8 @@ class ConversationManager:
         if is_greeting(text):
             # Founder re-test U4: "Hello? Yes?" got the earlier answer's text back. A greeting gets a greeting.
             return self._reply(session, rules, GREETING, session.run_id)
+        if kind == "answerable_now" and self.spec11:
+            return self._reply(session, rules, self._going(session), session.run_id)  # F121: a status question
         if _YES.match(plain(text)):
             return self._bare_yes(session)  # founder Y2: nothing is on offer, but a yes is never ignored
         if kind == "backchannel" or is_filler(text):
@@ -1915,8 +1949,8 @@ class ConversationManager:
     def agent_named(said: str) -> str | None:
         """The agent the founder named ("the Financial Analyst", "Devil's Advocate", "advisor"), or None."""
         words = re.sub(r"^(?:the|our|my|your)\s+", "", said.strip().lower().replace("\u2019", "'")).strip(" .!?,")
-        if not words:
-            return None
+        if not words or words in UNNAMED:
+            return None  # §11.44 (F126): "the", "someone": no name, so no agent is guessed
         if re.fullmatch(r"(?:the\s+)?(?:advisor|adviser|host|chair)(?:\s+again)?", words):
             return "advisor"
         for kind, names in AGENT_ALIASES.items():
@@ -2512,6 +2546,16 @@ class ConversationManager:
         run = self.orchestrator.runs.get(session.floor.meeting)
         return run if run is not None and run.plan is not None and run.result is not None else None
 
+    def _going(self, session: Session) -> str:
+        """F121: "How is it going?" with no team at work: where the meeting stands, in one line."""
+        topic = self._meeting_topic(session)
+        if not topic:
+            return NOTHING_RUNNING
+        run = self._meeting_run(session)
+        if run is not None and run.result is None:
+            return MEETING_WORKING.format(topic=topic)
+        return MEETING_GOING.format(topic=topic)
+
     def _meeting_topic(self, session: Session) -> str:
         run = self._meeting_run(session)
         if run is None:
@@ -2586,8 +2630,16 @@ class ConversationManager:
     def _close_now(self, session: Session, stopped: bool = False, researching: bool = False) -> TurnOutcome:
         """The 2-3 sentence summary, then "Shall I write the memo, or keep this open for later?"."""
         rules = Classified(kind="answerable_now", by="rules")
+        meeting = session.floor.meeting
         session.floor.closing()
         decision = self._open_decision(session)
+        if self.spec11 and decision is not None and meeting and meeting != decision.run_id:
+            amended = getattr(getattr(decision, "context", None), "amendment_of", None)
+            if amended != meeting:
+                # §11.43 (F125): this meeting's summary is about this meeting; another meeting's findings never are.
+                current = self.orchestrator.runs.get(meeting)
+                decision = current if current is not None and current.result is not None else None
+                researching = researching or (current is not None and current.result is None)
         if (decision is None or decision.result is None) and researching:
             # The team is still at work: it finishes quietly, and its findings stay on screen for later.
             session.asked = Asked(kind="close_next", ref=session.run_id or "")
@@ -2649,7 +2701,12 @@ class ConversationManager:
             if decision is not None and decision.result is not None:
                 actions = f"{boardroom.next_actions(decision.result)} "
         if memo and not (keep and not re.search(r"\bmemo\b", words)):
-            recorded = self._record(session, "Record the decision.")
+            if self.spec11 and (decision is None or decision.result is None):
+                # §11.43 (F125): this meeting has no findings yet: never a memo of an earlier meeting.
+                reply = f"{boardroom.NO_MEMO_YET} {actions}{boardroom.THANKS}"
+                outcome = self._reply(session, rules, reply, session.run_id)
+                return outcome.model_copy(update={"meeting": "closed"})
+            recorded = self._record(session, "Record the decision.", decision if self.spec11 else None)
             if recorded is not None:
                 reply = f"{recorded.reply} {actions}{boardroom.THANKS}"
                 return recorded.model_copy(update={"reply": reply, "meeting": "closed"})
@@ -2909,7 +2966,7 @@ class ConversationManager:
         run = self.orchestrator.runs.get(run_id)
         if run is None or run.plan is None or not run.plan.team:
             return
-        topic = run.plan.frame.subject if run.plan.frame is not None else ""
+        topic = boardroom.topic_words(run.message)  # §11.45 (F127): the question in plain words
         team = [{"type": i.type, "name": i.name} for i in run.plan.team]
         names = ", ".join(i.name for i in run.plan.team)
         self._say(session, f"Team: {names}.", kind="team", team=team, topic=topic)
@@ -3196,6 +3253,34 @@ class ConversationManager:
         plain = f"What is our {match['rest'].strip()}?"
         return plain if single_metric(plain) else text
 
+    def own_answer(self, session_id: str, agent: str, question: str) -> str:
+        """F128: an agent asked directly whose answer came back as a word or two ("OK.") answers from what it found
+        in this meeting (its checked statements), then from its own brain (found before, with the date), else says
+        what it would need. Code's words and the agent's own checked sentences: no figure is made up."""
+        session = self.session(session_id)
+        decision = self.orchestrator.runs.get(session.floor.meeting or "") or self._open_decision(session)
+        result = decision.result if decision is not None else None
+        mine = next((a for a in getattr(result, "agents", []) or [] if a.type == agent and a.status == "done"), None)
+        said = boardroom.statements(mine) if mine is not None else []
+        if agent == "prioritiser" and result is not None:
+            leading = boardroom.leading_option(result)
+            if leading is not None:
+                return f"I'd start with {leading.name}; it's the smallest step that still tests the decision."
+        if said:
+            want = set(re.findall(r"[a-z]{4,}", question.lower()))
+            best = max(said, key=lambda x: len(want & set(re.findall(r"[a-z]{4,}", x.lower()))))
+            return f"From what I found: {best[0].lower()}{best[1:]}" if best[:1].isupper() else best
+        root = self.brain.vault_root if self.brain is not None else None
+        if root is not None:
+            with contextlib.suppress(Exception):
+                from app.knowledge.brains import AgentBrain
+
+                found = AgentBrain(root, agent).relevant(question, k=1)
+                if found:
+                    when = f" on {found[0].date}" if found[0].date else ""
+                    return f"Last time{when} I found this: {found[0].text.split(': ', 1)[-1][:200]}"
+        return boardroom.NOTHING_BECAUSE.get(agent, boardroom.NOTHING_DEFAULT)
+
     def _open_decision(self, session: Session) -> RunContext | None:
         """The last decision this session got an answer to, even if a metric was looked up since: what "that
         option" and "the Devil's Advocate" refer to."""
@@ -3414,14 +3499,14 @@ class ConversationManager:
                 return run
         return None
 
-    def _record(self, session: Session, text: str) -> TurnOutcome | None:
+    def _record(self, session: Session, text: str, chosen: RunContext | None = None) -> TurnOutcome | None:
         """Founder M6 gate D1: the memo is written from the latest frame of the open decision (its options with their
         costs and runway, the cost model with the founder's own figures, the goal check, what is still to confirm),
         never from a frame rebuilt from the words "record the decision". The team's findings are kept as they were;
         only the Memo Writer runs."""
         if not _RECORD.match(text.strip()):
             return None
-        decision = self._decision_to_record(session, text)
+        decision = chosen or self._decision_to_record(session, text)
         if decision is None or decision.plan is None or decision.result is None:
             return None
         frame = decision.result.decision_frame

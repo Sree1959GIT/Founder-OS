@@ -148,8 +148,36 @@ def statements(agent: Any) -> list[str]:
             continue
         if extract_figures(sentence) and (not known or verify_numbers(sentence, known)):
             continue  # a figure the engine did not give this agent is never said
+        if repeats(sentence, out):
+            continue  # F120: a caveat the text already has ("Costs only; no new revenue is assumed") is said once
         out.append(sentence)
     return out
+
+
+_STOP = frozenset(
+    ("the", "a", "an", "is", "are", "was", "were", "be", "been", "of", "to", "and", "or", "from", "this", "that", "for",
+     "on", "in", "it", "its", "we", "our", "you", "your", "with", "at", "by", "as")
+)  # fmt: skip
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[\w$%]+", text.lower())
+
+
+def _content(sentence: str) -> set[str]:
+    return {w for w in _words(sentence) if len(w) > 2 and w not in _STOP}
+
+
+def repeats(sentence: str, said: Any) -> bool:
+    """F120: is `sentence` already among `said`, word for word or in other words (most of its content words)?"""
+    key = _content(sentence)
+    if len(key) < 3:
+        return sentence in said
+    for other in said:
+        theirs = _content(other)
+        if len(theirs) >= 3 and len(key & theirs) / min(len(key), len(theirs)) >= 0.75:
+            return True
+    return False
 
 
 def _said(sentence: str, currency: str) -> str:
@@ -185,10 +213,54 @@ def slide_text(sentence: str, words: int = BULLET_WORDS) -> str:
     return text
 
 
-def presenter_card(agent: Any) -> dict[str, Any] | None:
-    """§11.18 (F81): what the agent presents while it speaks: its figures exactly as the engine gave them (value and
-    unit, from its metric cards, never from the model's words), their source, and up to three key points (its own
-    checked sentences). None when it has nothing to show."""
+MIN_CARD_POINTS, CARD_POINTS = 3, 5
+POINT_WORDS = 8
+HEADLINE_NOTE = 5  # shorter than a run that could be read out
+CARD_RUN = 6  # §11.41: a run of this many words spoken as on the card is reading it out
+_NOTE_DROP = frozenset(
+    ("the", "a", "an", "is", "are", "was", "were", "be", "been", "would", "will", "that", "which", "of", "at", "its",
+     "it", "modelled", "there", "has", "have", "about", "around", "so", "just", "very", "also", "currently")
+)  # fmt: skip
+
+
+def note_point(sentence: str, words: int = POINT_WORDS) -> str:
+    """§11.41: a card point in note form, about 8 words: the main clause without its small words ("Full Dubai office
+    $30,000.00 up front"). The agent's spoken sentence explains it; the note never reads as the sentence."""
+    text = slide_text(sentence, 40)
+    parts = [w for w in text.split() if w.lower().strip(",;:()") not in _NOTE_DROP]
+    out = " ".join(parts[:words]).rstrip(" ,;:")
+    return out + ("…" if len(parts) > words else "")
+
+
+def _shared_run(line: str, spoken: str, run: int = CARD_RUN) -> int | None:
+    """Where in `line` (word index) a run of `run` words starts that is also in `spoken`; None when there is none."""
+    said = _words(spoken)
+    grams = {tuple(said[i : i + run]) for i in range(len(said) - run + 1)}
+    mine = line.split()
+    for i in range(len(mine)):
+        tokens = _words(" ".join(mine[i:]))
+        if len(tokens) >= run and tuple(tokens[:run]) in grams:
+            return i
+    return None
+
+
+def unread(line: str, spoken: str) -> str:
+    """§11.41: the card line with no run of 6+ words that the speaker says word for word (a word is left out)."""
+    for _ in range(12):
+        at = _shared_run(line, spoken)
+        if at is None:
+            return line
+        parts = line.split()
+        drop = min(at + 2, len(parts) - 1)  # a word inside the run goes: the note stays readable
+        line = " ".join(parts[:drop] + parts[drop + 1 :])
+    return line
+
+
+def presenter_card(agent: Any, spoken: str = "") -> dict[str, Any] | None:
+    """§11.18 (F81), §11.34, §11.41: what the agent presents while it speaks: its figures exactly as the engine gave
+    them (value and unit, from its metric cards, never from the model's words), their source, a short headline and 3-5
+    short points in note form (about 8 words each, from its own checked sentences and figures). The spoken words
+    explain the points; no card line is a run of 6+ words of what is said (`spoken`). None: nothing to show."""
     figures: list[dict[str, Any]] = []
     sources: list[str] = []
     for artifact in getattr(agent, "artifacts", []) or []:
@@ -217,10 +289,18 @@ def presenter_card(agent: Any) -> dict[str, Any] | None:
     said = [s for s in statements(agent) if not _DISCLAIMER.search(s)]
     if not figures and not said:
         return None
-    # §11.34 (F109): a small slide. A one-line headline, the key figure (exact, from the engine) and up to three short
-    # bullets; the agent explains what they mean rather than reading them out.
-    headline = slide_text(said[0], HEADLINE_WORDS) if said else str(figures[0]["label"])
-    points = [slide_text(s) for s in said[1 : 1 + MAX_CARD_POINTS]]
+    headline = unread(note_point(said[0], HEADLINE_NOTE), spoken) if said else str(figures[0]["label"])
+    points: list[str] = []
+    for sentence in said[: CARD_POINTS + 1]:
+        point = unread(note_point(sentence), spoken)
+        if point and point != headline and point not in points:
+            points.append(point)
+    for figure in figures:  # a short figure line where the sentences give fewer than three points
+        if len(points) >= MIN_CARD_POINTS:
+            break
+        line = f"{figure['label']}: {format_figure(figure['value'], figure['unit'])}"
+        if line not in points:
+            points.append(line)
     return {
         "speaker": getattr(agent, "type", ""),
         "title": getattr(agent, "name", ""),
@@ -228,8 +308,23 @@ def presenter_card(agent: Any) -> dict[str, Any] | None:
         "key": figures[0] if figures else None,
         "figures": figures,
         "source": " · ".join(sources[:2]) if sources else "",
-        "points": points,
+        "points": points[:CARD_POINTS],
     }
+
+
+def format_figure(value: Any, unit: str) -> str:
+    """A card figure as the engine gave it: money with its currency, months, a percentage, else the value."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if unit in ("USD", "EUR", "GBP", "INR", "AED") or (len(unit) == 3 and unit.isupper()):
+        return format_money(number, unit)
+    if unit in ("months", "month"):
+        return f"{number:.1f} months"
+    if unit in ("%", "percent"):
+        return f"{number:.1f}%"
+    return f"{number:g} {unit}".strip()
 
 
 def reporters(result: Any) -> list[Any]:
@@ -613,8 +708,10 @@ def agenda_lines(
         lines.append(Line(HOST, call, "call"))
         report = " ".join(finding(agent, currency))
         hand = "devils_advocate" if agent.type == target else None
-        lines.append(Line(agent.type, report, "report", _said(report, currency), hand=hand, card=presenter_card(agent)))
-        rest = [s for s in statements(agent) if s not in said and not _DISCLAIMER.search(s)]
+        spoken = _said(report, currency)
+        card = presenter_card(agent, f"{report} {spoken}")
+        lines.append(Line(agent.type, report, "report", spoken, hand=hand, card=card))
+        rest = [s for s in statements(agent) if not repeats(s, said) and not _DISCLAIMER.search(s)]
         why = next((s for s in rest if _FOLLOW_HINT.search(s)), None)
         if why is not None and not followed and hand is None:
             # §11.5: one short follow-up question to that speaker, where it helps the objective.
@@ -625,10 +722,14 @@ def agenda_lines(
         if hand is not None:
             # The raised hand gets the floor when the current speaker finishes: the challenge, its reply, noted.
             lines.extend(_hand_challenge(agent, challenged[0], said, currency))
+    # F129: every seated agent speaks in the round: one with nothing to present says in one line why.
+    for agent in silent_seats(result, people, challenged=bool(target)):
+        lines.append(Line(HOST, f"{agent.name}?", "call"))
+        lines.append(Line(agent.type, nothing_because(agent), "nothing"))
     lines.append(Line(HOST, ANYTHING_TO_ADD, "phase"))
     quiet = 0
     for agent in people:
-        new = [s for s in statements(agent) if s not in said and not _DISCLAIMER.search(s)]
+        new = [s for s in statements(agent) if not repeats(s, said) and not _DISCLAIMER.search(s)]
         if new:
             said.add(new[0])
             lines.append(Line(HOST, you_had_a_point(agent.type), "give", hand=agent.type, gives=agent.type))
@@ -645,8 +746,47 @@ def agenda_lines(
     return lines
 
 
+SEATED_NOT_REPORTING = {HOST, "planner", "verifier", "memo_writer"}
+# F129: why a seated agent has nothing to present, in its own words (code's, never a model's)
+NOTHING_BECAUSE = {
+    "librarian": "Nothing on record yet: no earlier decision or memo on this.",
+    "prioritiser": "Nothing to rank yet; I'll weigh the options once they're on the table.",
+    "devils_advocate": "No challenge from me yet; I'd want the costs confirmed first.",
+    "perspective_lens": "Nothing new from me yet; I'd need to hear what your clients say.",
+    "market_scout": "Nothing solid from me yet; I'd need local market data for this.",
+    "financial_analyst": "No figures from me yet; I'd need the costs of this option modelled.",
+    "regulatory_tax": "Nothing to flag yet; I'd need the setup and licence details.",
+    "people_ops": "Nothing from me yet; I'd need the roles and salaries you have in mind.",
+}
+NOTHING_FAILED = "I couldn't finish my part in time, so I've nothing solid to add yet."
+NOTHING_DEFAULT = "Nothing from me on this yet; I'd need more data to say something useful."
+
+
+def silent_seats(result: Any, people: list[Any], *, challenged: bool) -> list[Any]:
+    """F129: the agents seated at the table who have no finding to present (in seat order). Devil's Advocate counts
+    when it has no challenge to raise."""
+    reporting = {a.type for a in people}
+    seated = [
+        a
+        for a in getattr(result, "agents", []) or []
+        if a.type not in SEATED_NOT_REPORTING and a.type not in reporting
+        and not (a.type == "devils_advocate" and challenged)
+    ]  # fmt: skip
+    seen: set[str] = set()
+    seated = [a for a in seated if not (a.type in seen or seen.add(a.type))]
+    order = role_cards.seat_order([a.type for a in seated])
+    return sorted(seated, key=lambda a: order.index(a.type) if a.type in order else len(order))
+
+
+def nothing_because(agent: Any) -> str:
+    """F129: the one line a seated agent says when it has nothing to present: why, or what it would need."""
+    if getattr(agent, "status", "done") != "done":
+        return NOTHING_FAILED
+    return NOTHING_BECAUSE.get(str(agent.type), NOTHING_DEFAULT)
+
+
 def _hand_challenge(owner: Any, challenge: str, said: set[str], currency: str) -> list[Line]:
-    rest = [s for s in statements(owner) if s not in said]
+    rest = [s for s in statements(owner) if not repeats(s, said)]
     reply = next((s for s in rest if _REPLY_HINT.search(s)), rest[0] if rest else CHALLENGE_REPLY)
     said.update({challenge, reply})
     return [
@@ -691,3 +831,53 @@ def recap(result: Any) -> str:
 def closing_found(result: Any) -> list[str]:
     """§11.11: the summary without the next actions (they come after "memo or keep open")."""
     return closing_summary(result)[:-1]
+
+
+# --- §11.45 (F127): the topic of "Let me bring in the team on …", in plain words --------------------------------------
+_ASKS = re.compile(
+    r"^(?:(?:so|ok(?:ay)?|well|and)[,\s]+)*(?:should|shall|can|could|do|would)\s+(?:we|i)\s+(?:be\s+)?"
+    r"|^(?:is it time to|i'?m thinking (?:of|about)|i want to|i'd like to|we want to|we should|let's)\s+",
+    re.I,
+)
+_ABOUT = re.compile(r"\b(?:decide|discuss|do|think|look at)\s+(?:about\s+|on\s+|with\s+)?(?P<what>.+)$", re.I)
+_DOUBLE = {
+    "cut", "stop", "plan", "run", "set", "get", "put", "shut", "quit", "drop", "ship", "swap", "let", "begin", "win",
+}  # fmt: skip
+_ALREADY = re.compile(r"^\w+ing\b", re.I)
+
+
+def gerund(verb: str) -> str:
+    """ "open" -> "opening", "hire" -> "hiring", "cut" -> "cutting"."""
+    low = verb.lower()
+    if low.endswith("ie"):
+        return low[:-2] + "ying"
+    if low.endswith("e") and not low.endswith(("ee", "ye", "oe")):
+        return low[:-1] + "ing"
+    if low in _DOUBLE:
+        return low + low[-1] + "ing"
+    return low + "ing"
+
+
+def topic_words(question: str) -> str:
+    """§11.45 (F127): the owner's question as a topic in plain words: "Should we open an office in Dubai?" ->
+    "opening an office in Dubai"; "What should we decide about the hiring plan for Dubai?" -> "the hiring plan for
+    Dubai". Never an option name or a placeholder ("A full Dubai office", "This hire"); "" when there is none."""
+    text = re.split(r"(?<=[.!?])\s+", question.strip())[0].strip().rstrip("?.! ")
+    if not text:
+        return ""
+    about = _ABOUT.search(text)
+    if about is not None and re.match(r"(?i)^what\b", text):
+        text = about["what"]
+    else:
+        asked = _ASKS.match(text)
+        if asked is not None:
+            rest = text[asked.end() :].strip()
+            verb, _, tail = rest.partition(" ")
+            text = rest if _ALREADY.match(verb) else f"{gerund(verb)} {tail}".strip()
+    words = text.split()
+    if words and words[0].lower() in ("a", "an", "the", "this", "that", "our", "my", "what", "how", "whether"):
+        words[0] = words[0].lower()
+    text = " ".join(words)
+    if re.match(r"^(?:this|that|it)(?:\s+\w+)?$", text, re.I) or len(text) < 4:
+        return ""
+    return text if len(text) <= 70 else text[:67].rsplit(" ", 1)[0] + "…"

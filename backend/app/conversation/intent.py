@@ -280,5 +280,5 @@ class IntentRouter:
             return None
         except Exception as exc:  # the conversation never depends on the model
             self.failures += 1
-            logger.warning("Understanding step failed: {}", exc)
+            logger.opt(exception=exc).error("Understanding step failed ({}): falling back to the rules", exc)  # F122
             return None

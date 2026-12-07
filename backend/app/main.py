@@ -82,7 +82,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        configure_logging(settings.log_level)
+        configure_logging(settings.log_level, settings._resolve(settings.data_dir) / "logs" / "backend.log")  # F122
         for directory in (settings.workspace_data_dir(), settings.workspace_vault_dir()):
             try:
                 directory.mkdir(parents=True, exist_ok=True)

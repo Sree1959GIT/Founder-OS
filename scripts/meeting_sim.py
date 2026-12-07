@@ -33,6 +33,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -92,6 +93,24 @@ ACKS = (
     "isn't at the table yet",
 )
 SILENCE_S = 3.0
+# §11.42: questions to the owner after which nothing else is said until the owner replies or 8 s pass
+OWNER_QUESTIONS = (CONCUR, DECIDE, CLOSE_ASK)
+QUESTION_WAIT_S = 8.0
+# §11.42: the agenda's own lines (the Advisor chairing): an owner turn is answered before the next one of these
+AGENDA = re.compile(
+    r"^(?:Our objective:|Let me bring in the team on|Anything to add before I sum up\?|Now the challenge\.|"
+    r"Noted\. That risk|Do you agree with the findings)|(?:, what do we know\?|, you had a point\?|, your reply\?|"
+    r", what would change that\?)$|^[A-Z][\w&' ]{2,30}\?$"
+)
+GREETING_ONLY = re.compile(
+    r"^(?:Hello|Hi|Good (?:morning|afternoon|evening))\b[^.?!]{0,30}[.!]$|runs locally on our "
+    r"server|key, which is paid",
+    re.I,
+)  # §11.38 (F130): not a reply to the owner's question
+ARRIVAL = re.compile(r"^[\w&' ]{2,30} here\.$|^Hi\. I'll ")  # "Prioritiser here." (§11.36)
+SHORT_ANSWER_WORDS = 4  # F128: an agent asked directly answers in a real sentence
+CARD_RUN = 6  # §11.41: a run of 6+ words of a card line spoken word for word
+PLACEHOLDER_TOPIC = re.compile(r"^(?:this|that|the|a|an|it)\b(?:\s+\w+)?$", re.I)  # F127: "on This hire."
 CLOSE_ACK_S = 1.0  # "Close the meeting" is acknowledged within a second (founder, 6 Dec)
 WORKSPACE = "meeting_sim"  # the simulator's own workspace: never the founder's vault
 
@@ -103,6 +122,8 @@ class Step:
     until: str | None = None  # wait for a line containing this (else: the expected speaker, then quiet)
     timeout: float = 240.0
     then: str = ""  # §11.30: said right after `say` with a short pause (two sentences, one turn after §11.28)
+    at_once: bool = False  # §11.42: the next turn is said as soon as `until` is heard, while the agenda still runs
+    linger: float = 0.0  # seconds to keep listening after this step (a line said late, after the close, is caught)
 
 
 # §11.31: on Home she explores first (one question per turn) and confirms the real decision before the deeper look.
@@ -185,7 +206,97 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
         Step("Write the memo", "advisor", until=THANKS, timeout=300),
     ],
+    # --- fix round 2 (founder test on 34e7e41, 7 Dec): one script per case -------------------------------------------
+    # F124 (§11.42): the owner speaks while the agenda runs; the turn is answered first, never a stale line after it.
+    "f124_owner_first": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until="what do we know?", timeout=900, at_once=True),
+        Step("You didn't take me to the boardroom", "advisor", until=CONCUR, timeout=300),
+        Step("I agree", "advisor", until=DECIDE, timeout=600),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=120),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300, linger=3),
+    ],
+    # F125 (§11.43): the restarted meeting is closed while its team still works: nothing is said after "Thank you,
+    # everyone.", and its summary never reuses the first meeting's findings.
+    "f125_close_restart": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("I agree", "advisor", until=DECIDE, timeout=600),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=120),
+        Step("Keep it open", "advisor", until=THANKS, timeout=300),
+        Step("Can I restart the meeting?", "advisor", until="What should we focus on this time?"),
+        Step("The hiring plan for Dubai", "advisor", until="Shall we bring back the team"),
+        Step("Bring back the same team", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until="Let me bring in the team", timeout=300, at_once=True),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300, linger=8),
+    ],
+    # F126 (§11.44): a talk request without a clear name is answered with a question, never a guess.
+    "f126_no_name": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("I agree", "advisor", until=DECIDE, timeout=600),
+        Step("I want to speak to the", "advisor", until="Who would you like to hear from?", timeout=60),
+        Step("The Financial Analyst", "financial_analyst"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300),
+    ],
+    # F127 (§11.45): "Let me bring in the team on …" names the question in plain words.
+    "f127_topic": [
+        *intent("Should we hire two engineers in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Keep it open", "advisor", until=THANKS, timeout=300),
+    ],
+    # F128: an agent asked directly answers from its findings and brain, or says what it would need.
+    "f128_ask_agent": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Add the Prioritiser", "advisor", until=CONCUR, timeout=900),
+        Step("I agree", "advisor", until=DECIDE, timeout=600),
+        Step("I want to speak to the Prioritiser", "prioritiser"),
+        Step("What should we do first?", "prioritiser"),
+        Step("I want to speak to the Financial Analyst", "financial_analyst"),
+        Step("What is our runway?", "financial_analyst"),
+        Step("Back to the Advisor", "advisor"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300),
+    ],
+    # F129: every seated agent presents, or says in one line why it has nothing.
+    "f129_all_present": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Add the Prioritiser", "advisor", until=CONCUR, timeout=900),
+        Step("I agree", "advisor", until=DECIDE, timeout=600),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Keep it open", "advisor", until=THANKS, timeout=300),
+    ],
+    # F120: the local model restates a caveat in its own words ("Costs only; no new revenue is assumed"); it is said
+    # once. (The fake model answers with that sentence, see SCRIPT_ENV.)
+    "f120_caveat": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("I agree", "advisor", until=DECIDE, timeout=600),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300),
+    ],
 }
+# Scripts that need their own fake backend (started for them, with these settings on top).
+SCRIPT_ENV: dict[str, dict[str, str]] = {
+    "f120_caveat": {"LLM_FAKE_TEXT": "Costs only; no new revenue is assumed."},
+}
+DEFAULT_SCRIPTS = [
+    "dubai_5dec",
+    "dubai_talk_to",
+    "messy_6dec",
+    "floor_6dec_pm",
+    *[k for k in SCRIPTS if re.match(r"f1\d\d_", k)],
+]
 
 
 # --- the backend ----------------------------------------------------------------------------------------------------
@@ -225,7 +336,10 @@ def log_errors(log: Path) -> list[str]:
 class Backend:
     """The real backend on a free port with its own data folder (the Northwind sample data)."""
 
-    def __init__(self, data_dir: Path, log: Path, *, fake: bool, approval: str) -> None:
+    def __init__(
+        self, data_dir: Path, log: Path, *, fake: bool, approval: str, extra: dict[str, str] | None = None
+    ) -> None:
+        self.extra = dict(extra or {})
         self.port = free_port()
         self.base = f"http://127.0.0.1:{self.port}"
         self.data_dir, self.log, self.fake, self.approval = data_dir, log, fake, approval
@@ -258,6 +372,7 @@ class Backend:
                 # Advisor's brain and the memory of earlier meetings are read on every turn, as on the PC.
                 VOICE_INTENT_ON_FAKE="true",
             )
+        env.update(self.extra)
         python = ROOT / ".venv" / "Scripts" / "python.exe"
         exe = str(python if python.is_file() else sys.executable)
         args = [exe, "-m", "uvicorn", "--factory", "app.main:create_app", "--host", "127.0.0.1"]
@@ -298,6 +413,9 @@ class Heard:
     speaker: str
     text: str
     ends: float = 0.0  # about when it has been heard to the end
+    got: float = 0.0  # when the line arrived (it may be heard later, behind other lines)
+    card: dict | None = None  # §11.18/11.41: the presenter card shown while it is heard
+    cut: bool = False  # interrupted before it was heard (the client flushed its audio)
 
 
 SECONDS_PER_WORD = 0.35  # a generous speaking pace: a turn is over only once its lines have been heard
@@ -315,22 +433,24 @@ class Meeting:
     slow_close: list[str] = field(default_factory=list)
     timeouts: list[str] = field(default_factory=list)
     meeting_open: list[tuple[int, int]] = field(default_factory=list)  # heard-index ranges while a meeting is open
+    asked_agents: list[tuple[float, str]] = field(default_factory=list)  # (when, agent) a turn asked one agent
 
     def now(self) -> float:
         return time.monotonic() - self.started
 
     # the counts
     def recoveries(self) -> list[str]:
-        return [h.text for h in self.heard if RECOVERY in h.text]
+        return [h.text for h in self.said() if RECOVERY in h.text]
 
     def loops(self) -> list[str]:
         out: list[str] = []
         seen: dict[str, int] = {}
-        for i, h in enumerate(self.heard):
+        heard = self.said()
+        for i, h in enumerate(heard):
             if h.text.startswith("Our objective:"):
                 seen = {}  # a new meeting opens (§11.27 restart): its agenda is said afresh, not again
             key = " ".join(h.text.lower().split())
-            if i and key == " ".join(self.heard[i - 1].text.lower().split()):
+            if i and key == " ".join(heard[i - 1].text.lower().split()):
                 out.append(f"twice in a row: {h.text}")
             elif key in seen and len(key.split()) > 4 and not h.text.startswith(ASKED_AGAIN):
                 out.append(f"said again: {h.text}")
@@ -338,13 +458,234 @@ class Meeting:
         return out
 
     def filler(self) -> list[str]:
-        return [h.text for h in self.heard if any(f in h.text for f in FILLER)]
+        return [h.text for h in self.said() if any(f in h.text for f in FILLER)]
 
     def new_runs(self) -> list[str]:
         out: list[str] = []
         for start, end in self.meeting_open:
-            out += [h.text for h in self.heard[start:end] if any(h.text.startswith(n) or n in h.text for n in NEW_RUN)]
+            out += [
+                h.text
+                for h in self.heard[start:end]
+                if not h.cut and any(h.text.startswith(n) or n in h.text for n in NEW_RUN)
+            ]
         return out
+
+    # --- fix round 2 (founder test on 34e7e41, MEETING_SPEC §11.41-11.45) ---------------------------------------------
+    def said(self) -> list[Heard]:
+        """What was heard: a line cut off before it was heard (the client flushed it) is not."""
+        return [h for h in self.heard if not h.cut]
+
+    def next_turn(self, after: float) -> float:
+        return next((t for t, _ in self.turns if t > after), float("inf"))
+
+    def rooms(self) -> list[tuple[int, int]]:
+        """Index ranges of `said()` while a meeting is open in the boardroom: from the team being brought in (or the
+        objective) to "Thank you, everyone." (inclusive)."""
+        heard, out, start = self.said(), [], None
+        for i, h in enumerate(heard):
+            if start is None and h.text.startswith(("Let me bring in the team", "Our objective:")):
+                start = i
+            elif start is not None and THANKS in h.text:
+                out.append((start, i))
+                start = None
+        if start is not None:
+            out.append((start, len(heard) - 1))
+        return out
+
+    def after_close(self) -> list[str]:
+        """§11.43: after "Thank you, everyone." nothing is said until the owner speaks again."""
+        heard, out = self.said(), []
+        for i, h in enumerate(heard):
+            if THANKS in h.text:
+                stop = self.next_turn(h.got)
+                out += [f"{x.speaker}: {x.text}" for x in heard[i + 1 :] if x.got < stop]
+        return out
+
+    @staticmethod
+    def _called(heard: list[Heard], i: int) -> bool:
+        """Is line i an agent's finding in the round (said right after the Advisor called on it)?"""
+        before = heard[i - 1] if i else None
+        call = before is not None and before.speaker == "advisor" and bool(AGENDA.search(before.text))
+        return heard[i].speaker != "advisor" and call
+
+    def old_findings(self) -> list[str]:
+        """§11.43: a meeting's close summary is about the findings presented in THAT meeting. Counted: a summary that
+        repeats an earlier meeting's word for word while this meeting heard other findings (or none at all)."""
+        heard, out, earlier = self.said(), [], []
+        for start, end in self.rooms():
+            reports = tuple(sorted(heard[i].text for i in range(start, end + 1) if self._called(heard, i)))
+            for h in heard[start : end + 1]:
+                found = re.search(r"The team found that [^.]*\.", h.text)
+                if found is None:
+                    continue
+                if not reports or any(f == found[0] and r != reports for f, r in earlier):
+                    out.append(found[0])
+                earlier.append((found[0], reports))
+        return out
+
+    def not_first(self) -> list[str]:
+        """§11.42: an owner turn during the agenda is answered before the agenda's next line; after a question to the
+        owner nothing else is said until the owner replies or 8 s pass; §11.38 (F130): a greeting or the model notice
+        is never the reply to the owner's question."""
+        heard, out = self.said(), []
+        rooms = [(heard[a].got, heard[b].got if THANKS in heard[b].text else float("inf")) for a, b in self.rooms()]
+        for n, (t, words) in enumerate(self.turns):
+            after = sorted((h for h in heard if h.ends > t + 0.05), key=lambda h: h.at)
+            if n == 0:
+                for h in (h for h in after if h.got >= t):
+                    if not GREETING_ONLY.search(h.text):
+                        break  # the reply came first
+                    out.append(f"{words!r} answered with {h.text!r}")
+            in_room = any(a <= t < b for a, b in rooms)
+            asked = [h for h in heard if h.got <= t and h.speaker == "advisor" and h.text.endswith(CONCUR)]
+            opened = [h for h in heard if h.got <= t and h.text.startswith("Our objective:")]
+            running = in_room and opened and (not asked or asked[-1].got < opened[-1].got)
+            if not running:
+                continue
+            for h in after:
+                if h.at <= t:
+                    continue  # the line being heard ends at its sentence boundary
+                agenda = h.speaker == "advisor" and bool(AGENDA.search(h.text))
+                i = heard.index(h)
+                if agenda or self._called(heard, i):
+                    out.append(f"{words!r}: the agenda went on first ({h.text[:60]!r})")
+                    continue
+                if h.got >= t:
+                    break  # the owner's turn was answered
+        for i, h in enumerate(heard):
+            if h.speaker == "advisor" and h.text.rstrip().endswith(OWNER_QUESTIONS):
+                stop = self.next_turn(h.got)
+                for x in heard[i + 1 :]:
+                    if x.got >= stop:
+                        break
+                    if x.at < h.ends + QUESTION_WAIT_S:
+                        out.append(f"right after {h.text[-40:]!r}: {x.text[:60]!r}")
+        return out
+
+    def contradictions(self) -> list[str]:
+        """§11.42: a line that no longer fits the state: "Let's go to the boardroom" (or the team brought in again)
+        while the meeting is already open in the boardroom."""
+        heard, out = self.said(), []
+        for start, end in self.rooms():
+            for h in heard[start + 1 : end + 1]:
+                if h.text.startswith(("Let's go to the boardroom", "Let me bring in the team")):
+                    out.append(h.text)
+        return out
+
+    def short_answers(self) -> list[str]:
+        """F128: an agent asked directly answers in a real sentence (never just "OK.")."""
+        heard, out = self.said(), []
+        for t, agent in self.asked_agents:
+            stop = self.next_turn(t)
+            for h in heard:
+                if h.got < t or h.got >= stop or h.speaker != agent or ARRIVAL.search(h.text):
+                    continue
+                if not h.text.startswith(ACKS) and len(h.text.split()) < SHORT_ANSWER_WORDS:
+                    out.append(f"{agent}: {h.text!r}")
+        return out
+
+    def card_read(self) -> list[str]:
+        """§11.41: the spoken words never repeat a card line word for word (a run of 6+ words)."""
+        out = []
+        for h in self.said():
+            if not h.card:
+                continue
+            spoken = _tokens(h.text)
+            grams = {tuple(spoken[i : i + CARD_RUN]) for i in range(len(spoken) - CARD_RUN + 1)}
+            for line in [h.card.get("headline") or "", *(h.card.get("points") or [])]:
+                words = _tokens(str(line))
+                if any(tuple(words[i : i + CARD_RUN]) in grams for i in range(len(words) - CARD_RUN + 1)):
+                    out.append(f"{h.speaker}: {line!r}")
+        return out
+
+    def caveats(self) -> list[str]:
+        """F120: a caveat (any sentence) said twice: within one line, or by the same speaker again in the findings
+        round, also in other words ("Costs only; no new revenue is assumed")."""
+        heard, out = self.said(), []
+        for start, end in self.rooms():
+            spoken: dict[str, list[set[str]]] = {}
+            for h in heard[start : end + 1]:
+                if h.speaker == "advisor" and AGENDA.search(h.text):
+                    if h.text.endswith(CONCUR):
+                        spoken = {}  # the round is over: later answers may come back to a point
+                    continue
+                mine = spoken.setdefault(h.speaker, [])
+                lines = spoken.setdefault(f"{h.speaker}:lines", [])  # type: ignore[arg-type]
+                if h.text.startswith(ASKED_AGAIN) or h.text in lines:
+                    continue  # a whole line again is a loop (counted there), or the owner asked again
+                lines.append(h.text)  # type: ignore[arg-type]
+                for sentence in re.split(r"(?<=[.!?])\s+", h.text):
+                    key = _content(sentence)
+                    if len(key) >= 3 and any(_similar(key, k) for k in mine):
+                        out.append(f"{h.speaker}: {sentence!r}")
+                    elif len(key) >= 3:
+                        mine.append(key)
+        return out
+
+    def silent_seats(self) -> list[str]:
+        """F129: every agent seated at the table presents, or says in one line why it has nothing."""
+        heard, out = self.said(), []
+        for start, end in self.rooms():
+            seg = heard[start : end + 1]
+            concur = next((i for i, h in enumerate(seg) if h.text.endswith(CONCUR)), None)
+            objective = next((i for i, h in enumerate(seg) if h.text.startswith("Our objective:")), None)
+            if concur is None or objective is None:
+                continue  # the round did not happen (closed early)
+            seated = {h.speaker for h in seg[:objective] if h.speaker != "advisor"}
+            spoke = {h.speaker for h in seg[objective:concur]}
+            out += [f"{who} was seated but said nothing" for who in sorted(seated - spoke)]
+        return out
+
+    def topic_labels(self) -> list[str]:
+        """§11.45 (F127): "Let me bring in the team on …" names the question in plain words."""
+        out = []
+        for h in self.said():
+            found = re.match(r"Let me bring in the team on (.+?)\.?$", h.text)
+            if found and (re.match(r"(?:A|An|The|This|That|It)\b", found[1]) or PLACEHOLDER_TOPIC.match(found[1])):
+                out.append(h.text)
+        return out
+
+
+_STOP = {
+    "the",
+    "a",
+    "an",
+    "is",
+    "are",
+    "was",
+    "be",
+    "of",
+    "to",
+    "and",
+    "or",
+    "from",
+    "this",
+    "that",
+    "for",
+    "on",
+    "in",
+    "it",
+    "its",
+    "we",
+    "our",
+    "you",
+    "your",
+    "with",
+    "at",
+    "by",
+}
+
+
+def _tokens(text: str) -> list[str]:
+    return re.findall(r"[\w$%]+", text.lower())
+
+
+def _content(sentence: str) -> set[str]:
+    return {w for w in _tokens(sentence) if len(w) > 2 and w not in _STOP}
+
+
+def _similar(a: set[str], b: set[str]) -> bool:
+    return len(a & b) / min(len(a), len(b)) >= 0.75
 
 
 async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake: bool = False) -> Meeting:
@@ -363,11 +704,18 @@ async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake
                         continue
                     with contextlib.suppress(json.JSONDecodeError):
                         msg = json.loads(raw)
+                        if msg.get("type") == "interrupt":
+                            now = m.now()
+                            for h in m.heard:  # §11.42: lines not yet heard are flushed by the client
+                                if h.at > now and not h.cut:
+                                    h.cut = True
                         if msg.get("type") == "say" and msg.get("text"):
                             text = str(msg["text"])
-                            at = m.now() + float(msg.get("starts_in_ms") or 0) / 1000
+                            got = m.now()
+                            at = got + float(msg.get("starts_in_ms") or 0) / 1000
                             ends = at + len(text.split()) * (0.06 if fake else SECONDS_PER_WORD)
-                            m.heard.append(Heard(at, msg.get("speaker") or "advisor", text, ends))
+                            card = msg.get("card") if isinstance(msg.get("card"), dict) else None
+                            m.heard.append(Heard(at, msg.get("speaker") or "advisor", text, ends, got, card))
                             if text.startswith("Our objective:") and opened_at is None:
                                 opened_at = len(m.heard) - 1
                             if THANKS in text and opened_at is not None:
@@ -381,11 +729,15 @@ async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake
         for step in SCRIPTS[script]:
             mark = len(m.heard)
             m.turns.append((m.now(), step.say))
+            if step.expect not in (None, "advisor"):
+                m.asked_agents.append((m.now(), str(step.expect)))
             sent = time.monotonic()
             # §11.28: with end of speech at about 1.2 s, two sentences said with a short pause are one turn.
             words = f"{step.say} {step.then}".strip() if step.then else step.say
             await ws.send(json.dumps({"type": "text", "text": words}))
             ok = await wait_step(m, step, mark, settle)
+            if step.linger:
+                await asyncio.sleep(step.linger)
             if not ok:
                 m.timeouts.append(f"{step.say!r}: no answer in {step.timeout:.0f} s")
             after = m.heard[mark:]
@@ -423,6 +775,9 @@ async def wait_step(m: Meeting, step: Step, mark: int, settle: float) -> bool:
         after = m.heard[mark:]
         if step.until is not None:
             if any(step.until in h.text for h in after):
+                if step.at_once:
+                    await asyncio.sleep(0.2)  # §11.42: the owner speaks while the agenda goes on
+                    return True
                 await asyncio.sleep(max(0.0, max(h.ends for h in after) - m.now()) + settle)
                 return True
         elif after and (step.expect is None or any(answers(h, step.expect) for h in after)):
@@ -433,10 +788,25 @@ async def wait_step(m: Meeting, step: Step, mark: int, settle: float) -> bool:
     return False
 
 
+# Fix round 2 (founder test on 34e7e41): each fails --strict
+ROUND2 = {
+    "speech after close": "after_close",
+    "findings from a previous meeting": "old_findings",
+    "owner not answered first": "not_first",
+    "contradicts the state": "contradictions",
+    "agent answers under 4 words": "short_answers",
+    "card read out": "card_read",
+    "caveat repeated": "caveats",
+    "seated but silent": "silent_seats",
+    "placeholder topic": "topic_labels",
+}
+
+
 # --- report ---------------------------------------------------------------------------------------------------------
 def transcript(m: Meeting) -> str:
     rows = ["| Time | Speaker | Line |", "|---|---|---|"]
-    events = sorted([(t, "Founder", s) for t, s in m.turns] + [(h.at, h.speaker, h.text) for h in m.heard])
+    heard = [(h.at, h.speaker, h.text + (" *(cut, not heard)*" if h.cut else "")) for h in m.heard]
+    events = sorted([(t, "Founder", s) for t, s in m.turns] + heard)
     for at, who, text in events:
         rows.append(f"| {at:6.1f} s | {who} | {text.replace('|', '/')} |")
     return f"# Simulated meeting {m.number}: {m.script}\n\n" + "\n".join(rows) + "\n"
@@ -454,6 +824,7 @@ def report(meetings: list[Meeting], backend: str, out: Path, errors: list[str] |
         "slow close": 0,
         "silences > 3 s": 0,
         "timeouts": 0,
+        **{key: 0 for key in ROUND2},
     }
     lines = [
         f"# Meeting simulator report ({datetime.now(UTC).strftime('%Y-%m-%d %H:%M')} UTC)",
@@ -461,8 +832,8 @@ def report(meetings: list[Meeting], backend: str, out: Path, errors: list[str] |
         f"Backend: {backend}. Meetings: {len(meetings)}.",
         "",
         "| # | Script | Recoveries | Loops | Misroutes | Filler | New runs in a meeting | Slow close | Silences > 3 s "
-        "| Timeouts |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| Timeouts | " + " | ".join(k.capitalize() for k in ROUND2) + " |",
+        "|---|---|---|---|---|---|---|---|---|---|" + "---|" * len(ROUND2),
     ]
     details: list[str] = []
     for m in meetings:
@@ -475,6 +846,7 @@ def report(meetings: list[Meeting], backend: str, out: Path, errors: list[str] |
             "slow close": m.slow_close,
             "silences > 3 s": m.silences,
             "timeouts": m.timeouts,
+            **{key: getattr(m, method)() for key, method in ROUND2.items()},
         }
         for key, items in counts.items():
             totals[key] += len(items)
@@ -504,7 +876,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--fake", action="store_true", help="start the backend with fake models (CI)")
     parser.add_argument("--runs", type=int, default=1, help="meetings per script")
-    parser.add_argument("--script", nargs="*", default=["dubai_5dec"], help=f"scripts: {', '.join(SCRIPTS)}")
+    parser.add_argument("--script", nargs="*", default=["dubai_5dec"], help=f"scripts: {', '.join(SCRIPTS)}, or 'all'")
     parser.add_argument("--approval", default="always", choices=["always", "cloud_only", "never"])
     parser.add_argument("--out", type=Path, help="output folder (default: data/meeting_sim/<time>)")
     parser.add_argument("--settle", type=float, help="seconds of quiet that end a turn (default 4, fake 1.5)")
@@ -515,6 +887,8 @@ def main(argv: list[str] | None = None) -> int:
         for name, steps in SCRIPTS.items():
             print(f"{name}: " + " → ".join(s.say for s in steps))
         return 0
+    if args.script == ["all"]:
+        args.script = DEFAULT_SCRIPTS
     unknown = [s for s in args.script if s not in SCRIPTS]
     if unknown:
         parser.error(f"unknown script(s): {', '.join(unknown)}")
@@ -522,7 +896,22 @@ def main(argv: list[str] | None = None) -> int:
     out: Path = args.out or (ROOT / "data" / "meeting_sim" / stamp)
     out.mkdir(parents=True, exist_ok=True)
     settle = args.settle if args.settle is not None else (1.0 if args.fake else 3.0)
-    backend: Backend | None = None
+    backends: dict[tuple[tuple[str, str], ...], Backend] = {}
+
+    def backend_for(script: str) -> Backend:
+        """The fake backend for this script: one for all, plus one per extra setting (SCRIPT_ENV)."""
+        extra = tuple(sorted(SCRIPT_ENV.get(script, {}).items())) if args.fake else ()
+        if extra not in backends:
+            n = len(backends)
+            data = out / "data" if not args.fake else Path(tempfile.mkdtemp(prefix="meeting_sim_"))
+            log = out / ("backend.log" if not n else f"backend-{n}.log")
+            started = Backend(data, log, fake=args.fake, approval=args.approval, extra=dict(extra))
+            if args.fake:
+                seed_records(data)
+            started.start()
+            backends[extra] = started
+        return backends[extra]
+
     try:
         if args.url and not args.use_its_workspace:
             parser.error(
@@ -531,21 +920,15 @@ def main(argv: list[str] | None = None) -> int:
                 "--use-its-workspace."
             )
         if args.url:
-            base = args.url.rstrip("/")
-            wait_for_health(base)
-            label = f"{base} (running)"
+            wait_for_health(args.url.rstrip("/"))
+            label = f"{args.url.rstrip('/')} (running)"
         else:
-            data = out / "data" if not args.fake else Path(tempfile.mkdtemp(prefix="meeting_sim_"))
-            backend = Backend(data, out / "backend.log", fake=args.fake, approval=args.approval)
-            if args.fake:
-                seed_records(data)
-            backend.start()
-            base = backend.base
             label = f"started here ({'fake models' if args.fake else 'real local model'}, approval {args.approval})"
-        ws_url = base.replace("http", "ws", 1) + "/ws/voice?mode=ptt"
         meetings: list[Meeting] = []
         number = 0
         for script in args.script:
+            base = args.url.rstrip("/") if args.url else backend_for(script).base
+            ws_url = base.replace("http", "ws", 1) + "/ws/voice?mode=ptt"
             for _ in range(args.runs):
                 number += 1
                 print(f"meeting {number}: {script} …", flush=True)
@@ -553,17 +936,19 @@ def main(argv: list[str] | None = None) -> int:
                 m = asyncio.run(run_meeting(url, script, number, settle, fake=args.fake))
                 (out / f"sim-{number}-{script}.md").write_text(transcript(m), encoding="utf-8")
                 meetings.append(m)
-        if backend is not None and args.fake:
-            meetings_dir = backend.data_dir / WORKSPACE / "meetings"
-            if meetings_dir.is_dir():
-                shutil.copytree(meetings_dir, out / "data" / WORKSPACE / "meetings", dirs_exist_ok=True)
-        errors = log_errors(backend.log) if backend is not None else []
+        errors: list[str] = []
+        for backend in backends.values():
+            if args.fake:
+                meetings_dir = backend.data_dir / WORKSPACE / "meetings"
+                if meetings_dir.is_dir():
+                    shutil.copytree(meetings_dir, out / "data" / WORKSPACE / "meetings", dirs_exist_ok=True)
+            errors += log_errors(backend.log)
         text, failures = report(meetings, label, out, errors)
         (out / "report.md").write_text(text, encoding="utf-8")
         print(text)
         return 1 if args.strict and failures else 0
     finally:
-        if backend is not None:
+        for backend in backends.values():
             backend.stop()
 
 

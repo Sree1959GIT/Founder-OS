@@ -37,13 +37,15 @@ def test_the_report_counts_loops_filler_and_new_runs_in_a_meeting(tmp_path: Path
         ("advisor", "Team: Market Scout."),  # after the meeting closed: not inside it
     ]
     for n, (who, text) in enumerate(lines):
-        meeting.heard.append(m.Heard(float(n), who, text, float(n)))
+        meeting.heard.append(m.Heard(float(n), who, text, float(n), float(n)))
     meeting.meeting_open.append((0, 7))
     assert meeting.loops() == ["twice in a row: The office costs more than planned because rents keep rising."]
     assert meeting.filler() == ["The answer is ready. Want me to go on?"]
     assert len(meeting.new_runs()) == 1 and "deeper look" in meeting.new_runs()[0]
+    assert meeting.after_close() == ["advisor: Team: Market Scout."]  # §11.43: nothing after "Thank you, everyone."
+    assert meeting.caveats() == []  # a whole line again is a loop, not a repeated caveat
     text, failures = m.report([meeting], "test", tmp_path)
-    assert "| 1 | dubai_5dec | 0 | 1 | 0 | 1 | 1 | 0 | 0 |" in text and failures == 3
+    assert "| 1 | dubai_5dec | 0 | 1 | 0 | 1 | 1 | 0 | 0 | 0 | 1 |" in text and failures == 4
     assert "Totals: turn errors 0, recoveries 0, loops 1" in text
 
 

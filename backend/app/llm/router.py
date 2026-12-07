@@ -261,7 +261,7 @@ class LLMRouter:
 
 def build_local_provider(settings: Settings) -> LLMProvider:
     if settings.llm_provider == "fake":
-        return FakeProvider(name="fake", model="fake-model")
+        return FakeProvider(name="fake", model="fake-model", text=settings.llm_fake_text or "OK.")
     return OllamaProvider(
         settings.ollama_base_url,
         settings.ollama_chat_model,

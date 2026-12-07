@@ -369,6 +369,21 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 - **Known limits:** Quick/Thorough does nothing yet (M7g); tapping a face does not route the question to that agent yet (M7g); Reject is on screen only; a spoken or typed "stop" still stops the team (accepted in M5/M6); phones need HTTPS for the mic (M7d).
 
 ## Founder feedback (open items only; resolved history in the archive)
+### Founder test on 34e7e41 (7 Dec): fix round 2 for M7g-2b, PR #22 (MEETING_SPEC §11.41–11.45)
+- **F118 again:** the "Full answer" card with a `decisions/…md` tag still shows in the conversation panel during a meeting (live path, not only the unit rule).
+- **F120:** "Costs only; no new revenue is assumed" is spoken twice; the finding already ends with it. Never append a caveat the text already has.
+- **F121:** "How is it going?" got only the Groq-fallback announcement. Announce once, then still answer the turn.
+- **F122:** one "Sorry, I lost my thread" on Home, but the backend log has no error. Every recovery logs the full exception and traceback at ERROR.
+- **F123:** "Not quite, it's about two engineers, not an office." routed to new_decision; a correction while confirming is confirm_intent (mend it like F116).
+- **F124 (§11.42):** in meeting_sim messy_6dec, "You didn't take me to the boardroom" is ignored for 10–13 s while the agenda runs, then a stale "Let's go to the boardroom." is said in the boardroom. Also "Do you agree with the findings…?" is followed at once by another line.
+- **F125 (§11.43):** in the restarted meeting, "Close the meeting" does not stop the agenda (Market Scout speaks after; "Nothing to add" and "Do you agree…" after "Thank you, everyone."), and the close summary and memo reuse the previous meeting's office findings.
+- **F126 (§11.44):** "I want to speak to the" (no name) was handed to the Financial Analyst. Ask who instead.
+- **F127 (§11.45):** "Let me bring in the team on A full Dubai office." / "on This hire."
+- **F128:** an agent asked directly ("What should we do first?", "What is our runway?") answers only "OK." It must answer from its findings and brain, or say what it would need.
+- **F129:** 6 seated, only 3 presented. Every seated agent presents, or says in one line why it has nothing.
+- **F130:** "Hello." and "Everything runs locally on our server." as replies to the opening question (§11.38).
+- **§11.41:** presenter cards are 3–5 short points; the spoken words explain them and never repeat a card line word for word.
+
 ### [M7b] Verified
 - **F22** verified (MC1 passed 2026-11-28; M7b Major gate ACCEPTED 2026-12-02).
 

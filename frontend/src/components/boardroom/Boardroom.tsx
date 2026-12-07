@@ -204,7 +204,7 @@ export function PresenterCardView({ card, shown, className, style }: { card: Pre
     >
       <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{card.title || memberOf(card.speaker).name}</p>
       {card.headline ? (
-        // §11.34 (F109): a small slide: the headline, the key figure (exact, from the engine), up to three bullets.
+        // §11.34 (F109), §11.41: a small slide: the headline, the key figure (exact, from the engine), 3–5 short points.
         <p className="mt-1 line-clamp-2 text-[14px] font-semibold leading-snug text-foreground" data-testid="presenter-headline">
           {card.headline}
         </p>
@@ -217,7 +217,7 @@ export function PresenterCardView({ card, shown, className, style }: { card: Pre
       ) : null}
       {card.points.length ? (
         <ul className="mt-2 flex list-disc flex-col gap-1 pl-4 text-[12.5px] leading-snug text-foreground" data-testid="presenter-points">
-          {card.points.slice(0, 3).map((point) => (
+          {card.points.slice(0, 5).map((point) => (
             <li key={point}>{point}</li>
           ))}
         </ul>

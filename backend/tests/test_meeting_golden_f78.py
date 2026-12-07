@@ -63,16 +63,18 @@ async def test_g22_greeting_by_name_then_the_model_notice(finance: Any, policy: 
 
 
 @pytest.mark.parametrize("policy", POLICIES)
-async def test_g22_a_first_line_that_is_not_a_greeting_gets_one(finance: Any, policy: str) -> None:
+async def test_g22_f130_the_reply_to_the_owners_first_turn_comes_first(finance: Any, policy: str) -> None:
+    """§11.38 (F130, replaces the F78 rule for a first line that answers the owner): never "Hello." and the model
+    notice as the reply to the owner's question. The reply comes first; the notice follows it once."""
     session, wire, _manager, voices = golden(finance, policy)
     await session.start()
     try:
         await asyncio.sleep(0.05)
         await say(session, "I want to talk to Market Scout")
-        await said_after(wire, 0, lambda t: t.startswith(boardroom.hand_over_to("market_scout")), 10)
+        await said_after(wire, 0, lambda t: t == MODEL_LOCAL, 10)
         lines = texts(wire)
-        assert lines[0] == "Hello, Sreedhar." and lines[1] == MODEL_LOCAL
-        assert lines[2].startswith(boardroom.hand_over_to("market_scout"))
+        assert lines[0].startswith(boardroom.hand_over_to("market_scout"))
+        assert lines[1] == MODEL_LOCAL and not any(t.startswith("Hello") for t in lines)
         no_loops(wire, voices)
     finally:
         await session.close()
@@ -320,11 +322,16 @@ def test_g26_the_card_holds_the_engines_figures_its_source_and_three_points() ->
     assert card is not None
     assert card["figures"] == [{"label": "Runway", "value": 14.3, "unit": "months", "as_of": "2026-10-31"}]
     assert card["source"] == "ledger.csv (2026-08..2026-10) · Dubai rents"
-    # §11.34 (F109): a small slide: a one-line headline, the key figure and short bullets, never the spoken sentences.
-    assert card["headline"] == "We can afford a small office if local rents stay flat"
+    # §11.34 (F109), §11.41: a small slide: a short headline, the key figure and 3-5 points in note form (about 8
+    # words), never the spoken sentences.
+    assert card["headline"] == "We can afford small office…"
     assert card["key"] == card["figures"][0]
-    assert card["points"] == ["Our cash position is steady this quarter"]
-    assert len(card["points"]) <= 3 and card["speaker"] == "financial_analyst"
+    assert card["points"] == [
+        "We can afford small office if local rents…",
+        "Our cash position steady this quarter",
+        "Runway: 14.3 months",
+    ]
+    assert 3 <= len(card["points"]) <= 5 and card["speaker"] == "financial_analyst"
 
 
 @pytest.mark.parametrize("policy", POLICIES)
@@ -339,8 +346,14 @@ async def test_g26_each_finding_carries_its_speakers_card_timed_with_the_voice(f
         for m in cards:
             assert m["card"]["speaker"] == m["speaker"] != HOST  # beside the face that is speaking
             assert "starts_in_ms" in m  # shown when the line is heard, faded when it ends (client)
-            assert m["card"]["headline"] and len(m["card"]["points"]) <= 3
+            assert m["card"]["headline"] and len(m["card"]["points"]) <= 5
             assert not any(p.endswith(".") for p in m["card"]["points"])  # slide bullets, not the spoken sentences
+            assert all(len(p.split()) <= 9 for p in m["card"]["points"])  # §11.41: about 8 words each
+            spoken = boardroom._words(m["text"])
+            runs = {tuple(spoken[i : i + 6]) for i in range(len(spoken) - 5)}
+            for line in [m["card"]["headline"], *m["card"]["points"]]:  # §11.41: never read out (6+ words)
+                words = boardroom._words(line)
+                assert not any(tuple(words[i : i + 6]) in runs for i in range(len(words) - 5)), line
         assert not any(m.get("card") for m in wire.of("say") if m.get("speaker") == HOST)
         no_loops(wire, voices)
     finally:
