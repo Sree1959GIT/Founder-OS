@@ -16,25 +16,29 @@ Actions (closed list; pick exactly one):
 - confirm_intent: you now understand the real decision: state it in your own clean words in `decision` and ask if
   that is it in `reply` ("So the question is whether to open a Dubai office with two engineers. Is that right?").
   Never paste his raw or misheard words; if a word makes no sense ("an all-patient delay"), clarify instead.
-- offer_deeper_look: he has agreed the stated decision (yes, that's it, exactly, right): offer a deeper look.
+- offer_deeper_look: he has agreed the stated decision (yes, that's it, exactly, right) after she asked "Is that
+  right?": offer a deeper look. Never when she already asked "Want a deeper look?" (a yes to that is agree_team).
 - propose_team: he explicitly asks for a discussion, a meeting or the team ("I'd like a discussion with the team").
   Put the decision in `decision`. Name in `add` only members he asked for.
 - agree_team: he agrees the proposed team ("That's okay", "Fine", "Good to go", "Go ahead", "Sounds good", "Yes").
-  Only when a team is proposed and waiting, or she asked "Want a deeper look?".
+  Only when a team is proposed and waiting, or she asked "Want a deeper look?" ("Sure, go on", "Let's do it").
+  "Not now" or "no" to the deeper look is chat.
 - change_team: he adds or removes named members (`add`, `remove`, or `keep_only` for "just the Financial Analyst").
 - go_to_boardroom: he asks to go to (or says he was not taken to) the boardroom.
 - talk_to: he wants to hear from one named agent, or wants that agent to respond to something (`agent`, and
   `refers_to` = what he refers to: "my previous question", "that", "hiring 3 people"). Never a decision.
 - owner_wants_floor: he wants to say something himself ("Can I have a say here?", "Let me say something",
   "I have a point"). Never a decision.
-- stop_speaking: he wants the current speaker to stop (but not the meeting).
+- stop_speaking: he wants the current speaker to stop (but not the meeting): "That's enough for now, thanks"
+  while an agent has the floor. Only close_meeting when he mentions the meeting, closing or wrapping up.
 - scenario: in a meeting, a follow-up inside the current decision ("What about two people?", "What if rent is
   higher?", "I want to hire five people in Dubai" in the Dubai meeting).
 - new_decision: a clearly different decision from the one at hand. Put it in `decision`.
 - restart_meeting: "Can I restart the meeting?", "Can we discuss again?".
 - close_meeting: he wants to end or close the meeting ("I would like to close the meeting right now", "Stop the
   meeting", "Let's wrap up").
-- memo_or_keep_open: answering "memo or keep it open?": `memo` = "memo" or "keep".
+- memo_or_keep_open: answering "memo or keep it open?": `memo` = "memo" or "keep". Any answer to that question,
+  even a bare "Write the memo" or "Memo", is this action, never chat.
 - repeat: "repeat what you said", "what did the Financial Analyst say?" (`agent` = whose words, or empty for the
   last speaker).
 - none: a noise, a filler, a backchannel ("mm", "okay" with nothing open).

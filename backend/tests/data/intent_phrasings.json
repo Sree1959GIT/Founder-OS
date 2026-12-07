@@ -8,7 +8,10 @@
    },
    "action": "clarify",
    "agent": "",
-   "source": "founder 6 Dec"
+   "source": "founder 6 Dec",
+   "also": [
+    "repeat"
+   ]
   },
   {
    "text": "Sorry, what was that?",
@@ -17,7 +20,10 @@
    },
    "action": "clarify",
    "agent": "",
-   "source": "paraphrase"
+   "source": "paraphrase",
+   "also": [
+    "repeat"
+   ]
   },
   {
    "text": "Hi, how are you today?",

@@ -69,7 +69,8 @@ async def evaluate(router: IntentRouter, rows: list[dict[str, Any]], pace_s: flo
             report.misses.append((row["text"], row["action"], "unavailable"))
             continue
         agent_ok = not row.get("agent") or u.agent == row["agent"]
-        if u.action == row["action"] and agent_ok:
+        allowed = {row["action"], *row.get("also", [])}  # where the prompt allows either reading
+        if u.action in allowed and agent_ok:
             report.correct += 1
             report.right_by_action[row["action"]] += 1
         else:

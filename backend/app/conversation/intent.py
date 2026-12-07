@@ -138,9 +138,30 @@ class TurnState:
         if self.talking_to:
             lines.append(f"One-to-one with: {self.talking_to}.")
         if self.asked:
-            lines.append(f"Her open question is of kind: {self.asked}.")
+            lines.append(ASKED.get(self.asked, f"Her open question is of kind: {self.asked}."))
         lines.append(f"Agents that exist: {', '.join(self.roster)}.")
         return "\n".join(lines)
+
+
+# Her open question, in the words the model needs: a bare kind ("deeper") was misread on the real model (12.9).
+ASKED = {
+    "intent": 'She stated the decision and asked "Is that right?" (yes -> offer_deeper_look).',
+    "deeper": 'She asked "Want a deeper look?" (yes -> agree_team; no or not now -> chat).',
+    "team": "She proposed a team and asked if it is okay (yes -> agree_team; names -> change_team).",
+    "restart_team": "She proposed a team for the restarted meeting (yes -> agree_team; names -> change_team).",
+    "close_next": 'She asked "Shall I write the memo, or keep it open?" (memo_or_keep_open).',
+    "restart_focus": "She asked what to focus on this time.",
+    "new_question": "She asked whether to start a new decision.",
+    "number": "She asked him to confirm a number she heard.",
+    "stop": "She asked whether to stop the running team.",
+    "cost": "She said what has been spent and asked whether to continue.",
+    "switch_back": "She offered to switch back to the cloud model.",
+    "time": "She offered more time on the meeting.",
+    "resume": "She answered his question and asked to return to the proposal.",
+    "amendment": "She offered to rerun with a change.",
+    "more": "She offered more detail.",
+    "queue": "She offered a question he queued earlier.",
+}
 
 
 class Understood(BaseModel):
