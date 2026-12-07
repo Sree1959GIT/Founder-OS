@@ -508,9 +508,11 @@ class Meeting:
                 stop = self.next_turn(h.got)
                 out += [f"{x.speaker}: {x.text}" for x in heard[i + 1 :] if x.got < stop]
             elif h.speaker == "advisor" and h.text.startswith(CLOSING):
-                ended = next((j for j in range(i + 1, len(heard)) if THANKS in heard[j].text), len(heard))
-                for j in range(i + 1, ended):
-                    x = heard[j]
+                # by when it was heard: an agenda line queued before the close may still be heard after it
+                thanks = min((x.at for x in heard if THANKS in x.text and x.at > h.at), default=float("inf"))
+                for j, x in enumerate(heard):
+                    if not h.at < x.at < thanks:
+                        continue
                     if x.text.startswith("Our objective:") or AGENDA.search(x.text) or self._called(heard, j):
                         out.append(f"{x.speaker}: {x.text}")
         return out

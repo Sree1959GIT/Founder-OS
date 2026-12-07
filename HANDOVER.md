@@ -44,7 +44,11 @@ Each fix has a test that fails on the old code and passes now (most in `backend/
 11. `python scripts\meeting_sim.py --fake --strict --script all` → all counts 0. Then the remaining §12 checks S4–S11 below.
 
 ### Progress log (fix round 2)
-- MEETING_SPEC §11.41–11.45 appended (b128fe3). Simulator extended and baseline run on the old code (counts above). Fixes in da8628b and the next commit.
+- MEETING_SPEC §11.41–11.45 appended (b128fe3). Simulator extended and baseline run on the old code (counts above). Fixes in da8628b, 743b4b7, 34af3f1 and the wrap-up commit.
+- Here (Linux): `meeting_sim.py --fake --strict --script all` (11 meetings) has **every count at 0**, exit 0. The same simulator on the old code b128fe3: owner not answered first 22, agent answers under 4 words 10, card read out 44, caveat repeated 3, seated but silent 21, placeholder topic 12, contradicts the state 2, findings from a previous meeting 1, loops 3, timeouts 4. **Speech after close is 0 on the old code in fake mode**: the fake team finishes at once, and the late agenda lines are flushed by the client before they are heard. The F125 golden test, which uses a slow team, fails on the old code and passes now. The count now also catches agenda lines heard after "Thanks, let's close." (unit test in `test_meeting_sim_script.py`).
+- Fails-before evidence: each test in `test_fix_round2.py` was run with its fix stashed (F121, F123, F120 round, F125 summary, F128 brain and own answer fail before); vitest `f118AnswerCard.test.tsx` 1 fail before, 6 pass after; `test_f116_intent_mend.py` F123 cases and the weak-model eval (68/68 with mending) fail before.
+- intent_eval with the fake "weak" qwen model (`test_the_evaluation_with_a_weak_model_is_mended_to_100_percent`, and through the app's own router): 68/68.
+- CI: 743b4b7 failed one test (the brain dropped "Demand looks strong." as too short). Fixed in 34af3f1 (a finding needs 3 words, so "OK." is still dropped).
 
 ## Earlier session (fix round 7 Dec: F116–F119, founder Windows test on becb5a3; started 2026-12-07 07:01 UTC, branch `claude/sleepy-faraday-x1dmt2`)
 Founder note: the boardroom went completely silent; every owner turn after the team finished crashed.

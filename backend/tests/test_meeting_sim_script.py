@@ -127,3 +127,18 @@ def test_the_6_dec_afternoon_script_covers_the_floor_items() -> None:
     ):
         assert phrase in said
     assert "That's one for" in m.FILLER and "is waiting for a cloud model" in m.FILLER  # §11.37, §11.38
+
+
+def test_an_agenda_line_heard_after_the_close_counts_even_if_it_arrived_first() -> None:
+    """§11.43 (F125, 7 Dec): "Our objective: …" queued before "Close the meeting" but heard after the closing began."""
+    m = sim()
+    meeting = m.Meeting("f125_close_restart", 1)
+    lines = [
+        (2.0, "advisor", "Our objective: What should we decide about the hiring plan?"),
+        (1.0, "advisor", "Thanks, let's close. Shall I write the memo, or keep this meeting open?"),
+        (4.0, "advisor", "Writing the memo. Thank you, everyone."),
+    ]
+    for at, who, text in lines:
+        meeting.heard.append(m.Heard(at, who, text, at + 0.5, at))
+    meeting.turns = [(0.5, "Close the meeting"), (3.5, "Write the memo")]
+    assert meeting.after_close() == ["advisor: Our objective: What should we decide about the hiring plan?"]
