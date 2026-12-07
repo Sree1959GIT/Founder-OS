@@ -353,6 +353,14 @@ export function inMeeting(data: Record<string, unknown>): boolean {
   return data.go_to === "boardroom" || (Array.isArray(seats) && seats.length > 0);
 }
 
+/**
+ * F118: whether a newly started run gets an "Advisor answer" card in the conversation. With the voice on, a meeting run
+ * is presented at the table by its agents, so it gets none; typed (voice off), the card is where its answer is read.
+ */
+export function answerCard(outcome: Record<string, unknown>, voiced: boolean): boolean {
+  return !(voiced && inMeeting(outcome));
+}
+
 function sameSeats(a: string[] | null | undefined, b: string[] | null): boolean {
   if (!a || !b) return (a ?? null) === b;
   return a.length === b.length && a.every((x, i) => x === b[i]);
@@ -758,9 +766,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             title = offered && offered.role === "queued" ? offered.text : clean;
           }
         }
-        // F118: with the voice on, a meeting run is presented at the table, so it gets no answer card; typed (voice
-        // off), the card is where its answer is read.
-        const card = !(voiced && inMeeting(outcome as unknown as Record<string, unknown>));
+        const card = answerCard(outcome as unknown as Record<string, unknown>, voiced);
         if (startedRun && outcome.run_id) follow(outcome.run_id, title, card);
     },
     [follow],

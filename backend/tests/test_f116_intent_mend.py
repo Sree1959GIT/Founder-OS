@@ -16,6 +16,9 @@ from app.conversation.intent import IntentRouter, TurnState, Understood, mend
 from app.conversation.intent_eval import evaluate, load, state_of
 from app.conversation.manager import named_in
 from app.llm.fake import FakeProvider
+from tests.test_m7g2b import finance as finance_fixture
+
+finance = finance_fixture
 
 MEETING = TurnState(place="boardroom", in_meeting=True, decision="Dubai office", roster=["prioritiser"])
 PROPOSED = TurnState(place="home", asked="team", pending="Dubai office", decision="Dubai office")
@@ -90,3 +93,18 @@ async def test_the_evaluation_with_a_weak_model_is_mended_to_100_percent() -> No
     report = await evaluate(IntentRouter(lambda: provider, find=named_in), rows)
     assert report.correct == report.total, report.lines()
     assert all(state_of(r) for r in rows)
+
+
+async def test_the_apps_understanding_step_mends_a_weak_models_answers(finance: Any) -> None:
+    """Through the app's own wiring (`ConversationManager(intent=True)`), not a router built by the test."""
+    from app.conversation.manager import ConversationManager
+    from tests.test_meeting_golden import golden
+
+    _session, _wire, built, _voices = golden(finance, "always")
+    manager = ConversationManager(built.orchestrator, intent=True)
+    assert manager.router is not None
+    rows = load()
+    weak = weak_model(rows)
+    manager.router.pick = lambda: weak
+    report = await evaluate(manager.router, rows)
+    assert report.correct == report.total, report.lines()
