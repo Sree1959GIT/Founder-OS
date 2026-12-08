@@ -462,6 +462,18 @@ DROP_IT = re.compile(
     re.I,
 )
 DROP_ASK = "Drop the {topic} decision? You can still find it in Decisions."
+# Fix round 3 (founder, 8 Dec): at "Would you like to decide, ask more, or park it?" a plain agreement is the decision
+# on the leading option (§4 step 7), never "Sorry, I missed that."
+DECIDE_YES = re.compile(
+    r"^(?:(?:yes|yeah|yep|ok(?:ay)?|right|fine|sure|good)[,.!\s]+)*"
+    r"(?:i\s+agree(?:\s+with\s+(?:that|it|you|this|the\s+recommendation|your\s+recommendation))?"
+    r"|(?:let's\s+|let\s+us\s+|we(?:'ll)?\s+)?go\s+with\s+(?:it|that|this|the\s+recommendation|your\s+recommendation)"
+    r"|agreed|i'm\s+happy\s+with\s+that|sounds\s+good|let's\s+do\s+(?:it|that)|do\s+it|decide(?:\s+it)?"
+    r"|yes|yeah|yep)"
+    r"(?:\s+(?:then|please))?[\s.!]*$",
+    re.I,
+)
+DECIDED = "Decided: {option}."
 _SENTENCES = re.compile(r"(?<=[.!?])\s+")
 
 
@@ -578,6 +590,7 @@ class Session:
         self.finished: dict[str, list[tuple[str, bool]]] = {}
         self.last_wave: list[dict[str, Any]] = []  # the stage the last grouped line reported, for the voice
         self.decision_run_id: str | None = None  # the last decision answered: what "that option" refers to
+        self.decide_ask: str | None = None  # the run whose "decide, ask more, or park it?" was the last question
         self.asked: Asked | None = None
         self.more: tuple[str, str, list[str]] | None = None  # founder W3: (run, the offer, what yes says)
         self.chose_asked: str | None = None  # founder Y2: the run whose either/or question a yes was asked about
@@ -1347,7 +1360,10 @@ class ConversationManager:
             outcome = outcome if outcome.talking_to else outcome.model_copy(update={"talking_to": "advisor"})
         else:
             outcome = (
-                self._drop_turn(session, text) or self._define(session, text) or await self._turn(session, text, spoken)
+                self._drop_turn(session, text)
+                or self._decide_turn(session, text)
+                or self._define(session, text)
+                or await self._turn(session, text, spoken)
             )
         if session.kept_quietly and outcome.meeting is None:
             outcome = outcome.model_copy(update={"meeting": "kept"})  # §11.19: kept open on the way out
@@ -2859,6 +2875,7 @@ class ConversationManager:
         reply = " ".join(line.text for line in lines)
         if not reply:
             return None
+        session.decide_ask = run.run_id  # typed: the reply ends with "decide, ask more, or park it?"
         return self._reply(session, Classified(kind="answerable_now", by="rules"), reply, run.run_id)
 
     def aside_of_floor(self, text: str) -> bool:
@@ -3344,6 +3361,32 @@ class ConversationManager:
             if run is not None and run.run_id not in self.dropped:
                 return run
         return None
+
+    def decide_asked(self, session_id: str, run_id: str) -> None:
+        """ "Would you like to decide, ask more, or park it?" has been said: the owner's next turn may decide."""
+        self.session(session_id).decide_ask = run_id
+
+    def _decide_turn(self, session: Session, text: str) -> TurnOutcome | None:
+        """Fix round 3 (founder, 8 Dec): "I agree" (also "I agree with that", "Yes, go with it") at "decide, ask more,
+        or park it?" decides on the leading option, the one every screen shows (F133): she says so, the meeting record
+        keeps it, and the closing follows (§4 step 7, §7)."""
+        asked, session.decide_ask = session.decide_ask, None
+        if asked is None or not session.floor.in_meeting or not DECIDE_YES.match(text.strip().replace("\u2019", "'")):
+            return None
+        run = self.orchestrator.runs.get(asked)
+        leading = boardroom.leading_option(run.result) if run is not None and run.result is not None else None
+        if leading is None:
+            return None
+        record = session.record if session.record is not None else self.records.get(asked)
+        if record is not None:
+            record.decision = leading.name
+            record.save()
+        logger.info("The owner decided on the leading option {} ({})", leading.name, asked)
+        decided = DECIDED.format(option=leading.name)
+        outcome = self._close(session)
+        reply = f"{decided} {outcome.reply}".strip()
+        spoken = f"{decided} {outcome.spoken or outcome.reply}".strip()
+        return outcome.model_copy(update={"reply": reply, "spoken": spoken})
 
     def _drop_turn(self, session: Session, text: str) -> TurnOutcome | None:
         """ "Drop it" / "no, forget that one" on Home asks once: "Drop the Dubai office decision? You can still find it

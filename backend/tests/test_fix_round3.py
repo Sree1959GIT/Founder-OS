@@ -202,6 +202,33 @@ async def _failing(session_id: str, text: str, spoken: bool = False) -> Any:
     return TurnOutcome(session_id=session_id, kind="answerable_now", classified_by="rules", reply="Sorry.")
 
 
+# --- At "decide, ask more, or park it?": a plain agreement decides on the leading option --------------------------
+@pytest.mark.parametrize("agreement", ["I agree", "I agree with that", "Yes, go with it"])
+async def test_i_agree_at_the_decide_question_decides_on_the_leading_option(finance: Any, agreement: str) -> None:
+    """Founder (8 Dec): at "Would you like to decide, ask more, or park it?" "I agree" got "Sorry, I missed that.".
+    It is the decision on the leading option: she says so, the record keeps it, and the closing follows (§4 step 7)."""
+    from app.conversation.manager import DECIDED, SAY_AGAIN
+    from tests.test_meeting_golden import meeting
+
+    session, wire, manager, _voices = golden(finance, "always")
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await meeting(session, wire)
+        run = manager.orchestrator.runs[manager.session(session.session_id).floor.meeting]
+        leading = boardroom.leading_option(run.result).name
+        mark = len(texts(wire))
+        await say(session, agreement)
+        await said_after(wire, mark, lambda t: t.endswith(boardroom.CLOSE_ASK), 20)
+        after = texts(wire)[mark:]
+        assert SAY_AGAIN not in after and not any(t.startswith("Sorry, I missed that") for t in after), after
+        assert any(t.startswith(DECIDED.format(option=leading)) for t in after), after
+        record = manager.session(session.session_id).record or manager.records[run.run_id]
+        assert record.decision == leading
+    finally:
+        await session.close()
+
+
 # --- MEETING_SPEC §11.46: drop an open decision ----------------------------------------------------------------------
 @pytest.mark.parametrize("policy", POLICIES)
 async def test_11_46_drop_it_by_voice_asks_then_drops_the_open_decision(finance: Any, policy: str) -> None:

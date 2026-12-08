@@ -2143,6 +2143,8 @@ class VoiceSession:
             # the moment the question is said (a question asked during the findings is not the answer to it).
             self.manager.session(self.session_id).floor.wait_for_owner(item.run_id, "concur")
             self._concur_heard_at[item.run_id] = now + starts_in  # when the owner starts to hear it
+        if self.config.spec11 and item.run_id and item.text == boardroom.DECIDE_ASK:
+            self.manager.decide_asked(self.session_id, item.run_id)  # the owner's next turn may decide
         if self.config.spec11 and item.kind in ("open", "call") and item.run_id:
             self._agenda_heard = item.run_id
         if self.config.spec11 and _asks_owner(item):

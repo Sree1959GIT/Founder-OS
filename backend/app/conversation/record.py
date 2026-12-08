@@ -98,6 +98,7 @@ class MeetingRecord:
     scenarios: list[tuple[str, str, str]] = field(default_factory=list)  # (agent, the founder's follow-up, answer)
     talk: list[Said] = field(default_factory=list)
     folder: Path | None = None  # data/<workspace>/meetings; None: memory only (tests)
+    decision: str = ""  # the option the owner decided on (fix round 3: "I agree" at "decide, ask more, or park it?")
     dropped: bool = False  # §11.46: the owner dropped this decision (kept in the record, no longer offered)
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
 
@@ -235,6 +236,7 @@ class MeetingRecord:
             "confidence": self.confidence,
             "scenarios": [list(s) for s in self.scenarios],
             "talk": [s.__dict__ for s in self.talk],
+            "decision": self.decision,
             "dropped": self.dropped,
         }
 
