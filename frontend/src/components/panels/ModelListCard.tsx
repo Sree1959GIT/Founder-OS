@@ -19,6 +19,7 @@ import {
   type ModelListView,
   type ModelRowView,
 } from "@/lib/api";
+import { providerOfKey } from "@/lib/modelKeys";
 import { cn } from "@/lib/utils";
 
 const inputClass =
@@ -38,15 +39,6 @@ const STATUS_CLASS: Record<ModelRowView["status"], string> = {
   off: "border-border-strong text-muted-foreground",
   pending: "border-attention-border bg-attention text-foreground",
 };
-
-/** F139: the provider a key's prefix belongs to ("AIza…" is Gemini), or null when its start is not known. */
-export function providerOfKey(
-  shapes: { prefix: string; preset: string }[] | undefined,
-  key: string,
-): string | null {
-  const k = key.trim();
-  return shapes?.find((s) => k.startsWith(s.prefix))?.preset ?? null;
-}
 
 /** "Cooling until 14:05" in the member's own clock (the server sends when, as a timestamp). */
 function statusText(row: ModelRowView): string {

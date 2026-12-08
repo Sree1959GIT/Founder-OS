@@ -316,7 +316,9 @@ def _as_llm_error(exc: BaseException) -> LLMError:
 
 def build_local_provider(settings: Settings) -> LLMProvider:
     if settings.llm_provider == "fake":
-        return FakeProvider(name="fake", model="fake-model", text=settings.llm_fake_text or "OK.")
+        return FakeProvider(
+            name="fake", model="fake-model", text=settings.llm_fake_text or "OK.", intent_json=settings.llm_fake_intent
+        )
     return OllamaProvider(
         settings.ollama_base_url,
         settings.ollama_chat_model,

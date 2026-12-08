@@ -238,6 +238,11 @@ def mend(u: Understood, text: str, state: TurnState, find: Callable[[str], str |
     confirming = state.asked == "intent" and not state.in_meeting
     if u.action == "new_decision" and confirming and _CORRECTION.search(text.strip()):
         return u.model_copy(update={"action": "confirm_intent", "decision": u.decision or text.strip()})
+    if u.action in ("confirm_intent", "new_decision") and confirming and not u.decision:
+        # F141: while she confirms, the decision restated in new words is confirmed in those words
+        stated = decision_in(text)
+        if stated:
+            return u.model_copy(update={"decision": stated})
     if u.action in ("confirm_intent", "new_decision") and not state.in_meeting and not confirming:
         # F141 (8 Dec): a first statement of a decision on Home is new_decision, with the decision it states (the
         # local model said confirm_intent with no decision, and the floor asked "not quite with you" six times).

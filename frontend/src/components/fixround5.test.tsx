@@ -51,10 +51,10 @@ describe("F142: Local only only when the switch is on or no cloud row is usable"
     });
     render(<PrivacyBadge health={h} />);
     render(<KeyChip health={h} />);
-    expect(screen.getByTestId("privacy-cloud")).toHaveTextContent(
+    expect(screen.getByTestId("privacy-cloud").textContent).toBe(
       "Qwen for now · Groq back at 14:05",
     );
-    expect(screen.getByTestId("key-chip")).toHaveTextContent(
+    expect(screen.getByTestId("key-chip").textContent).toBe(
       "Qwen for now · Groq back at 14:05",
     );
     expect(screen.queryByText(/Local only/)).not.toBeInTheDocument();

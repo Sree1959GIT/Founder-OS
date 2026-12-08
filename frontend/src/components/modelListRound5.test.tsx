@@ -52,8 +52,8 @@ vi.mock("@/lib/api", () => ({
   setModelOptions: vi.fn(),
 }));
 
-const { ModelListCard, providerOfKey } =
-  await import("@/components/panels/ModelListCard");
+const { ModelListCard } = await import("@/components/panels/ModelListCard");
+const { providerOfKey } = await import("@/lib/modelKeys");
 
 describe("fix round 5: Settings → AI model", () => {
   it("F139: the key's prefix names the provider, most specific first", () => {

@@ -48,8 +48,12 @@ class FakeProvider(LLMProvider):
         is_cloud: bool = False,
         supports_tools: bool = True,
         text: str = "OK.",
+        intent_json: str = "",
     ) -> None:
         self.text = text  # the reply to a free-text call when nothing else is scripted
+        # The meeting simulator only (F141): what the understanding step's JSON call gets, to replay a local model's
+        # answer ("confirm_intent" with no decision). Other JSON calls keep their schema example.
+        self.intent_json = intent_json
         self.script: list[Reply | Responder] = list(script or [])
         self.default = default
         self.name = name
@@ -68,6 +72,8 @@ class FakeProvider(LLMProvider):
             entry = self.default
         else:
             entry = json.dumps(schema_example(json_schema)) if json_schema is not None else self.text
+            if json_schema is not None and self.intent_json and "action" in (json_schema.get("properties") or {}):
+                entry = self.intent_json
         if callable(entry) and not isinstance(entry, BaseException | Completion):
             entry = entry(messages, tools, json_schema)
         if isinstance(entry, BaseException):

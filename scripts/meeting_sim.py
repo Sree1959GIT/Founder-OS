@@ -120,6 +120,7 @@ NOTICES = (
     "Everything runs locally on our server",
 )
 DEFINE_ASK = re.compile(r"\bwhat (?:does|do) (?:the (?:word|term) )?(?P<term>[\w' -]{2,40}?) mean\b", re.I)
+NOT_WITH_YOU = "not quite with you"  # F141 (8 Dec): her line when the floor refuses what the model understood
 HELD_RESUME_S = 10.0  # F131: a held agenda goes on within this long after the owner's turn was answered
 FULL_ROSTER = 10  # F134: an outcome with no seats shows every advisor at the table
 ARRIVAL = re.compile(r"^[\w&' ]{2,30} here\.$|^Hi\. I'll ")  # "Prioritiser here." (§11.36)
@@ -336,9 +337,26 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
         Step("Write the memo", "advisor", until=THANKS, timeout=300),
     ],
+    # --- fix round 5 (founder test on 9031bec, 8 Dec evening), F141: on Home with Local only, a new decision in 3
+    # wordings. The fake local model answers as qwen did on 8 Dec (confirm_intent with no decision, see SCRIPT_ENV);
+    # each wording reaches "So the question is whether to … Is that right?", never "not quite with you".
+    "f141_home_decision": [
+        Step("Can I start a Dubai office?", "advisor", until="Is that right?", timeout=30),
+        Step(
+            "I have a few customers in Dubai who require support. So I want to start an office over there.",
+            "advisor",
+            until="Is that right?",
+            timeout=30,
+        ),
+        Step("We are planning to open a branch in Riyadh.", "advisor", until="Is that right?", timeout=30),
+    ],
 }
 # Scripts that need their own fake backend (started for them, with these settings on top).
 SCRIPT_ENV: dict[str, dict[str, str]] = {
+    "f141_home_decision": {
+        "LLM_FAKE_INTENT": '{"action": "confirm_intent", "decision": "", "reply": "", "confidence": 0.9}',
+        "CLOUD_ALLOWED": "false",  # Local only, as on the founder's PC that evening
+    },
     "f125_close_restart": {"FOUNDEROS_STAGE_DELAY_S": "4"},  # the team is still working when the meeting is closed
     "f120_caveat": {"LLM_FAKE_TEXT": "Costs only; no new revenue is assumed."},
 }
@@ -810,6 +828,10 @@ class Meeting:
                 break
         return out
 
+    def not_understood(self) -> list[str]:
+        """F141: "Sorry, I'm not quite with you" to an owner turn that states a decision."""
+        return [f"{h.at:.1f} s: {h.text}" for h in self.heard if NOT_WITH_YOU in h.text]
+
     def extra_seats(self) -> list[str]:
         """F134: in a meeting only the Advisor and the agreed team (plus anyone the owner asked for) are seated; an
         outcome that names no seats shows the full roster."""
@@ -1037,7 +1059,9 @@ ROUND3 = {
     "notice instead of an answer": "notice_first",
     "seats beyond the agreed team": "extra_seats",
 }
-ROUND2 = {**ROUND2, **ROUND3}
+# Fix round 5 (founder test on 9031bec, 8 Dec evening): fails --strict
+ROUND5 = {"decision not understood": "not_understood"}
+ROUND2 = {**ROUND2, **ROUND3, **ROUND5}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------

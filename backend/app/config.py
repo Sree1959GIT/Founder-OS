@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     llm_provider: Literal["ollama", "fake"] = "ollama"
     # The meeting simulator only: what the fake model answers to a free-text call (default "OK.").
     llm_fake_text: str = ""
+    # The meeting simulator only (F141): the JSON the fake model gives the understanding step (default: none).
+    llm_fake_intent: str = ""
     llm_timeout_s: float = Field(default=180.0, gt=0, le=1800)
 
     # Agents (M3a)
