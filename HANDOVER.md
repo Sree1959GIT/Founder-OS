@@ -9,7 +9,17 @@
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
 - **Next milestone:** **M7g-2b "the meeting"** (Major gate) on `claude/sweet-bell-2u1i4m`, PR [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21): rebuilt on 4 Dec to `docs/design/MEETING_SPEC.md` §1–7 and §9, and on 5 Dec to §11 (F64–F77), §11.14–11.19 (F78–F83) and §11.20–11.24 (F84–F89), and on 6 Dec to §11.25–11.31 (legacy paths removed, boardroom move, restart, natural Advisor). and §11.32–11.40 (floor hand-overs, absent agent seated, turns not runs, no chatter, announced local fallback, STT, slide card, raise hand). AWAITING the founder: checklist "Windows verification checklist (MEETING_SPEC §11.32–11.40)" below. Next session: MEETING_SPEC §8 (memory across days) and G11. Then M7c. M7g-2a PASSED (2026-12-03). M7b ACCEPTED. v1 (M0–M6) ACCEPTED, tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-12-08 (fix round 3 on `claude/sleepy-faraday-x1dmt2`, PR #22; see "Current session (fix round 3 for M7g-2b)")
+- **Last updated:** 2026-12-08 (fix round 4 + M7h-lite on `claude/sleepy-faraday-x1dmt2`, PR #22; see "Current session (fix round 4 …)")
+
+## Current session (fix round 4 for M7g-2b + M7h-lite; founder test on fca2db2; started 2026-12-08, branch `claude/sleepy-faraday-x1dmt2`, PR #22)
+Spec: `docs/design/M7H_LITE.md` (AGREED, founder 8 Dec). Tests: `backend/tests/test_m7h_lite.py`, `backend/tests/test_fix_round4.py`. Fake providers only.
+- [x] M7h-lite backend: `app/llm/model_list.py` (rows, cooling, "Share the load", `LocalGate`), router walks the rows then Local, `/api/settings/ai-models`; the M7a key is row 1; cost line names the model.
+- [x] F138 (items 5, 6, 9): understanding tries the cloud rows within the fast budget, then Local with the same messages (`UNDERSTANDING_LOCAL_TIMEOUT_S`, default 20 s), ahead of the agents; keywords only when no model answers.
+- [x] F135: her answer always resumes the held agenda (also when an agent the agenda handed the floor to was speaking, and she now answers the definition herself); "go on / carry on / continue with the team" resume it; 8 s of silence after an agent the owner chose resume it.
+- [x] F136: keyword mode: resume phrases, a plain "Yep" in a meeting, "what were we discussing / where were we".
+- [x] F137: no second greeting in generated speech; the owner's name at most once every 8 lines.
+- [ ] Frontend: Settings → AI model list (add row, table with drag and up/down, status, on/off, delete, Local last, Local only, mode).
+- [ ] Fails-before evidence on fca2db2 (worktree), full suites, CI, Windows checklist.
 
 ## Current session (fix round 3 for M7g-2b: F131–F134, F118 third time, MEETING_SPEC §11.46; founder test on 8bf629b; started 2026-12-08, branch `claude/sleepy-faraday-x1dmt2`, PR #22)
 Bugs only; §11.47–11.48 are for the next milestone (not started). Tests: `backend/tests/test_fix_round3.py`, `frontend/src/components/fixround5.test.tsx`, `frontend/e2e/fixround3.spec.ts`. Each failed on 8bf629b (run in a worktree).
