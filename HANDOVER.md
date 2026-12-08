@@ -35,7 +35,26 @@ Then the fix-round-4 steps 3–8 (below, "Windows checklist (fix round 4 + M7h-l
 9. One greeting only, your name only now and then (F137).
 10. `python scripts\meeting_sim.py --fake --strict --script all` → all counts 0 (14 meetings, with `f141_home_decision`); `python scripts\intent_eval.py --fake-qwen` → "With the mends" 76/76 (the "Without the mends" run above it shows the old mistakes, by design); `python scripts\intent_eval.py` (your local qwen3:8b) → send the total and the MISS lines.
 
-Then the open fix-round-2 steps 2–10 and the §12 checks S4–S11: see "Then, still open from fix round 2" and "Then the §12 checks still open" under the fix-round-3 checklist below (unchanged).
+Then the open fix-round-2 steps (2–10 of "Windows checklist (fix round 2)"; its step 11 is step 10 above):
+11. "Close the meeting" while the team still works → memo: nothing after "Thank you, everyone."; a restarted meeting on a new topic, closed, does not repeat the first one's summary or memo.
+12. "I want to speak to the" (stop there) → "Sure. Who would you like to hear from?"
+13. "Let me bring in the team on …" uses your own words ("opening an office in Dubai").
+14. The Prioritiser "What should we do first?" and the Devil's Advocate "Your take?" → a real sentence each, never "OK.".
+15. Every seated agent speaks in the findings round, or says why it has nothing; cards show 3–5 short points, not read out word for word; no caveat said twice.
+16. Your first question gets her reply first (no "Hello." in its place); a model notice comes after a line that asks nothing.
+17. Hit the Groq limit and say "How is it going?" → the switch is announced once and you get an answer.
+18. Home: "I'm thinking of opening an office in Dubai" → when she confirms, "Not quite, it's about two engineers, not an office." → she confirms the engineers decision (no new team).
+19. No "Advisor answer" card in the conversation panel during a meeting. If you ever hear "Sorry, I lost my thread", send `data\logs\backend.log`.
+
+Then the §12 checks S4–S11:
+20. S4 In the boardroom: "Can I have a say here?" → she gives you the floor; no decision question. "Can I have somebody else talk to me?" → "Sure. Who would you like to hear from?".
+21. S5 "I'm not too sure, but I'd like a discussion with the team" (on Home after a decision) → a team proposal; the charter never contains those words.
+22. S6 "I would like to close the meeting right now" and, in a new meeting, "Stop the meeting" → the closing starts at once.
+23. S7 Over a whole meeting: no line said twice; acknowledgements vary; your name only now and then; figures exact; "Thank you, everyone." and the cost check-in word for word.
+24. S8 "What about the Dubai thing?" → she recalls the earlier meeting or memo and says where it came from.
+25. S9 `vault/default/agents/financial_analyst/`: role, found (dated, with sources), missing, notes; a second meeting on the same topic reuses what it found.
+26. S10 Mumble a turn: she offers cloud transcription once (Groq); yes → the next turns are heard by the cloud recogniser.
+27. S11 Turn the model off (stop Ollama, no cloud): she says once that understanding is limited, and the old journey still works.
 
 
 ## Earlier session (fix round 4 for M7g-2b + M7h-lite; founder test on fca2db2; started 2026-12-08, branch `claude/sleepy-faraday-x1dmt2`, PR #22)
