@@ -19,6 +19,7 @@ from app.llm.base import Completion, LLMError, LLMProvider, LLMUnavailable, Mess
 from app.llm.cloud import AnthropicAPIProvider, GeminiProvider, OpenAICompatibleProvider
 from app.llm.costs import CallRecord, CostLedger
 from app.llm.fake import FakeProvider
+from app.llm.model_list import LocalGate, ModelPool
 from app.llm.ollama import OllamaProvider
 from app.llm.privacy import FilterReport, NameIndex, NamesUnavailable, StreamRestorer, filter_messages, filter_text
 
@@ -61,14 +62,36 @@ class LLMRouter:
         # announced once; while `stay_local` is set no call is tried against the limit again. `on_limit(provider)` is
         # told of each limit hit (the conversation manager announces the switch and sets `stay_local`).
         self.stay_local = False
-        self.on_limit: Callable[[str], None] | None = None
+        self.on_limit: Callable[..., None] | None = None
+        # M7h-lite: the member's list of models, tried in order before the local model (None: the M7a single cloud
+        # provider, as before). `gate` lets an owner turn go first on the local model (item 9).
+        self.pool: ModelPool | None = None
+        self.gate = LocalGate()
 
-    def _limited(self, provider: LLMProvider, exc: LLMError) -> None:
-        if fallback_reason(exc) == "rate_limit" and self.on_limit is not None:
-            try:
+    def _limited(self, provider: LLMProvider, exc: LLMError, to: LLMProvider | None = None) -> None:
+        """A cloud call failed and the next model takes over. With the list (M7h-lite item 7) any switch is told to
+        `on_limit` (said once per meeting); without it only a usage or rate limit is (§11.39)."""
+        kind = self.pool.failed(provider, exc) if self.pool is not None and self.pool.row_of(provider) else ""
+        if self.on_limit is None or (kind == "key" or (not kind and fallback_reason(exc) != "rate_limit")):
+            return
+        try:
+            if self.pool is not None and to is not None:
+                self.on_limit(provider.name, to=to)
+            else:
                 self.on_limit(provider.name)
-            except Exception:  # the announcement must never break the call that is falling back
-                logger.exception("The usage-limit notice failed")
+        except Exception:  # the announcement must never break the call that is falling back
+            logger.exception("The usage-limit notice failed")
+
+    def cloud_ready(self, agent_type: str = "") -> bool:
+        """Is any cloud model ready for a `cloud` call now (allowed, not cooling, under the cap)?"""
+        return any(p.is_cloud for p in self.chain("cloud", agent_type=agent_type))
+
+    async def local_call(
+        self, provider: LLMProvider, messages: list[Message], json_schema: dict[str, Any] | None = None
+    ) -> Completion:
+        """A call on a local model, through the gate (an owner turn goes first, item 9)."""
+        async with self.gate.slot():
+            return await provider.complete(messages, json_schema=json_schema)
 
     def _cloud_for(self, agent_type: str) -> LLMProvider | None:
         return self.routes.get(agent_type, self.cloud)
@@ -77,6 +100,16 @@ class LLMRouter:
         """Providers to try in order. Local agents never see a cloud provider (PRD R2)."""
         if privacy == "local" or not self.cloud_allowed or self.stay_local:
             return [self.local]
+        if self.pool is not None and agent_type not in self.routes:
+            # M7h-lite: the member's ready rows in order (privacy, "Local only" and the cap skip them), Local last
+            rows = [p for p in self.pool.chain() if not (needs_tools and not p.supports_tools)]
+            if self.ledger is not None:
+                for provider in list(rows):
+                    refusal = self.ledger.refusal(provider.model)
+                    if refusal:
+                        logger.warning("Skipping {} for {}: {}", provider.model, agent_type or "this call", refusal)
+                        rows.remove(provider)
+            return [*rows, self.local]
         cloud = self._cloud_for(agent_type)
         if cloud is None or (needs_tools and not cloud.supports_tools):
             return [self.local]
@@ -159,8 +192,13 @@ class LLMRouter:
         json_schema: dict[str, Any] | None = None,
         *,
         agent_type: str = "",
+        include_local: bool = True,
     ) -> Completion:
         chain = self.chain(privacy, needs_tools=bool(tools), agent_type=agent_type)
+        if not include_local:  # the caller asks the local model itself (the understanding step, F138)
+            chain = [p for p in chain if p.is_cloud]
+            if not chain:
+                raise LLMUnavailable("no cloud model is ready")
         failed: str | None = None
         reason = "error"
         for i, provider in enumerate(chain):
@@ -170,14 +208,21 @@ class LLMRouter:
                 if provider.is_cloud and self.cloud_gate is not None:
                     await self.cloud_gate()
                 payload, report = self._payload(provider, messages)
-                completion = await provider.complete(payload, tools=tools, json_schema=json_schema)
-            except LLMError as exc:
+                if provider.is_cloud:
+                    completion = await provider.complete(payload, tools=tools, json_schema=json_schema)
+                else:
+                    async with self.gate.slot():
+                        completion = await provider.complete(payload, tools=tools, json_schema=json_schema)
+            except (LLMError, TimeoutError) as caught:
+                exc = _as_llm_error(caught)
                 self._record(provider, agent_type, started, report, failed_from=failed, error=type(exc).__name__)
+                if self.pool is not None and i == len(chain) - 1 and provider.is_cloud:
+                    self.pool.failed(provider, exc)
                 if i == len(chain) - 1:
-                    raise
+                    raise exc from caught
                 logger.warning("LLM {} failed, falling back to {}: {}", provider.name, chain[i + 1].name, exc)
                 failed, reason = provider.name, fallback_reason(exc)
-                self._limited(provider, exc)
+                self._limited(provider, exc, chain[i + 1])
                 continue
             self._record(provider, agent_type, started, report, completion, failed)
             if failed:
@@ -224,13 +269,16 @@ class LLMRouter:
                         if delta:
                             yield chunk.model_copy(update={"delta": delta})
                 return
-            except LLMError as exc:
+            except (LLMError, TimeoutError) as caught:
+                exc = _as_llm_error(caught)
                 self._record(provider, agent_type, started_at, report, failed_from=failed, error=type(exc).__name__)
                 if started or i == len(chain) - 1:
-                    raise
+                    if self.pool is not None and provider.is_cloud:
+                        self.pool.failed(provider, exc)
+                    raise exc from caught
                 logger.warning("LLM {} failed, falling back to {}: {}", provider.name, chain[i + 1].name, exc)
                 failed, reason = provider.name, fallback_reason(exc)
-                self._limited(provider, exc)
+                self._limited(provider, exc, chain[i + 1])
 
     def can_search_web(self, privacy: Privacy, agent_type: str) -> bool:
         return any(p.is_cloud and p.supports_web_search for p in self.chain(privacy, agent_type=agent_type))
@@ -257,6 +305,13 @@ class LLMRouter:
         if self.names is not None:
             answer = answer.model_copy(update={"text": self.names.restore(answer.text)})
         return answer
+
+
+def _as_llm_error(exc: BaseException) -> LLMError:
+    """A provider that did not answer in time is a failure like any other: the next model takes over (item 4)."""
+    if isinstance(exc, LLMError):
+        return exc
+    return LLMUnavailable("the model did not answer in time (timeout)", network=True)
 
 
 def build_local_provider(settings: Settings) -> LLMProvider:

@@ -20,6 +20,7 @@ from app.agents.setup import build_decisions
 from app.config import DeepProvider, Settings
 from app.llm.ai_model import CONSERVATIVE_PRICE, AIModelStore, SecretBox, build_provider, preset_for
 from app.llm.base import LLMProvider
+from app.llm.model_list import ModelListStore, build_pool
 from app.llm.router import build_cloud_provider, build_routes
 
 router = APIRouter(tags=["settings"])
@@ -81,10 +82,25 @@ def _apply(app: Any, settings: Settings, choices: dict[str, Any]) -> Settings:
     if chosen:  # the AI model card decides the deep-work model; per-agent routes below still apply
         llm.cloud = member_model
     llm.routes = build_routes(effective)
+    # M7h-lite: the member's list of models, in order, before the local model. Cooling and failed states survive a
+    # settings change (they are kept on the router's old pool).
+    secret = settings.founderos_secret_key
+    llm.pool = build_pool(
+        effective.workspace_data_dir(),
+        secret.get_secret_value() if secret is not None else None,
+        timeout_s=effective.llm_timeout_s,
+        states=llm.pool.states if llm.pool is not None else None,
+    )
+    if llm.pool is not None:  # the first ready row stands for "the cloud model" where one is named (notices)
+        llm.cloud = next((llm.pool.providers.get(r.id) for r in llm.pool.ready()), None)
     if llm.ledger is not None:
         llm.ledger.monthly_cap_usd = effective.cloud_monthly_cap_usd
         if member_model is not None and member_model.model not in llm.ledger.prices:
             llm.ledger.prices[member_model.model] = CONSERVATIVE_PRICE  # the cap still counts it (PRD §12, M7a)
+        for provider in llm.pool.providers.values() if llm.pool is not None else []:
+            if provider is not None and provider.model not in llm.ledger.prices:
+                # item 8: every cloud row has a price the cap counts (the conservative one when it is not known)
+                llm.ledger.prices[provider.model] = CONSERVATIVE_PRICE
     orchestrator.approval_policy = effective.team_approval
     if effective.decision_provider == "jev":  # a cloud service: "cloud off" must mean nothing leaves the PC
         orchestrator.decisions = build_decisions(effective, llm)
@@ -155,6 +171,8 @@ def cloud_usable(settings: Settings) -> bool:
     Founder F4b: once the card has a choice (Qwen, or a removed key) the router no longer uses `.env` keys, so they
     cannot make cloud work either."""
     if ai_model_in_use(settings) is not None:
+        return True
+    if ModelListStore(settings.workspace_data_dir()).load().rows:  # M7h-lite: a validated model in the list
         return True
     if AIModelStore(settings.workspace_data_dir()).load() is not None:
         return False

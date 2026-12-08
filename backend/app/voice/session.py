@@ -43,6 +43,7 @@ from app.conversation.agree import TO_BOARDROOM, talk_opening
 from app.conversation.classifier import by_rules as lane_rules
 from app.conversation.classifier import intent_of, is_filler, is_noise, plain
 from app.conversation.floor import finish_answer, finish_or_stop
+from app.conversation.manager import RESUME as GO_ON
 from app.conversation.manager import ConversationManager, change_reminder
 from app.profile import Profile
 from app.voice import boardroom
@@ -1139,6 +1140,10 @@ class VoiceSession:
             if self._moderating is not None and await self._moderation_answer(text, turn):
                 return
             waiting = floor.waiting
+            unheard = waiting is not None and waiting[1] == "concur" and self._concur_unheard == waiting[0]
+            if unheard and GO_ON.match(plain(text).replace("\u2019", "'")):
+                waiting = None  # F135: "Go on" before the question was heard is not its answer: the agenda goes on
+                floor.waiting = None
             if waiting is not None:
                 answered = self.manager.owner_answers_agenda(self.session_id, text)
                 if answered is not None:
@@ -1338,6 +1343,13 @@ class VoiceSession:
             await self._hold_agenda(talking)
             await self._drop_others(talking)  # §11.16: never the previous agent
         elif talking == "advisor":
+            if outcome.resume and not self._agenda_held:
+                # F135: nothing held to go on with: the question the meeting waits on is asked again
+                floor = self.manager.session(self.session_id).floor
+                again = {"concur": boardroom.CONCUR_ASK, "decide": boardroom.DECIDE_ASK}
+                line = again.get(floor.waiting[1]) if floor.waiting is not None else None
+                if line is not None:
+                    await self._say("answer", line, floor.waiting[0] if floor.waiting else None, turn, keep=True)
             self._resume_agenda()
         if outcome.run_id and outcome.started_run:
             self._spawn(self._ack_if_silent(turn, outcome.run_id))
@@ -1487,10 +1499,36 @@ class VoiceSession:
         if self.current_turn is not turn or not self._agenda_held:
             return  # a newer turn owns the agenda now
         floor = self.manager.session(self.session_id).floor
-        if floor.talking_to not in (None, "advisor") and not floor.handed and replied:
-            return  # the owner chose to talk with one agent: the agenda waits for "back to the Advisor" (§11.5)
+        outcome = self._last_outcome
+        hers = outcome is None or outcome.talking_to in (None, "advisor")
+        if floor.talking_to not in (None, "advisor") and not floor.handed and replied and not hers:
+            # The owner chose to talk with one agent: the agenda waits for "back to the Advisor" (§11.5), or for
+            # 8 s of silence after that agent's answer (F135).
+            self._spawn(self._resume_after_silence(turn))
+            return
         if floor.talking_to not in (None, "advisor"):
-            floor.back()  # F131: a hand-over that gave no answer ends; the Advisor takes the agenda on
+            # F131: a hand-over that gave no answer ends; F135: so does an agent's line the owner broke into with a
+            # question she answered herself. The Advisor takes the agenda on.
+            floor.back()
+        self._resume_agenda()
+
+    async def _resume_after_silence(self, turn: TurnMetric) -> None:
+        """F135 (8 Dec): a held agenda never waits for ever. Once everything is said, 8 s with no owner turn and no
+        speech resume it (the Advisor takes the floor back)."""
+        await self._idle_after_turn(turn, limit_s=60.0)
+        quiet_since = self.clock()
+        while self.clock() - quiet_since < HELD_WAIT_S:
+            if self.current_turn is not turn or not self._agenda_held:
+                return
+            if self.speaking() or not self._says.empty() or self._current is not None or self._turns_running:
+                quiet_since = self.clock()
+            await asyncio.sleep(0.05)
+        if self.current_turn is not turn or not self._agenda_held:
+            return
+        floor = self.manager.session(self.session_id).floor
+        if floor.talking_to not in (None, "advisor"):
+            floor.back()
+        logger.info("The held agenda resumes after {:.0f} s of silence", HELD_WAIT_S)
         self._resume_agenda()
 
     def _before_reply(self, item: _Say) -> bool:

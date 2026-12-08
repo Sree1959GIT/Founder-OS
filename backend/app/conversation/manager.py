@@ -58,6 +58,7 @@ from app.conversation.speech import Speech, numbers
 from app.conversation.topic import is_decision_question
 from app.knowledge.layers import AdvisorBrain
 from app.llm.base import LLMError, LLMProvider, LLMUnavailable, Message, Usage
+from app.llm.model_list import OWNER_TURN
 from app.llm.spend import symbol
 from app.voice import boardroom
 from app.voice.domain import count_reading
@@ -446,10 +447,29 @@ FAST_SYSTEM = (
 )
 
 
+# F135/F136 (8 Dec): the meeting goes on when the owner says so, without a model too.
+RESUME = re.compile(
+    r"^(?:(?:ok(?:ay)?|yes|yep|yeah|sure|right|alright|fine|good|great|thanks|thank you|please)[\s,.!]+)*"
+    r"(?:(?:can|could|shall|should) (?:we|you) |(?:let'?s|let us|we can|you can|please|i want to|i'd like to|"
+    r"i would like to) )?(?:go on|carry on|continue|keep going|proceed|resume|move on|get back to (?:it|the team)|"
+    r"back to the (?:team|meeting|agenda|discussion))\b(?:\s+(?:with|our|the|this|a|team|meeting|agenda|discussion|"
+    r"discussing|please|now|then|on|it|where|we|left|off|were|from|there|talking))*[\s.!?]*$",
+    re.I,
+)
+BARE_YES = re.compile(r"^(?:yes|yep|yeah|yup|ok(?:ay)?|sure|right|alright|fine|go|go ahead)[\s.!]*$", re.I)
+WHAT_WERE_WE = re.compile(
+    r"\bwhat (?:were|was|are) (?:we|you|i) (?:discussing|talking about|on|doing|saying|looking at)\b"
+    r"|\bwhere (?:were|was|are) we\b",
+    re.I,
+)
+RESUMING = "Sure, let's carry on."
+NOTHING_YET = "We haven't started on anything yet. What's on your mind?"
 LIMIT_SWITCH = (
     "We're hitting the {provider} usage limit, so I'm switching the team to the local model for now. Answers may be a "
     "little slower."
 )
+# M7h-lite item 7: the next model in the member's list took over (said once per meeting, after her answer)
+LIMIT_SWITCH_TO = "We're hitting the {provider} usage limit, so I'm switching the team to {to} for now."
 # §11.39 (F121): "How is it going?" in a meeting with no team at work is answered, never taken as a new question.
 MEETING_GOING = "Going well. The team has reported on {topic}; would you like to decide, ask more, or park it?"
 MEETING_WORKING = "The team is still working on {topic}."
@@ -548,6 +568,7 @@ class Asked(BaseModel):
 class TurnOutcome(BaseModel):
     session_id: str
     kind: TurnKind | None = Field(default=None, description="Empty when the turn started a run with nothing running")
+    resume: bool = Field(default=False, description="F135: the owner asked the meeting to go on (the agenda resumes)")
     classified_by: str | None = None
     reply: str = ""
     run_id: str | None = Field(default=None, description="The run this turn started, or the one still running")
@@ -706,11 +727,28 @@ class _UnderstandingModel(LLMProvider):
         self.manager = manager
 
     async def _complete(self, messages, tools, json_schema):  # type: ignore[no-untyped-def]
+        """M7h-lite items 5, 6, 9 (F138): the cloud rows in order; if none answers in time, the local model gets the
+        very same messages (the Advisor's brain, the agents' brains, the thread, the meeting state) and goes first
+        on it, ahead of the agents. The rules (keywords) are used only when no model at all answers."""
         router = self.manager.orchestrator.router
-        if self.manager._cloud_for_understanding():
-            return await router.complete("cloud", messages, json_schema=json_schema, agent_type="advisor")
-        local = self.manager.fast or router.local
-        return await local.complete(messages, json_schema=json_schema)
+        token = OWNER_TURN.set(True)
+        try:
+            if self.manager._cloud_for_understanding():
+                try:
+                    return await asyncio.wait_for(
+                        router.complete(
+                            "cloud", messages, json_schema=json_schema, agent_type="advisor", include_local=False
+                        ),
+                        self.manager.fast_timeout_s,
+                    )
+                except (LLMError, TimeoutError) as exc:
+                    logger.info("Understanding: no cloud model answered ({}); the local model takes the turn", exc)
+            local = self.manager.fast or router.local
+            return await asyncio.wait_for(
+                router.local_call(local, messages, json_schema), self.manager.local_understanding_s
+            )
+        finally:
+            OWNER_TURN.reset(token)
 
 
 class ConversationError(ValueError):
@@ -738,12 +776,18 @@ class ConversationManager:
         natural_speech: bool = False,
         speech_timeout_s: float | None = None,
         brain: AdvisorBrain | None = None,
+        local_understanding_s: float = 20.0,
     ) -> None:
         self.orchestrator = orchestrator
+        # F138: how long the local model may take over an owner turn when no cloud model answered (it goes first on
+        # the local model, ahead of the agents); the rules read the turn only when no model answers at all.
+        self.local_understanding_s = local_understanding_s
         # MEETING_SPEC §12.1-12.3: every owner turn goes through ONE understanding step (a model call returning JSON);
         # the floor validates and carries it out. Off: the keyword rules of §1-11 read every turn (older suites).
         self.router: IntentRouter | None = (
-            IntentRouter(self._understanding_provider, fast_timeout_s, find=named_in) if intent else None
+            IntentRouter(self._understanding_provider, fast_timeout_s + local_understanding_s, find=named_in)
+            if intent
+            else None
         )
         # §12.12: the Advisor's lines are said in the moment from a style guide, not read from templates.
         self.speech: Speech | None = (
@@ -755,6 +799,8 @@ class ConversationManager:
             if natural_speech
             else None
         )
+        if self.speech is not None:
+            self.speech.name_of = lambda: self.owner_name()  # F137: the name is read as lines are said
         # §12.10: knowledge (the vault), memory (earlier meetings) and the agents' brains behind every turn.
         self.brain = brain
         # MEETING_SPEC §11 (founder re-test 5 Dec): the proposal names the members only, talk-to from Home goes to the
@@ -1404,6 +1450,12 @@ class ConversationManager:
         answered = await self._answer_asked(session, text, spoken)
         if answered is not None:
             return answered
+        if self.spec11:
+            # F135, F136 (8 Dec): "go on", "carry on", "continue our discussion with the team", a plain "yep" in a
+            # meeting, and "what were we discussing?" are understood without a model too.
+            resumed = self._resume_turn(session, text)
+            if resumed is not None:
+                return resumed
         if self.spec11 and RESTART_MEETING.search(plain(text).replace("\u2019", "'")):
             # §11.27 (F105): never restated as a decision question; she asks what to focus on this time.
             session.asked = Asked(kind="restart_focus")
@@ -1516,7 +1568,12 @@ class ConversationManager:
 
     def _cloud_for_understanding(self) -> bool:
         router = self.orchestrator.router
-        if not router.cloud_allowed or router.stay_local or router.cloud is None:
+        if not router.cloud_allowed or router.stay_local:
+            return False
+        if router.pool is not None:
+            if not router.cloud_ready("advisor"):
+                return False  # every cloud row is off, cooling or failed: the local model takes the turn (F138)
+        elif router.cloud is None:
             return False
         cost = self.cost
         due = cost.asked or cost.local or router.spent_usd - cost.start >= cost.high > 0
@@ -1870,6 +1927,36 @@ class ConversationManager:
                 return self._accept(session, "amendment", outcome.amendment_id, True) or outcome
             return outcome
         return self._accept(session, asked.kind, asked.ref, yes)
+
+    def _resume_turn(self, session: Session, text: str) -> TurnOutcome | None:
+        """F135/F136: the owner wants the meeting to go on, or asks where we were. In a meeting the reply goes with the
+        Advisor (`talking_to` "advisor"), so the voice resumes the held agenda right after it."""
+        words = plain(text).replace("\u2019", "'")
+        rules = Classified(kind="answerable_now", by="rules")
+        floor = session.floor
+        if WHAT_WERE_WE.search(words):
+            run = self._meeting_run(session)
+            message = run.message if run is not None else (session.counsel.question if session.counsel else "")
+            if not message and self.kept_meeting is not None:
+                message = self.kept_meeting[1]
+            if not message:
+                return self._reply(session, rules, NOTHING_YET, session.run_id)
+            topic = boardroom.topic_words(message) or message.rstrip("?.!")
+            line = f"We were discussing {topic}."
+            if floor.in_meeting and floor.waiting is not None and floor.waiting[1] == "concur":
+                line += f" The team has reported. {boardroom.CONCUR_ASK}"
+            elif floor.in_meeting and floor.waiting is not None and floor.waiting[1] == "decide":
+                line += f" {boardroom.DECIDE_ASK}"
+            outcome = self._reply(session, rules, line, session.run_id)
+            return outcome.model_copy(update={"talking_to": "advisor"}) if floor.in_meeting else outcome
+        if not floor.in_meeting or self._closing(session):
+            return None
+        if not (RESUME.match(words) or (BARE_YES.match(words) and session.asked is None)):
+            return None
+        if floor.state is FloorState.AGENT:
+            floor.back()
+        outcome = self._reply(session, rules, RESUMING, session.run_id)
+        return outcome.model_copy(update={"talking_to": "advisor", "resume": True})
 
     def _bare_yes(self, session: Session) -> TurnOutcome:
         """Founder Y2 (M6a, 2026-11-17): "Yeah." with no offer open got silence, twice. With the Advisor's either/or
@@ -2564,23 +2651,32 @@ class ConversationManager:
         return None  # not an answer: the turn is taken as itself
 
     # --- §11.39 announced fallback to the local model ------------------------------------------------------------
-    def _usage_limit(self, provider: str) -> None:
+    def _usage_limit(self, provider: str, to: LLMProvider | None = None) -> None:
         """A cloud call hit a usage or rate limit. The first time in a meeting the Advisor says once, at the next pause,
-        that the team moves to the local model; from then on no call is tried against the limit in this meeting."""
+        that the team moves to the local model; from then on no call is tried against the limit in this meeting.
+
+        M7h-lite (item 4, 7): with the member's list the failed row cools by itself and the next row takes over, so
+        nothing is forced local here; the switch is still said once per meeting, naming the model now in use."""
         router = self.orchestrator.router
         if not self.spec11 or router.stay_local:
             return
         meeting = [s for s in self.sessions.values() if s.floor.in_meeting]
         if not meeting:
             return  # outside a meeting each call falls back on its own, as before
-        router.stay_local = True
         label = provider_label(provider)
-        self.local_since = (label, self.clock())
+        if router.pool is None or to is None:
+            router.stay_local = True
+            self.local_since = (label, self.clock())
+            line = LIMIT_SWITCH.format(provider=label)
+        elif to.is_cloud:
+            line = LIMIT_SWITCH_TO.format(provider=label, to=f"{provider_label(to.name)} ({to.model})")
+        else:
+            line = LIMIT_SWITCH.format(provider=label)
         for session in meeting:
             if session.floor.meeting in self.limit_announced:
-                continue  # once per meeting: after a switch back, a new limit moves the team back quietly
+                continue  # once per meeting: per-call switches after it are silent (M7h-lite item 7)
             self.limit_announced.add(session.floor.meeting or "")
-            self._say(session, LIMIT_SWITCH.format(provider=label), kind="limit")
+            self._say(session, line, kind="limit")
 
     def dev_fail_turn(self) -> bool:
         """The simulator's "the next owner turn fails inside" (fix round 3, F134: the recovery outcome keeps the agreed
@@ -3435,8 +3531,10 @@ class ConversationManager:
     def _define(self, session: Session, text: str) -> TurnOutcome | None:
         """F131 (8 Dec): "What does runway mean?" is answered by the Advisor at once, from the glossary or from what an
         agent at the table has written, whatever the understanding step can do (keyword mode included). Never handed
-        to an agent's run. Talking with one agent, that agent answers as before."""
-        if not self.spec11 or session.talking_to not in (None, "advisor"):
+        to an agent's run. Talking with one agent the owner chose, that agent answers as before; F135: an agent the
+        agenda gave the floor to (presenting, "Devil's Advocate, you had a point?") does not hold it against her."""
+        chosen = session.talking_to not in (None, "advisor") and not session.floor.handed
+        if not self.spec11 or chosen:
             return None
         if session.asked is not None and session.asked.kind not in ("team", "deeper", "resume", "intent", "close_next"):
             return None  # her own narrow question waits for its answer

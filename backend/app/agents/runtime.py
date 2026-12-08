@@ -1223,7 +1223,9 @@ class AgentRunner:
         if completion.provider == self.router.local.name:
             result.local_calls += 1
         else:
+            # M7h-lite item 7: the cost line names the model that answered ("Groq · llama-3.3-70b 4 calls")
             label = provider_label(completion.provider)
+            label = f"{label} · {completion.model}" if completion.model else label
             result.cloud_calls[label] = result.cloud_calls.get(label, 0) + 1
         result.provider, result.model = completion.provider, completion.model
         result.usage = result.usage + completion.usage

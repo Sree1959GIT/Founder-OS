@@ -75,6 +75,7 @@ def build_conversation(
         intent=settings.voice_intent and (settings.llm_provider != "fake" or settings.voice_intent_on_fake),
         natural_speech=settings.voice_natural_speech and settings.llm_provider != "fake",
         speech_timeout_s=settings.voice_speech_timeout_s,
+        local_understanding_s=settings.understanding_local_timeout_s,
         brain=AdvisorBrain(
             VaultRetriever(vault) if vault is not None else None,
             MeetingMemory(settings.workspace_data_dir() / "meetings"),

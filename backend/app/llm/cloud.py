@@ -42,12 +42,29 @@ def _http_error(provider: str, exc: Exception, secret: str = "") -> LLMError:
         if secret:
             detail = detail.replace(secret, "***")
         if status in (401, 403, 408, 429) or status >= 500:
-            return LLMUnavailable(f"{provider} unavailable (HTTP {status}): {detail}", status=status, detail=detail)
+            return LLMUnavailable(
+                f"{provider} unavailable (HTTP {status}): {detail}",
+                status=status,
+                detail=detail,
+                retry_after=_retry_after(exc.response.headers),
+            )
         return LLMError(f"{provider} rejected the request (HTTP {status}): {detail}", status=status, detail=detail)
     if isinstance(exc, httpx.HTTPError):
         text = str(exc).replace(secret, "***") if secret else str(exc)
         return LLMUnavailable(f"{provider} not reachable ({type(exc).__name__}: {text})", network=True)
     return LLMError(f"{provider} returned an unreadable response ({type(exc).__name__}: {exc})")
+
+
+def _retry_after(headers: httpx.Headers) -> float | None:
+    """M7h-lite item 4: when the provider's limit resets (Retry-After, or the x-ratelimit-reset-* hints)."""
+    from app.llm.model_list import reset_seconds
+
+    for name in ("retry-after", "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens", "x-ratelimit-reset"):
+        value = headers.get(name)
+        seconds = reset_seconds(value) if value else None
+        if seconds is not None:
+            return seconds
+    return None
 
 
 def _system_text(messages: list[Message]) -> str:

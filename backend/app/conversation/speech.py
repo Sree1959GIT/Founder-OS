@@ -17,6 +17,7 @@ Speech is already streamed sentence by sentence by the voice (`speech_chunks`), 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 import time
 from collections import deque
@@ -31,6 +32,8 @@ from app.voice.spoken import speakable
 
 STYLE = Path(__file__).resolve().parent.parent / "agents" / "prompts" / "advisor_style.md"
 MEMORY = 200  # lines remembered for "never the same phrasing twice"
+NAME_GAP = 8  # F137: the owner's name at most once in this many lines
+GREETING = re.compile(r"(?:hey|hi|hello|good (?:morning|afternoon|evening|day)|welcome(?: back)?)\b", re.I)
 
 # The few fixed lines (§12.12): safety, closing and the cost check-in. Said word for word, always.
 FIXED_EXACT = {
@@ -119,6 +122,10 @@ class Speech:
         self.said: deque[str] = deque(maxlen=MEMORY)  # keys of lines said (newest last)
         self.rendered: deque[str] = deque(maxlen=MEMORY)  # lines this produced (the voice does not render them twice)
         self.owner_name = ""
+        self.name_of: Any = None  # the member's first name, read when a line is said (the voice sets it later)
+        # F137 (8 Dec): one greeting per conversation, and the owner's name rarely (at most once every NAME_GAP lines)
+        self.greeted = False
+        self.since_name = NAME_GAP
         self._ack = 0
         self.generated = 0
         self.fallbacks = 0
@@ -129,10 +136,36 @@ class Speech:
         except OSError:
             return "Speak briefly and naturally, in your own words. Keep every number exactly."
 
+    def _name(self) -> str:
+        if callable(self.name_of):
+            with contextlib.suppress(Exception):  # the profile is a nicety here
+                self.owner_name = str(self.name_of() or "") or self.owner_name
+        return self.owner_name.strip()
+
     def note(self, line: str) -> None:
-        """A line that was said (by anyone): it counts for "never the same phrasing twice"."""
-        if line.strip():
-            self.said.append(_key(line))
+        """A line that was said (by anyone): it counts for "never the same phrasing twice", for the one greeting and
+        for how recently the owner's name was used (F137)."""
+        if not line.strip():
+            return
+        self.said.append(_key(line))
+        if GREETING.match(line):
+            self.greeted = True
+        name = self._name()
+        if name and re.search(rf"\b{re.escape(name)}\b", line, re.I):
+            self.since_name = 0
+        else:
+            self.since_name += 1
+
+    def no_second_greeting(self, line: str) -> str:
+        """F137: once she has greeted the owner, a line never opens with another greeting ("Hey Shreedhar, …")."""
+        if not self.greeted:
+            return line
+        name = self._name()
+        who = rf"(?:[\s,]+{re.escape(name)})?" if name else ""
+        out = re.sub(rf"^\s*{GREETING.pattern}(?:\s+there)?{who}\s*[,.!:-]*\s*", "", line, count=1, flags=re.I)
+        if out == line or not out.strip():
+            return line
+        return out[:1].upper() + out[1:]
 
     def new_meeting(self) -> None:
         self.said.clear()
@@ -162,7 +195,7 @@ class Speech:
             self.fallbacks += 1
         else:
             self.generated += 1
-        out = self._sparing_name(out)
+        out = self._sparing_name(self.no_second_greeting(out))
         self.note(out)
         if hand_on:
             self.rendered.append(out)
@@ -228,11 +261,11 @@ class Speech:
         return f"{ACKS[self._ack % len(ACKS)]} {body} (again)".strip()  # pragma: no cover - 12 forms all said
 
     def _sparing_name(self, line: str) -> str:
-        """The owner's name at most once in a while: dropped when one of the last three lines used it."""
-        name = self.owner_name.strip()
+        """The owner's name at most once in a while (F137: once every NAME_GAP lines, the greeting included)."""
+        name = self._name()
         if not name or name.lower() not in line.lower():
             return line
-        if not any(name.lower() in s for s in list(self.said)[-3:]):
+        if self.since_name >= NAME_GAP:
             return line
         out = re.sub(rf",\s*{re.escape(name)}\b|\b{re.escape(name)},\s*", "", line, flags=re.I)
         out = re.sub(r"\s{2,}", " ", out).strip()
