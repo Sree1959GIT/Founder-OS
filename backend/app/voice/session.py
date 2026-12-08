@@ -385,6 +385,8 @@ class VoiceSession:
         # MEETING_SPEC §11
         self._model_noticed = False  # §11.1: the Advisor says which model is in use, once per session
         self._turn_said: set[str] = set()  # turns that have had a line queued for them (§11.1 acknowledgement)
+        self._concur_unheard: str | None = None  # this turn held "Do you agree…?" before it was heard (run)
+        self._concur_heard_at: dict[str, float] = {}  # run -> when "Do you agree with the findings…?" is heard
         self._agenda_held: list[_Say] = []  # §11.5: the agenda paused by the owner's tap, resumed back with her
         self._released: TurnMetric | None = None  # §11.42: the turn whose reply has let the agenda go on
         self._release: asyncio.Task[Any] | None = None
@@ -1148,7 +1150,9 @@ class VoiceSession:
                     turn.kind = "not_now"
                     await self._say("conversation", KEPT_FOR_LATER, None, turn, keep=True, first=True)
                     return
-                if waiting[1] == "concur" and command is None and not self.manager.aside_of_floor(text):
+                if waiting[1] == "concur" and self._concur_unheard == waiting[0]:
+                    floor.waiting = None  # held before it was heard: asked again when the agenda goes on
+                elif waiting[1] == "concur" and command is None and not self.manager.aside_of_floor(text):
                     # "Should we look into something?": the owner's point is answered first, then the options.
                     concur_after = waiting[0]
                     floor.owner_answered()
@@ -1385,13 +1389,16 @@ class VoiceSession:
                 self._says.put_nowait(dataclasses.replace(s, epoch=self.epoch))
 
     def _unask_held(self, kept: list[_Say]) -> None:
-        """Fix round 3 (F131): "Do you agree with the findings…?" was sent but not yet heard when the owner spoke: it is
-        held with the rest of the agenda, so the room is not waiting for that answer yet. The owner's question is
-        answered, the findings go on, and the question is asked (and waited for) when it is heard."""
+        """Fix round 3 (F131): "Do you agree with the findings…?" was sent ahead but not yet heard when the owner spoke.
+        A clear "I agree" still answers it; any other turn is not the answer to a question not yet heard: it is
+        answered, the findings go on, and the question is asked (and waited for) when it is heard (`_take_turn`)."""
+        self._concur_unheard = None
         floor = self.manager.session(self.session_id).floor
         for s in kept:
-            if s.text == boardroom.CONCUR_ASK and floor.waiting == (s.run_id, "concur"):
-                floor.waiting = None
+            if s.text != boardroom.CONCUR_ASK or floor.waiting != (s.run_id, "concur"):
+                continue
+            if self._concur_heard_at.get(s.run_id or "", 0.0) > self.clock():
+                self._concur_unheard = s.run_id
 
     def _agenda_line(self, s: _Say, turn: TurnMetric | None = None) -> bool:
         """A line of the meeting's agenda (not the reply to this turn)."""
@@ -1401,6 +1408,7 @@ class VoiceSession:
         """§11.42: the owner speaks during the agenda (introductions, findings round, summary): the agenda pauses at
         once (the line being heard is said again from its start later), the owner's turn is answered, and only then
         does the agenda resume (`_resume_after`). Lines that no longer fit the state are dropped there."""
+        self._concur_unheard = None
         turn = self.current_turn
         queued = list(self._says._queue)  # type: ignore[attr-defined]
         playing = [s for _, s in self._playing] + ([self._current] if self._current is not None else [])
@@ -2133,6 +2141,7 @@ class VoiceSession:
             # §11.6: the agenda stops at "Do you agree with the findings…?" and waits for the owner's answer, from
             # the moment the question is said (a question asked during the findings is not the answer to it).
             self.manager.session(self.session_id).floor.wait_for_owner(item.run_id, "concur")
+            self._concur_heard_at[item.run_id] = now + starts_in  # when the owner starts to hear it
         if self.config.spec11 and item.kind in ("open", "call") and item.run_id:
             self._agenda_heard = item.run_id
         if self.config.spec11 and _asks_owner(item):
