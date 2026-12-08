@@ -26,6 +26,8 @@ Bugs only; §11.47–11.48 are for the next milestone (not started). Tests: `bac
 - Fails before (8bf629b worktree with only the two dev hooks copied in): `f131_runway_local` gives owner turn with no answer 1, held agenda never resumed 1 (the agenda went on 20 s after the answer), notice instead of an answer 1, loops 3. `f134_seats_recovery` gives seats beyond the agreed team 1 ("no seats sent, the table shows all 10": the recovery outcome had none). With the voice and fake models, the old code sent seats on every other outcome, so a recovered turn is the path that shows the founder's 11 seats. All are 0 now with `--strict`. Fake-only hooks: with a real model both controls do nothing.
 - Follow-ups (outside this list): a talk-to the owner chose explicitly still waits for "back to the Advisor" before the agenda goes on (by design, §11.5); the old code's "options over the round" also happened with no limit if the owner spoke after the agenda was sent ahead (fixed with the above).
 
+- **Fails on 8bf629b (re-run 8 Dec, 11:10, this test file copied into an 8bf629b worktree):** all 16 tests in `test_fix_round3.py` fail there: F131/F132 definition (2), "Do you agree" held (2, at the definition line: 8bf629b has no glossary; its own assertion fails with the fix disabled), held agenda resumes (2), F133 (2), F134 (2), decide (3: with the new constant inlined as text, "I agree" never reaches the closing), §11.46 (3). All pass on 362d988.
+
 ### Windows checklist (fix round 3, on this PR's head)
 1. `run.bat`, voice on, Groq key. Home: "Should we open an office in Dubai?" → confirm → deeper look → agree the team. **Expected:** the boardroom seats only the Advisor and the agreed team, and the conversation panel shows no "Advisor answer" card (F118, F134).
 2. While the agents present, say "Hang on. What does runway mean?". **Expected:** she defines runway at once, then the agenda carries on within a few seconds. If the Groq limit hits, the notice comes after her answer, never instead of it (F131, F132).
@@ -35,7 +37,27 @@ Bugs only; §11.47–11.48 are for the next milestone (not started). Tests: `bac
 6. At "Would you like to decide, ask more, or park it?" say "I agree". **Expected:** "Decided: <the leading option>." then the closing summary and "Shall I write the memo, or keep this open for later?". Never "Sorry, I missed that.".
 7. `python scripts\meeting_sim.py --fake --strict --script all` → all counts 0; `python scripts\intent_eval.py --fake-qwen` → 68/68.
 
-Then, still open from fix round 2: steps 2–11 of "Windows checklist (fix round 2)" below, and §12 checks S4–S11.
+Then, still open from fix round 2 (steps 2–11 of "Windows checklist (fix round 2)"):
+2. "Close the meeting" while the team still works → memo. **Expected:** nothing after "Thank you, everyone." Restart a meeting on a new topic and close it: its summary and memo do not repeat the first meeting.
+3. "I want to speak to the" (stop there). **Expected:** "Sure. Who would you like to hear from?"
+4. "Let me bring in the team on …" uses your own words ("opening an office in Dubai").
+5. Ask the Prioritiser "What should we do first?" and the Devil's Advocate "Your take?". **Expected:** a real sentence each, never "OK.".
+6. Every seated agent speaks in the findings round, or says why it has nothing. Cards show 3–5 short points, which are not read out word for word. No caveat is said twice.
+7. Your first question gets her reply first (no "Hello." in its place); the model notice comes after a line that asks nothing.
+8. Hit the Groq limit (or wait for it) and say "How is it going?". **Expected:** the switch is announced once and you get an answer.
+9. On Home: "I'm thinking of opening an office in Dubai" → when she confirms, "Not quite, it's about two engineers, not an office." **Expected:** she confirms the engineers decision (no new team).
+10. During the meeting, the conversation panel shows no "Advisor answer" card. If you ever hear "Sorry, I lost my thread", send `data\logs\backend.log` (it has the traceback).
+11. `python scripts\meeting_sim.py --fake --strict --script all` → all counts 0; `python scripts\intent_eval.py --fake-qwen` → 68/68; `python scripts\intent_eval.py` (your local qwen3:8b) → send the total and the MISS lines. Then the remaining §12 checks S4–S11 below (not done yet: they need your PC, the voice and your Groq key).
+
+Then the §12 checks still open (S4–S11 of "Windows verification checklist (MEETING_SPEC §12)"):
+- [ ] S4 In the boardroom: "Can I have a say here?" → she gives you the floor; no decision question. "Can I have somebody else talk to me?" → "Sure. Who would you like to hear from?".
+- [ ] S5 "I'm not too sure, but I'd like a discussion with the team" (on Home after a decision) → a team proposal; the charter never contains those words.
+- [ ] S6 "I would like to close the meeting right now" and, in a new meeting, "Stop the meeting" → the closing starts at once.
+- [ ] S7 Over a whole meeting: no line said twice; acknowledgements vary; your name only now and then; figures exact; "Thank you, everyone." and the cost check-in word for word.
+- [ ] S8 Ask about Dubai again ("What about the Dubai thing?") → she recalls the earlier meeting or memo and says where it came from.
+- [ ] S9 Open `vault/default/agents/financial_analyst/`: role, found (dated, with sources), missing, notes. A second meeting on the same topic: the agent reuses what it found.
+- [ ] S10 Mumble a turn: she offers cloud transcription once (Groq); yes → the next turns are heard by the cloud recogniser.
+- [ ] S11 Turn the model off (stop Ollama, no cloud): she says once that understanding is limited, and the old journey still works.
 
 ## Earlier session (fix round 2 for M7g-2b: F118 again, F120–F130, MEETING_SPEC §11.41–11.45; founder test on 34e7e41; started 2026-12-07, branch `claude/sleepy-faraday-x1dmt2`, PR #22)
 Each fix has a test that fails on the old code and passes now (most in `backend/tests/test_fix_round2.py`).
