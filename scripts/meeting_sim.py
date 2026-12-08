@@ -94,6 +94,8 @@ ACKS = (
     "Sure, I'll bring in",
     "isn't at the table yet",
 )
+# An owner's request answered by the action itself (fix round 3: these count as an answer)
+ACTED = ("Sure, I'll hand over to", "Sure, I'll bring in", "Let's go to the boardroom", "Okay, let's finish")
 SILENCE_S = 3.0
 # §11.42: questions to the owner after which nothing else is said until the owner replies or 8 s pass
 OWNER_QUESTIONS = (CONCUR, DECIDE, CLOSE_ASK)
@@ -760,8 +762,8 @@ class Meeting:
                 ok = any(term in h.text.lower() and re.search(r"\b(?:is|are|means?)\b", h.text) and
                          self._answer(h, before) and not h.text.startswith(("From what I found", "A full"))
                          for h in replies)  # fmt: skip
-            else:
-                ok = any(self._answer(h, before) for h in replies)
+            else:  # a request for an action (bring in, hand over, go to the boardroom) is answered by doing it
+                ok = any(self._answer(h, before) or h.text.startswith(ACTED) for h in replies)
             if not ok:
                 out.append(f"{words!r}: heard only {[h.text[:50] for h in replies[:3]]}")
         return out
@@ -779,6 +781,8 @@ class Meeting:
             opened = [h for h in self.heard if h.at <= t and h.text.startswith("Our objective:")]
             if not opened or (asked and asked[-1].at >= opened[-1].at):
                 continue  # the round is over (or not begun): nothing is held
+            if any(h.at <= t and h.at >= opened[-1].at and (CLOSING in h.text or CLOSE_ASK in h.text) for h in heard):
+                continue  # the closing has started: the agenda is over, never resumed (§11.43)
             replies = self._replies(n)
             if any(h.text.startswith("Sure, I'll hand over to") for h in replies):
                 continue  # the owner chose to talk with one agent: the agenda waits for "back to the Advisor"

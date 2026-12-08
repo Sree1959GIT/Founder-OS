@@ -68,7 +68,7 @@ test("F25 F27 F24 F21: the adaptive table, voice on the faces, the topic, one st
   await expect(page.getByTestId("open-decision")).toContainText("You have an open decision: Dubai office.");
   await page.waitForTimeout(700); // the headline's rise has finished
   await shot(page, "gate-welcome-open-decision-desktop");
-  await page.getByRole("link", { name: /Continue it/ }).click();
+  await page.getByRole("link", { name: /^Continue$/ }).click();
   await expect(page.getByTestId("boardroom")).toBeVisible();
   await expect(page.getByTestId("earlier-turns").first()).toBeVisible();
   await context.close();
