@@ -11,8 +11,8 @@ from app.conversation.manager import RESUMING, YES_TO_WHAT
 from app.voice import boardroom
 from app.voice.cast import HOST
 from tests.test_fix_round3 import to_findings
-from tests.test_meeting_golden import golden, say, says, texts
 from tests.test_meeting_golden import finance as finance_fixture
+from tests.test_meeting_golden import golden, say, says, texts
 from tests.test_voice_round2 import wait_for
 
 finance = finance_fixture
@@ -53,7 +53,7 @@ async def test_f135_her_answer_while_devils_advocate_holds_the_floor_resumes_the
 async def test_f135_go_on_resumes_the_held_agenda(finance: Any, policy: str) -> None:
     """The owner talked to one agent mid-findings (the agenda waits for him); "Go on" resumes it, with a short line
     from her, never only a notice."""
-    session, wire, manager, _voices = await _mid_findings(policy, finance)
+    session, wire, _manager, _voices = await _mid_findings(policy, finance)
     try:
         await say(session, "I want to speak to the Devil's Advocate")
         await wait_for(lambda: session._agenda_held, 20)
@@ -91,7 +91,7 @@ CONTINUE = [
 
 @pytest.mark.parametrize("words", CONTINUE)
 async def test_f136_keyword_mode_takes_resume_phrases_in_a_meeting(finance: Any, words: str) -> None:
-    session, wire, manager, _voices = await _mid_findings("always", finance)
+    session, _wire, manager, _voices = await _mid_findings("always", finance)
     try:
         assert manager.router is None  # keyword mode
         manager.session(session.session_id).floor.waiting = None  # mid-findings: nothing asked of the owner yet
@@ -102,7 +102,7 @@ async def test_f136_keyword_mode_takes_resume_phrases_in_a_meeting(finance: Any,
 
 
 async def test_f136_a_plain_yep_in_a_meeting_goes_on_never_yes_to_what(finance: Any) -> None:
-    session, wire, manager, _voices = await _mid_findings("always", finance)
+    session, _wire, manager, _voices = await _mid_findings("always", finance)
     try:
         manager.session(session.session_id).floor.waiting = None
         outcome = await manager.turn(session.session_id, "Yep")
@@ -113,7 +113,7 @@ async def test_f136_a_plain_yep_in_a_meeting_goes_on_never_yes_to_what(finance: 
 
 @pytest.mark.parametrize("words", ["What were we discussing?", "Sorry, where were we?", "What were we talking about?"])
 async def test_f136_what_were_we_discussing_is_answered_with_the_topic(finance: Any, words: str) -> None:
-    session, wire, manager, _voices = await _mid_findings("always", finance)
+    session, _wire, manager, _voices = await _mid_findings("always", finance)
     try:
         outcome = await manager.turn(session.session_id, words)
         assert outcome.reply.startswith("We were discussing") and "Dubai" in outcome.reply, outcome.reply
@@ -224,7 +224,7 @@ async def test_item7_a_switch_to_the_next_row_is_said_once_per_meeting(finance: 
     from app.llm.fake import FakeProvider
     from app.llm.model_list import ModelListData, ModelPool
 
-    session, wire, manager, _voices = await _mid_findings("always", finance)
+    session, _wire, manager, _voices = await _mid_findings("always", finance)
     try:
         router = manager.orchestrator.router
         router.pool = ModelPool(ModelListData(), {})

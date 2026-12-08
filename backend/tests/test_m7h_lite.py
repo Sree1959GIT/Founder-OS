@@ -61,8 +61,9 @@ def pool_router(rows: list[tuple[str, str, FakeProvider]], *, mode: str = "fallb
                 clock: Clock | None = None) -> tuple[LLMRouter, ModelPool, FakeProvider]:  # fmt: skip
     local = local or FakeProvider(name="ollama", model="qwen3:8b", text="local answer")
     data = ModelListData(
-        rows=[ModelRow(id=f"r{i}", preset=preset, model=model, key_token="x") for i, (preset, model, _) in
-              enumerate(rows)],  # fmt: skip
+        rows=[
+            ModelRow(id=f"r{i}", preset=preset, model=model, key_token="x") for i, (preset, model, _) in enumerate(rows)
+        ],
         mode=mode,  # type: ignore[arg-type]
     )
     providers: dict[str, Any] = {}
@@ -120,7 +121,7 @@ async def test_quota_timeout_and_provider_errors_walk_the_list_in_order(failure:
 
 async def test_local_is_the_last_resort_when_every_row_fails() -> None:
     a, b = cloud("groq", "a", [limited()]), cloud("gemini", "b", [TimeoutError()])
-    router, pool, local = pool_router([("groq", "a", a), ("gemini", "b", b)])
+    router, _pool, local = pool_router([("groq", "a", a), ("gemini", "b", b)])
     done = await router.complete("cloud", MSGS)
     assert done.text == "local answer" and done.provider == "ollama"
     assert router.chain("cloud") == [local]  # both cooling: only Local now
@@ -321,8 +322,9 @@ def test_a_cooling_row_shows_cooling_until_hh_mm(api: Any) -> None:
 def test_an_existing_single_key_migrates_to_row_1(secured: Any) -> None:
     box = SecretBox(SECRET)
     AIModelStore(secured.workspace_data_dir()).save(
-        AIModelChoice(active=True, preset="gemini", model="gemini-3.8-flash", key_token=box.encrypt(KEY),
-                      key_last4="••••9f3c")  # fmt: skip
+        AIModelChoice(
+            active=True, preset="gemini", model="gemini-3.8-flash", key_token=box.encrypt(KEY), key_last4="••••9f3c"
+        )
     )
     with TestClient(create_app(secured)) as client:
         client.put("/api/settings", json={"cloud_allowed": True})  # as the M7a card left it
