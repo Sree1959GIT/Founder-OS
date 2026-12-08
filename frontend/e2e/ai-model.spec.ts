@@ -1,19 +1,27 @@
 import { expect, test } from "@playwright/test";
 
-// Founder F2 and F3 (M7a gate) in a real Chromium: the key box is masked without being a password field, so the
-// browser's password manager has nothing to offer to save, and the provider follows the key's shape.
-test("the API key box is masked, is no password field, and finds the provider", async ({ page }) => {
+// M7h-lite (founder, 8 Dec) in a real Chromium, against the real backend: Settings → AI model is the list of models.
+// The key box is masked without being a password field (founder F2), the six providers are offered, Local (Qwen on
+// our server) is the last row with no key, and with no keys the app is on Local only.
+test("Settings → AI model: add-a-model row, Local last, masked key box", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: "Settings", exact: true }).click();
-  const key = page.getByTestId("ai-key");
-  await expect(key).toBeVisible();
-  await key.fill("AIzaSyFAKE-not-a-real-key-000000");
+  const card = page.getByTestId("model-list");
+  await expect(card).toBeVisible();
+  const providers = await page.getByTestId("add-provider").locator("option").allTextContents();
+  expect(providers).toEqual(["Groq", "Gemini", "OpenRouter", "OpenAI", "Anthropic", "Other OpenAI-compatible"]);
+  const key = page.getByTestId("add-key");
+  await key.fill("gsk_FAKE-not-a-real-key-000000");
   expect(await key.getAttribute("type")).toBe("text");
   expect(await key.evaluate((el) => getComputedStyle(el).getPropertyValue("-webkit-text-security"))).toBe("disc");
   expect(await key.evaluate((el) => el.closest("form"))).toBeNull();
-  await expect(page.locator('[data-testid="ai-model-card"] input[type="password"]')).toHaveCount(0);
-  await expect(page.getByLabel("Model provider")).toHaveValue("gemini");
-  await expect(page.getByTestId("ai-key-hint")).toContainText("Looks like a Gemini key");
-  await expect(page.getByLabel("Server address")).toHaveCount(0); // Advanced is for Custom only
-  await page.getByTestId("ai-model-card").screenshot({ path: "test-results/ai-model-card.png" });
+  await expect(card.locator('input[type="password"]')).toHaveCount(0);
+  await expect(page.getByTestId("add-base-url")).toHaveCount(0); // only for Other OpenAI-compatible
+  await page.getByTestId("add-provider").selectOption("custom");
+  await expect(page.getByTestId("add-base-url")).toBeVisible();
+  const local = page.getByTestId("model-row-local");
+  await expect(local).toContainText("Local");
+  await expect(local).toContainText("no key");
+  await expect(page.getByTestId("local-only")).toBeChecked();
+  await card.screenshot({ path: "test-results/ai-model-list.png" });
 });

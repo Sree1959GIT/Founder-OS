@@ -656,6 +656,54 @@ export const testAIModel = (body: { preset: string; model: string; base_url: str
   send<AIModelTestResult>("/api/settings/ai-model/test", "POST", body);
 export const switchToLocalAIModel = () => send<AIModelView>("/api/settings/ai-model/use-local", "POST");
 export const removeAIModelKey = () => send<AIModelView>("/api/settings/ai-model/key", "DELETE");
+/** M7h-lite (founder, 8 Dec): the member's list of AI models, tried top first; Local (Qwen) always last. */
+export type ModelRowStatus = "ready" | "cooling" | "failed" | "off";
+export interface ModelRowView {
+  id: string;
+  preset: string;
+  provider: string;
+  model: string;
+  /** The key's last 3 characters only ("•••abc"). */
+  key: string;
+  enabled: boolean;
+  status: ModelRowStatus;
+  /** "Ready", "Cooling until 14:05", "Key failed: the key was refused", "Off". */
+  status_text: string;
+  cooling_until: number | null;
+  price_known: boolean;
+}
+export interface ModelProviderOption {
+  id: string;
+  label: string;
+  custom_base_url: boolean;
+  key_hint: string;
+  models: string[];
+}
+export interface ModelListView {
+  rows: ModelRowView[];
+  local: { provider: string; model: string; title: string; status: string; status_text: string };
+  mode: "fallback" | "share";
+  local_only: boolean;
+  secret_ready: boolean;
+  secret_problem: string | null;
+  providers: ModelProviderOption[];
+}
+export interface ModelAddResult {
+  ok: boolean;
+  code: string;
+  message: string | null;
+  view: ModelListView;
+}
+export const fetchModelList = () => request<ModelListView>("/api/settings/ai-models");
+export const addModel = (body: { preset: string; model: string; base_url: string; api_key: string }) =>
+  send<ModelAddResult>("/api/settings/ai-models/add", "POST", body);
+export const setModelEnabled = (id: string, enabled: boolean) =>
+  send<ModelListView>(`/api/settings/ai-models/rows/${encodeURIComponent(id)}`, "PATCH", { enabled });
+export const deleteModel = (id: string) =>
+  send<ModelListView>(`/api/settings/ai-models/rows/${encodeURIComponent(id)}`, "DELETE");
+export const orderModels = (ids: string[]) => send<ModelListView>("/api/settings/ai-models/order", "POST", { ids });
+export const setModelOptions = (options: { mode?: "fallback" | "share"; local_only?: boolean }) =>
+  send<ModelListView>("/api/settings/ai-models/options", "POST", options);
 export const putSettings = (update: Partial<SettingsView>) => send<SettingsView>("/api/settings", "PUT", update);
 
 export const fetchPriorities = () => request<PrioritiesView>("/api/priorities");

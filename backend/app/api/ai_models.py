@@ -262,6 +262,10 @@ async def delete_row(row_id: str, request: Request) -> dict[str, Any]:
     data.rows.remove(_row(data, row_id))
     store.save(data)
     logger.info("AI models: a row was removed ({} left)", len(data.rows))
+    if not data.rows:
+        # As the M7a card's Remove key (founder F4b): no key left, so cloud is off (saved) and Local answers.
+        save_choices(request.app, {"cloud_allowed": False})
+        return view(request)
     return _changed(request)
 
 
