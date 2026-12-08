@@ -36,7 +36,17 @@ const STATUS_CLASS: Record<ModelRowView["status"], string> = {
   cooling: "border-attention-border bg-attention text-foreground",
   failed: "border-danger/50 bg-danger/10 text-danger",
   off: "border-border-strong text-muted-foreground",
+  pending: "border-attention-border bg-attention text-foreground",
 };
+
+/** F139: the provider a key's prefix belongs to ("AIza…" is Gemini), or null when its start is not known. */
+export function providerOfKey(
+  shapes: { prefix: string; preset: string }[] | undefined,
+  key: string,
+): string | null {
+  const k = key.trim();
+  return shapes?.find((s) => k.startsWith(s.prefix))?.preset ?? null;
+}
 
 /** "Cooling until 14:05" in the member's own clock (the server sends when, as a timestamp). */
 function statusText(row: ModelRowView): string {
@@ -63,6 +73,7 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [added, setAdded] = useState<string | null>(null);
+  const [switched, setSwitched] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [masked] = useState(cssMaskWorks);
 
@@ -116,6 +127,7 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
         api_key: apiKey.trim(),
       });
       setApiKey(""); // never kept in the page, passed or not
+      setSwitched(null); // the server's own line says it, when it switched
       if (result.ok) {
         setAdded(result.message);
         setModel("");
@@ -128,6 +140,24 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
       setFailure("The key could not be tested. Try again in a minute.");
     } finally {
       setBusy(false);
+    }
+  };
+
+  // F139: pasting a key picks its provider and that provider's best model, as the M7a card did. Other
+  // OpenAI-compatible is never switched (such servers often take "sk-" keys).
+  const pasted = (value: string) => {
+    setApiKey(value);
+    const found = providerOfKey(view.key_shapes, value);
+    const target = view.providers.find((p) => p.id === found);
+    if (!target || preset === "custom") return;
+    if (target.id !== preset) {
+      setPreset(target.id);
+      setModel(target.models[0] ?? "");
+      setSwitched(
+        `This looks like a ${target.label} key, so I've switched to ${target.label}`,
+      );
+    } else if (!model) {
+      setModel(target.models[0] ?? "");
     }
   };
 
@@ -188,6 +218,7 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
               setPreset(e.target.value);
               setModel("");
               setFailure(null);
+              setSwitched(null);
             }}
           >
             {view.providers.map((p) => (
@@ -233,7 +264,7 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
                 ? `From ${provider.key_hint}`
                 : "Paste your API key"
             }
-            onChange={(e) => setApiKey(e.target.value)}
+            onChange={(e) => pasted(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void add();
             }}
@@ -261,6 +292,15 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
           </label>
         ) : null}
       </div>
+      {switched ? (
+        <p
+          className="mb-2 text-xs text-foreground"
+          role="status"
+          data-testid="key-switched"
+        >
+          {switched}
+        </p>
+      ) : null}
       {failure ? <ErrorNote>{failure}</ErrorNote> : null}
       {added ? (
         <p
@@ -374,7 +414,9 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
             className="border-t border-border text-muted-foreground"
           >
             <td className="py-1.5" />
-            <td className="py-1.5 text-foreground">{view.local.provider} ({view.local.title})</td>
+            <td className="py-1.5 text-foreground">
+              {view.local.provider} ({view.local.title})
+            </td>
             <td className="py-1.5 font-mono text-xs">{view.local.model}</td>
             <td className="py-1.5 text-xs">no key</td>
             <td className="py-1.5">

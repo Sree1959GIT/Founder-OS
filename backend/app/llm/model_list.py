@@ -49,6 +49,9 @@ class ModelRow(BaseModel):
     enabled: bool = True
     verified_at: datetime | None = None
     added_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    # F140 (8 Dec): the provider was busy (or limited, slow, 5xx) when the key was added: saved, not used until a
+    # background re-check gets an answer ("Not checked yet: provider busy, will retry").
+    pending: bool = False
 
     @property
     def group(self) -> tuple[str, str, str]:
@@ -121,7 +124,7 @@ class RowState(BaseModel):
     reason: str = ""  # why it is cooling: rate_limit, quota, timeout, busy, error
 
 
-Status = Literal["ready", "cooling", "failed", "off"]
+Status = Literal["ready", "cooling", "failed", "off", "pending"]
 
 _DURATION = re.compile(r"(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m(?!s))?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?$")
 
@@ -196,6 +199,8 @@ class ModelPool:
             return "off"
         if state.failed or self.providers.get(row.id) is None:
             return "failed"
+        if row.pending:
+            return "pending"
         if state.cooling_until > self.clock():
             return "cooling"
         return "ready"

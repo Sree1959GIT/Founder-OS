@@ -33,10 +33,15 @@ from app.llm.model_list import (
 )
 from app.llm.router import LLMRouter
 from app.main import create_app
-from tests.test_m7a_ai_model import KEY, SECRET, Server
+from tests.test_m7a_ai_model import KEY as CARD_KEY
+from tests.test_m7a_ai_model import SECRET, Server
 from tests.test_m7a_ai_model import secured as secured_fixture
 
 secured = secured_fixture
+
+# Fake keys shaped as each provider's (F139: the prefix picks the provider). Never real.
+KEY = "gsk_FAKE-REALLYSECRET-9f3c"
+KEYS = {"groq": KEY, "openai": "sk-FAKE-REALLYSECRET-9f3c"}
 
 
 # --- fakes ------------------------------------------------------------------------------------------------------------
@@ -283,7 +288,7 @@ def test_rows_are_added_one_at_a_time_the_same_provider_twice_keys_masked_and_en
 def test_reorder_by_ids_switch_off_and_delete_local_stays_last(api: Any) -> None:
     client, _srv, _settings = api
     for preset in ("groq", "openai"):
-        client.post("/api/settings/ai-models/add", json={"preset": preset, "api_key": KEY})
+        client.post("/api/settings/ai-models/add", json={"preset": preset, "api_key": KEYS[preset]})
     view = client.get("/api/settings/ai-models").json()
     ids = [r["id"] for r in view["rows"]]
     moved = client.post("/api/settings/ai-models/order", json={"ids": ids[::-1]}).json()
@@ -323,7 +328,11 @@ def test_an_existing_single_key_migrates_to_row_1(secured: Any) -> None:
     box = SecretBox(SECRET)
     AIModelStore(secured.workspace_data_dir()).save(
         AIModelChoice(
-            active=True, preset="gemini", model="gemini-3.8-flash", key_token=box.encrypt(KEY), key_last4="••••9f3c"
+            active=True,
+            preset="gemini",
+            model="gemini-3.8-flash",
+            key_token=box.encrypt(CARD_KEY),
+            key_last4="••••9f3c",
         )
     )
     with TestClient(create_app(secured)) as client:

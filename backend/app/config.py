@@ -159,6 +159,8 @@ class Settings(BaseSettings):
     # Founder F7: a provider that is busy (HTTP 503) or rate limited (429) during Test key is asked again this many
     # times, with a short back-off, inside the test's time limit.
     ai_model_busy_retries: int = Field(default=2, ge=0, le=5)
+    # F140: how often a model saved while its provider was busy is tested again (seconds).
+    ai_model_recheck_s: float = Field(default=60.0, gt=0, le=3600)
     # Founder F8: a cloud agent still waiting after this many seconds (or twice its usual time, whichever is first, but
     # never under CLOUD_SLOW_MIN_S) is named by the Advisor, who offers to continue on Qwen. 0 turns the offer off.
     cloud_slow_after_s: float = Field(default=45.0, ge=0, le=3600)

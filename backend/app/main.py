@@ -32,6 +32,7 @@ from app.engine.ingest import IngestError, ingest_directory
 from app.engine.metrics import MetricError
 from app.engine.sql_guard import SqlGuardError
 from app.llm.base import LLMError
+from app.llm.model_list import ModelListStore
 from app.llm.ollama import OllamaProvider
 from app.llm.spend import FxRates
 from app.logging_setup import configure_logging
@@ -128,6 +129,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             settings.team_approval,
         )
         logger.info(slow_offer_line(orchestrator.slow_after_s, orchestrator.slow_min_s))
+        if any(r.pending for r in ModelListStore(settings.workspace_data_dir()).load().rows):
+            ai_models.start_rechecks(app)  # F140: a model saved while its provider was busy is tested again
         warmup = (
             asyncio.create_task(warm_up_chat_model(orchestrator.router.local))
             if settings.ollama_warmup and isinstance(orchestrator.router.local, OllamaProvider)
@@ -144,6 +147,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             if warmup is not None:
                 warmup.cancel()
+            recheck = getattr(app.state, "model_recheck", None)
+            if recheck is not None:
+                recheck.cancel()
             await vault_service.stop_watcher()
             if voice_loading is not None and not voice_loading.done():
                 logger.info("Shutting down while the voice models are still loading")

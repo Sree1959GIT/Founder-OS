@@ -11,12 +11,15 @@ from app.conversation.intent import IntentRouter, TurnState, Understood, mend
 from app.conversation.intent_eval import evaluate, fake_qwen, load
 from app.conversation.manager import named_in
 from app.llm.fake import FakeProvider
+from tests.test_m7a_ai_model import ok_reply
 from tests.test_m7a_ai_model import secured as secured_fixture
+from tests.test_m7h_lite import api as api_fixture
 from tests.test_meeting_golden import finance as finance_fixture
 from tests.test_meeting_golden import golden
 
 finance = finance_fixture
 secured = secured_fixture
+api = api_fixture
 HOME = TurnState(place="home")
 FOUNDER = [
     ("Can I start a Dubai office?", "start a Dubai office"),
@@ -158,3 +161,110 @@ def test_f142_cooling_rows_name_the_model_in_use_and_local_only_follows_the_swit
         assert client.get("/api/settings/ai-models").json()["local_only"] is False
         client.put("/api/settings", json={"cloud_allowed": False})
         assert client.get("/api/settings/ai-models").json()["local_only"] is True
+
+
+# --- F139: the key's prefix sets the provider -------------------------------------------------------------------------
+GEMINI_KEY = "AIzaFAKE-not-a-real-key-000000009f3c"  # never real
+
+
+def test_f139_a_gemini_key_pasted_under_groq_switches_to_gemini_and_is_added(api: Any) -> None:
+    """8 Dec: a Gemini key with Provider = Groq was refused as a wrong key."""
+    client, srv, _settings = api
+    seen: list[str] = []
+
+    def reply(request: Any) -> Any:
+        seen.append(str(request.url))
+        return ok_reply(request)
+
+    srv.reply = reply
+    got = client.post(
+        "/api/settings/ai-models/add", json={"preset": "groq", "model": "llama-3.3-70b", "api_key": GEMINI_KEY}
+    ).json()
+    assert got["ok"] is True, got["message"]
+    assert got["message"].startswith("This looks like a Gemini key, so I've switched to Gemini")
+    assert got["view"]["rows"][0]["provider"] == "Gemini" and got["view"]["rows"][0]["model"].startswith("gemini")
+    assert seen and all("generativelanguage" in url for url in seen)  # never sent to Groq
+
+
+def test_f139_the_view_carries_the_key_shapes_for_the_paste(api: Any) -> None:
+    client, _srv, _settings = api
+    shapes = {s["prefix"]: s["preset"] for s in client.get("/api/settings/ai-models").json()["key_shapes"]}
+    assert shapes["gsk_"] == "groq" and shapes["AIza"] == "gemini" and shapes["sk-or-"] == "openrouter"
+    assert shapes["sk-ant-"] == "claude" and shapes["sk-"] == "openai"
+    prefixes = list(shapes)
+    assert prefixes.index("sk-ant-") < prefixes.index("sk-") and prefixes.index("sk-or-") < prefixes.index("sk-")
+
+
+def test_f139_other_openai_compatible_is_never_switched(api: Any) -> None:
+    from app.api.ai_models import switched_to
+
+    _client, _srv, settings = api
+    assert switched_to("sk-FAKE-000", "custom", settings) is None
+    assert switched_to("gsk_FAKE-000", "groq", settings) is None
+    assert switched_to("gsk_FAKE-000", "openai", settings) == "groq"
+
+
+# --- F140: only a definite auth failure refuses a key ----------------------------------------------------------------
+def _gemini_post_fails(status: int, detail: str = "The model is overloaded. Please try again later.") -> Any:
+    import httpx
+
+    def reply(request: Any) -> Any:
+        if request.method == "GET":
+            return ok_reply(request)
+        return httpx.Response(status, json={"error": {"code": status, "message": detail, "status": "UNAVAILABLE"}})
+
+    return reply
+
+
+@pytest.mark.parametrize("status", [503, 500, 429])
+def test_f140_a_busy_provider_saves_the_row_as_not_checked_yet(api: Any, status: int) -> None:
+    """8 Dec: "Gemini is busy right now (Google error 503). Your key is fine. Try again in a minute." and the key was
+    not saved."""
+    client, srv, _settings = api
+    srv.reply = _gemini_post_fails(status)
+    got = client.post("/api/settings/ai-models/add", json={"preset": "gemini", "api_key": GEMINI_KEY}).json()
+    assert got["ok"] is True and got["code"] == "pending", got["message"]
+    row = got["view"]["rows"][0]
+    assert row["provider"] == "Gemini" and row["status_text"] == "Not checked yet: provider busy, will retry"
+    router = client.app.state.orchestrator.router
+    assert all(not p.is_cloud for p in router.chain("cloud"))  # not used until it answers
+
+
+def test_f140_a_wrong_key_is_still_refused(api: Any) -> None:
+    import httpx
+
+    client, srv, settings = api
+    srv.reply = lambda request: httpx.Response(401, json={"error": {"message": "API key not valid"}})
+    got = client.post("/api/settings/ai-models/add", json={"preset": "gemini", "api_key": GEMINI_KEY}).json()
+    assert got["ok"] is False and got["message"].startswith("Wrong key")
+    assert not (settings.workspace_data_dir() / "ai_models.json").exists()
+
+
+async def test_f140_the_background_recheck_uses_the_row_once_it_answers(api: Any) -> None:
+    from app.api.ai_models import recheck_pending
+
+    client, srv, _settings = api
+    srv.reply = _gemini_post_fails(503)
+    client.post("/api/settings/ai-models/add", json={"preset": "gemini", "api_key": GEMINI_KEY})
+    assert await recheck_pending(client.app) == 0  # still busy: it waits for the next round
+    assert client.get("/api/settings/ai-models").json()["rows"][0]["status"] == "pending"
+    srv.reply = ok_reply  # Gemini answers again
+    assert await recheck_pending(client.app) == 1
+    row = client.get("/api/settings/ai-models").json()["rows"][0]
+    assert row["status_text"] == "Ready"
+    router = client.app.state.orchestrator.router
+    assert router.chain("cloud")[0].is_cloud and router.chain("cloud")[0].name == "gemini"
+
+
+async def test_f140_a_recheck_that_is_refused_shows_key_failed(api: Any) -> None:
+    import httpx
+
+    from app.api.ai_models import recheck_pending
+
+    client, srv, _settings = api
+    srv.reply = _gemini_post_fails(503)
+    client.post("/api/settings/ai-models/add", json={"preset": "gemini", "api_key": GEMINI_KEY})
+    srv.reply = lambda request: httpx.Response(401, json={"error": {"message": "API key not valid"}})
+    await recheck_pending(client.app)
+    row = client.get("/api/settings/ai-models").json()["rows"][0]
+    assert row["status"] == "failed" and row["status_text"].startswith("Key failed")

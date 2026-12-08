@@ -2,7 +2,11 @@
 
 import { playClip } from "@/lib/player";
 
-export type DependencyState = "ok" | "degraded" | "unavailable" | "not_configured";
+export type DependencyState =
+  | "ok"
+  | "degraded"
+  | "unavailable"
+  | "not_configured";
 
 export interface DependencyStatus {
   name: string;
@@ -248,7 +252,11 @@ export interface TurnOutcome {
   queue_id: string | null;
   started_run?: boolean;
   /** This turn answered an offer on screen in words ("yes", "restart", "ask it"): its card and the canvas follow. */
-  answered?: { what: "amendment" | "queue"; id: string; accept: boolean } | null;
+  answered?: {
+    what: "amendment" | "queue";
+    id: string;
+    accept: boolean;
+  } | null;
   /** M7g-2a: "boardroom" once a discussion is agreed: the app moves to Workspace with the Advisor seated. */
   go_to?: string | null;
   /** M7g-2a: the one agent the founder asked for ("advisor": back to the Advisor and the whole team). */
@@ -366,8 +374,19 @@ export interface SettingsView {
   max_local_agents: number;
   max_cloud_agents: number;
   providers: { name: string; configured: boolean }[];
-  agents: { type: string; title: string; privacy: "local" | "cloud_allowed" | "cloud"; job: string }[];
-  spend: { month?: string; spent_usd?: number; cap_usd?: number; remaining_usd?: number; over_cap?: boolean };
+  agents: {
+    type: string;
+    title: string;
+    privacy: "local" | "cloud_allowed" | "cloud";
+    job: string;
+  }[];
+  spend: {
+    month?: string;
+    spent_usd?: number;
+    cap_usd?: number;
+    remaining_usd?: number;
+    over_cap?: boolean;
+  };
   privacy_note: string;
   /** F6: the verified AI model card choice in use for the deep-work agents, or null (Qwen / .env). */
   ai_model?: AIModelInUse | null;
@@ -424,7 +443,11 @@ export interface OptionScore {
 export interface PrioritiesView {
   criteria: Criterion[];
   options: ScoredOption[];
-  scoring: { weights: Record<string, number>; options: OptionScore[]; formula: string } | null;
+  scoring: {
+    weights: Record<string, number>;
+    options: OptionScore[];
+    formula: string;
+  } | null;
   path: string;
   warning?: string;
 }
@@ -442,7 +465,10 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, { ...init, headers: { Accept: "application/json", ...init?.headers } });
+    response = await fetch(path, {
+      ...init,
+      headers: { Accept: "application/json", ...init?.headers },
+    });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     throw new ApiError("Backend not reachable");
@@ -468,36 +494,70 @@ function send<T>(path: string, method: string, body?: unknown): Promise<T> {
   });
 }
 
-export const fetchHealth = (signal?: AbortSignal) => request<HealthResponse>("/api/health", { signal });
+export const fetchHealth = (signal?: AbortSignal) =>
+  request<HealthResponse>("/api/health", { signal });
 
 export const fetchSummary = (signal?: AbortSignal) =>
-  request<{ metrics: MetricResult[]; unavailable: Record<string, string> }>("/api/metrics/summary", { signal });
+  request<{ metrics: MetricResult[]; unavailable: Record<string, string> }>(
+    "/api/metrics/summary",
+    { signal },
+  );
 export const fetchMetric = (name: string, signal?: AbortSignal) =>
   request<MetricResult>(`/api/metrics/${name}`, { signal });
 
 export const postTurn = (text: string, sessionId: string | null) =>
-  send<TurnOutcome>("/api/conversation/turn", "POST", { text, session_id: sessionId });
+  send<TurnOutcome>("/api/conversation/turn", "POST", {
+    text,
+    session_id: sessionId,
+  });
 /** MEETING_SPEC §11.19: the owner left the boardroom; during "memo or keep open?" the meeting is kept open quietly. */
 export const leftBoardroom = (sessionId: string) =>
   send<TurnOutcome | null>(`/api/conversation/${sessionId}/left`, "POST", {});
 
 /** MEETING_SPEC §11.46: the open decision is dropped (kept in its record, no longer offered). */
 export const dropDecision = (sessionId: string, runId: string) =>
-  send<{ dropped: boolean }>(`/api/conversation/${sessionId}/drop/${runId}`, "POST", {});
+  send<{ dropped: boolean }>(
+    `/api/conversation/${sessionId}/drop/${runId}`,
+    "POST",
+    {},
+  );
 export const setQuiet = (sessionId: string, quiet: boolean) =>
-  send<{ quiet: boolean }>(`/api/conversation/${sessionId}/quiet`, "POST", { quiet });
-export const answerAmendment = (sessionId: string, id: string, accept: boolean) =>
-  send<{ accepted: boolean; run_id: string | null; replaces?: string }>(`/api/conversation/${sessionId}/amendments/${id}`, "POST", {
-    accept,
+  send<{ quiet: boolean }>(`/api/conversation/${sessionId}/quiet`, "POST", {
+    quiet,
   });
+export const answerAmendment = (
+  sessionId: string,
+  id: string,
+  accept: boolean,
+) =>
+  send<{ accepted: boolean; run_id: string | null; replaces?: string }>(
+    `/api/conversation/${sessionId}/amendments/${id}`,
+    "POST",
+    {
+      accept,
+    },
+  );
 export const answerQueue = (sessionId: string, id: string, accept: boolean) =>
-  send<{ accepted: boolean; run_id: string | null }>(`/api/conversation/${sessionId}/queue/${id}`, "POST", { accept });
+  send<{ accepted: boolean; run_id: string | null }>(
+    `/api/conversation/${sessionId}/queue/${id}`,
+    "POST",
+    { accept },
+  );
 
 export const fetchRun = (runId: string) =>
-  request<{ run_id: string; status: string; result: ChatResult | null; message: string }>(`/api/runs/${runId}`);
+  request<{
+    run_id: string;
+    status: string;
+    result: ChatResult | null;
+    message: string;
+  }>(`/api/runs/${runId}`);
 export const approveRun = (runId: string, approved: boolean, edit?: TeamEdit) =>
-  send<unknown>(`/api/runs/${runId}/approve`, "POST", { approved, edit: edit ?? null });
-export const cancelRun = (runId: string) => send<unknown>(`/api/runs/${runId}/cancel`, "POST");
+  send<unknown>(`/api/runs/${runId}/approve`, "POST", {
+    approved,
+    edit: edit ?? null,
+  });
+export const cancelRun = (runId: string) =>
+  send<unknown>(`/api/runs/${runId}/cancel`, "POST");
 /** Founder F8: "Continue on Qwen on our server" / "Keep waiting" for a slow cloud agent. */
 export const continueOnLocal = (runId: string, agentId: string) =>
   send<unknown>(`/api/runs/${runId}/agents/${agentId}/continue-local`, "POST");
@@ -506,18 +566,28 @@ export const keepWaiting = (runId: string, agentId: string) =>
 export const cancelAgent = (runId: string, agentId: string) =>
   send<unknown>(`/api/runs/${runId}/agents/${agentId}/cancel`, "POST");
 export const rerunAgent = (runId: string, agentId: string, brief?: string) =>
-  send<{ restarted: boolean; run_id: string }>(`/api/runs/${runId}/agents/${agentId}/rerun`, "POST", {
-    brief: brief ?? null,
-  });
+  send<{ restarted: boolean; run_id: string }>(
+    `/api/runs/${runId}/agents/${agentId}/rerun`,
+    "POST",
+    {
+      brief: brief ?? null,
+    },
+  );
 
-export const postScenario = (adjustments: Partial<ScenarioAdjustments>, signal?: AbortSignal) =>
+export const postScenario = (
+  adjustments: Partial<ScenarioAdjustments>,
+  signal?: AbortSignal,
+) =>
   request<ScenarioResult>("/api/scenario", {
     method: "POST",
     signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(adjustments),
   });
-export const postMonteCarlo = (adjustments: Partial<ScenarioAdjustments>, signal?: AbortSignal) =>
+export const postMonteCarlo = (
+  adjustments: Partial<ScenarioAdjustments>,
+  signal?: AbortSignal,
+) =>
   request<MonteCarloResult>("/api/scenario/montecarlo", {
     method: "POST",
     signal,
@@ -529,21 +599,31 @@ export const fetchNotes = (folder?: string) =>
   request<{ notes: VaultNoteInfo[]; count: number }>(
     `/api/vault/notes${folder ? `?folder=${encodeURIComponent(folder)}` : ""}`,
   );
-const notePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
-export const fetchNote = (path: string) => request<VaultNote>(`/api/vault/notes/${notePath(path)}`);
+const notePath = (path: string) =>
+  path.split("/").map(encodeURIComponent).join("/");
+export const fetchNote = (path: string) =>
+  request<VaultNote>(`/api/vault/notes/${notePath(path)}`);
 export const saveNote = (path: string, content: string) =>
   send<VaultNote>(`/api/vault/notes/${notePath(path)}`, "PUT", { content });
 export const searchVault = (q: string) =>
-  request<{ results?: SearchHit[]; note?: string }>(`/api/search?q=${encodeURIComponent(q)}&k=8`);
-export const fetchVaultStatus = () => request<Record<string, unknown>>("/api/vault/status");
+  request<{ results?: SearchHit[]; note?: string }>(
+    `/api/search?q=${encodeURIComponent(q)}&k=8`,
+  );
+export const fetchVaultStatus = () =>
+  request<Record<string, unknown>>("/api/vault/status");
 
-async function upload<T>(path: string, file: File, extra?: Record<string, string>): Promise<T> {
+async function upload<T>(
+  path: string,
+  file: File,
+  extra?: Record<string, string>,
+): Promise<T> {
   const form = new FormData();
   form.append("file", file);
   Object.entries(extra ?? {}).forEach(([k, v]) => form.append(k, v));
   return request<T>(path, { method: "POST", body: form });
 }
-export const uploadVaultFile = (file: File) => upload<{ path: string; error?: string | null }>("/api/vault/upload", file);
+export const uploadVaultFile = (file: File) =>
+  upload<{ path: string; error?: string | null }>("/api/vault/upload", file);
 export interface UploadConflict {
   table: string;
   existing_rows: number;
@@ -569,11 +649,23 @@ export interface UploadOutcome {
   backups: BackupInfo[];
 }
 /** "check" writes nothing when a table already holds rows: it returns the conflicts for the founder to choose. */
-export const uploadDataFile = (file: File, table?: string, mode: UploadMode = "check", via: "upload" | "mapping" = "upload") =>
-  upload<UploadOutcome>("/api/data/upload", file, { ...(table ? { table } : {}), mode, via });
+export const uploadDataFile = (
+  file: File,
+  table?: string,
+  mode: UploadMode = "check",
+  via: "upload" | "mapping" = "upload",
+) =>
+  upload<UploadOutcome>("/api/data/upload", file, {
+    ...(table ? { table } : {}),
+    mode,
+    via,
+  });
 export const fetchBackups = () => request<BackupInfo[]>("/api/data/backups");
 export const undoUpload = (table: string, versionId?: string) =>
-  send<{ restored: BackupInfo }>("/api/data/undo", "POST", { table, ...(versionId ? { version_id: versionId } : {}) });
+  send<{ restored: BackupInfo }>("/api/data/undo", "POST", {
+    table,
+    ...(versionId ? { version_id: versionId } : {}),
+  });
 
 export interface CanonicalTable {
   table: string;
@@ -584,11 +676,19 @@ export interface SheetMapping {
   table: string;
   columns: Record<string, string>;
 }
-export const fetchTables = () => request<{ loaded: LoadedTable[]; canonical: CanonicalTable[] }>("/api/data/tables");
-export const fetchMappings = () => request<Record<string, SheetMapping>>("/api/data/mappings");
+export const fetchTables = () =>
+  request<{ loaded: LoadedTable[]; canonical: CanonicalTable[] }>(
+    "/api/data/tables",
+  );
+export const fetchMappings = () =>
+  request<Record<string, SheetMapping>>("/api/data/mappings");
 export const putMapping = (key: string, mapping: SheetMapping) =>
-  send<Record<string, SheetMapping>>("/api/data/mappings", "PUT", { key, ...mapping });
-export const loadSample = () => send<{ tables: unknown[] }>("/api/data/load-sample", "POST");
+  send<Record<string, SheetMapping>>("/api/data/mappings", "PUT", {
+    key,
+    ...mapping,
+  });
+export const loadSample = () =>
+  send<{ tables: unknown[] }>("/api/data/load-sample", "POST");
 
 export const fetchSettings = () => request<SettingsView>("/api/settings");
 
@@ -604,7 +704,13 @@ export interface AIModelPreset {
   key_hint: string;
 }
 export interface AIModelView {
-  in_use: { preset: string; label: string; model: string; verified: boolean; local: boolean };
+  in_use: {
+    preset: string;
+    label: string;
+    model: string;
+    verified: boolean;
+    local: boolean;
+  };
   saved: {
     preset: string;
     label: string;
@@ -651,13 +757,20 @@ export interface AIModelTestResult {
   preset?: string;
   view: AIModelView;
 }
-export const fetchAIModel = () => request<AIModelView>("/api/settings/ai-model");
-export const testAIModel = (body: { preset: string; model: string; base_url: string; api_key: string }) =>
-  send<AIModelTestResult>("/api/settings/ai-model/test", "POST", body);
-export const switchToLocalAIModel = () => send<AIModelView>("/api/settings/ai-model/use-local", "POST");
-export const removeAIModelKey = () => send<AIModelView>("/api/settings/ai-model/key", "DELETE");
+export const fetchAIModel = () =>
+  request<AIModelView>("/api/settings/ai-model");
+export const testAIModel = (body: {
+  preset: string;
+  model: string;
+  base_url: string;
+  api_key: string;
+}) => send<AIModelTestResult>("/api/settings/ai-model/test", "POST", body);
+export const switchToLocalAIModel = () =>
+  send<AIModelView>("/api/settings/ai-model/use-local", "POST");
+export const removeAIModelKey = () =>
+  send<AIModelView>("/api/settings/ai-model/key", "DELETE");
 /** M7h-lite (founder, 8 Dec): the member's list of AI models, tried top first; Local (Qwen) always last. */
-export type ModelRowStatus = "ready" | "cooling" | "failed" | "off";
+export type ModelRowStatus = "ready" | "cooling" | "failed" | "off" | "pending";
 export interface ModelRowView {
   id: string;
   preset: string;
@@ -681,37 +794,67 @@ export interface ModelProviderOption {
 }
 export interface ModelListView {
   rows: ModelRowView[];
-  local: { provider: string; model: string; title: string; status: string; status_text: string };
+  local: {
+    provider: string;
+    model: string;
+    title: string;
+    status: string;
+    status_text: string;
+  };
   mode: "fallback" | "share";
   local_only: boolean;
   secret_ready: boolean;
   secret_problem: string | null;
   providers: ModelProviderOption[];
+  /** F139: which provider issued a key, from how it starts (most specific prefix first). */
+  key_shapes?: { prefix: string; preset: string }[];
 }
 export interface ModelAddResult {
   ok: boolean;
+  /** "ok", "pending" (F140: saved, the provider was busy; checked again in the background) or why it failed. */
   code: string;
   message: string | null;
+  /** F139: "This looks like a Gemini key, so I've switched to Gemini" when the key's prefix chose the provider. */
+  switched?: string | null;
   view: ModelListView;
 }
-export const fetchModelList = () => request<ModelListView>("/api/settings/ai-models");
-export const addModel = (body: { preset: string; model: string; base_url: string; api_key: string }) =>
-  send<ModelAddResult>("/api/settings/ai-models/add", "POST", body);
+export const fetchModelList = () =>
+  request<ModelListView>("/api/settings/ai-models");
+export const addModel = (body: {
+  preset: string;
+  model: string;
+  base_url: string;
+  api_key: string;
+}) => send<ModelAddResult>("/api/settings/ai-models/add", "POST", body);
 export const setModelEnabled = (id: string, enabled: boolean) =>
-  send<ModelListView>(`/api/settings/ai-models/rows/${encodeURIComponent(id)}`, "PATCH", { enabled });
+  send<ModelListView>(
+    `/api/settings/ai-models/rows/${encodeURIComponent(id)}`,
+    "PATCH",
+    { enabled },
+  );
 export const deleteModel = (id: string) =>
-  send<ModelListView>(`/api/settings/ai-models/rows/${encodeURIComponent(id)}`, "DELETE");
-export const orderModels = (ids: string[]) => send<ModelListView>("/api/settings/ai-models/order", "POST", { ids });
-export const setModelOptions = (options: { mode?: "fallback" | "share"; local_only?: boolean }) =>
-  send<ModelListView>("/api/settings/ai-models/options", "POST", options);
-export const putSettings = (update: Partial<SettingsView>) => send<SettingsView>("/api/settings", "PUT", update);
+  send<ModelListView>(
+    `/api/settings/ai-models/rows/${encodeURIComponent(id)}`,
+    "DELETE",
+  );
+export const orderModels = (ids: string[]) =>
+  send<ModelListView>("/api/settings/ai-models/order", "POST", { ids });
+export const setModelOptions = (options: {
+  mode?: "fallback" | "share";
+  local_only?: boolean;
+}) => send<ModelListView>("/api/settings/ai-models/options", "POST", options);
+export const putSettings = (update: Partial<SettingsView>) =>
+  send<SettingsView>("/api/settings", "PUT", update);
 
 export const fetchPriorities = () => request<PrioritiesView>("/api/priorities");
 export const putPriorities = (criteria: Criterion[], options: ScoredOption[]) =>
   send<PrioritiesView>("/api/priorities", "PUT", { criteria, options });
 /** M7g-2b (F41): take one entry off the Prioritisation Matrix (the last one too). */
 export const removePriority = (name: string) =>
-  send<PrioritiesView>(`/api/priorities/options/${encodeURIComponent(name)}`, "DELETE");
+  send<PrioritiesView>(
+    `/api/priorities/options/${encodeURIComponent(name)}`,
+    "DELETE",
+  );
 
 /** Reads a run's Advisor text as it is written. Resolves with the final result (or null if the run ended without one). */
 export async function streamRun(
@@ -719,8 +862,12 @@ export async function streamRun(
   onDelta: (text: string) => void,
   signal?: AbortSignal,
 ): Promise<ChatResult | null> {
-  const response = await fetch(`/api/runs/${runId}/stream`, { signal, headers: { Accept: "text/event-stream" } });
-  if (!response.ok || !response.body) throw new ApiError(`Backend answered ${response.status}`, response.status);
+  const response = await fetch(`/api/runs/${runId}/stream`, {
+    signal,
+    headers: { Accept: "text/event-stream" },
+  });
+  if (!response.ok || !response.body)
+    throw new ApiError(`Backend answered ${response.status}`, response.status);
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -734,7 +881,8 @@ export async function streamRun(
       const block = buffer.slice(0, end);
       buffer = buffer.slice(end + 2);
       const frame = parseFrame(block);
-      if (frame?.event === "delta") onDelta((frame.data as { text: string }).text);
+      if (frame?.event === "delta")
+        onDelta((frame.data as { text: string }).text);
       if (frame?.event === "done") result = frame.data as ChatResult;
       end = buffer.indexOf("\n\n");
     }
@@ -742,7 +890,9 @@ export async function streamRun(
   return result;
 }
 
-export function parseFrame(block: string): { event: string; data: unknown } | null {
+export function parseFrame(
+  block: string,
+): { event: string; data: unknown } | null {
   let event = "";
   let data = "";
   for (const line of block.split("\n")) {
@@ -766,7 +916,9 @@ export interface MemoVersion {
 }
 
 export const fetchMemoVersions = (path: string) =>
-  request<{ path: string; versions: MemoVersion[] }>(`/api/memos/versions?path=${encodeURIComponent(path)}`);
+  request<{ path: string; versions: MemoVersion[] }>(
+    `/api/memos/versions?path=${encodeURIComponent(path)}`,
+  );
 
 export const fetchMemoVersion = (path: string, id: string) =>
   request<{ id: string; frontmatter: Record<string, unknown>; body: string }>(
@@ -792,10 +944,17 @@ export interface AgentVoice {
 }
 
 export const fetchProfile = () => request<ProfileView>("/api/profile");
-export const putProfile = (update: { first_name?: string; say_as?: string }) => send<ProfileView>("/api/profile", "PUT", update);
-export const fetchOpening = (hour: number, place: "home" | "boardroom" = "home") =>
-  request<{ text: string; ask_name: boolean }>(`/api/profile/opening?hour=${hour}&place=${place}`);
-export const fetchVoices = () => request<{ voices: AgentVoice[] }>("/api/voices");
+export const putProfile = (update: { first_name?: string; say_as?: string }) =>
+  send<ProfileView>("/api/profile", "PUT", update);
+export const fetchOpening = (
+  hour: number,
+  place: "home" | "boardroom" = "home",
+) =>
+  request<{ text: string; ask_name: boolean }>(
+    `/api/profile/opening?hour=${hour}&place=${place}`,
+  );
+export const fetchVoices = () =>
+  request<{ voices: AgentVoice[] }>("/api/voices");
 
 /**
  * Plays a line in an agent's voice (Settings → Look & voice, and the "You" card's Play button), through the app's
