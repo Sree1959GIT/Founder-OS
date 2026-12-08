@@ -111,47 +111,60 @@
    "state": {
     "place": "home"
    },
-   "action": "confirm_intent",
+   "action": "new_decision",
    "agent": "",
-   "source": "founder 6 Dec"
+   "source": "founder 6 Dec",
+   "also": [
+    "confirm_intent"
+   ]
   },
   {
    "text": "Should we hire two engineers in Dubai?",
    "state": {
     "place": "home"
    },
-   "action": "confirm_intent",
+   "action": "new_decision",
    "agent": "",
-   "source": "paraphrase"
+   "source": "paraphrase",
+   "also": [
+    "confirm_intent"
+   ]
   },
   {
    "text": "We might raise prices by ten percent next quarter.",
    "state": {
     "place": "home"
    },
-   "action": "confirm_intent",
+   "action": "new_decision",
    "agent": "",
-   "source": "paraphrase"
+   "source": "paraphrase",
+   "also": [
+    "confirm_intent"
+   ]
   },
   {
    "text": "I want to decide whether to open Dubai before March.",
    "state": {
     "place": "home"
    },
-   "action": "confirm_intent",
+   "action": "new_decision",
    "agent": "",
-   "source": "paraphrase"
+   "source": "paraphrase",
+   "also": [
+    "confirm_intent"
+   ]
   },
   {
    "text": "Is it time to let the contractors go?",
    "state": {
     "place": "home"
    },
-   "action": "confirm_intent",
+   "action": "new_decision",
    "agent": "",
    "source": "paraphrase",
    "also": [
-    "clarify"
+    "clarify",
+    "confirm_intent"
    ]
   },
   {
@@ -972,6 +985,110 @@
    "action": "memo_or_keep_open",
    "agent": "",
    "source": "paraphrase"
+  },
+  {
+   "text": "Can I start a Dubai office?",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "founder 8 Dec (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "I have a few customers in Dubai who require support. So I want to start an office over there.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "founder 8 Dec (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "We are planning to open a branch in Riyadh.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "I would like to hire a sales manager for the UK.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "Our clients in Riyadh keep asking for local help. I think we should open an office there.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "I'd like to set up a support team in Dubai.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "Could we move our warehouse to Leeds?",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "Let's open a shop in Abu Dhabi.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
   }
  ]
 }

@@ -101,6 +101,75 @@ def _as_action(what: str) -> str:
     return f"go ahead with {what}"
 
 
+# F141 (8 Dec): a decision stated in the owner's own words, found sentence by sentence (the last one wins).
+_LEAD = re.compile(
+    r"^(?:(?:so|ok|okay|and|now|then|well|yes|yeah|right|maybe|perhaps|i think(?: that)?|i guess|i feel like)[,\s]+)+",
+    re.I,
+)
+_WANT = re.compile(
+    r"^(?:i|we)(?:'d|'m|'re| would| am| are)?\s+(?:really\s+|also\s+|just\s+)?"
+    r"(?:want|wanna|would like|like|planning|plan|intending|intend|hoping|hope|need|going|looking|considering|"
+    r"thinking about|might|may|could|should|must|ought to|have to)\s+(?:to\s+)?(?P<what>.+)$",
+    re.I,
+)
+_TIME_TO = re.compile(r"^(?:is it|is now)\s+(?:the\s+)?(?:right\s+)?time\s+to\s+(?P<what>.+?)\??$", re.I)
+_LETS = re.compile(r"^let'?s\s+(?P<what>.+)$", re.I)
+_DECIDE_WHETHER = re.compile(
+    r"^(?:to\s+)?(?:decide|choose|work out|figure out)\s+(?:on\s+)?(?:whether|if)\s+(?:or not\s+)?"
+    r"(?:to\s+|we should\s+|i should\s+)?",
+    re.I,
+)
+_THERE = re.compile(r"\s+(?:over\s+)?(?:there|here)$", re.I)
+# Verbs that ask for something rather than state a decision ("I want to know more", "Can I ask the team?").
+_NOT_DECIDING = {
+    "know", "see", "ask", "talk", "speak", "hear", "understand", "learn", "check", "say", "discuss", "chat", "look",
+    "think", "tell", "find", "get", "go", "continue", "carry", "have", "be", "do", "start", "make",
+}  # fmt: skip
+_DECIDING_OBJECT = re.compile(r"\b(?:an?|the|our|my|some|\w+ing|two|three|four|five|\d+)\b", re.I)
+
+
+def decision_in(text: str, earlier: str = "") -> str:
+    """F141: the decision a turn states, as a clean action ("start an office in Dubai"), or "" when it states none.
+    "I have a few customers in Dubai who require support. So I want to start an office over there." -> "start an
+    office in Dubai". `earlier`: what was said before, for "over there" when the place was named in an earlier turn."""
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()]
+    for sentence in reversed(sentences):
+        s = _LEAD.sub("", sentence).strip().rstrip(".!")
+        noun = thinking_of(s)
+        what = ""
+        if noun is None:
+            for pattern in (_SHOULD, _TIME_TO, _WANT, _LETS):
+                found = pattern.match(s)
+                if found is not None:
+                    what = found["what"]
+                    break
+        what = _DECIDE_WHETHER.sub("", (what or noun or "").strip().rstrip(".!?"))
+        what = re.sub(r"^to\s+", "", what, flags=re.I)
+        there = bool(_THERE.search(what))
+        what = _THERE.sub("", what).strip()
+        words = what.split()
+        if not words:
+            continue
+        if noun is not None:
+            action = _as_action(what)
+        else:
+            action = _as_action(what) if words[0].lower().endswith("ing") else what
+            low = action.split()[0].lower()
+            if low in {"a", "an", "the", "some", "more", "your", "my", "our", "to"}:
+                continue  # "I'd like a discussion with the team": a request, not a decision
+            # "start/get/make X" decides only with an object ("start an office"); "know more" never does
+            with_object = len(words) > 1 and _DECIDING_OBJECT.match(words[1]) is not None
+            if low in _NOT_DECIDING and not (low in {"start", "get", "make"} and with_object):
+                continue
+        place = place_in(text) or place_in(earlier)
+        if place and place.lower() in action.lower() and place not in action:
+            action = re.sub(rf"\b{re.escape(place.lower())}\b", place, action, flags=re.I)
+        if place and place.lower() not in action.lower() and (there or _OPENS.search(action) or _HIRES.search(action)):
+            action = f"{action} in {place}"
+        return action
+    return ""
+
+
 @dataclass(frozen=True)
 class Restated:
     question: str  # what the team works on ("Should we open a small office in Dubai?")

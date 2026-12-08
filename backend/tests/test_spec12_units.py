@@ -281,7 +281,16 @@ async def test_the_evaluation_scores_a_perfect_model_at_100_percent() -> None:
     def oracle(messages: list[Any], tools: Any, schema: Any) -> str:
         said = str(messages[-1].content).split("## The owner just said\n", 1)[-1].split("\n\nReturn", 1)[0]
         row = by_text[said.strip()]
-        return json.dumps({"action": row["action"], "agent": row.get("agent", ""), "reply": "", "confidence": 0.9})
+        decision = said.strip() if row["action"] in ("confirm_intent", "new_decision", "propose_team") else ""
+        return json.dumps(
+            {
+                "action": row["action"],
+                "agent": row.get("agent", ""),
+                "reply": "",
+                "confidence": 0.9,
+                "decision": decision,
+            }
+        )  # fmt: skip  (a perfect model states the decision: F141)
 
     report = await evaluate(IntentRouter(lambda: FakeProvider(default=oracle)), rows)
     assert report.correct == report.total == len(rows) and report.accuracy == 1.0

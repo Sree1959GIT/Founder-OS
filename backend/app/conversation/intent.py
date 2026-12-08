@@ -30,6 +30,7 @@ from typing import Any, Literal
 from loguru import logger
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from app.conversation.agree import decision_in
 from app.llm.base import LLMError, Message, parse_json_text
 
 ACTIONS: tuple[str, ...] = (
@@ -231,10 +232,19 @@ def mend(u: Understood, text: str, state: TurnState, find: Callable[[str], str |
       a talk-to. "just/only" keeps that one, "without/drop" removes it, anything else adds it.
     - F123: while she is confirming what the decision is, a correction ("Not quite, it's about two engineers, not an
       office.") is confirm_intent with the corrected words, never a new decision.
+    - F141: a first statement of a decision on Home is new_decision, with the decision taken from his words when the
+      model left it out ("So I want to start an office over there." -> "start an office in Dubai").
     """
     confirming = state.asked == "intent" and not state.in_meeting
     if u.action == "new_decision" and confirming and _CORRECTION.search(text.strip()):
         return u.model_copy(update={"action": "confirm_intent", "decision": u.decision or text.strip()})
+    if u.action in ("confirm_intent", "new_decision") and not state.in_meeting and not confirming:
+        # F141 (8 Dec): a first statement of a decision on Home is new_decision, with the decision it states (the
+        # local model said confirm_intent with no decision, and the floor asked "not quite with you" six times).
+        first = not state.decision
+        decision = u.decision or (decision_in(text) if not state.decision else "")
+        if first or decision != u.decision:
+            return u.model_copy(update={"action": "new_decision" if first else u.action, "decision": decision})
     if u.action not in ("talk_to", "repeat"):
         return u
     agent = u.agent or find(text) or ""

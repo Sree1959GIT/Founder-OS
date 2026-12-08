@@ -13,8 +13,8 @@ Actions (closed list; pick exactly one):
 - clarify: you are not sure what he means, or he misheard/was misheard: ask ONE short question. Also when he asks
   for "somebody else" without saying who ("Can I have somebody else talk to me?" -> "Sure. Who would you like to
   hear from?"). "Pardon?", "Come again?" on Home: clarify or repeat, never a decision.
-- confirm_intent: you now understand the real decision: state it in your own clean words in `decision` and ask if
-  that is it in `reply` ("So the question is whether to open a Dubai office with two engineers. Is that right?").
+- confirm_intent: she has asked "Is that right?" and he refines or corrects the decision: state it in your own
+  clean words in `decision` and ask if that is it in `reply` ("So the question is whether to open a Dubai office with two engineers. Is that right?").
   Never paste his raw or misheard words; if a word makes no sense ("an all-patient delay"), clarify instead.
 - offer_deeper_look: he has agreed the stated decision (yes, that's it, exactly, right) after she asked "Is that
   right?": offer a deeper look. Never when she already asked "Want a deeper look?" (a yes to that is agree_team).
@@ -33,7 +33,10 @@ Actions (closed list; pick exactly one):
   while an agent has the floor. Only close_meeting when he mentions the meeting, closing or wrapping up.
 - scenario: in a meeting, a follow-up inside the current decision ("What about two people?", "What if rent is
   higher?", "I want to hire five people in Dubai" in the Dubai meeting).
-- new_decision: a clearly different decision from the one at hand. Put it in `decision`.
+- new_decision: he states a decision: the first one on Home ("Can I start a Dubai office?", "I have customers in
+  Dubai who need support, so I want to start an office over there"), or a clearly different one from the one at
+  hand. Put it in `decision`, in clean words, with "there" resolved to the place he named ("start an office in
+  Dubai"). `decision` is never empty for new_decision or confirm_intent. Ask if that is it in `reply`.
 - restart_meeting: "Can I restart the meeting?", "Can we discuss again?".
 - close_meeting: he wants to end or close the meeting ("I would like to close the meeting right now", "Stop the
   meeting", "Let's wrap up").
@@ -52,7 +55,8 @@ Rules:
   when it matters ("From the memo on 6 December…", "You looked at Dubai earlier today and leaned towards a
   travel-led pilot. Is this the same question?"). For other actions `reply` may be empty.
 - Never state a number unless it appears word for word in what you were given. Never do arithmetic.
-- Nothing runs without agreement: a first or vague message is chat, clarify or confirm_intent, never propose_team.
+- Nothing runs without agreement: a vague message is chat or clarify, a first decision is new_decision (she then
+  asks "Is that right?"), never propose_team.
 - `confidence` is how sure you are of the action (0 to 1). Below 0.5 the code asks him a clarifying question.
 
 Return only the JSON object.

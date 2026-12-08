@@ -11,7 +11,15 @@
 - **Review:** every PR must pass the 4 gates in "Review gates" below
 - **Last updated:** 2026-12-08 (fix round 4 + M7h-lite on `claude/sleepy-faraday-x1dmt2`, PR #22; see "Current session (fix round 4 …)")
 
-## Current session (fix round 4 for M7g-2b + M7h-lite; founder test on fca2db2; started 2026-12-08, branch `claude/sleepy-faraday-x1dmt2`, PR #22)
+## Current session (fix round 5 on PR #22: F139–F142, M7h-lite follow-ups; founder test on 9031bec; started 2026-12-08 evening, branch `claude/sleepy-faraday-x1dmt2`)
+Tests: `backend/tests/test_fix_round5.py` (+ frontend tests named below). Fake providers only.
+- [x] F141: `agree.decision_in()` finds the decision a turn states ("…So I want to start an office over there." → "start an office in Dubai"); the mend makes a first decision on Home new_decision with that decision; the floor takes a "no decision stated" confirm_intent/new_decision whose turn states one as new_decision; the prompt says so. intent_eval: 8 new phrasings (`"f141": true`), the Home first-decision rows now expect new_decision (confirm_intent also accepted: same handler), and a decision the floor refuses counts as a miss. `--fake-qwen` prints the run without the mends (55/76: all 8 F141 rows "confirm_intent with no decision: refused") and with them (76/76). Her line is "So the question is whether to … Is that right?" (§11.31a forbids "So you want to…").
+- [ ] F142
+- [ ] F139
+- [ ] F140
+- [ ] Simulator script (Home, Local only, 3 wordings), fails-before on 9031bec, full suites, CI, Windows checklist.
+
+## Earlier session (fix round 4 for M7g-2b + M7h-lite; founder test on fca2db2; started 2026-12-08, branch `claude/sleepy-faraday-x1dmt2`, PR #22)
 Spec: `docs/design/M7H_LITE.md` (AGREED, founder 8 Dec). Tests: `backend/tests/test_m7h_lite.py`, `backend/tests/test_fix_round4.py`. Fake providers only.
 - [x] M7h-lite backend: `app/llm/model_list.py` (rows, cooling, "Share the load", `LocalGate`), router walks the rows then Local, `/api/settings/ai-models`; the M7a key is row 1; cost line names the model.
 - [x] F138 (items 5, 6, 9): understanding tries the cloud rows within the fast budget, then Local with the same messages (`UNDERSTANDING_LOCAL_TIMEOUT_S`, default 20 s), ahead of the agents; keywords only when no model answers.
@@ -504,6 +512,12 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 - **Known limits:** Quick/Thorough does nothing yet (M7g); tapping a face does not route the question to that agent yet (M7g); Reject is on screen only; a spoken or typed "stop" still stops the team (accepted in M5/M6); phones need HTTPS for the mic (M7d).
 
 ## Founder feedback (open items only; resolved history in the archive)
+### Founder test on 9031bec (8 Dec evening): fix round 5 on PR #22 (M7h-lite follow-ups)
+- **F141 (most serious):** on Home "Can I start a Dubai office?" and "I have a few customers in Dubai who require support. So I want to start an office over there." got "Okay. Sorry, I'm not quite with you. Could you put that another way?" six times. backend.log: "Understood confirm_intent but the floor says no (no decision stated): asking" (the model answered, on Local). (a) The mend/prompt labels a first statement of a decision new_decision; (b) when the floor refuses confirm_intent for "no decision stated" and the turn states a decision, it is taken as new_decision. Both sentences and 6 similar ones go into intent_eval; the fake-qwen run shows the old mistake and the fix.
+- **F142:** the header showed "Local only" and Home "Private · Qwen on our server" with no "Local only" ticked, a Groq key (migrated to row 1) and keys being added. "Local only" only when the switch is on or no cloud row is usable; while cloud rows are only cooling, the header names the model in use.
+- **F139:** auto-detect lost: a Gemini key pasted with Provider = Groq was refused as a wrong key. The key's prefix sets the provider (gsk_ Groq, AIza Gemini, sk-or- OpenRouter, sk-ant- Anthropic, sk- OpenAI); pasting switches Provider and pre-selects the best model; if the chosen provider disagrees, switch and say "This looks like a Gemini key, so I've switched to Gemini".
+- **F140:** a Gemini 503 ("Gemini is busy right now … Your key is fine. Try again in a minute.") did not save the key. Only a definite auth failure (401/403/invalid key) refuses a key; busy, rate limit, timeout or 5xx save the row as "Not checked yet: provider busy, will retry", re-checked in the background and used once it answers.
+
 ### Founder test on fca2db2 (8 Dec): fix round 4 for M7g-2b, PR #22 (build M7h-lite too: `docs/design/M7H_LITE.md`)
 - **F135:** after her answer to "Hang on. What does runway mean?" the agenda never resumed (Devil's Advocate was presenting); "Go on" got only the "simpler understanding" notice. The held agenda always resumes after her answer, after "go on / carry on / continue with the team", or after 8 s of silence.
 - **F136:** in keyword mode "Yep" got "Yes to what?" and "continue our discussion with the team" (4 wordings) got "Sorry, I missed that". Keyword mode must understand resume phrases and "what were we discussing".

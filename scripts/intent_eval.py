@@ -50,8 +50,12 @@ async def main() -> int:
     rows = load(args.data)
     if args.fake_qwen:
         fake = fake_qwen(rows)
-        report = await evaluate(IntentRouter(lambda: fake, timeout_s=args.timeout, find=named_in), rows)
+        raw = await evaluate(IntentRouter(lambda: fake, timeout_s=args.timeout), rows)
         print(f"Model: fake qwen (the local model's known mistakes); phrasings: {len(rows)}")
+        print("Without the mends (the model's own answers, as the floor takes them):")
+        print("\n".join(raw.lines()))
+        report = await evaluate(IntentRouter(lambda: fake, timeout_s=args.timeout, find=named_in), rows)
+        print("With the mends (the app):")
         print("\n".join(report.lines()))
         return 0 if report.correct == report.total else 1
     settings = Settings()

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.conversation.intent import IntentRouter, TurnState
+from app.conversation.intent import IntentRouter, TurnState, check
 from app.llm.fake import FakeProvider
 
 DATA = Path(__file__).resolve().parents[2] / "tests" / "data" / "intent_phrasings.json"
@@ -71,19 +71,29 @@ async def evaluate(router: IntentRouter, rows: list[dict[str, Any]], pace_s: flo
             continue
         agent_ok = not row.get("agent") or u.agent == row["agent"]
         allowed = {row["action"], *row.get("also", [])}  # where the prompt allows either reading
-        if u.action in allowed and agent_ok:
+        # F141 (8 Dec): a decision the floor refuses ("no decision stated") is not understood, whatever its label
+        refused = u.action in _DECIDING and check(u, state_of(row), _known) is not None
+        if u.action in allowed and agent_ok and not refused:
             report.correct += 1
             report.right_by_action[row["action"]] += 1
         else:
-            got = u.action + (f" ({u.agent})" if u.agent else "")
+            got = u.action + (f" ({u.agent})" if u.agent else "") + (" with no decision: refused" if refused else "")
             report.misses.append((row["text"], row["action"] + (f" ({row['agent']})" if row.get("agent") else ""), got))
     return report
+
+
+_DECIDING = ("confirm_intent", "new_decision", "propose_team")
+
+
+def _known(name: str) -> str | None:
+    return name if name in ROSTER or name == "advisor" else None
 
 
 def fake_qwen(rows: list[dict[str, Any]]) -> FakeProvider:
     """The fake qwen: a model that makes the local model's mistakes of 7 Dec (F116, F123): agents left out of talk_to
     and repeat, a named member
-    under a proposal read as a talk-to, clarify for the two ambiguous turns; right on everything else."""
+    under a proposal read as a talk-to, clarify for the two ambiguous turns, and (F141, 8 Dec) a first decision on Home
+    read as confirm_intent with no decision; right on everything else. It never fills `decision`."""
     by_text = {r["text"]: r for r in rows}
 
     def answer(messages: list[Any], tools: Any, schema: Any) -> str:
@@ -96,6 +106,8 @@ def fake_qwen(rows: list[dict[str, Any]]) -> FakeProvider:
             action = "talk_to"
         if said.startswith("Not quite"):
             action = "new_decision"  # F123 (7 Dec): a correction while she confirms, read as a new decision
+        if row.get("f141"):
+            action = "confirm_intent"  # F141 (8 Dec): the local model's label, with no decision
         if said in ("Come again?", "Is it time to let the contractors go?"):
             action = "clarify"
         return json.dumps({"action": action, "agent": agent, "reply": "", "confidence": 0.9})

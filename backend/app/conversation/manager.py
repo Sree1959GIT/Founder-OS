@@ -1646,6 +1646,14 @@ class ConversationManager:
         self._emit(session, "turn.understood", action=understood.action, agent=understood.agent, text=text,
                    confidence=understood.confidence)  # fmt: skip
         reason = check(understood, state, self.agent_named)
+        if reason == "no decision stated" and understood.action in ("confirm_intent", "new_decision"):
+            # F141 (8 Dec): the turn states a decision the model left out: take it as a new decision, never "not
+            # quite with you" (six times on Home with the local model).
+            stated = meet.decision_in(text, earlier=talk)
+            if stated:
+                logger.info("Understood {} with no decision; the turn states one: new_decision", understood.action)
+                understood = understood.model_copy(update={"action": "new_decision", "decision": stated})
+                reason = check(understood, state, self.agent_named)
         if reason is not None:
             logger.info("Understood {} but the floor says no ({}): asking", understood.action, reason)
             return self._clarify(session, understood, reason)
