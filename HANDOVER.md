@@ -18,8 +18,19 @@ Spec: `docs/design/M7H_LITE.md` (AGREED, founder 8 Dec). Tests: `backend/tests/t
 - [x] F135: her answer always resumes the held agenda (also when an agent the agenda handed the floor to was speaking, and she now answers the definition herself); "go on / carry on / continue with the team" resume it; 8 s of silence after an agent the owner chose resume it.
 - [x] F136: keyword mode: resume phrases, a plain "Yep" in a meeting, "what were we discussing / where were we".
 - [x] F137: no second greeting in generated speech; the owner's name at most once every 8 lines.
-- [ ] Frontend: Settings → AI model list (add row, table with drag and up/down, status, on/off, delete, Local last, Local only, mode).
-- [ ] Fails-before evidence on fca2db2 (worktree), full suites, CI, Windows checklist.
+- [x] Frontend: Settings → AI model list (`ModelListCard.tsx`: add row, table with drag and up/down, status, on/off, delete, Local last, Local only, mode). It replaces the single-key card in Settings; vitest `modelList.test.tsx` (6), Playwright `ai-model.spec.ts` rewritten for the list.
+- [x] Fails before (fca2db2 worktree, 8 Dec, with the one new constant `RESUMING` inlined as text): 20 of the 21 tests in `test_fix_round4.py` fail there (F135 ×6, F136 ×10, F137, F138, item 7 ×2). The one that passes is the guard "keywords only when no model answers" (already true before; it is kept so F138 cannot overshoot). `test_m7h_lite.py` cannot even load on fca2db2 (no `app.llm.model_list`): all 22 fail.
+- [x] Full suites here: backend 2239 passed, 1 skipped; ruff check and format clean; frontend lint, tsc, 198 vitest and build pass; Playwright 23 passed; `intent_eval --fake-qwen` 68/68; `meeting_sim --fake --strict --script all`: see below. CI: see the PR.
+
+### Windows checklist (fix round 4 + M7h-lite, on this PR's head)
+1. `run.bat`. Settings → AI model. **Expected:** your Groq key from before is row 1 (Groq · its model · `•••` and the last 3 characters · Ready), and "Local (Qwen on our server)" is the last row with "no key".
+2. Add a second model: Provider Gemini (or a second Groq key), paste the key, Add. **Expected:** "… · key verified" and a new row; a wrong key gives one plain reason and adds nothing; the key box is empty afterwards.
+3. Drag the second row to the top (or use its up arrow); switch a row off and on; tick "Local only" (every cloud row shows Off) and untick it; pick "Share the load" and back.
+4. A Dubai meeting with the voice on. When Groq hits its limit, **expected:** the next row (or Local) answers at once; she says the switch once, after her answer; the Groq row shows "Cooling until hh:mm" in Settings; the cost line names the model used.
+5. While Devil's Advocate presents, say "Hang on. What does runway mean?". **Expected:** she defines runway, then the agenda carries on. Talk to one agent, then say "Go on" (or "continue our discussion with the team"): the agenda carries on; or stay silent for 8 s: it carries on (F135).
+6. With understanding on Local (Groq limited or off): every turn is understood, with no "simpler understanding" notice while Qwen runs (F138). In a meeting "Yep" goes on (never "Yes to what?"), and "What were we discussing?" gets the topic (F136).
+7. Over the session: one greeting only, and your name only now and then (F137).
+8. `python scripts\meeting_sim.py --fake --strict --script all` → all counts 0; `python scripts\intent_eval.py --fake-qwen` → 68/68.
 
 ## Current session (fix round 3 for M7g-2b: F131–F134, F118 third time, MEETING_SPEC §11.46; founder test on 8bf629b; started 2026-12-08, branch `claude/sleepy-faraday-x1dmt2`, PR #22)
 Bugs only; §11.47–11.48 are for the next milestone (not started). Tests: `backend/tests/test_fix_round3.py`, `frontend/src/components/fixround5.test.tsx`, `frontend/e2e/fixround3.spec.ts`. Each failed on 8bf629b (run in a worktree).

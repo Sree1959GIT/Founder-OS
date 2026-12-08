@@ -79,7 +79,7 @@ function list(
 let current: ModelListView = list([]);
 const addModel = vi.fn<(body: unknown) => Promise<ModelAddResult>>();
 const orderModels = vi.fn(async (ids: string[]) => {
-  current = list(ids.map((id) => current.rows.find((r) => r.id === id)!));
+  current = list(ids.flatMap((id) => current.rows.filter((r) => r.id === id)));
   return current;
 });
 const setModelEnabled = vi.fn(async (id: string, enabled: boolean) => {
@@ -245,8 +245,10 @@ describe("M7h-lite: Settings → AI model", () => {
       screen.getByRole("button", { name: "Move Gemini flash up" }),
     ).toBeDisabled(); // now the top row
     const rows = screen.getAllByTestId("model-row");
-    fireEvent.dragStart(rows[2]!);
-    fireEvent.drop(rows[0]!);
+    const [first, , third] = rows;
+    if (!first || !third) throw new Error("expected three rows");
+    fireEvent.dragStart(third);
+    fireEvent.drop(first);
     await waitFor(() =>
       expect(orderModels).toHaveBeenLastCalledWith(["r3", "r2", "r1"]),
     );
