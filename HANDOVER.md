@@ -11,7 +11,17 @@
 - **Review:** every PR must pass the 4 gates in "Review gates" below
 - **Last updated:** 2026-12-07 (fix round 2 on `claude/sleepy-faraday-x1dmt2`, PR #22; see "Current session (fix round 2 for M7g-2b)")
 
-## Current session (fix round 2 for M7g-2b: F118 again, F120–F130, MEETING_SPEC §11.41–11.45; founder test on 34e7e41; started 2026-12-07, branch `claude/sleepy-faraday-x1dmt2`, PR #22)
+## Current session (fix round 3 for M7g-2b: F131–F134, F118 third time, MEETING_SPEC §11.46; founder test on 8bf629b; started 2026-12-08, branch `claude/sleepy-faraday-x1dmt2`, PR #22)
+Bugs only; §11.47–11.48 are for the next milestone (not started). Tests: `backend/tests/test_fix_round3.py`, `frontend/src/components/fixround5.test.tsx`, `frontend/e2e/fixround3.spec.ts`. Each failed on 8bf629b (run in a worktree).
+- [x] **F131 (a)** "What does runway mean?" is answered by the Advisor at once from a glossary (`app/conversation/glossary.py`), else from an agent's brain, else a plain "I don't have a definition to hand" line; never handed to an agent's run; works in keyword mode. **(b)** a held agenda resumes after the reply, or 8 s after a turn that produced none (`HELD_WAIT_S`); a hand-over that gave no answer ends.
+- [x] **F132** model notices come after her answer (before a closing question, or at the next pause when the answer comes from elsewhere), in their own task; the limit clearing switches back silently (no "Shall I switch back?").
+- [x] **F118** a run started on Home loses its "Advisor answer" card once its team is seated with the voice on (`uncard`). Playwright `fixround3.spec.ts` drives the real voice socket (e2e app now allows the test origin) and failed on 8bf629b.
+- [x] **F133** the meeting's leading option is the only one: the memo written at the close gets a `settled` frame (memo writer and later runs never move it); the frontend marks a settled frame's option; the spoken options always include the leading one.
+- [x] **F134** every voice outcome in a meeting carries the floor's seats (an outcome without seats showed all 11).
+- [x] **§11.46** Home card: Continue, Not now, Drop it ("Drop the Dubai office decision? You can still find it in Decisions."); by voice "drop it", "no, forget that one". Dropped decisions are kept (record `dropped: true`) and never offered again; API `POST /api/conversation/{session}/drop/{run}`.
+- [ ] Simulator counts and the f131 script; full suites; CI.
+
+## Earlier session (fix round 2 for M7g-2b: F118 again, F120–F130, MEETING_SPEC §11.41–11.45; founder test on 34e7e41; started 2026-12-07, branch `claude/sleepy-faraday-x1dmt2`, PR #22)
 Each fix has a test that fails on the old code and passes now (most in `backend/tests/test_fix_round2.py`).
 - [x] **Simulator first** (`scripts/meeting_sim.py`): 9 new counts, all fail `--strict`: speech after close, findings from a previous meeting, owner not answered first (an agenda line before the reply, a line within 8 s of a question to the owner, "Hello."/model notice before the first reply), contradicts the state, agent answers under 4 words, card read out (6+ words of a card line), caveat repeated, seated but silent, placeholder topic. New scripts: `f124_owner_first f125_close_restart f126_no_name f127_topic f128_ask_agent f129_all_present f120_caveat`. `--script all` runs the 4 old scripts plus these, which CI now does. `SCRIPT_ENV` starts a second backend where a script needs other fake text (`LLM_FAKE_TEXT`, for F120). Baseline on b128fe3 (the old code): owner not answered first 24, agent answers under 4 words 13, card read out 48, caveat repeated 12, seated but silent 27, placeholder topic 13, contradicts the state 2, findings from a previous meeting 1.
 - [x] **F124 / §11.42** the owner first: an owner turn during the agenda pauses it (`_hold_for_owner`). The reply is said, then the agenda resumes (`_resume_after`). After a question to the owner (concur, decide, close), nothing else is said until the owner answers or 8 s pass. A stale "Let's go to the boardroom." becomes "We're in the boardroom now."
@@ -434,6 +444,14 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 - **Known limits:** Quick/Thorough does nothing yet (M7g); tapping a face does not route the question to that agent yet (M7g); Reject is on screen only; a spoken or typed "stop" still stops the team (accepted in M5/M6); phones need HTTPS for the mic (M7d).
 
 ## Founder feedback (open items only; resolved history in the archive)
+### Founder test on 8bf629b (8 Dec): fix round 3 for M7g-2b, PR #22 (Groq hit its limit and fell back to local qwen3:8b mid-meeting; build MEETING_SPEC §11.46 only)
+- **F131:** in the findings round, "Hang on. What does runway mean?" paused the agenda, but the turn got no answer, only "Just so you know, I'm on simpler understanding for a moment…" and "Groq is available again. Shall I switch back?". The held agenda never resumed (no "Do you agree with the findings…?", silence for ever). (a) Every owner turn gets an answer, also when the router is in keyword mode ("what does X mean" from the glossary or the agents' brains). (b) A held agenda always resumes after the reply, or after 8 s if none is produced. Nothing waits for ever.
+- **F132:** model notices took the turn again (F121 pattern, new notices). A notice comes after her answer, never instead of it. When Groq is back, switch back silently: no "Shall I switch back?" in a meeting.
+- **F118 (third time):** the "Advisor answer" card with the `decisions/…md` tag appeared in the conversation panel right after "let's head to the boardroom" (run started from Home before seats were filled). Needs a Playwright test of the real flow Home → confirm → deeper look → agree team → boardroom with the voice on, failing on 8bf629b.
+- **F133:** leading option disagrees across screens: answer card and close summary say Travel-led pilot; Options panel "Leading: Free-zone desk"; Decision frame marks Free-zone desk "Proposed". One source of truth for card, options panel, decision frame, close summary and memo.
+- **F134:** the table showed all 11 seats though the founder agreed a team of 5 (regression). Only the Advisor and the agreed team are seated.
+- **§11.46:** "Drop it" on the open-decision card (and by voice) marks the decision dropped.
+
 ### Founder test on 34e7e41 (7 Dec): fix round 2 for M7g-2b, PR #22 (MEETING_SPEC §11.41–11.45)
 - **F118 again:** the "Full answer" card with a `decisions/…md` tag still shows in the conversation panel during a meeting (live path, not only the unit rule).
 - **F120:** "Costs only; no new revenue is assumed" is spoken twice; the finding already ends with it. Never append a caveat the text already has.

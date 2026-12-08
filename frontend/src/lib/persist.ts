@@ -18,6 +18,8 @@ interface Saved {
   currentRunId: string | null;
   /** M7g-2b (F50): a closed meeting stays closed after F5. */
   meetingClosed?: boolean;
+  /** §11.46: dropped decisions stay dropped after F5. */
+  dropped?: string[];
 }
 
 function storage(): Storage | null {
@@ -41,7 +43,7 @@ export function snapshot(state: WorkspaceState): Saved {
     if (run) runs[id] = run;
   });
   const turns = state.turns.filter((t) => t.role !== "advisor" || keep.has(t.runId)).slice(-MAX_TURNS);
-  return { sessionId: state.sessionId, quiet: state.quiet, turns, runs, currentRunId: state.currentRunId, meetingClosed: Boolean(state.meetingClosed) };
+  return { sessionId: state.sessionId, quiet: state.quiet, turns, runs, currentRunId: state.currentRunId, meetingClosed: Boolean(state.meetingClosed), dropped: state.dropped ?? [] };
 }
 
 /** F43: once the backend has restarted, nothing more is saved before the page reloads. */
@@ -78,6 +80,7 @@ export function load(initial: WorkspaceState): WorkspaceState {
       runs: saved.runs ?? {},
       currentRunId: saved.currentRunId ?? null,
       meetingClosed: Boolean(saved.meetingClosed),
+      dropped: Array.isArray(saved.dropped) ? saved.dropped.map(String) : [],
     };
   } catch {
     return initial;

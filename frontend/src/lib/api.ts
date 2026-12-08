@@ -137,6 +137,8 @@ export interface DecisionFrame {
   cost_model: CostModel | null;
   options: OptionCost[];
   default_option: string;
+  /** F133: the meeting settled the leading option; no later memo moves it. */
+  settled?: boolean;
   goals: GoalCheck[];
   questions: string[];
   currency: string;
@@ -257,6 +259,8 @@ export interface TurnOutcome {
   meeting?: string | null;
   /** MEETING_SPEC §11.15: the meeting's roster seated at the table (from the floor); null outside a meeting. */
   seats?: string[] | null;
+  /** §11.46: the run of a decision the owner just dropped. */
+  dropped?: string | null;
 }
 
 export interface TeamEdit {
@@ -477,6 +481,9 @@ export const postTurn = (text: string, sessionId: string | null) =>
 export const leftBoardroom = (sessionId: string) =>
   send<TurnOutcome | null>(`/api/conversation/${sessionId}/left`, "POST", {});
 
+/** MEETING_SPEC §11.46: the open decision is dropped (kept in its record, no longer offered). */
+export const dropDecision = (sessionId: string, runId: string) =>
+  send<{ dropped: boolean }>(`/api/conversation/${sessionId}/drop/${runId}`, "POST", {});
 export const setQuiet = (sessionId: string, quiet: boolean) =>
   send<{ quiet: boolean }>(`/api/conversation/${sessionId}/quiet`, "POST", { quiet });
 export const answerAmendment = (sessionId: string, id: string, accept: boolean) =>

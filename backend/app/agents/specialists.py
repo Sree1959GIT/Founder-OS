@@ -648,6 +648,10 @@ def with_required_fields(
     else:
         default = next((n for n in names if "pilot" in n.lower()), names[0])
     chosen, model_chose = _chosen_option(draft, names, default)
+    if frame is not None and costed and frame.settled and default in names and chosen != default:
+        # F133: the meeting settled on `default`; the memo proposes it too, never another option of its own.
+        chosen, model_chose = default, True
+        draft = draft.model_copy(update={"why_chosen": "The team led with this option in the meeting.", "decision": ""})
     why = draft.why_chosen.strip() or draft.decision.strip()
     _, score = _best_option(why, [n for n in names if n != chosen])
     # A reason that argues for another option would contradict the choice, so it does not go in the Decision.

@@ -62,6 +62,13 @@ async def left(session_id: str, manager: ManagerDep) -> TurnOutcome | None:
     return manager.left_meeting(session_id)
 
 
+@router.post("/conversation/{session_id}/drop/{run_id}")
+async def drop_decision(session_id: str, run_id: str, manager: ManagerDep) -> dict[str, Any]:
+    """MEETING_SPEC §11.46: "Drop it" on Home's open-decision card, confirmed: the decision is kept in its record,
+    marked dropped, and no longer offered."""
+    return {"session_id": session_id, "run_id": run_id, "dropped": manager.drop_decision(session_id, run_id)}
+
+
 @router.post("/conversation/{session_id}/amendments/{amendment_id}")
 async def answer_amendment(
     session_id: str, amendment_id: str, body: AnswerRequest, manager: ManagerDep

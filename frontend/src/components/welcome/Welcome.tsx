@@ -8,7 +8,7 @@ import { MicButton } from "@/components/chat/VoiceControls";
 import { Button } from "@/components/ui/button";
 import { useCatalog } from "@/hooks/useCatalog";
 import type { HealthState } from "@/hooks/useHealth";
-import { fetchOpening } from "@/lib/api";
+import { dropDecision, fetchOpening } from "@/lib/api";
 import { unlockAudio } from "@/lib/audioUnlock";
 import { useVoice } from "@/lib/voiceContext";
 import { tableTopic } from "@/lib/format";
@@ -122,10 +122,66 @@ export function HeardLine({ onCorrect }: { onCorrect: (said: string) => void }) 
   );
 }
 
+/** The words of the decision for "Drop the Dubai office decision?": "Should we open an office in Dubai?" -> "Dubai office". */
+function decisionName(message: string, topic: string): string {
+  for (const words of [message, topic]) {
+    const found = /\b(office|shop|store|branch|hub|warehouse|factory|team)\s+in\s+([A-Z][\w-]+)/i.exec(words);
+    if (found?.[1] && found[2]) return `${found[2]} ${found[1].toLowerCase()}`;
+  }
+  return topic.replace(/[?.!]+$/, "");
+}
+
+/**
+ * MEETING_SPEC §11.46 (founder, 8 Dec): the open decision on Home has three choices. Continue opens it; Not now hides
+ * the card for this visit; Drop it asks first, then drops it (kept in Decisions, no longer offered).
+ */
+function OpenDecision({ run, topic, onNotNow }: { run: RunView; topic: string; onNotNow: () => void }) {
+  const { state, dispatch } = useWorkspace();
+  const [asking, setAsking] = useState(false);
+  const chip = "inline-flex min-h-[40px] items-center gap-1 rounded-full px-4 text-[13px] font-semibold";
+  const drop = () => {
+    dispatch({ type: "drop", runId: run.id });
+    if (state.sessionId) void dropDecision(state.sessionId, run.id).catch(() => undefined);
+  };
+  return (
+    // Founder F22: an unfinished decision is offered in one line; it is never reopened by itself.
+    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-border bg-card py-1 pl-4 pr-1 text-[14px]" data-testid="open-decision">
+      {asking ? (
+        <>
+          <span data-testid="drop-ask">Drop the {decisionName(run.message, topic)} decision? You can still find it in Decisions.</span>
+          <button type="button" onClick={drop} className={cn(chip, "bg-foreground text-background")}>
+            Yes, drop it
+          </button>
+          <button type="button" onClick={() => setAsking(false)} className={cn(chip, "border border-border-strong")}>
+            No
+          </button>
+        </>
+      ) : (
+        <>
+          <span>
+            You have an open decision: <strong className="font-semibold">{topic}</strong>.
+          </span>
+          <a href="#/boardroom" className={cn(chip, "bg-foreground text-background hover:no-underline")}>
+            Continue
+            <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+          </a>
+          <button type="button" onClick={onNotNow} className={cn(chip, "border border-border-strong")}>
+            Not now
+          </button>
+          <button type="button" onClick={() => setAsking(true)} className={cn(chip, "border border-border-strong")}>
+            Drop it
+          </button>
+        </>
+      )}
+    </p>
+  );
+}
+
 export function Welcome({ health }: { health: HealthState }) {
   const { send, state, decisionRun } = useWorkspace();
   const voice = useVoice();
   const [text, setText] = useState("");
+  const [notNow, setNotNow] = useState(false); // §11.46: "Not now" hides the card for this visit
   const { depth, setDepth } = voice; // MEETING_SPEC §2: the time box of the next meeting
 
   const call = (question: string) => {
@@ -165,20 +221,8 @@ export function Welcome({ health }: { health: HealthState }) {
                 <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
               </button>
             </p>
-          ) : decisionRun ? (
-            // Founder F22: an unfinished decision is offered in one line; it is never reopened by itself.
-            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-border bg-card py-1 pl-4 pr-1 text-[14px]" data-testid="open-decision">
-              <span>
-                You have an open decision: <strong className="font-semibold">{openTopic(decisionRun, decisionQuestion(Object.values(state.runs)))}</strong>.
-              </span>
-              <a
-                href="#/boardroom"
-                className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-foreground px-4 text-[13px] font-semibold text-background hover:no-underline"
-              >
-                Continue it?
-                <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
-              </a>
-            </p>
+          ) : decisionRun && !notNow ? (
+            <OpenDecision run={decisionRun} topic={openTopic(decisionRun, decisionQuestion(Object.values(state.runs)))} onNotNow={() => setNotNow(true)} />
           ) : (
             <span />
           )}

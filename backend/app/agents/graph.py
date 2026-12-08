@@ -776,6 +776,8 @@ class AgentOrchestrator:
             frame = self._open_frame_with(run, memo_chosen)
         if frame is None or not frame.options:
             return frame, ""
+        if frame.settled:
+            return frame, ""  # F133: the meeting settled the leading option; a later memo never moves it
         names = {o.name for o in frame.options}
         chosen = _option_named(memo_chosen, names)
         before = self._earlier_proposal(run, frame) or frame.default_option

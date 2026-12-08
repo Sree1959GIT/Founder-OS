@@ -75,7 +75,9 @@ async def test_g43_the_first_limit_is_announced_once_and_the_meeting_stays_local
 
 
 @pytest.mark.parametrize("policy", POLICIES)
-async def test_g43_once_the_limit_has_cleared_she_offers_once_to_switch_back(finance: Any, policy: str) -> None:
+async def test_g43_once_the_limit_has_cleared_the_team_goes_back_quietly(finance: Any, policy: str) -> None:
+    """F132 (founder, 8 Dec): no "Groq is available again. Shall I switch back?" in a meeting (a question that takes the
+    owner's turn): once the limit has cleared, the team goes back to the cloud model without a word."""
     session, wire, manager, _voices = golden(finance, policy)
     limited_cloud(manager)
     await session.start()
@@ -88,14 +90,12 @@ async def test_g43_once_the_limit_has_cleared_she_offers_once_to_switch_back(fin
         await say(session, "I want to speak to the Market Scout")
         await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("market_scout"), 15)
         await say(session, "What about the rival firms?")
-        await said_after(wire, mark, lambda t: t == BACK, 20)
-        await say(session, "Yes")
-        await said_after(wire, mark, lambda t: t == "Okay, switching the team back to Groq.", 10)
-        assert not manager.orchestrator.router.stay_local
-        mark = len(texts(wire))
-        await say(session, "What about rent?")
-        await asyncio.sleep(1.0)
-        assert sum(1 for e in manager.bus.history() if e.type == "narration" and e.data.get("text") == BACK) == 1
+        await wait_for(lambda: not manager.orchestrator.router.stay_local, 20)
+        await asyncio.sleep(0.5)
+        assert BACK not in texts(wire)
+        assert manager.session(session.session_id).asked is None or manager.session(session.session_id).asked.kind != (
+            "switch_back"
+        )
     finally:
         await session.close()
 

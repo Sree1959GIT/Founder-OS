@@ -98,6 +98,7 @@ class MeetingRecord:
     scenarios: list[tuple[str, str, str]] = field(default_factory=list)  # (agent, the founder's follow-up, answer)
     talk: list[Said] = field(default_factory=list)
     folder: Path | None = None  # data/<workspace>/meetings; None: memory only (tests)
+    dropped: bool = False  # §11.46: the owner dropped this decision (kept in the record, no longer offered)
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
 
     # ------------------------------------------------------------------------------------------------- writing
@@ -234,6 +235,7 @@ class MeetingRecord:
             "confidence": self.confidence,
             "scenarios": [list(s) for s in self.scenarios],
             "talk": [s.__dict__ for s in self.talk],
+            "dropped": self.dropped,
         }
 
     # ------------------------------------------------------------------------------------------------- the files

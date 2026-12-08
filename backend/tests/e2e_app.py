@@ -49,6 +49,8 @@ def create_e2e_app() -> FastAPI:
         # The browser specs walk the quick journey (decision -> "Want a deeper look?"); the Advisor's exploring
         # conversation (§11.31) is covered by golden G33 against the real voice session.
         voice_converse=False,
+        # Fix round 3 (F118): the browser specs also drive the real voice socket, opened from the test's own port.
+        cors_origins=["http://127.0.0.1:3021", "http://localhost:3021"],
     )
     app = create_app(settings)
     inner = app.router.lifespan_context

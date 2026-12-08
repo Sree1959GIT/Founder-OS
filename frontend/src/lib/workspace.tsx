@@ -115,7 +115,12 @@ export function decisionQuestion(runs: RunView[]): string | null {
   );
 }
 
-export function openDecision(runs: RunView[]): RunView | null {
+export function openDecision(runs: RunView[], dropped: string[] = []): RunView | null {
+  // §11.46: a dropped decision, and every run on the same decision, is no longer offered.
+  const gone = runs.filter((r) => dropped.includes(r.id));
+  const sameAsGone = (r: RunView) =>
+    gone.some((g) => g.id === r.id || (g.frame && r.frame && g.frame.type === r.frame.type && g.frame.subject === r.frame.subject) || g.message === r.message);
+  runs = runs.filter((r) => !sameAsGone(r));
   const asked = runs.filter((r) => (r.frame || r.decisionType) && isDecisionQuestion(r.message));
   const same = (r: RunView) =>
     Boolean(r.frame) && asked.some((d) => d.frame && d.frame.type === r.frame?.type && d.frame.subject === r.frame?.subject);
@@ -148,6 +153,8 @@ export interface WorkspaceState {
    * outside a meeting (the boardroom shows the full roster). Never derived from the run that is speaking.
    */
   seats?: string[] | null;
+  /** MEETING_SPEC §11.46: decision runs the owner dropped: kept, never offered again. */
+  dropped?: string[];
 }
 
 type Action =
@@ -163,6 +170,8 @@ type Action =
   | { type: "run-ended"; runId: string; status: RunView["status"] }
   | { type: "amendment"; id: string; status: "accepted" | "declined" }
   | { type: "card-last"; id: string }
+  | { type: "uncard"; runIds: string[] }
+  | { type: "drop"; runId: string }
   | { type: "queue"; id: string; status: "accepted" | "declined" }
   | { type: "slow"; id: string; status: "local" | "waiting" }
   | { type: "talking"; agent: string | null }
@@ -559,6 +568,14 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       if (!run || run.status !== "running") return state;
       return { ...state, runs: { ...state.runs, [action.runId]: { ...run, status: action.status } } };
     }
+    case "drop":
+      return (state.dropped ?? []).includes(action.runId) ? state : { ...state, dropped: [...(state.dropped ?? []), action.runId] };
+    case "uncard": {
+      // F118 (third time): a run started on Home that turns out to be the meeting's (its team agreed, the table seated)
+      // is presented at the table: its "Advisor answer" card leaves the conversation, before or after its answer.
+      const gone = state.turns.filter((t) => t.role === "advisor" && action.runIds.includes(t.runId));
+      return gone.length ? { ...state, turns: state.turns.filter((t) => !gone.includes(t)) } : state;
+    }
     case "card-last": {
       const card = state.turns.filter((t) => t.role === "amendment" && t.amendmentId === action.id && t.status === "offered");
       return card.length ? { ...state, turns: [...state.turns.filter((t) => !card.includes(t)), ...card] } : state;
@@ -722,6 +739,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         if (seats !== undefined) dispatch({ type: "seats", seats });
         // M7g-2a (brief item 1): an agreed discussion moves from Home to the boardroom, with the Advisor seated.
         if (outcome.go_to === "boardroom" && onHome()) window.location.hash = "#/boardroom";
+        if (outcome.dropped) dispatch({ type: "drop", runId: outcome.dropped }); // §11.46: dropped by voice
+        if (voiced && inMeeting(outcome as unknown as Record<string, unknown>)) {
+          // F118 (third time, 8 Dec): the decision run began on Home ("Yes" to the deeper look) before any seat was
+          // filled, so it was given a card then. Once its team sits at the table it is a meeting run: no card.
+          const runIds = [outcome.run_id, stateRef.current.currentRunId].filter((id): id is string => Boolean(id));
+          if (runIds.length) dispatch({ type: "uncard", runIds });
+        }
         // M7g-2b (F50): a closed meeting empties the table; the next agreed team (or new run) sits down again.
         // §11.11: kept open is closed too (the team leaves); §11.13: continuing re-seats the same team.
         if (outcome.meeting === "closed" || outcome.meeting === "kept") dispatch({ type: "meeting", closed: true });
@@ -888,7 +912,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       slow,
       spoken,
       currentRun: state.currentRunId ? (state.runs[state.currentRunId] ?? null) : null,
-      decisionRun: openDecision(Object.values(state.runs)),
+      decisionRun: openDecision(Object.values(state.runs), state.dropped ?? []),
       restoredTurnIds,
     }),
     [state, send, follow, toggleQuiet, amendment, queued, slow, spoken, restoredTurnIds],

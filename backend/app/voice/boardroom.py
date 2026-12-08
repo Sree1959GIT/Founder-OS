@@ -419,6 +419,9 @@ def options_lines(result: Any) -> list[Line]:
     frame = getattr(result, "decision_frame", None)
     currency = _currency(result)
     named = _options(frame)[:3]
+    leading = leading_option(result)
+    if leading is not None and leading not in named:
+        named = [*named[:2], leading]  # F133: the option she will recommend is always among the options said
     parts = [option_line(o, currency) for o in named]
     if not any(re.match(r"(?i)^(wait|do nothing|hold|not now)", o.name) for o in named):
         parts.append(f"{WAIT_OPTION}, or do nothing: no new cost, runway unchanged")

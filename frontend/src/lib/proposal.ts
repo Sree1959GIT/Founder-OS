@@ -11,6 +11,14 @@ const plain = (name: string) => name.trim().toLowerCase().split(/\s+/).join(" ")
  * case and spacing. */
 export function proposedFrame(frame: DecisionFrame, later: RunView | RunView[] | null): DecisionFrame {
   const runs = Array.isArray(later) ? later : later ? [later] : [];
+  // F133 (8 Dec): one source of truth. Once the meeting has settled its leading option (the frame a memo is written
+  // from), that option is the one marked, whatever any memo of a later turn picked.
+  const settled = runs.find((r) => r.frame?.settled && r.frame.subject === frame.subject);
+  if (settled?.frame) {
+    const option = frame.options.find((o) => plain(o.name) === plain(settled.frame?.default_option ?? ""));
+    if (option) return option.name === frame.default_option ? frame : { ...frame, default_option: option.name };
+  }
+  if (frame.settled) return frame;
   for (const run of runs) {
     const chosen = run.frame ? "" : run.result?.memo?.chosen ?? "";
     const option = chosen ? frame.options.find((o) => plain(o.name) === plain(chosen)) : undefined;

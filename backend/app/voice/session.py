@@ -140,6 +140,7 @@ UNSURE = "I'm not sure I heard that right. If the words on screen are what you s
 APPROVAL_ASK = "This needs your approval. Say approve, or hold it."
 SHORT_ANSWER_WORDS = 4  # F128: fewer words than this is not an answer ("OK.")
 QUESTION_WAIT_S = 8.0  # §11.42: after "Do you agree with the findings…?" the room waits this long for the owner
+HELD_WAIT_S = 8.0  # F131: a held agenda resumes after the reply, or this long after an owner turn that produced none
 # §11.42: the agenda's own lines (kinds of boardroom.Line): an owner turn is answered before the next one of these
 AGENDA_KINDS = frozenset(
     ("open", "call", "report", "follow_up", "follow_answer", "give", "challenge", "reply", "note", "phase", "add",
@@ -442,6 +443,8 @@ class VoiceSession:
         turn = isinstance(message, dict) and message.get("type") == "turn"
         if turn and (message.get("outcome") or {}).get("go_to") == "boardroom":  # type: ignore[union-attr]
             self.place = "boardroom"  # §11.25: the app moves there with this outcome
+        if turn:
+            message = self._with_seats(message)  # type: ignore[arg-type]
         try:
             await self.send(message)
         except Exception:  # the socket closed under us: the session ends with it
@@ -1396,16 +1399,69 @@ class VoiceSession:
             if not self._agenda_line(s, turn):
                 self._says.put_nowait(dataclasses.replace(s, epoch=self.epoch))
 
+    def _with_seats(self, message: dict[str, Any]) -> dict[str, Any]:
+        """F134 (8 Dec): every outcome sent to the screen says who is seated. One that says nothing (a face tapped, an
+        offer answered, a recovery) would show the full roster of 11; in a meeting it carries the floor's roster."""
+        outcome = message.get("outcome")
+        if not isinstance(outcome, dict) or outcome.get("seats") is not None:
+            return message
+        if outcome.get("meeting") in ("closed", "kept"):
+            return message  # the team has left the table
+        seats = self.manager.session(self.session_id).floor.seats()
+        if seats is None:
+            return message
+        return {**message, "outcome": {**outcome, "seats": seats}}
+
+    async def _after_owner_turns(self, limit_s: float = 15.0) -> None:
+        """F132: waits until the owner's current turn has its reply under way (its first line heard), or has nothing
+        to say. Bounded: a notice is never held back for long."""
+        waited = 0.0
+        while waited < limit_s:
+            turn = self.current_turn
+            if turn is None or turn.first_audio_ms is not None:
+                return
+            if self._turns_running == 0 and not self._turn_says(turn):
+                return
+            await asyncio.sleep(0.05)
+            waited += 0.05
+
+    async def _notice_after_reply(self, text: str, run_id: str | None) -> None:
+        await asyncio.sleep(0)
+        await self._after_owner_turns()
+        await self._answers_idle.wait()  # after the short answer, never over it
+        await self._say("conversation", text, run_id, None, keep=True)
+
+    def _turn_says(self, turn: TurnMetric) -> bool:
+        """A line of this turn's reply (not an agenda line tagged with it) is still waiting to be said."""
+        queued = list(self._says._queue)  # type: ignore[attr-defined]
+        current = [self._current] if self._current is not None else []
+        return any(s.turn is turn and s.kind not in AGENDA_KINDS for s in [*queued, *current])
+
     async def _resume_after(self, turn: TurnMetric) -> None:
         """§11.42: the agenda resumes once the owner's turn has been answered (its reply said), if the floor is with
-        the Advisor; with an agent it waits for "back to the Advisor" (§11.5). Closing or closed: it is over."""
+        the Advisor; with an agent the owner asked for it waits for "back to the Advisor" (§11.5). Closing or closed:
+        it is over. F131 (8 Dec): nothing waits for ever. A turn that produces no reply within `HELD_WAIT_S` (a slow
+        model, a run that never answers, a hand-over the owner did not ask for) lets the agenda resume then."""
         await asyncio.sleep(0)
-        await self._idle_after_turn(turn, limit_s=60.0)
+        started = self.clock()
+        replied = False
+        while self.clock() - started < HELD_WAIT_S:
+            if turn.first_audio_ms is not None or self._turn_says(turn):
+                replied = True
+                break
+            quiet = self._answers_idle.is_set() and not self.speaking() and self._says.empty()
+            if self._turns_running == 0 and quiet and self.clock() - started > 0.5:
+                break  # the turn is done and said nothing: nothing to wait for
+            await asyncio.sleep(0.05)
+        if replied:
+            await self._idle_after_turn(turn, limit_s=60.0)
         if self.current_turn is not turn or not self._agenda_held:
             return  # a newer turn owns the agenda now
         floor = self.manager.session(self.session_id).floor
-        if floor.talking_to not in (None, "advisor") and not floor.handed:
-            return
+        if floor.talking_to not in (None, "advisor") and not floor.handed and replied:
+            return  # the owner chose to talk with one agent: the agenda waits for "back to the Advisor" (§11.5)
+        if floor.talking_to not in (None, "advisor"):
+            floor.back()  # F131: a hand-over that gave no answer ends; the Advisor takes the agenda on
         self._resume_agenda()
 
     def _before_reply(self, item: _Say) -> bool:
@@ -2454,7 +2510,12 @@ class VoiceSession:
                 text = str(event.data.get("text", ""))
                 await self._say("conversation", text, event.run_id, None, keep=True, first=True, script=True)
                 continue
-            if kind in ("explore_question", "focus", "time", "resume", "limit"):  # §11.39: at the next pause
+            if kind == "limit":
+                # F132: a model notice follows her answer to the owner, never leads it (its own task: the lane's
+                # other events are never held up behind it)
+                self._spawn(self._notice_after_reply(str(event.data.get("text", "")), event.run_id))
+                continue
+            if kind in ("explore_question", "focus", "time", "resume"):  # §11.39: at the next pause
                 await self._answers_idle.wait()  # after the short answer, never over it
                 await self._say("conversation", str(event.data.get("text", "")), event.run_id, None, keep=True)
                 continue

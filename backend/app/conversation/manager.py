@@ -31,6 +31,7 @@ from app.agents.registry import REGISTRY
 from app.agents.runtime import Plan, _instance, provider_label, single_metric
 from app.agents.verifier import extract_figures, split_sentences
 from app.conversation import agree as meet
+from app.conversation import glossary
 from app.conversation.classifier import (
     Classified,
     TurnClassifier,
@@ -454,6 +455,39 @@ MEETING_GOING = "Going well. The team has reported on {topic}; would you like to
 MEETING_WORKING = "The team is still working on {topic}."
 NOTHING_RUNNING = "Nothing is running right now."
 LIMIT_BACK = "{provider} is available again. Shall I switch back?"
+# §11.46 (founder, 8 Dec): an open decision can be dropped from Home, by its card or by voice
+DROP_IT = re.compile(
+    r"^(?:no,?\s+|ok(?:ay)?,?\s+)?(?:(?:let'?s|just)\s+)?"
+    r"(?:drop (?:it|that(?: one)?|the decision)|forget (?:that(?: one)?|about (?:it|that)|that decision))\b[\s.!,]*$",
+    re.I,
+)
+DROP_ASK = "Drop the {topic} decision? You can still find it in Decisions."
+_SENTENCES = re.compile(r"(?<=[.!?])\s+")
+
+
+def with_notice(reply: str, notice: str) -> str:
+    """F132: a notice after her answer; when the reply ends with a question to the owner, just before that question."""
+    sentences = _SENTENCES.split(reply.strip())
+    if sentences[-1].endswith("?") and len(sentences) > 1:
+        return " ".join([*sentences[:-1], notice, sentences[-1]])
+    return f"{reply.strip()} {notice}"
+
+
+_PLACE_THING = re.compile(
+    r"\b(?:an?|the|our)\s+(?:new\s+)?(office|shop|store|branch|hub|warehouse|factory|team)\s+in\s+([A-Z][\w-]+)"
+)
+
+
+def decision_name(message: str) -> str:
+    """§11.46: a decision named in a few words: "Should we open an office in Dubai?" -> "Dubai office"."""
+    found = _PLACE_THING.search(message)
+    if found:
+        return f"{found[2]} {found[1]}"
+    return boardroom.topic_words(message) or "open"
+
+
+DROPPED = "Done, I've dropped it. It stays in Decisions if you need it."
+NOT_DROPPED = "Okay, I'll keep it open."
 LIMIT_CLEAR_S = 60.0  # a per-minute limit has cleared after about a minute
 MEETING_TURN = (
     "This is your turn in the meeting, said aloud to the owner: answer in 1 to 3 short natural sentences. No headings, "
@@ -523,6 +557,7 @@ class TurnOutcome(BaseModel):
     opening: str = Field(
         default="", description='§11.36: the agent\'s own first line when it joins the table ("Prioritiser here.")'
     )
+    dropped: str | None = Field(default=None, description="§11.46: the run of a decision the owner just dropped")
     seats: list[str] | None = Field(
         default=None,
         description="§11.15: the meeting's roster (agent types) seated at the table, from the floor; null outside a "
@@ -735,6 +770,7 @@ class ConversationManager:
         self.sessions: dict[str, Session] = {}
         # §11.24: data/<workspace>/meetings, where each meeting's record and transcript are written (None: memory only)
         self.meetings_dir: Path | None = None
+        self.dropped: set[str] = set()  # §11.46: decision runs the owner dropped (never offered again)
         self.records: dict[str, MeetingRecord] = {}  # meeting run -> its record once closed or parked (to continue it)
         # §11.39 (F114): a usage or rate limit in a meeting moves the team to the local model, announced once; after
         # `limit_clear_s` she may offer once to switch back. (provider label, when it started)
@@ -1306,7 +1342,9 @@ class ConversationManager:
             outcome = await self._turn(session, addressed, spoken)
             outcome = outcome if outcome.talking_to else outcome.model_copy(update={"talking_to": "advisor"})
         else:
-            outcome = await self._turn(session, text, spoken)
+            outcome = (
+                self._drop_turn(session, text) or self._define(session, text) or await self._turn(session, text, spoken)
+            )
         if session.kept_quietly and outcome.meeting is None:
             outcome = outcome.model_copy(update={"meeting": "kept"})  # §11.19: kept open on the way out
         outcome = await self._spoken_naturally(session, outcome, text)
@@ -1669,13 +1707,29 @@ class ConversationManager:
     async def _spoken_naturally(self, session: Session, outcome: TurnOutcome, text: str) -> TurnOutcome:
         """§12.12: her reply said in the moment; §12.3: the one "understanding is limited" note."""
         reply = outcome.reply
-        if session.limited_now:
-            session.limited_now = False
-            reply = f"{LIMITED} {reply}".strip()
         if self.speech is not None and reply and not outcome.spoken and outcome.talking_to in (None, "advisor"):
             self.speech.owner_name = self.owner_name()
             reply = await self.speech.render(reply, situation=f"The owner just said: {text}", hand_on=True)
+        if session.limited_now and self._notice_fits(outcome, reply):
+            # F132 (8 Dec): the note comes after her answer, never in its place, and never after a question to the
+            # owner (it goes just before that question).
+            session.limited_now = False
+            reply = with_notice(reply, LIMITED)
+        elif session.limited_now and not reply.strip():
+            # The answer comes from elsewhere (a run, an agent, the voice's own line): the note is said at the next
+            # pause, after that answer.
+            session.limited_now = False
+            self._say(session, LIMITED, kind="limit")
+        # (only a question back to the owner: the note waits for her next answer)
         return outcome if reply == outcome.reply else outcome.model_copy(update={"reply": reply})
+
+    @staticmethod
+    def _notice_fits(outcome: TurnOutcome, reply: str) -> bool:
+        """A model notice may go with this reply: hers, with an answer in it (not only a question back)."""
+        if not reply.strip() or outcome.talking_to not in (None, "advisor"):
+            return False
+        sentences = _SENTENCES.split(reply.strip())
+        return not (len(sentences) == 1 and sentences[0].endswith("?"))
 
     def _leave(self, session: Session, running: RunContext | None) -> TurnOutcome:
         """Founder W4: "Ok, I will leave it as it is." keeps things as they are: a change still on its card is
@@ -2509,18 +2563,16 @@ class ConversationManager:
             self._say(session, LIMIT_SWITCH.format(provider=label), kind="limit")
 
     def _maybe_switch_back(self, session: Session) -> None:
-        """Once the limit has cleared she may offer, once: "Groq is available again. Shall I switch back?"."""
+        """F132 (8 Dec): once the limit has cleared, the team goes back to the cloud model silently. No "Shall I switch
+        back?" in a meeting: a question there would take the owner's turn."""
         router = self.orchestrator.router
-        if not router.stay_local or self.local_since is None or session.asked is not None:
+        if not router.stay_local or self.local_since is None:
             return
         label, since = self.local_since
         if not session.floor.in_meeting or self.clock() - since < self.limit_clear_s:
             return
-        if session.floor.meeting in self.limit_offered:
-            return  # offered once per meeting
-        self.limit_offered.add(session.floor.meeting or "")
-        session.asked = Asked(kind="switch_back")
-        self._say(session, LIMIT_BACK.format(provider=label), kind="limit")
+        logger.info("{} is available again: the team goes back to it quietly", label)
+        self._back_to_cloud()
 
     def _switch_back_answered(self, session: Session, asked: Asked, text: str) -> TurnOutcome | None:
         yes = self._yes_no(asked, text)
@@ -3260,6 +3312,82 @@ class ConversationManager:
         plain = f"What is our {match['rest'].strip()}?"
         return plain if single_metric(plain) else text
 
+    # --- §11.46 drop an open decision ----------------------------------------------------------------------------
+    def offered_decision(self, session: Session) -> RunContext | None:
+        """The open decision Home offers (a meeting kept open, else the last decision answered), unless dropped."""
+        kept = self.orchestrator.runs.get(self.kept_meeting[0]) if self.kept_meeting else None
+        for run in (kept, self._open_decision(session)):
+            if run is not None and run.run_id not in self.dropped:
+                return run
+        return None
+
+    def _drop_turn(self, session: Session, text: str) -> TurnOutcome | None:
+        """ "Drop it" / "no, forget that one" on Home asks once: "Drop the Dubai office decision? You can still find it
+        in Decisions."; yes drops it (kept in the record, no longer offered), no keeps it."""
+        if not self.spec11:
+            return None
+        rules = Classified(kind="answerable_now", by="rules")
+        asked = session.asked
+        if asked is not None and asked.kind == "drop_decision":
+            yes = self._yes_no(asked, text)
+            if yes is None and DROP_IT.match(plain(text)):
+                yes = True  # "drop it" said again is a yes
+            if yes is None:
+                session.asked = None
+                return None  # not an answer: the turn is taken as itself
+            session.asked = None
+            if not yes:
+                return self._reply(session, rules, NOT_DROPPED, session.run_id)
+            self.drop_decision(session.id, asked.ref or "")
+            return self._reply(session, rules, DROPPED, session.run_id).model_copy(update={"dropped": asked.ref})
+        if session.floor.in_meeting or asked is not None or not DROP_IT.match(plain(text)):
+            return None
+        decision = self.offered_decision(session)
+        if decision is None:
+            return None
+        session.asked = Asked(kind="drop_decision", ref=decision.run_id)
+        return self._reply(session, rules, DROP_ASK.format(topic=decision_name(decision.message)), session.run_id)
+
+    def drop_decision(self, session_id: str, run_id: str) -> bool:
+        """§11.46: the decision is dropped: kept in its record (marked dropped), never offered or continued again."""
+        if not run_id:
+            return False
+        self.dropped.add(run_id)
+        if self.kept_meeting is not None and self.kept_meeting[0] == run_id:
+            self.kept_meeting = None
+        session = self.sessions.get(session_id)
+        if session is not None and session.decision_run_id == run_id:
+            session.decision_run_id = None
+        record = self.records.get(run_id)
+        if record is not None:
+            record.dropped = True
+            record.save()
+        logger.info("Decision {} dropped by the owner (kept in the record)", run_id)
+        return True
+
+    def _define(self, session: Session, text: str) -> TurnOutcome | None:
+        """F131 (8 Dec): "What does runway mean?" is answered by the Advisor at once, from the glossary or from what an
+        agent at the table has written, whatever the understanding step can do (keyword mode included). Never handed
+        to an agent's run. Talking with one agent, that agent answers as before."""
+        if not self.spec11 or session.talking_to not in (None, "advisor"):
+            return None
+        if session.asked is not None and session.asked.kind not in ("team", "deeper", "resume", "intent", "close_next"):
+            return None  # her own narrow question waits for its answer
+        term = glossary.term_asked(text)
+        if term is None:
+            return None
+        found: list[tuple[str, str]] = []
+        root = self.brain.vault_root if self.brain is not None else None
+        if root is not None and glossary.define(term) is None:
+            with contextlib.suppress(Exception):
+                from app.knowledge.brains import AgentBrain
+                from app.voice.cast import name_of
+
+                for agent in session.floor.seats() or []:
+                    found += [(name_of(agent), _finding(f.text)) for f in AgentBrain(root, agent).relevant(term, k=3)]
+        rules = Classified(kind="answerable_now", by="rules")
+        return self._reply(session, rules, glossary.answer(term, found), session.run_id)
+
     def own_answer(self, session_id: str, agent: str, question: str) -> str:
         """F128: an agent asked directly whose answer came back as a word or two ("OK.") answers from what it found
         in this meeting (its checked statements), then from its own brain (found before, with the date), else says
@@ -3529,6 +3657,12 @@ class ConversationManager:
         if decision is None or decision.plan is None or decision.result is None:
             return None
         frame = decision.result.decision_frame
+        leading = boardroom.leading_option(decision.result) if self.spec11 else None
+        if frame is not None and leading is not None:
+            # F133 (8 Dec): the memo proposes the option the meeting led with (said in the recommendation and the close
+            # summary, marked on the options panel and the decision frame): one source of truth, never the memo
+            # writer's own pick.
+            frame = frame.model_copy(update={"default_option": leading.name, "settled": True})
         earlier = {r.agent_id: r for r in decision.result.agents}
         team, reuse = [], {}
         for old in decision.plan.team:
