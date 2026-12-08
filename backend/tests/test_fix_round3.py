@@ -68,6 +68,32 @@ async def test_f131_f132_a_definition_mid_findings_after_the_switch_is_answered_
 
 
 @pytest.mark.parametrize("policy", POLICIES)
+async def test_f131_a_question_during_the_findings_is_not_the_answer_to_do_you_agree(finance: Any, policy: str) -> None:
+    """Found by the f131 simulator script: the agenda goes out ahead of its audio, so "Do you agree with the
+    findings…?" was already sent (not yet heard) when the owner asked about runway mid-findings. The floor took the
+    turn as the answer to it and said the options over the rest of the round. Now the turn is answered as itself, the
+    round goes on, and the options come only after the question has been asked again."""
+    session, wire, _manager, _voices = golden(finance, policy)
+    session.tts.ms_per_word = 150.0  # the agenda is still being heard when the owner speaks
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await to_findings(session, wire)
+        await said_after(wire, 0, lambda t: t == boardroom.CONCUR_ASK, 60)  # sent ahead…
+        assert session.speaking_until > session.clock() + 2  # …and not heard yet
+        mark = len(texts(wire))
+        await say(session, "Hang on. What does runway mean?")
+        await wait_for(lambda: boardroom.CONCUR_ASK in texts(wire)[mark:], 60)  # asked again, after the round
+        after = texts(wire)[mark:]
+        concur = after.index(boardroom.CONCUR_ASK)
+        assert after[0].startswith("Runway is how many months"), after[:3]
+        assert not any(t.startswith("The options.") for t in after[:concur]), after[: concur + 1]
+        assert boardroom.DECIDE_ASK not in after[:concur]
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize("policy", POLICIES)
 async def test_f131_a_held_agenda_resumes_when_the_turn_produces_no_reply(finance: Any, policy: str) -> None:
     """Nothing waits for ever: an owner turn mid-findings that produces no reply at all (a run that never answers)
     lets the held agenda resume after 8 s."""
