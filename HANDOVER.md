@@ -20,7 +20,7 @@ Spec: `docs/design/M7H_LITE.md` (AGREED, founder 8 Dec). Tests: `backend/tests/t
 - [x] F137: no second greeting in generated speech; the owner's name at most once every 8 lines.
 - [x] Frontend: Settings → AI model list (`ModelListCard.tsx`: add row, table with drag and up/down, status, on/off, delete, Local last, Local only, mode). It replaces the single-key card in Settings; vitest `modelList.test.tsx` (6), Playwright `ai-model.spec.ts` rewritten for the list.
 - [x] Fails before (fca2db2 worktree, 8 Dec, with the one new constant `RESUMING` inlined as text): 20 of the 21 tests in `test_fix_round4.py` fail there (F135 ×6, F136 ×10, F137, F138, item 7 ×2). The one that passes is the guard "keywords only when no model answers" (already true before; it is kept so F138 cannot overshoot). `test_m7h_lite.py` cannot even load on fca2db2 (no `app.llm.model_list`): all 22 fail.
-- [x] Full suites here: backend 2239 passed, 1 skipped; ruff check and format clean; frontend lint, tsc, 198 vitest and build pass; Playwright 23 passed; `intent_eval --fake-qwen` 68/68; `meeting_sim --fake --strict --script all`: see below. CI: see the PR.
+- [x] Full suites here: backend 2239 passed, 1 skipped; ruff check and format clean; frontend lint, tsc, 198 vitest and build pass; Playwright 23 passed; `intent_eval --fake-qwen` 68/68; `meeting_sim --fake --strict --script all`: 13 meetings, every count 0. CI: see the PR.
 
 ### Windows checklist (fix round 4 + M7h-lite, on this PR's head)
 1. `run.bat`. Settings → AI model. **Expected:** your Groq key from before is row 1 (Groq · its model · `•••` and the last 3 characters · Ready), and "Local (Qwen on our server)" is the last row with "no key".
