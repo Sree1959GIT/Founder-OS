@@ -482,6 +482,12 @@ Plan (brief `docs/design/M7G2_BRIEF.md` §M7g-2a only; M7g-2b not started):
 - **Known limits:** Quick/Thorough does nothing yet (M7g); tapping a face does not route the question to that agent yet (M7g); Reject is on screen only; a spoken or typed "stop" still stops the team (accepted in M5/M6); phones need HTTPS for the mic (M7d).
 
 ## Founder feedback (open items only; resolved history in the archive)
+### Founder test on fca2db2 (8 Dec): fix round 4 for M7g-2b, PR #22 (build M7h-lite too: `docs/design/M7H_LITE.md`)
+- **F135:** after her answer to "Hang on. What does runway mean?" the agenda never resumed (Devil's Advocate was presenting); "Go on" got only the "simpler understanding" notice. The held agenda always resumes after her answer, after "go on / carry on / continue with the team", or after 8 s of silence.
+- **F136:** in keyword mode "Yep" got "Yes to what?" and "continue our discussion with the team" (4 wordings) got "Sorry, I missed that". Keyword mode must understand resume phrases and "what were we discussing".
+- **F137:** two greetings ("Good evening, Shreedhar" and "Hey Shreedhar"); the name used too often. One greeting; the name rarely.
+- **F138 (= M7h-lite items 5, 6, 9):** when the cloud is limited, understanding uses Local with the same context, never keywords.
+
 ### Founder test on 8bf629b (8 Dec): fix round 3 for M7g-2b, PR #22 (Groq hit its limit and fell back to local qwen3:8b mid-meeting; build MEETING_SPEC §11.46 only)
 - **F131:** in the findings round, "Hang on. What does runway mean?" paused the agenda, but the turn got no answer, only "Just so you know, I'm on simpler understanding for a moment…" and "Groq is available again. Shall I switch back?". The held agenda never resumed (no "Do you agree with the findings…?", silence for ever). (a) Every owner turn gets an answer, also when the router is in keyword mode ("what does X mean" from the glossary or the agents' brains). (b) A held agenda always resumes after the reply, or after 8 s if none is produced. Nothing waits for ever.
 - **F132:** model notices took the turn again (F121 pattern, new notices). A notice comes after her answer, never instead of it. When Groq is back, switch back silently: no "Shall I switch back?" in a meeting.
@@ -555,6 +561,9 @@ Once a brief is locked, new founder ideas go here unless they block the gate.
 - (M7g-3) Short interjections.
 - (M7g-3) Quick/Thorough with a time estimate.
 - (M7g-3) Geopolitical Analyst.
+
+## Decisions made (M7h-lite, 2026-12-08)
+- M7h-lite is built on PR #22 before the M7g-2b gate closes (founder, 8 Dec). Spec: `docs/design/M7H_LITE.md`.
 
 ## Decisions made (MEETING_SPEC §12, 2026-12-06 evening)
 - 2026-12-06: owner turns are understood by an LLM intent router (MEETING_SPEC §12); keyword matching stays only as the fallback and for safety commands; WeKnora deferred, retrieval behind one interface. Founder decision.
