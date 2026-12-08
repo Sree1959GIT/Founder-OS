@@ -22,11 +22,20 @@ export function PrivacyBadge({ health }: { health: HealthState }) {
     );
   }
   // Founder F6: the verified AI model card choice is what the deep-work agents use: say which.
-  const aiModel = cloud?.info["ai_model"] as { text?: string } | null | undefined;
+  // F142: while the cloud rows are only cooling, the model in use is named ("Qwen for now · Groq back at 14:05").
+  const aiModel = cloud?.info["ai_model"] as
+    | { text?: string; cooling?: boolean }
+    | null
+    | undefined;
+  const text = aiModel?.text
+    ? aiModel.cooling
+      ? aiModel.text
+      : `Cloud: ${aiModel.text}`
+    : "Local · cloud on approval";
   return (
     <Badge variant="signal" data-testid="privacy-cloud">
       <Cloud aria-hidden="true" className="h-3 w-3" />
-      {aiModel?.text ? `Cloud: ${aiModel.text}` : "Local · cloud on approval"}
+      {text}
     </Badge>
   );
 }

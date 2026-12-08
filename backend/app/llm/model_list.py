@@ -101,8 +101,11 @@ class ModelListStore:
             key_last3=("•••" + old.key_last4[-3:]) if len(old.key_last4) >= 3 else "•••",
             verified_at=old.verified_at,
             added_at=old.saved_at,
+            # F142 (8 Dec): a key the old card had parked on Qwen comes in switched off on its row, where it shows,
+            # never as "Local only" the member did not tick.
+            enabled=old.active,
         )
-        return ModelListData(rows=[row], local_only=not old.active)
+        return ModelListData(rows=[row], local_only=False)
 
     def save(self, data: ModelListData) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -20,7 +21,7 @@ from app.agents.setup import build_decisions
 from app.config import DeepProvider, Settings
 from app.llm.ai_model import CONSERVATIVE_PRICE, AIModelStore, SecretBox, build_provider, preset_for
 from app.llm.base import LLMProvider
-from app.llm.model_list import ModelListStore, build_pool
+from app.llm.model_list import ModelListData, ModelListStore, ModelPool, build_pool
 from app.llm.router import build_cloud_provider, build_routes
 
 router = APIRouter(tags=["settings"])
@@ -73,6 +74,11 @@ def _apply(app: Any, settings: Settings, choices: dict[str, Any]) -> Settings:
     update = {**choices}
     if "deep_provider" in update:
         update["deep_provider"] = DeepProvider(update["deep_provider"])
+    listed = ModelListStore(settings.workspace_data_dir()).load()
+    if listed.rows:
+        # F142 (8 Dec): with a list of models, its "Local only" switch is the one switch for cloud (the old "Allow
+        # cloud agents" choice, or a key parked on Qwen on the M7a card, no longer says "Local only" on its own).
+        update["cloud_allowed"] = not listed.local_only
     effective = settings.model_copy(update=update)
     orchestrator = app.state.orchestrator
     llm = orchestrator.router
@@ -143,11 +149,52 @@ def ai_model_provider(settings: Settings) -> tuple[bool, LLMProvider | None]:
         return True, None
 
 
-def ai_model_in_use(settings: Settings) -> dict[str, Any] | None:
+def _listed_in_use(data: ModelListData, pool: ModelPool | None) -> dict[str, Any] | None:
+    """F142: what the header and Home name, from the list. None means Local only: the switch is on, or no cloud row
+    is usable (all off or with a failed key). While the usable rows are only cooling, Qwen answers for now and the
+    first row's return time is named, never "Local only"."""
+    if data.local_only:
+        return None
+    rows = [r for r in data.rows if r.enabled]
+    if pool is not None:
+        status = {r.id: pool.status(r) for r in rows}
+        ready = [r for r in rows if status[r.id] == "ready"]
+        waiting = [r for r in rows if status[r.id] in ("cooling", "pending")]
+    else:
+        ready, waiting = rows, []
+    if ready:
+        row = ready[0]
+        label = _label_of(row.preset)
+        return {"preset": row.preset, "label": label, "model": row.model, "text": f"{label} · {row.model}"}
+    if waiting:
+        row = waiting[0]
+        state = pool.state(row.id) if pool is not None else None
+        back = (
+            datetime.fromtimestamp(state.cooling_until).strftime("%H:%M")
+            if state is not None and state.cooling_until
+            else ""
+        )
+        label = _label_of(row.preset)
+        text = f"Qwen for now · {label} back at {back}" if back else f"Qwen for now · {label} not checked yet"
+        return {"preset": "qwen_local", "label": "Qwen", "model": row.model, "text": text, "cooling": True}
+    return None
+
+
+def _label_of(preset_id: str) -> str:
+    try:
+        return preset_for(preset_id).label
+    except ValueError:
+        return preset_id
+
+
+def ai_model_in_use(settings: Settings, pool: ModelPool | None = None) -> dict[str, Any] | None:
     """Founder F6: the verified AI model card choice in use for the deep-work agents, or None (Qwen / `.env`).
 
     The top bar, the Cloud section and "Default" in Provider per agent show this, e.g. "Gemini · gemini-3.8-flash
-    (from AI model)", instead of the `.env` providers' "no key"."""
+    (from AI model)", instead of the `.env` providers' "no key". M7h-lite (F142): with a list of models, the list."""
+    listed = ModelListStore(settings.workspace_data_dir()).load()
+    if listed.rows:
+        return _listed_in_use(listed, pool)
     choice = AIModelStore(settings.workspace_data_dir()).load()
     if choice is None or not choice.active or not choice.has_key or choice.verified_at is None:
         return None
@@ -165,14 +212,16 @@ def ai_model_in_use(settings: Settings) -> dict[str, Any] | None:
     }
 
 
-def cloud_usable(settings: Settings) -> bool:
+def cloud_usable(settings: Settings, pool: ModelPool | None = None) -> bool:
     """A key that can be used: a verified AI model card key, or a `.env` provider key while the card was never used.
 
     Founder F4b: once the card has a choice (Qwen, or a removed key) the router no longer uses `.env` keys, so they
     cannot make cloud work either."""
+    listed = ModelListStore(settings.workspace_data_dir()).load()
+    if listed.rows:  # M7h-lite (F142): a row that is on, not refused, whatever the Local only switch says
+        states = pool.states if pool is not None else {}
+        return any(r.enabled and not (states.get(r.id) and states[r.id].failed) for r in listed.rows)
     if ai_model_in_use(settings) is not None:
-        return True
-    if ModelListStore(settings.workspace_data_dir()).load().rows:  # M7h-lite: a validated model in the list
         return True
     if AIModelStore(settings.workspace_data_dir()).load() is not None:
         return False
@@ -227,8 +276,8 @@ def _view(request: Request) -> dict[str, Any]:
             for spec in REGISTRY.values()
         ],
         "spend": ledger,
-        "ai_model": ai_model_in_use(settings),
-        "cloud_usable": cloud_usable(settings),
+        "ai_model": ai_model_in_use(settings, llm.pool),
+        "cloud_usable": cloud_usable(settings, llm.pool),
         "member_currency": settings.member_currency,
         # Founder F12: the member's currency and today's rate (US dollars when there is none). The cap stays in USD.
         "fx": fx.info(settings.member_currency) if fx is not None else _usd_info(settings.member_currency),
@@ -248,5 +297,11 @@ async def update_settings(body: SettingsUpdate, request: Request) -> dict[str, A
         raise HTTPException(
             422, "Test and save a key in the AI model card first: only a key that passed its test can turn cloud on."
         )
+    if body.cloud_allowed is not None:
+        store = ModelListStore(_current(request).workspace_data_dir())
+        listed = store.load()
+        if listed.rows and listed.local_only == body.cloud_allowed:
+            listed.local_only = not body.cloud_allowed  # F142: "Allow cloud agents" and "Local only" are one switch
+            store.save(listed)
     save_choices(request.app, body.model_dump(mode="json", exclude_none=True))
     return _view(request)
