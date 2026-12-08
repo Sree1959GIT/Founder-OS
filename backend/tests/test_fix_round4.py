@@ -57,6 +57,8 @@ async def test_f135_go_on_resumes_the_held_agenda(finance: Any, policy: str) -> 
     try:
         await say(session, "I want to speak to the Devil's Advocate")
         await wait_for(lambda: session._agenda_held, 20)
+        # The hold is set before the hand-over line goes out; on a slow runner (Windows CI) it lands later.
+        await wait_for(lambda: any("hand over" in t for t in texts(wire)), 20)
         mark = len(texts(wire))
         await say(session, "Go on")
         await wait_for(lambda: boardroom.CONCUR_ASK in texts(wire)[mark:], 30)
