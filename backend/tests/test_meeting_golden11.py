@@ -234,6 +234,11 @@ async def test_g17_look_into_something_first_then_the_options(finance: Any, poli
         await asyncio.sleep(0.05)
         await agreed(session, wire)
         await said_after(wire, 0, lambda t: t == boardroom.CONCUR_ASK, 30)
+        # The owner answers once the question has been heard (fix round 3: the fake voice sends the agenda ahead;
+        # a turn while it is still being heard is a question during the findings, not the answer to this one).
+        ahead = max(0.0, session.speaking_until - session.clock()) + 1.0
+        real = session.clock
+        session.clock = lambda: real() + ahead
         mark = len(texts(wire))
         await say(session, "What is our runway?")  # "should we look into something?": the owner's point first
         await said_after(wire, mark, lambda t: t == boardroom.DECIDE_ASK, 60)

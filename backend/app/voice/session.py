@@ -1394,11 +1394,12 @@ class VoiceSession:
         answered, the findings go on, and the question is asked (and waited for) when it is heard (`_take_turn`)."""
         self._concur_unheard = None
         floor = self.manager.session(self.session_id).floor
-        for s in kept:
+        for i, s in enumerate(kept):
             if s.text != boardroom.CONCUR_ASK or floor.waiting != (s.run_id, "concur"):
                 continue
-            if self._concur_heard_at.get(s.run_id or "", 0.0) > self.clock():
-                self._concur_unheard = s.run_id
+            findings_ahead = any(k.kind in ("call", "report") and k.run_id == s.run_id for k in kept[:i])
+            if findings_ahead and self._concur_heard_at.get(s.run_id or "", 0.0) > self.clock():
+                self._concur_unheard = s.run_id  # the owner spoke during the findings, not to the question
 
     def _agenda_line(self, s: _Say, turn: TurnMetric | None = None) -> bool:
         """A line of the meeting's agenda (not the reply to this turn)."""
