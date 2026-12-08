@@ -776,6 +776,7 @@ class ConversationManager:
         # `limit_clear_s` she may offer once to switch back. (provider label, when it started)
         self.local_since: tuple[str, float] | None = None
         self.limit_clear_s = LIMIT_CLEAR_S
+        self.dev_fault = False  # the simulator's "the next owner turn fails inside" (fake models only)
         self._own_said: dict[tuple[str, str], set[str]] = {}  # F128: findings an agent has given as its own answer
         self.limit_announced: set[str] = set()  # meetings told of the switch (once each)
         self.limit_offered: set[str] = set()  # meetings offered the switch back (once each)
@@ -1319,6 +1320,9 @@ class ConversationManager:
                                reply=self.RECOVERY, run_id=session.run_id)  # fmt: skip
 
     async def _owner_turn(self, session: Session, text: str, spoken: bool) -> TurnOutcome:
+        if self.dev_fault:
+            self.dev_fault = False
+            raise RuntimeError("simulated fault (dev_fail_turn)")
         if self.orchestrator.router.stay_local and not any(s.floor.in_meeting for s in self.sessions.values()):
             self._back_to_cloud()  # §11.39: the local switch was for that meeting only
         if self.spec11 and talk_target(text) is None:
@@ -2561,6 +2565,26 @@ class ConversationManager:
                 continue  # once per meeting: after a switch back, a new limit moves the team back quietly
             self.limit_announced.add(session.floor.meeting or "")
             self._say(session, LIMIT_SWITCH.format(provider=label), kind="limit")
+
+    def dev_fail_turn(self) -> bool:
+        """The simulator's "the next owner turn fails inside" (fix round 3, F134: the recovery outcome keeps the agreed
+        seats). Only with fake models."""
+        if getattr(self.orchestrator.router.local, "name", "") != "fake":
+            return False
+        self.dev_fault = True
+        return True
+
+    def dev_usage_limit(self, session_id: str, provider: str, clear_s: float | None = None) -> bool:
+        """The simulator's "Groq hit its limit now" (fix round 3, F131): only with fake models. The team moves to the
+        local model as on a real limit, understanding is limited from here on, and the limit clears after `clear_s`."""
+        if getattr(self.orchestrator.router.local, "name", "") != "fake":
+            return False
+        session = self.session(session_id)
+        if clear_s is not None:
+            self.limit_clear_s = clear_s
+        session.limited_said = False  # the understanding step ran on the cloud model: it is limited now
+        self._usage_limit(provider)
+        return True
 
     def _maybe_switch_back(self, session: Session) -> None:
         """F132 (8 Dec): once the limit has cleared, the team goes back to the cloud model silently. No "Shall I switch

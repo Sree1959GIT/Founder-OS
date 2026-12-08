@@ -109,6 +109,17 @@ GREETING_ONLY = re.compile(
     r"server|key, which is paid",
     re.I,
 )  # §11.38 (F130): not a reply to the owner's question
+# Fix round 3 (founder test 8 Dec on 8bf629b): the model notices, which never stand in for her answer (F132)
+NOTICES = (
+    "Just so you know, I'm on simpler understanding",
+    "We're hitting the",
+    "is available again",
+    "Shall I switch back?",
+    "Everything runs locally on our server",
+)
+DEFINE_ASK = re.compile(r"\bwhat (?:does|do) (?:the (?:word|term) )?(?P<term>[\w' -]{2,40}?) mean\b", re.I)
+HELD_RESUME_S = 10.0  # F131: a held agenda goes on within this long after the owner's turn was answered
+FULL_ROSTER = 10  # F134: an outcome with no seats shows every advisor at the table
 ARRIVAL = re.compile(r"^[\w&' ]{2,30} here\.$|^Hi\. I'll ")  # "Prioritiser here." (§11.36)
 SHORT_ANSWER_WORDS = 4  # F128: an agent asked directly answers in a real sentence
 CARD_RUN = 6  # §11.41: a run of 6+ words of a card line spoken word for word
@@ -125,7 +136,9 @@ class Step:
     timeout: float = 240.0
     then: str = ""  # §11.30: said right after `say` with a short pause (two sentences, one turn after §11.28)
     at_once: bool = False  # §11.42: the next turn is said as soon as `until` is heard, while the agenda still runs
+    heard_first: bool = False  # with at_once: the next turn waits until `until` has been heard (it may queue behind)
     linger: float = 0.0  # seconds to keep listening after this step (a line said late, after the close, is caught)
+    before: dict[str, Any] | None = None  # a control message sent just before `say` (a face tapped, a usage limit)
 
 
 # §11.31: on Home she explores first (one question per turn) and confirms the real decision before the deeper look.
@@ -281,6 +294,36 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
         Step("Keep it open", "advisor", until=THANKS, timeout=300),
     ],
+    # --- fix round 3 (founder test on 8bf629b, 8 Dec): Groq hits its limit mid-findings and understanding falls
+    # back to the local model; the owner asks what a word means. F131: answered, then the agenda goes on. F132: no
+    # notice in place of the answer, no "Shall I switch back?". F134: a face tapped keeps the agreed seats.
+    "f131_runway_local": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until="what do we know?", timeout=900, at_once=True, heard_first=True),
+        Step(
+            "Hang on. What does runway mean?",
+            "advisor",
+            until=CONCUR,
+            timeout=120,
+            before={"type": "dev_usage_limit", "provider": "groq", "clear_s": 2.0},
+        ),
+        Step("I agree", "advisor", until=DECIDE, timeout=600),
+        Step("What about the rival firms?", "market_scout", before={"type": "talk_to", "agent": "market_scout"}),
+        Step("Back to the Advisor", "advisor"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300),
+    ],
+    # F134: a turn that fails inside in the findings round: the recovery keeps the agreed seats (on 8bf629b it sent
+    # none, and the table showed all 11)
+    "f134_seats_recovery": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("What about rent?", "advisor", until=DECIDE, timeout=300, before={"type": "dev_fail_turn"}),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300),
+    ],
     # F120: the local model restates a caveat in its own words ("Costs only; no new revenue is assumed"); it is said
     # once. (The fake model answers with that sentence, see SCRIPT_ENV.)
     "f120_caveat": [
@@ -337,7 +380,11 @@ def log_errors(log: Path) -> list[str]:
         text = log.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
-    return [line.strip()[:200] for line in text.splitlines() if any(e in line for e in LOG_ERRORS)]
+    return [
+        line.strip()[:200]
+        for line in text.splitlines()
+        if any(e in line for e in LOG_ERRORS) and "simulated fault" not in line  # a fault the script asked for
+    ]
 
 
 class Backend:
@@ -442,6 +489,8 @@ class Meeting:
     timeouts: list[str] = field(default_factory=list)
     meeting_open: list[tuple[int, int]] = field(default_factory=list)  # heard-index ranges while a meeting is open
     asked_agents: list[tuple[float, str]] = field(default_factory=list)  # (when, agent) a turn asked one agent
+    faults: int = 0  # owner turns the script made fail inside (dev_fail_turn): their recovery line is expected
+    seats: list[tuple[float, list[str] | None, str]] = field(default_factory=list)  # (when, outcome seats, go_to)
 
     def now(self) -> float:
         # perf_counter: on Windows `time.monotonic` ticks every ~15.6 ms, so a reply sent at once could share the
@@ -450,7 +499,7 @@ class Meeting:
 
     # the counts
     def recoveries(self) -> list[str]:
-        return [h.text for h in self.said() if RECOVERY in h.text]
+        return [h.text for h in self.said() if RECOVERY in h.text][self.faults :]  # minus the faults asked for
 
     def loops(self) -> list[str]:
         out: list[str] = []
@@ -673,6 +722,128 @@ class Meeting:
                 out.append(h.text)
         return out
 
+    # --- fix round 3 (founder test on 8bf629b, 8 Dec) -------------------------------------------------------------
+    def _replies(self, n: int) -> list[Heard]:
+        """What was heard after owner turn n (sent after it, before the next turn), in the order it was heard."""
+        t = self.turns[n][0]
+        stop = self.turns[n + 1][0] if n + 1 < len(self.turns) else float("inf")
+        return sorted((h for h in self.said() if t <= h.got < stop), key=lambda h: h.at)
+
+    def _agenda_or_call(self, h: Heard) -> bool:
+        heard = self.said()
+        i = heard.index(h)
+        return (h.speaker == "advisor" and bool(AGENDA.search(h.text))) or self._called(heard, i)
+
+    def _answer(self, h: Heard, before: set[str]) -> bool:
+        """A line that answers the owner: not a notice, not the agenda, not an arrival, not a line said again."""
+        if h.text.startswith(NOTICES) or any(n in h.text for n in NOTICES[1:4]):
+            return False
+        if self._agenda_or_call(h) or ARRIVAL.search(h.text) or h.text.startswith(ACKS):
+            return False
+        return " ".join(h.text.lower().split()) not in before
+
+    def unanswered(self) -> list[str]:
+        """F131: every owner turn gets an answer of its own: a line that is not a model notice, not the agenda's next
+        line and not something said before the turn (a replayed finding is not an answer)."""
+        out = []
+        for n, (t, words) in enumerate(self.turns):
+            before = {" ".join(h.text.lower().split()) for h in self.said() if h.got < t}
+            replies = self._replies(n)
+            if not replies:
+                continue  # nothing at all is counted by silences and timeouts
+            last = [h for h in self.said() if h.got < t and h.speaker == "advisor"]
+            if last and last[-1].text.endswith(OWNER_QUESTIONS):
+                continue  # her question answered by the owner: the agenda's next step is the answer
+            asked = DEFINE_ASK.search(words)
+            if asked:  # "What does runway mean?" is answered with what the word means, not with a finding
+                term = asked.group("term").lower()
+                ok = any(term in h.text.lower() and re.search(r"\b(?:is|are|means?)\b", h.text) and
+                         self._answer(h, before) and not h.text.startswith(("From what I found", "A full"))
+                         for h in replies)  # fmt: skip
+            else:
+                ok = any(self._answer(h, before) for h in replies)
+            if not ok:
+                out.append(f"{words!r}: heard only {[h.text[:50] for h in replies[:3]]}")
+        return out
+
+    def never_resumed(self) -> list[str]:
+        """F131 (b): an owner turn while the agenda runs pauses it; once the turn is answered the agenda goes on within
+        10 s (or 10 s after a turn that produced no answer). Nothing waits for ever."""
+        heard, out = self.said(), []
+        rooms = [(heard[a].got, heard[b].got if THANKS in heard[b].text else float("inf")) for a, b in self.rooms()]
+        for n, (t, words) in enumerate(self.turns):
+            if not any(a <= t < b for a, b in rooms):
+                continue
+            # by when each line was heard: a line sent ahead and cut by the owner's turn was never asked
+            asked = [h for h in heard if h.at <= t and h.speaker == "advisor" and h.text.endswith(CONCUR)]
+            opened = [h for h in self.heard if h.at <= t and h.text.startswith("Our objective:")]
+            if not opened or (asked and asked[-1].at >= opened[-1].at):
+                continue  # the round is over (or not begun): nothing is held
+            replies = self._replies(n)
+            if any(h.text.startswith("Sure, I'll hand over to") for h in replies):
+                continue  # the owner chose to talk with one agent: the agenda waits for "back to the Advisor"
+            before = {" ".join(h.text.lower().split()) for h in heard if h.got < t}
+            answers = [h for h in replies if self._answer(h, before)]
+            answered = min((h.ends for h in answers), default=t)  # the owner's turn answered: the agenda goes on
+            nxt = next((h for h in replies if self._agenda_or_call(h) and h.at >= answered - 0.05), None)
+            stop = self.turns[n + 1][0] if n + 1 < len(self.turns) else float("inf")
+            if nxt is None and stop - answered > HELD_RESUME_S:
+                out.append(f"{words!r}: the agenda never went on")
+            elif nxt is not None and nxt.at - answered > HELD_RESUME_S:
+                out.append(f"{words!r}: the agenda went on only {nxt.at - answered:.0f} s after the answer")
+        return out
+
+    def notice_first(self) -> list[str]:
+        """F132: a model notice is said after her answer, never in its place: the first line after an owner turn is
+        never a notice."""
+        out = []
+        for n, (_t, words) in enumerate(self.turns):
+            for h in self._replies(n):
+                if self._agenda_or_call(h) or ARRIVAL.search(h.text):
+                    continue
+                if h.text.startswith(NOTICES):
+                    out.append(f"{words!r} answered with {h.text[:60]!r}")
+                break
+        return out
+
+    def extra_seats(self) -> list[str]:
+        """F134: in a meeting only the Advisor and the agreed team (plus anyone the owner asked for) are seated; an
+        outcome that names no seats shows the full roster."""
+        out: list[str] = []
+        agreed: set[str] | None = None
+        asked: set[str] = set()
+        for when, seats, kind in self.seats:
+            words = " ".join(w.lower() for t, w in self.turns if t <= when)
+            asked |= {a for a, names in AGENT_NAMES.items() if any(x in words for x in names)}
+            if kind == "boardroom" and seats:
+                agreed = set(seats)
+                continue
+            if kind in ("closed", "kept"):
+                agreed = None
+                continue
+            if agreed is None:
+                continue
+            if seats is None:
+                out.append(f"{when:.1f} s: no seats sent, the table shows all {FULL_ROSTER}")
+            else:
+                extra = set(seats) - agreed - asked
+                if extra:
+                    out.append(f"{when:.1f} s: seated beyond the agreed team: {sorted(extra)}")
+        return out
+
+
+AGENT_NAMES = {
+    "librarian": ("librarian",),
+    "financial_analyst": ("financial analyst", "finance"),
+    "market_scout": ("market scout",),
+    "people_ops": ("people", "hr"),
+    "revenue_customer": ("revenue", "customer"),
+    "regulatory_tax": ("regulatory", "tax"),
+    "prioritiser": ("prioritiser", "prioritizer"),
+    "perspective_lens": ("perspective",),
+    "devils_advocate": ("devil",),
+    "memo_writer": ("memo writer",),
+}
 
 _STOP = {
     "the",
@@ -737,6 +908,11 @@ async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake
                             for h in m.heard:  # §11.42: lines not yet heard are flushed by the client
                                 if h.at > now and not h.cut:
                                     h.cut, h.cut_at = True, now
+                        if msg.get("type") == "turn" and isinstance(msg.get("outcome"), dict):
+                            outcome = msg["outcome"]
+                            seats = outcome.get("seats")
+                            m.seats.append((m.now(), list(seats) if isinstance(seats, list) else None,
+                                            str(outcome.get("go_to") or outcome.get("meeting") or "")))  # fmt: skip
                         if msg.get("type") == "say" and msg.get("text"):
                             text = str(msg["text"])
                             got = m.now()
@@ -759,6 +935,10 @@ async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake
             m.turns.append((m.now(), step.say))
             if step.expect not in (None, "advisor"):
                 m.asked_agents.append((m.now(), str(step.expect)))
+            if step.before is not None:
+                m.faults += step.before.get("type") == "dev_fail_turn"
+                await ws.send(json.dumps(step.before))
+                await asyncio.sleep(0.3)
             sent = time.perf_counter()
             # §11.28: with end of speech at about 1.2 s, two sentences said with a short pause are one turn.
             words = f"{step.say} {step.then}".strip() if step.then else step.say
@@ -817,6 +997,9 @@ async def wait_step(m: Meeting, step: Step, mark: int, settle: float, answer: An
         if step.until is not None:
             if any(step.until in h.text for h in after):
                 if step.at_once:
+                    if step.heard_first:  # fix round 3: the owner speaks once the line is heard, mid-findings
+                        line = next(h for h in after if step.until in h.text)
+                        await asyncio.sleep(max(0.0, line.ends - m.now()))
                     await asyncio.sleep(0.2)  # §11.42: the owner speaks while the agenda goes on
                     return True
                 await asyncio.sleep(max(0.0, max(h.ends for h in after) - m.now()) + settle)
@@ -841,6 +1024,16 @@ ROUND2 = {
     "seated but silent": "silent_seats",
     "placeholder topic": "topic_labels",
 }
+
+
+# Fix round 3 (founder test on 8bf629b, 8 Dec): each fails --strict
+ROUND3 = {
+    "owner turn with no answer": "unanswered",
+    "held agenda never resumed (>10 s)": "never_resumed",
+    "notice instead of an answer": "notice_first",
+    "seats beyond the agreed team": "extra_seats",
+}
+ROUND2 = {**ROUND2, **ROUND3}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------

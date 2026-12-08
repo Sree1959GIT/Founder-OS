@@ -9,7 +9,7 @@
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
 - **Next milestone:** **M7g-2b "the meeting"** (Major gate) on `claude/sweet-bell-2u1i4m`, PR [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21): rebuilt on 4 Dec to `docs/design/MEETING_SPEC.md` §1–7 and §9, and on 5 Dec to §11 (F64–F77), §11.14–11.19 (F78–F83) and §11.20–11.24 (F84–F89), and on 6 Dec to §11.25–11.31 (legacy paths removed, boardroom move, restart, natural Advisor). and §11.32–11.40 (floor hand-overs, absent agent seated, turns not runs, no chatter, announced local fallback, STT, slide card, raise hand). AWAITING the founder: checklist "Windows verification checklist (MEETING_SPEC §11.32–11.40)" below. Next session: MEETING_SPEC §8 (memory across days) and G11. Then M7c. M7g-2a PASSED (2026-12-03). M7b ACCEPTED. v1 (M0–M6) ACCEPTED, tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-12-07 (fix round 2 on `claude/sleepy-faraday-x1dmt2`, PR #22; see "Current session (fix round 2 for M7g-2b)")
+- **Last updated:** 2026-12-08 (fix round 3 on `claude/sleepy-faraday-x1dmt2`, PR #22; see "Current session (fix round 3 for M7g-2b)")
 
 ## Current session (fix round 3 for M7g-2b: F131–F134, F118 third time, MEETING_SPEC §11.46; founder test on 8bf629b; started 2026-12-08, branch `claude/sleepy-faraday-x1dmt2`, PR #22)
 Bugs only; §11.47–11.48 are for the next milestone (not started). Tests: `backend/tests/test_fix_round3.py`, `frontend/src/components/fixround5.test.tsx`, `frontend/e2e/fixround3.spec.ts`. Each failed on 8bf629b (run in a worktree).
@@ -19,7 +19,21 @@ Bugs only; §11.47–11.48 are for the next milestone (not started). Tests: `bac
 - [x] **F133** the meeting's leading option is the only one: the memo written at the close gets a `settled` frame (memo writer and later runs never move it); the frontend marks a settled frame's option; the spoken options always include the leading one.
 - [x] **F134** every voice outcome in a meeting carries the floor's seats (an outcome without seats showed all 11).
 - [x] **§11.46** Home card: Continue, Not now, Drop it ("Drop the Dubai office decision? You can still find it in Decisions."); by voice "drop it", "no, forget that one". Dropped decisions are kept (record `dropped: true`) and never offered again; API `POST /api/conversation/{session}/drop/{run}`.
-- [ ] Simulator counts and the f131 script; full suites; CI.
+- [x] **Found by the new f131 script:** an owner turn mid-findings held the agenda, but "Do you agree with the findings…?" had already been sent ahead (fake voice), so the floor counted it as asked and said the options over the round. Now a held "Do you agree…?" is not waiting for an answer until it is heard (`VoiceSession._unask_held`).
+- [x] **Simulator** (`scripts/meeting_sim.py`): 4 new counts: owner turn with no answer (a "what does X mean" turn needs a definition), held agenda never resumed (>10 s after the answer), notice instead of an answer, seats beyond the agreed team (an outcome with no seats = all 11). Two fake-only dev controls on the voice socket, refused with a real model: `dev_usage_limit` (Groq hits its limit now) and `dev_fail_turn` (the next owner turn fails inside; the sim expects its recovery line and log error). Scripts `f131_runway_local` (switch to local mid-findings, "Hang on. What does runway mean?", a face tapped, close, memo) and `f134_seats_recovery`. `Step.before` sends a control just before the words; `heard_first` makes the owner speak once the line is heard.
+- [ ] Full suites; CI.
+- Fails before (8bf629b worktree with only the two dev hooks copied in): `f131_runway_local` gives owner turn with no answer 1, held agenda never resumed 1 (the agenda went on 20 s after the answer), notice instead of an answer 1, loops 3. `f134_seats_recovery` gives seats beyond the agreed team 1 ("no seats sent, the table shows all 10": the recovery outcome had none). With the voice and fake models, the old code sent seats on every other outcome, so a recovered turn is the path that shows the founder's 11 seats. All are 0 now with `--strict`. Fake-only hooks: with a real model both controls do nothing.
+- Follow-ups (outside this list): a talk-to the owner chose explicitly still waits for "back to the Advisor" before the agenda goes on (by design, §11.5); the old code's "options over the round" also happened with no limit if the owner spoke after the agenda was sent ahead (fixed with the above).
+
+### Windows checklist (fix round 3, on this PR's head)
+1. `run.bat`, voice on, Groq key. Home: "Should we open an office in Dubai?" → confirm → deeper look → agree the team. **Expected:** the boardroom seats only the Advisor and the agreed team, and the conversation panel shows no "Advisor answer" card (F118, F134).
+2. While the agents present, say "Hang on. What does runway mean?". **Expected:** she defines runway at once, then the agenda carries on within a few seconds. If the Groq limit hits, the notice comes after her answer, never instead of it (F131, F132).
+3. When the limit clears, nothing is said: no "Shall I switch back?" (F132).
+4. Close and write the memo. **Expected:** the leading option is the same on the answer card, options panel, decision frame, close summary and memo (F133).
+5. Close a meeting with "keep it open", go Home: the card offers Continue, Not now, Drop it. Drop it → "Drop the Dubai office decision? You can still find it in Decisions." → Yes. It is not offered again and is still in Decisions (§11.46). By voice: "Drop it".
+6. `python scripts\meeting_sim.py --fake --strict --script all` → all counts 0; `python scripts\intent_eval.py --fake-qwen` → 68/68.
+
+Then, still open from fix round 2: steps 2–11 of "Windows checklist (fix round 2)" below, and §12 checks S4–S11.
 
 ## Earlier session (fix round 2 for M7g-2b: F118 again, F120–F130, MEETING_SPEC §11.41–11.45; founder test on 34e7e41; started 2026-12-07, branch `claude/sleepy-faraday-x1dmt2`, PR #22)
 Each fix has a test that fails on the old code and passes now (most in `backend/tests/test_fix_round2.py`).

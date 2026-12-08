@@ -495,6 +495,15 @@ class VoiceSession:
             self.utterance = []
             self._update_floor()
             await self._set_state("listening" if self.config.mode == "duplex" else "idle")
+        elif kind == "dev_fail_turn":
+            self.manager.dev_fail_turn()  # fix round 3 (simulator only, fake models): the next owner turn fails inside
+        elif kind == "dev_usage_limit":
+            # Fix round 3 (simulator only): the cloud model hits its usage limit now. Fake models only: never with a
+            # real model, so it cannot be sent to the founder's app.
+            clear_s = message.get("clear_s")
+            self.manager.dev_usage_limit(
+                self.session_id, str(message.get("provider") or "groq"), float(clear_s) if clear_s is not None else None
+            )
         elif kind == "quiet":
             self.manager.set_quiet(self.session_id, bool(message.get("quiet")))
             if self.quiet:
@@ -1370,9 +1379,19 @@ class VoiceSession:
         cut = await self._interrupt("tap")
         kept = [s for s in cut if s.run_id == meeting and s.lane == "answer"]
         self._agenda_held = [*kept, *self._agenda_held]
+        self._unask_held(kept)
         for s in cut:
             if not (s.run_id == meeting and s.lane == "answer"):
                 self._says.put_nowait(dataclasses.replace(s, epoch=self.epoch))
+
+    def _unask_held(self, kept: list[_Say]) -> None:
+        """Fix round 3 (F131): "Do you agree with the findings…?" was sent but not yet heard when the owner spoke: it is
+        held with the rest of the agenda, so the room is not waiting for that answer yet. The owner's question is
+        answered, the findings go on, and the question is asked (and waited for) when it is heard."""
+        floor = self.manager.session(self.session_id).floor
+        for s in kept:
+            if s.text == boardroom.CONCUR_ASK and floor.waiting == (s.run_id, "concur"):
+                floor.waiting = None
 
     def _agenda_line(self, s: _Say, turn: TurnMetric | None = None) -> bool:
         """A line of the meeting's agenda (not the reply to this turn)."""
@@ -1395,6 +1414,7 @@ class VoiceSession:
         cut = await self._interrupt("owner")
         kept = [s for s in cut if self._agenda_line(s, turn)]
         self._agenda_held = [*kept, *self._agenda_held]
+        self._unask_held(kept)
         for s in cut:
             if not self._agenda_line(s, turn):
                 self._says.put_nowait(dataclasses.replace(s, epoch=self.epoch))
