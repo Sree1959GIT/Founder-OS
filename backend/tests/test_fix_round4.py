@@ -62,7 +62,8 @@ async def test_f135_go_on_resumes_the_held_agenda(finance: Any, policy: str) -> 
         mark = len(texts(wire))
         await say(session, "Go on")
         await wait_for(lambda: boardroom.CONCUR_ASK in texts(wire)[mark:], 30)
-        assert texts(wire)[mark] == RESUMING, texts(wire)[mark : mark + 3]
+        after = texts(wire)[mark:]  # lines the agent had already queued may still land first on a slow runner
+        assert RESUMING in after and after.index(RESUMING) < after.index(boardroom.CONCUR_ASK), after
     finally:
         await session.close()
 

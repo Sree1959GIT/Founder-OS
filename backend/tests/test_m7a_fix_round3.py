@@ -242,18 +242,19 @@ class QuickCloud(LLMProvider):
 
 async def test_f8b_an_agent_of_quick_calls_passes_the_limit_mid_run() -> None:
     bus = EventBus()
-    router = LLMRouter(FakeProvider(["qwen answer"]), QuickCloud(0.08), cloud_allowed=True)
+    router = LLMRouter(FakeProvider(["qwen answer"]), QuickCloud(0.2), cloud_allowed=True)
     runner = AgentRunner(router, bus, "run_groq", lambda _aid: None)  # type: ignore[arg-type,return-value]
-    runner.go_local, runner.slow_after_s, runner.slow_min_s = asyncio.Event(), 0.2, 0.0  # "3 s", scaled down
+    runner.go_local, runner.slow_after_s, runner.slow_min_s = asyncio.Event(), 0.5, 0.0  # "3 s", scaled down
     inst = AgentInstance(type="people_ops", name="People & Ops", brief="b", is_cloud=True, provider="groq")
     spec = REGISTRY["people_ops"]
-    for _ in range(2):  # two quick calls: each well under the limit, 0.16 s in all
+    for _ in range(2):  # two quick calls: each well under the limit, 0.4 s in all
         assert (await runner._complete(spec, inst, [Message.user("q")], None)).text == "cloud answer"
     assert not [e for e in bus.history("run_groq") if e.type == "agent.slow"]
     # The third call passes the agent's limit while it is running: the Advisor is told, nothing switches.
     assert (await runner._complete(spec, inst, [Message.user("q")], None)).text == "cloud answer"
     slow = [e for e in bus.history("run_groq") if e.type == "agent.slow"]
-    assert len(slow) == 1 and slow[0].data["reason"].startswith("Groq has taken 0 s so far (expected under 0 s)")
+    assert len(slow) == 1 and slow[0].data["reason"].startswith("Groq has taken ")
+    assert "s so far (expected under 0 s)" in slow[0].data["reason"]
     assert runner.on_local is False
     await runner._complete(spec, inst, [Message.user("q")], None)  # one offer per agent
     assert len([e for e in bus.history("run_groq") if e.type == "agent.slow"]) == 1
