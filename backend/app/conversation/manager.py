@@ -1911,7 +1911,8 @@ class ConversationManager:
         # same answer whatever its case and its marks: "Yes?", "yes.", "Yeah!", "okay?".
         words = plain(text)
         yes_too, no_too = _YES_BY_KIND.get(asked.kind), _NO_BY_KIND.get(asked.kind)
-        if _YES.match(words) or (yes_too is not None and yes_too.match(words)) or meet.agrees(text):
+        agreed = meet.agrees(text) and not is_leave(text)  # W4: "That's fine." after an answer still leaves it
+        if _YES.match(words) or (yes_too is not None and yes_too.match(words)) or agreed:
             return True  # F157: an agreement phrase answers her latest question as yes
         if _NO.match(words) or (no_too is not None and no_too.match(words)):
             return False

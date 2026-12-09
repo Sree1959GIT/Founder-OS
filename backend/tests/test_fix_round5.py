@@ -225,7 +225,9 @@ def test_f140_a_busy_provider_saves_the_row_as_not_checked_yet(api: Any, status:
     got = client.post("/api/settings/ai-models/add", json={"preset": "gemini", "api_key": GEMINI_KEY}).json()
     assert got["ok"] is True and got["code"] == "pending", got["message"]
     row = got["view"]["rows"][0]
-    assert row["provider"] == "Gemini" and row["status_text"].startswith("Not checked yet: provider busy, will retry")
+    # Fix round 8 (F154): a 429 reads "Rate limited · back at hh:mm", never "provider busy"
+    lead = "Rate limited · back at " if status == 429 else "Not checked yet: provider busy, will retry"
+    assert row["provider"] == "Gemini" and row["status_text"].startswith(lead)
     router = client.app.state.orchestrator.router
     assert all(not p.is_cloud for p in router.chain("cloud"))  # not used until it answers
 

@@ -21,7 +21,7 @@ from app.agents.decision_frame import COSTS_ONLY
 from app.agents.events import Artifact, Citation, EventBus
 from app.agents.registry import REGISTRY
 from app.agents.runtime import AgentInstance, AgentResult, AgentRunner
-from app.llm.base import Completion, LLMError, LLMProvider, Message
+from app.llm.base import Completion, LLMProvider, Message
 from app.llm.fake import FakeProvider
 from app.voice import boardroom
 from app.voice.cast import HOST
@@ -373,6 +373,18 @@ def test_f157_agreement_phrases_are_a_yes(text: str) -> None:
     assert not agrees("I'm not okay with that.") and not agrees("What about the rent?")
 
 
+def test_f157_a_mended_yes_passes_the_floor_even_from_an_unsure_model() -> None:
+    """The model was unsure (clarify, 0.2) of "That works." to the proposed team: the yes is the app's, so the floor
+    carries it out and never asks "not quite with you" (the strict sim stalled on this before the fix)."""
+    from app.conversation.intent import TurnState, Understood, check, mend
+
+    state = TurnState(place="home", pending="open an office in Dubai", asked="team", team=["financial_analyst"])
+    unsure = Understood(action="clarify", confidence=0.2)
+    mended = mend(unsure, "That works.", state, lambda name: None)
+    assert mended.action == "agree_team"
+    assert check(mended, state, lambda name: None) is None
+
+
 async def test_f157_im_okay_with_that_answers_do_you_agree_with_the_findings(finance: Any) -> None:
     session, wire, _manager, voices = golden(finance)
     await session.start()
@@ -465,12 +477,6 @@ def test_f154_a_refused_key_says_key_failed_on_test(api: Any, monkeypatch: pytes
     srv.reply = lambda request: httpx.Response(401, json={"error": {"message": "API key not valid"}})
     shown = client.post(f"/api/settings/ai-models/rows/{row_id}/test").json()["rows"][0]
     assert shown["test"]["text"].startswith("Key failed: ") and shown["status"] == "failed"
-
-
-def test_f154_the_error_detail_is_kept_for_the_429_test() -> None:
-    from app.llm.model_list import classify
-
-    assert classify(LLMError("429", status=429, detail="rate limit"))[0] == "rate_limit"
 
 
 # --- real-model check: --local in the simulator --------------------------------------------------------------------

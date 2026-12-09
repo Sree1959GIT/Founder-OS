@@ -260,7 +260,7 @@ def mend(u: Understood, text: str, state: TurnState, find: Callable[[str], str |
     yes_means = _YES_MEANS.get(state.asked)
     if yes_means is not None and u.action != yes_means and agrees(text):
         # F157 (9 Dec): an agreement phrase ("I'm okay with that.", "That works.") answers her latest question as yes
-        return u.model_copy(update={"action": yes_means, "agent": ""})
+        return u.model_copy(update={"action": yes_means, "agent": "", "confidence": 1.0})
     confirming = state.asked == "intent" and not state.in_meeting
     if u.action == "new_decision" and confirming and _CORRECTION.search(text.strip()):
         return u.model_copy(update={"action": "confirm_intent", "decision": u.decision or text.strip()})

@@ -320,8 +320,9 @@ def test_a_cooling_row_shows_cooling_until_hh_mm(api: Any) -> None:
     provider = router.chain("cloud")[0]
     router.pool.failed(provider, limited(after=120))
     row = client.get("/api/settings/ai-models").json()["rows"][0]
-    assert row["status"] == "cooling" and row["status_text"].startswith("Cooling until ")
-    assert len(row["status_text"].removeprefix("Cooling until ")) == 5  # hh:mm
+    # Fix round 8 (F154): a rate-limited row reads "Rate limited · back at hh:mm"
+    assert row["status"] == "cooling" and row["status_text"].startswith("Rate limited · back at ")
+    assert len(row["status_text"].removeprefix("Rate limited · back at ")) == 5  # hh:mm
 
 
 def test_an_existing_single_key_migrates_to_row_1(secured: Any) -> None:

@@ -127,12 +127,12 @@ QUEUED = "I'll keep that for when this run finishes."  # the lane's reply to a q
 STILL_WORKING = "Still working on it."
 SAY_AGAIN = "Okay. Say it again."
 # MEETING_SPEC §12.8: the one offer of cloud transcription, and its answers (said in the moment, §12.12)
-STT_SWITCHED = "Done. I'm using cloud transcription now, so say that again and I should catch it."
+STT_SWITCHED = gate.app_line("Done. I'm using cloud transcription now, so say that again and I should catch it.")
 STT_STAY = "Okay, I'll stay on the local one. Speak a little slower and I'll do my best."
 
 
 def stt_offer(provider: str) -> str:
-    return (
+    return gate.app_line(
         "Sorry, I'm not catching you well. Shall I switch to cloud transcription? It's more accurate, but your voice "
         f"goes to {provider}."
     )
@@ -342,6 +342,7 @@ class VoiceSession:
         self._answering = 0
         self._answers_idle = asyncio.Event()
         self._answers_idle.set()
+        self._owner_spoke = False  # F155: an acknowledgement only once the owner has spoken or tapped
         self._unsure: str | None = None  # words read back to the founder ("Did you say ...?"), awaiting yes or no
         # §12.8: where cloud transcription would come from (None: never offered), and the one offer's state
         self.cloud_stt: Callable[[], STT | None] | None = None
@@ -482,6 +483,9 @@ class VoiceSession:
         kind = message.get("type")
         if kind in ("talk_to", "raise_hand", "join_in", "meet_team", "continue_intros", "skip_intro", "ptt_start"):
             self._owner_asked = None  # §11.42: the owner answered the question by acting (a tap is a reply too)
+            self._owner_spoke = True
+        if kind == "text":
+            self._owner_spoke = True  # F155: a typed turn is the owner speaking too
         if kind == "ptt_start":
             if self.speaking():
                 await self._barge_in_now("push-to-talk")
@@ -924,6 +928,7 @@ class VoiceSession:
     async def _sure_of(self, text: str, confidence: float) -> str:
         """The words to act on, or nothing yet (founder re-test R6). A turn the recogniser was unsure of is read back
         first: yes takes it as heard, no drops it, and anything else is simply the founder saying it again."""
+        self._owner_spoke = True
         offered = await self._cloud_stt_turn(text, confidence)
         if offered is not None:
             return offered
@@ -2035,7 +2040,7 @@ class VoiceSession:
             text, spoken = speakable(text), speakable(spoken)
         # Fix round 8: every line, whichever path or model wrote it, passes the one output gate. F155: no
         # acknowledgement in front of a line when the owner has not spoken (it answers no turn of theirs).
-        replying = turn is not None
+        replying = turn is not None or self._owner_spoke
         text = gate.line(text, replying=replying)
         spoken = gate.line(spoken, replying=replying) if spoken else spoken
         card = gate.card(card)
@@ -2145,7 +2150,8 @@ class VoiceSession:
                 # §12.12: said in the moment, from the style guide (fixed lines and agents' own findings as they are)
                 who = "the Advisor" if item.speaker == HOST else self.meeting.cast.get(item.speaker).name
                 words = await speech.render(item.text, speaker=who)
-                words = gate.line(words, replying=item.turn is not None) or item.text  # fix round 8: the gate
+                replying = item.turn is not None or self._owner_spoke
+                words = gate.line(words, replying=replying) or item.text  # fix round 8: the gate
                 if words != item.text:
                     item = dataclasses.replace(item, words=words)
                     spoken = for_speech(words)
