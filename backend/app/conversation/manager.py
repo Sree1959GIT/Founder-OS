@@ -1382,6 +1382,7 @@ class ConversationManager:
         if self.dev_fault:
             self.dev_fault = False
             raise RuntimeError("simulated fault (dev_fail_turn)")
+        heard = text  # F149: the transcript keeps the turn as heard (before any mend)
         if self.orchestrator.router.stay_local and not any(s.floor.in_meeting for s in self.sessions.values()):
             self._back_to_cloud()  # §11.39: the local switch was for that meeting only
         if self.spec11 and talk_target(text) is None:
@@ -1393,9 +1394,8 @@ class ConversationManager:
         session.kept_quietly = False
         if session.record is not None and session.floor.state is FloorState.CLOSED:
             self._shelve_record(session)  # the meeting is over: what the owner says next is not its talk
-        record = self.meeting_record(session.id)
-        if record is not None:
-            record.note("founder", text, floor=session.floor.holder_state())
+        if not session.voiced:  # F149: with the voice on, the voice notes every owner turn as it is heard
+            self.note_owner(session.id, heard, via="voice" if spoken else "typed")
         addressed = boardroom.to_advisor(text) if session.talking_to else None
         if addressed == "":
             return self.talk_to(session.id, "advisor")  # "Back to the Advisor", or her name alone
@@ -2502,6 +2502,7 @@ class ConversationManager:
             charter=charter,
             floor=session.floor.snapshot(),
             folder=self.meetings_dir,
+            owner_name=lambda: self.owner_name(),  # F149: "Owner (<name>)" in the transcript
         )
         if run.result is not None:
             session.record.take_result(run.result)
@@ -2525,6 +2526,16 @@ class ConversationManager:
             self.records[record.meeting_id] = record
             for old in list(self.records)[:-20]:
                 self.records.pop(old, None)
+
+    def note_owner(self, session_id: str, text: str, *, via: str) -> None:
+        """F149 (9 Dec): every owner turn in a meeting, voice or typed, goes on the record and into its transcript as
+        heard, as "Owner (<name>)" with how it came ("voice" or "typed"), whichever path then handles it."""
+        session = self.session(session_id)
+        if session.record is not None and session.floor.state is FloorState.CLOSED:
+            return  # the meeting is over: what the owner says next is not its talk
+        record = self.meeting_record(session.id)
+        if record is not None:
+            record.note("founder", text, floor=session.floor.holder_state(), via=via)
 
     def note_said(self, session_id: str, speaker: str, text: str, run_id: str | None = None, kind: str = "") -> None:
         """A line the floor allowed and the voice is saying: it goes on the record and into the transcript."""

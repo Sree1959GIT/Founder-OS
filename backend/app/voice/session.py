@@ -1127,6 +1127,8 @@ class VoiceSession:
         self._ends[turn.id] = end_t
         if len(self._ends) > 200:
             self._ends.pop(next(iter(self._ends)))
+        # F149: every owner turn goes into the meeting transcript as heard, however it is then handled below
+        self.manager.note_owner(self.session_id, text, via="typed" if stt_ms is None else "voice")
         if self._naming is not None and await self._name_turn(text):
             turn.kind = "name"
             return

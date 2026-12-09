@@ -80,6 +80,7 @@ class Said:
     text: str
     floor: str  # the floor state when it was said
     run: str | None = None  # which agent run answered (None: a line of the agenda or the Advisor's own)
+    via: str = ""  # F149: an owner turn came by "voice" or "typed"
 
 
 @dataclass
@@ -101,14 +102,18 @@ class MeetingRecord:
     decision: str = ""  # the option the owner decided on (fix round 3: "I agree" at "decide, ask more, or park it?")
     dropped: bool = False  # §11.46: the owner dropped this decision (kept in the record, no longer offered)
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    owner_name: Callable[[], str] = field(default=lambda: "")  # F149: "Owner (<name>)" in the transcript
 
     # ------------------------------------------------------------------------------------------------- writing
-    def note(self, speaker: str, text: str, *, floor: str = "", run: str | None = None, kind: str = "") -> None:
-        """One line of talk: the founder's turn or a line said in the meeting (after the floor allowed it)."""
+    def note(
+        self, speaker: str, text: str, *, floor: str = "", run: str | None = None, kind: str = "", via: str = ""
+    ) -> None:
+        """One line of talk: the founder's turn (F149: as heard, with `via` "voice" or "typed") or a line said in the
+        meeting (after the floor allowed it)."""
         text = " ".join(text.split())
         if not text:
             return
-        self.talk.append(Said(self.clock().strftime("%H:%M:%S"), speaker, text, floor, run))
+        self.talk.append(Said(self.clock().strftime("%H:%M:%S"), speaker, text, floor, run, via))
         del self.talk[:-400]
         if kind == "challenge" or (kind == "reply" and self.challenge):
             self.challenge.append((speaker, text))
@@ -261,6 +266,14 @@ class MeetingRecord:
         except OSError as exc:
             logger.warning("Meeting record not saved: {}", exc)
 
+    def owner_label(self) -> str:
+        """F149 (9 Dec): the owner's rows in the transcript: "Owner (Sreedhar)", or "Owner" with no name yet."""
+        try:
+            name = str(self.owner_name() or "").strip()
+        except Exception:  # the profile is a nicety here: a missing one never stops the transcript
+            name = ""
+        return f"Owner ({name})" if name else "Owner"
+
     def _append_transcript(self, said: Said) -> None:
         paths = self.paths()
         if paths is None:
@@ -273,13 +286,13 @@ class MeetingRecord:
                     f"# Meeting: {self.objective}\n\n"
                     f"Started {self.started.strftime('%Y-%m-%d %H:%M')} UTC · workspace `{self.workspace}` · "
                     f"meeting `{self.meeting_id}`\n\n"
-                    "| Time | Speaker | Line | Floor | Answered by run |\n|---|---|---|---|---|\n"
+                    "| Time | Speaker | Line | Via | Floor | Answered by run |\n|---|---|---|---|---|---|\n"
                 )
                 md.write_text(header, encoding="utf-8")
-            who = "Founder" if said.speaker == "founder" else _name(said.speaker)
+            who = self.owner_label() if said.speaker == "founder" else _name(said.speaker)
             line = said.text.replace("|", "\\|")
             with md.open("a", encoding="utf-8") as out:
-                out.write(f"| {said.at} | {who} | {line} | {said.floor} | {said.run or ''} |\n")
+                out.write(f"| {said.at} | {who} | {line} | {said.via} | {said.floor} | {said.run or ''} |\n")
         except OSError as exc:
             logger.warning("Meeting transcript not written: {}", exc)
         if said.speaker == "founder" or len(self.talk) % 5 == 0:

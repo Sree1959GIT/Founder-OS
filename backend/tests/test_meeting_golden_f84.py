@@ -367,8 +367,9 @@ async def test_every_meeting_writes_a_transcript_and_a_record(finance: Any, tmp_
         assert any(f.endswith("-open-office-dubai.md") for f in files), files
         assert any(f.endswith("-open-office-dubai.json") for f in files), files
         md = next(manager.meetings_dir.glob("*.md")).read_text(encoding="utf-8")
-        assert "| Time | Speaker | Line | Floor | Answered by run |" in md
-        assert "| Founder | Repeat what you said | AGENT(devils_advocate) |" in md
+        assert "| Time | Speaker | Line | Via | Floor | Answered by run |" in md  # F149: the Via column
+        assert "| Repeat what you said | typed | AGENT(devils_advocate) |" in md
+        assert any(line.startswith("| ") and "| Owner" in line and "Repeat what you said" in line for line in md.splitlines())
         assert "| Devil's Advocate | I said:" in md
         assert "| ROUND |" in md  # the agenda's lines carry the floor state
         await say(session, "Close the meeting")

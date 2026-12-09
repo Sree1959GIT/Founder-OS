@@ -437,3 +437,54 @@ def test_f148_the_role_card_says_whose_sources_are_whose() -> None:
     from app.agents import role_cards
 
     assert "never present it as your own source" in role_cards.prompt_block("market_scout")
+
+
+# --- F149: owner turns in the transcript ------------------------------------------------------------------------------
+def _rows(md: Any) -> list[list[str]]:
+    lines = md.read_text(encoding="utf-8").splitlines()
+    return [[c.strip() for c in line.strip("|").split(" | ")] for line in lines if line.startswith("| ") and ":" in line[:12]]
+
+
+def test_f149_an_owner_row_says_who_what_and_how(tmp_path: Any) -> None:
+    from app.conversation.record import MeetingRecord
+
+    record = MeetingRecord("r1", "Dubai office", folder=tmp_path, owner_name=lambda: "Sreedhar")
+    record.note("founder", "Hang on. What does runway mean?", floor="open", via="voice")
+    record.note("advisor", "Runway is how long the cash lasts.", floor="open")
+    record.note("founder", "What about rent?", floor="open", via="typed")
+    md = record.paths()[1]
+    assert "| Time | Speaker | Line | Via | Floor | Answered by run |" in md.read_text(encoding="utf-8")
+    rows = _rows(md)
+    assert [r[1:4] for r in rows] == [
+        ["Owner (Sreedhar)", "Hang on. What does runway mean?", "voice"],
+        ["the Advisor", "Runway is how long the cash lasts.", ""],
+        ["Owner (Sreedhar)", "What about rent?", "typed"],
+    ]
+    assert MeetingRecord("r2", "x", owner_name=lambda: "").owner_label() == "Owner"
+
+
+async def test_f149_every_owner_turn_in_a_meeting_is_a_row_voice_or_typed(finance: Any, tmp_path: Any) -> None:
+    from tests.test_fix_round4 import _mid_findings
+    from tests.test_meeting_golden import say
+
+    session, _wire, manager, _voices = await _mid_findings("always", finance)
+    try:
+        state = manager.session(session.session_id)
+        assert state.record is not None
+        state.record.folder = tmp_path
+        state.record.owner_name = lambda: "Sreedhar"
+        await say(session, "Hang on. What does runway mean?")  # typed in the panel (no recogniser time)
+        loop = asyncio.get_running_loop()
+        await session._take_turn("Go on", loop.time(), 140.0)  # heard by the recogniser; handled by the voice itself
+        await session._take_turn("What about the rent there?", loop.time(), 150.0)
+        await asyncio.sleep(0.3)
+        owner = [r for r in _rows(state.record.paths()[1]) if r[1].startswith("Owner")]
+        assert sorted((r[1], r[2], r[3]) for r in owner) == sorted(  # the typed control is taken asynchronously
+            [
+                ("Owner (Sreedhar)", "Hang on. What does runway mean?", "typed"),
+                ("Owner (Sreedhar)", "Go on", "voice"),
+                ("Owner (Sreedhar)", "What about the rent there?", "voice"),
+            ]
+        ), owner
+    finally:
+        await session.close()
