@@ -15,6 +15,7 @@ A key never comes back in a response and never reaches a log.
 from __future__ import annotations
 
 import asyncio
+import hmac
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -29,6 +30,7 @@ from app.llm.ai_model import (
     CONSERVATIVE_PRICE,
     SecretBox,
     check_base_url,
+    auto_pick,
     explain_failure,
     list_models,
     pick_models,
@@ -38,7 +40,7 @@ from app.llm.ai_model import (
 from app.llm.base import LLMError
 from app.llm.costs import DEFAULT_PRICES
 from app.llm.model_list import ModelListStore, ModelPool, ModelRow, RowState, last3
-from app.llm.presets import PRESETS, default_model, detect_preset, load_key_shapes
+from app.llm.presets import PRESETS, detect_preset, load_key_shapes
 
 router = APIRouter(prefix="/settings/ai-models", tags=["settings"])
 
@@ -64,7 +66,8 @@ class AddRequest(BaseModel):
 
 
 class RowUpdate(BaseModel):
-    enabled: bool
+    enabled: bool | None = None
+    model: str | None = Field(None, max_length=200)  # F143: another model from the row's live list
 
 
 class OrderRequest(BaseModel):
@@ -124,6 +127,9 @@ def view(request: Request) -> dict[str, Any]:
                 "preset": row.preset,
                 "provider": _label(row.preset),
                 "model": row.model,
+                # F143: the provider's live list for the row's dropdown, and a quiet note after a re-pick
+                "models": list(dict.fromkeys([m for m in [row.model, *row.models] if m])),
+                "note": row.note,
                 "key": row.key_last3,
                 "enabled": row.enabled,
                 "status": status,
@@ -158,9 +164,9 @@ def view(request: Request) -> dict[str, Any]:
                 "label": label,
                 "custom_base_url": PRESETS[preset_id].custom_base_url,
                 "key_hint": PRESETS[preset_id].key_hint,
-                "models": list(
-                    dict.fromkeys(m for m in [default_model(PRESETS[preset_id], settings), *models_of[preset_id]] if m)
-                ),
+                # F143: never a configured name; only models a provider listed live for a key in this list. Empty means
+                # "the best current model the key can use", picked on Add from the provider's live list.
+                "models": list(dict.fromkeys(m for m in models_of[preset_id] if m)),
             }
             for preset_id, label in PROVIDERS
         ],
@@ -206,6 +212,10 @@ async def add_model(body: AddRequest, request: Request) -> dict[str, Any]:
     box = SecretBox.from_settings(settings)
     if not box.ready:
         return _fail(request, "no_secret", box.problem)
+    duplicate = duplicate_row(_store(request).load(), box, key)
+    if duplicate:  # F144: compared by a keyed hash; the key is never shown or logged
+        logger.info("AI models: a key already in the list (row {}) was not added again", duplicate)
+        return _fail(request, "duplicate", f"This key is already in your list (row {duplicate}).")
     explicit, note = body.model.strip(), ""
     other = switched_to(key, preset.id, settings)
     if other is not None:  # F139: the key's prefix says which provider issued it; never "wrong key" for that
@@ -217,11 +227,11 @@ async def add_model(body: AddRequest, request: Request) -> dict[str, Any]:
             base_url = await check_base_url(body.base_url, allow_private=settings.ai_model_allow_private_urls)
         except ValueError as exc:
             return _fail(request, "bad_url", str(exc))
-    model, failure = await _check(settings, preset, key, base_url, explicit)
+    model, failure, models = await _check(settings, preset, key, base_url, explicit)
     pending = False
     if failure is not None:
         code, message = failure
-        if code not in PENDING_CODES or not model:
+        if code not in PENDING_CODES:
             logger.info("AI models: adding {} failed: {}", preset.id, code)  # the reason only, never the key
             return _fail(request, code, message, note)
         pending = True  # F140: busy, limited, slow or 5xx is not a wrong key: saved, and checked again later
@@ -237,6 +247,8 @@ async def add_model(body: AddRequest, request: Request) -> dict[str, Any]:
             key_last3=last3(key),
             verified_at=None if pending else datetime.now(UTC),
             pending=pending,
+            models=models,
+            key_hash=box.fingerprint(key),
         )
     )
     if len(data.rows) == 1:
@@ -245,8 +257,9 @@ async def add_model(body: AddRequest, request: Request) -> dict[str, Any]:
     save_choices(request.app, {"cloud_allowed": True})
     logger.info("AI models: added {} {} as row {}", preset.id, model, len(data.rows))
     label = _label(preset.id)
+    shown = model or "best current model"
     message = (
-        f"{label} · {model} · saved. {label} is busy right now, so the key is not checked yet: I'll try again in the "
+        f"{label} · {shown} · saved. {label} is busy right now, so the key is not checked yet: I'll try again in the "
         "background and use it once it answers."
         if pending
         else f"{label} · {model} · key verified"
@@ -262,11 +275,27 @@ async def add_model(body: AddRequest, request: Request) -> dict[str, Any]:
     }
 
 
+def duplicate_row(data: Any, box: SecretBox, key: str) -> int:
+    """F144 (9 Dec): the row number (1 = top) that already holds this key, else 0. Compared by a keyed hash; rows saved
+    before the hash existed are compared through their decrypted key, never shown or logged."""
+    wanted = box.fingerprint(key)
+    for number, row in enumerate(data.rows, start=1):
+        if row.key_hash:
+            if hmac.compare_digest(row.key_hash, wanted):
+                return number
+            continue
+        stored = box.decrypt(row.key_token)
+        if stored is not None and hmac.compare_digest(box.fingerprint(stored), wanted):
+            return number
+    return 0
+
+
 async def _check(
-    settings: Settings, preset: Any, key: str, base_url: str, explicit: str
-) -> tuple[str, tuple[str, str] | None]:
-    """The key test (as the M7a card): the key's model list, then one tiny request. (model, None) when it answered,
-    else (the model it would use, (code, plain line))."""
+    settings: Settings, preset: Any, key: str, base_url: str, explicit: str, *, avoid: str = ""
+) -> tuple[str, tuple[str, str] | None, list[str]]:
+    """The key test (as the M7a card): the key's live model list, then one tiny request. (model, None, live list) when
+    it answered, else (the model it would use, (code, plain line), live list). F143: the model is picked by rule from
+    the provider's live list (`auto_pick`), never a configured name; `avoid` is a model the provider just refused."""
     timeout = settings.ai_model_test_timeout_s
     deadline = asyncio.get_running_loop().time() + timeout
     retries = settings.ai_model_busy_retries
@@ -283,15 +312,16 @@ async def _check(
             exc, _label(preset.id), explicit, timeout, internet_ok=await _internet_ok(exc, preset)
         )
         if isinstance(exc, TimeoutError) or getattr(exc, "network", False) or code in _KEY_PROBLEMS:
-            return explicit or default_model(preset, settings), (code, message)
+            return explicit, (code, message), []
         listed, created = [], {}
-    ranked = pick_models(listed, settings.ai_model_preferences.get(preset.id, []), created)
-    candidates = [explicit] if explicit else [m.id for m in ranked[:3]] or [default_model(preset, settings)]
-    candidates = [c for c in candidates if c]
+    preferences = settings.ai_model_preferences.get(preset.id, [])
+    ranked = [m.id for m in pick_models(listed, preferences, created)]
+    picks = [m for m in auto_pick(listed, preferences, created) if m != avoid] or [m for m in ranked if m != avoid]
+    candidates = [explicit] if explicit else picks[:3]
     if not candidates:
-        return "", ("missing", "This server did not list its models: choose or type the model name.")
+        return "", ("missing", "This server did not list its models: choose or type the model name."), ranked
     model, failure = await _try_models(preset, key, base_url, candidates, deadline, timeout, retries, key_ok=key_ok)
-    return model or candidates[0], (failure[0], failure[1]) if failure is not None else None
+    return model or candidates[0], (failure[0], failure[1]) if failure is not None else None, ranked
 
 
 async def recheck_pending(app: Any) -> int:
@@ -306,9 +336,10 @@ async def recheck_pending(app: Any) -> int:
         key = box.decrypt(row.key_token)
         if key is None:
             continue
-        model, failure = await _check(settings, preset_for(row.preset), key, row.base_url, row.model)
+        model, failure, models = await _check(settings, preset_for(row.preset), key, row.base_url, row.model)
         if failure is None:
             row.pending, row.verified_at, row.model = False, datetime.now(UTC), model
+            row.models = models or row.models
             promoted += 1
             logger.info("AI models: {} {} answered on a re-check: in use now", row.preset, row.model)
         elif failure[0] not in PENDING_CODES:
@@ -342,6 +373,53 @@ def start_rechecks(app: Any) -> None:
         app.state.model_recheck = asyncio.create_task(_recheck_loop(app))
 
 
+async def repick(app: Any, row_id: str) -> str:
+    """F143 (9 Dec): the provider answered "model not found" for a stored row (a retired model): pick a current general
+    chat model from its live list, save it with a quiet note, and use it. The key is never marked failed for this.
+    Returns the new model, or "" when none could be picked now (the row just cools and is tried again later)."""
+    settings: Settings = app.state.base_settings
+    store = ModelListStore(settings.workspace_data_dir())
+    data = store.load()
+    row = next((r for r in data.rows if r.id == row_id), None)
+    box = SecretBox.from_settings(settings)
+    key = box.decrypt(row.key_token) if row is not None else None
+    if row is None or key is None:
+        return ""
+    old = row.model
+    model, failure, models = await _check(settings, preset_for(row.preset), key, row.base_url, "", avoid=old)
+    if failure is not None or not model or model == old:
+        logger.info("AI models: no current {} model could be picked now ({})", row.preset, failure[0] if failure else "")
+        return ""
+    data = store.load()  # the list may have changed while the provider answered
+    row = next((r for r in data.rows if r.id == row_id), None)
+    if row is None or row.model != old:
+        return ""
+    label = _label(row.preset)
+    row.model, row.models = model, models or row.models
+    row.note = f"{label} no longer offers {old}, so this row now uses {model}."
+    store.save(data)
+    pool = app.state.orchestrator.router.pool
+    if pool is not None:
+        pool.states.pop(row_id, None)
+    reapply(app)
+    logger.info("AI models: {} retired {}: row now uses {}", row.preset, old, model)
+    return model
+
+
+def start_repick(app: Any, row: ModelRow) -> None:
+    """F143: one background re-pick per row at a time (called from the pool when a call meets "model not found")."""
+    tasks: dict[str, asyncio.Task[str]] | None = getattr(app.state, "model_repicks", None)
+    if tasks is None:
+        tasks = app.state.model_repicks = {}
+    task = tasks.get(row.id)
+    if task is not None and not task.done():
+        return
+    try:
+        tasks[row.id] = asyncio.get_running_loop().create_task(repick(app, row.id))
+    except RuntimeError:  # no running loop (a sync caller): the row cools and is re-picked on the next call
+        return
+
+
 def _row(data: Any, row_id: str) -> ModelRow:
     row = next((r for r in data.rows if r.id == row_id), None)
     if row is None:
@@ -353,10 +431,16 @@ def _row(data: Any, row_id: str) -> ModelRow:
 async def update_row(row_id: str, body: RowUpdate, request: Request) -> dict[str, Any]:
     store = _store(request)
     data = store.load()
-    _row(data, row_id).enabled = body.enabled
+    row = _row(data, row_id)
+    if body.model is not None and body.model != row.model:
+        if body.model not in row.models:  # F143: only a model the provider listed live for this key
+            raise HTTPException(422, "Pick a model from this row's list.")
+        row.model, row.note = body.model, ""
+    if body.enabled is not None:
+        row.enabled = body.enabled
     store.save(data)
     pool = request.app.state.orchestrator.router.pool
-    if body.enabled and pool is not None:
+    if (body.enabled or body.model is not None) and pool is not None:
         pool.states.pop(row_id, None)  # switched on again: a failed key or a cooling is tried afresh
     return _changed(request)
 

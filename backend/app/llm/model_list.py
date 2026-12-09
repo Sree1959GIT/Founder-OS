@@ -52,6 +52,12 @@ class ModelRow(BaseModel):
     # F140 (8 Dec): the provider was busy (or limited, slow, 5xx) when the key was added: saved, not used until a
     # background re-check gets an answer ("Not checked yet: provider busy, will retry").
     pending: bool = False
+    # F143 (9 Dec): the provider's live list of chat models for this key (the row's dropdown), and a quiet note when
+    # the model was re-picked because the provider retired the old one.
+    models: list[str] = Field(default_factory=list)
+    note: str = ""
+    # F144 (9 Dec): a keyed hash of the API key (HMAC under the server secret), to refuse the same key twice.
+    key_hash: str = ""
 
     @property
     def group(self) -> tuple[str, str, str]:
@@ -153,8 +159,12 @@ QUOTA = ("resource_exhausted", "free_tier", "free tier", "exceeded your current 
 def classify(exc: BaseException) -> tuple[str, str]:
     """(kind, plain reason) for a failed call on a row: kind is "key" (the row stops until it is switched on again) or
     a cooling kind (rate_limit, quota, timeout, busy, error)."""
+    from app.llm.ai_model import model_gone
+
     if isinstance(exc, TimeoutError):
         return "timeout", "it did not answer in time"
+    if model_gone(exc):  # F143: the model was retired; the key is fine, and a current model is picked
+        return "model", "the provider no longer has this model"
     if not isinstance(exc, LLMError):
         return "error", "it did not answer properly"
     detail = (exc.detail or str(exc)).lower()
@@ -189,6 +199,8 @@ class ModelPool:
         self.states = states if states is not None else {}
         self.clock = clock
         self._turn: dict[tuple[str, str, str], int] = {}  # "Share the load": where each group's rotation is
+        # F143: told when a row's model is gone (retired), so a current model is picked from the live list
+        self.on_model_gone: Callable[[ModelRow], None] | None = None
 
     def state(self, row_id: str) -> RowState:
         return self.states.setdefault(row_id, RowState())
@@ -238,6 +250,15 @@ class ModelPool:
         if kind == "key":
             state.failed = f"Key failed: {reason}"
             logger.warning("AI models: {} {} stopped ({})", row.preset, row.model, reason)
+            return kind
+        if kind == "model":  # F143: never "Key failed"; skipped for a moment while a current model is picked
+            state.cooling_until, state.reason = self.clock() + COOL_S, kind
+            logger.info("AI models: {} no longer has {}: picking a current model", row.preset, row.model)
+            if self.on_model_gone is not None:
+                try:
+                    self.on_model_gone(row)
+                except Exception:  # the re-pick must never break the call that is falling back
+                    logger.exception("AI models: the re-pick could not start")
             return kind
         wait = getattr(exc, "retry_after", None)
         seconds = min(max(float(wait), 1.0), MAX_COOL_S) if isinstance(wait, int | float) and wait else COOL_S

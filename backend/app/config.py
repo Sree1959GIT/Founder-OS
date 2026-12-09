@@ -143,7 +143,7 @@ class Settings(BaseSettings):
     ai_model_preferences: dict[str, list[str]] = Field(
         default_factory=lambda: {
             "claude": ["claude-sonnet-*", "claude-haiku-*", "claude-opus-*"],
-            "gemini": ["gemini-*-flash", "gemini-*-flash-preview*", "gemini-*-pro", "gemini-*-flash-lite*"],
+            "gemini": ["gemini-*-flash", "gemini-*-pro", "gemini-*-flash-lite*"],
             "openai": ["gpt-*-mini", "gpt-*"],
             "openrouter": ["google/gemini-*-flash", "anthropic/claude-sonnet-*", "openai/gpt-*-mini"],
             "groq": ["openai/gpt-oss-120b", "llama-*-versatile", "qwen/*", "meta-llama/*"],

@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import fnmatch
+import hashlib
+import hmac
 import ipaddress
 import json
 import re
@@ -51,6 +53,7 @@ class SecretBox:
 
     def __init__(self, secret: str | None) -> None:
         self._fernet: Fernet | None = None
+        self._secret = (secret or "").encode("utf-8")
         self.problem: str | None = None
         if not secret:
             self.problem = (
@@ -80,6 +83,11 @@ class SecretBox:
         if self._fernet is None:
             raise RuntimeError(self.problem or "no server secret")
         return self._fernet.encrypt(value.encode("utf-8")).decode("ascii")
+
+    def fingerprint(self, value: str) -> str:
+        """F144 (9 Dec): a keyed hash (HMAC-SHA256 under the server secret) of an API key, to spot the same key twice.
+        It cannot be turned back into the key, and it is never shown or logged."""
+        return hmac.new(self._secret, value.strip().encode("utf-8"), hashlib.sha256).hexdigest()
 
     def decrypt(self, token: str) -> str | None:
         """None when it cannot be read (no secret, or the secret changed since the key was saved)."""
@@ -282,7 +290,22 @@ MODEL_MISSING = (
     "invalid model",
     "no such model",
     "unsupported model",
+    "decommissioned",
+    "deprecated",
+    "retired",
+    "no longer supported",
 )
+
+
+def model_gone(exc: BaseException) -> bool:
+    """F143 (9 Dec): the provider answered that this model is not there (retired, renamed, 404), not a key problem.
+    Groq retired llama-3.3-70b-versatile (400 "model_decommissioned"); Gemini 2.5 models answer 404."""
+    if not isinstance(exc, LLMError) or exc.network or exc.status not in (400, 404, 410, 422):
+        return False
+    detail = (exc.detail or str(exc)).lower()
+    if exc.status in (404, 410) and not any(w in detail for w in ("key", "billing", "credit")):
+        return True
+    return "model" in detail and any(word in detail for word in MODEL_MISSING)
 
 
 # Founder F7: who runs each provider's servers, for "Gemini is busy right now (Google error 503)".
@@ -471,6 +494,13 @@ def pick_models(
 
     ordered = sorted(unique, key=lambda m: _rank(m, created), reverse=True)
     return sorted(ordered, key=tier)[:MAX_MODELS]  # sorted() is stable: the rank order holds inside each tier
+
+
+def auto_pick(models: list[ModelInfo], preferences: list[str], created: dict[str, float] | None = None) -> list[str]:
+    """F143 (9 Dec): the general chat models a key may be given without asking, best first, from the provider's live
+    list only (never a configured name): embedding, audio, guard, image and other non-chat models are skipped by
+    `is_chat_model`, and preview / experimental / beta models by `UNSTABLE`."""
+    return [m.id for m in pick_models(models, preferences, created) if UNSTABLE.search(m.id) is None]
 
 
 async def list_models(
