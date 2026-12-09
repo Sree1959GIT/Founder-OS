@@ -39,6 +39,7 @@ from loguru import logger
 
 from app.agents.runtime import single_metric
 from app.agents.verifier import extract_figures
+from app.conversation import gate
 from app.conversation.agree import TO_BOARDROOM, talk_opening
 from app.conversation.classifier import by_rules as lane_rules
 from app.conversation.classifier import intent_of, is_filler, is_noise, plain
@@ -93,7 +94,7 @@ FLOOR_WAIT_S = 12  # a room that never goes quiet (a television) must not silenc
 ON_SCREEN = "I've put that on screen."  # before §11.8 only
 SCRIPTED = ("open", "call", "note", "phase", "decide", "options", "follow_up", "give", "concur")
 SILENCE_ASK = "Anything else you'd like to discuss on this?"  # §11.8
-MODEL_LOCAL = "Everything runs locally on our server."  # §11.1
+MODEL_LOCAL = gate.app_line("Everything runs locally on our server.")  # §11.1
 GREETING_START = re.compile(r"^(?:good (?:morning|afternoon|evening|day)|welcome|hello|hi)\b", re.I)  # §11.14
 
 
@@ -1330,19 +1331,33 @@ class VoiceSession:
     def _greeting_first(self, item: _Say) -> list[_Say]:
         """§11.14: the Advisor's first line of the session: her greeting by name, then the model notice, then the rest
         of what she was about to say. A first line that is not a greeting gets "Hello, <name>." in front of it."""
-        notice = dataclasses.replace(item, text=self.model_notice(), spoken="", offer=None, change=None)
-        first, rest = _first_sentence(item.text)
+        # F155 (fix round 8): she names the model inside the greeting itself, one line ("Hello, Sreedhar. I'm using
+        # your Groq key, …"), with no acknowledgement in front: the owner has not spoken yet.
+        notice = self.model_notice()
+        first, rest = _first_sentence(gate.line(item.text, replying=False))
         if GREETING_START.match(first):
             spoken_first, spoken_rest = _first_sentence(item.spoken) if item.spoken else ("", "")
-            greeting = dataclasses.replace(item, text=first, spoken=spoken_first, offer=None, change=None)
+            greeting = dataclasses.replace(
+                item,
+                text=gate.app_line(f"{first} {notice}"),
+                spoken=f"{spoken_first} {notice}" if spoken_first else "",
+                offer=None,
+                change=None,
+            )
             after = [dataclasses.replace(item, text=rest, spoken=spoken_rest)] if rest else []
-            return [greeting, notice, *after]
+            return [greeting, *after]
         try:
             line = named("Hello, {name}.", self.meeting.profiles.load())
         except Exception:  # no profile store: the greeting without a name
             line = named("Hello, {name}.", Profile())
-        hello = dataclasses.replace(item, text=line.text, spoken=line.spoken, offer=None, change=None)
-        return [hello, notice, item]
+        hello = dataclasses.replace(
+            item,
+            text=gate.app_line(f"{line.text} {notice}"),
+            spoken=f"{line.spoken} {notice}" if line.spoken else "",
+            offer=None,
+            change=None,
+        )
+        return [hello, item]
 
     def model_notice(self) -> str:
         """§11.1: which model is in use, said once per session by the Advisor."""
@@ -1351,7 +1366,7 @@ class VoiceSession:
         if cloud is None or not getattr(cloud, "is_cloud", False):
             return MODEL_LOCAL
         label = PROVIDER_LABELS.get(str(cloud.name), str(cloud.name).replace("_", " ").title())
-        return f"I'm using your {label} key, which is paid. You can switch to local in Settings."
+        return gate.app_line(f"I'm using your {label} key, which is paid. You can switch to local in Settings.")
 
     async def _spec11_outcome(self, outcome: Any, turn: TurnMetric) -> None:
         """The floor changed hands in this turn: a tap or a talk request during the agenda holds it (§11.5); back
@@ -2018,6 +2033,12 @@ class VoiceSession:
         if self.config.spec11:
             # §11.31 (F106): speech, never read-out text: no lists, headings, markdown, source tags or internal notes.
             text, spoken = speakable(text), speakable(spoken)
+        # Fix round 8: every line, whichever path or model wrote it, passes the one output gate. F155: no
+        # acknowledgement in front of a line when the owner has not spoken (it answers no turn of theirs).
+        replying = turn is not None
+        text = gate.line(text, replying=replying)
+        spoken = gate.line(spoken, replying=replying) if spoken else spoken
+        card = gate.card(card)
         if self.quiet or not text.strip():
             return
         if self.config.spec11 and (intro or speaker != HOST) and self.place != "boardroom":
@@ -2124,6 +2145,7 @@ class VoiceSession:
                 # §12.12: said in the moment, from the style guide (fixed lines and agents' own findings as they are)
                 who = "the Advisor" if item.speaker == HOST else self.meeting.cast.get(item.speaker).name
                 words = await speech.render(item.text, speaker=who)
+                words = gate.line(words, replying=item.turn is not None) or item.text  # fix round 8: the gate
                 if words != item.text:
                     item = dataclasses.replace(item, words=words)
                     spoken = for_speech(words)

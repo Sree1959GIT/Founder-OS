@@ -50,13 +50,13 @@ async def test_g22_greeting_by_name_then_the_model_notice(finance: Any, policy: 
         await session.control({"type": "greet", "hour": 15, "place": "home"})
         await said_after(wire, 0, lambda t: t.startswith("Would you like to meet the team"), 10)
         lines = texts(wire)
-        assert lines[0] == "Good afternoon, Sreedhar."  # her first line greets the owner by name
-        assert lines[1] == MODEL_LOCAL  # the notice follows as a short second sentence
-        assert lines[2] == "Would you like to meet the team, or shall we get started on a decision?"
-        assert {who for who, _ in says(wire)[:3]} == {HOST}
+        # her first line greets the owner by name; F155 (fix round 8): the model is named inside the greeting itself
+        assert lines[0] == f"Good afternoon, Sreedhar. {MODEL_LOCAL}"
+        assert lines[1] == "Would you like to meet the team, or shall we get started on a decision?"
+        assert {who for who, _ in says(wire)[:2]} == {HOST}
         await say(session, "What is our runway?")
-        await wait_for(lambda: len(texts(wire)) > 3, 15)
-        assert texts(wire).count(MODEL_LOCAL) == 1  # once per session
+        await wait_for(lambda: len(texts(wire)) > 2, 15)
+        assert sum(t.count(MODEL_LOCAL) for t in texts(wire)) == 1  # once per session
         no_loops(wire, voices)
     finally:
         await session.close()
@@ -90,9 +90,10 @@ def test_g22_the_paid_notice_follows_the_greeting(finance: Any) -> None:
             "conversation", "Welcome to the boardroom, Sreedhar. What shall we look at?", None, None, 0
         )
     )
+    # F155 (fix round 8): the model is named inside the greeting itself, one line
     assert [s.text for s in item] == [
-        "Welcome to the boardroom, Sreedhar.",
-        "I'm using your Groq key, which is paid. You can switch to local in Settings.",
+        "Welcome to the boardroom, Sreedhar. I'm using your Groq key, which is paid. You can switch to local in "
+        "Settings.",
         "What shall we look at?",
     ]
 
@@ -322,16 +323,15 @@ def test_g26_the_card_holds_the_engines_figures_its_source_and_three_points() ->
     assert card is not None
     assert card["figures"] == [{"label": "Runway", "value": 14.3, "unit": "months", "as_of": "2026-10-31"}]
     assert card["source"] == "ledger.csv (2026-08..2026-10) · Dubai rents"
-    # §11.34 (F109), §11.41: a small slide: a short headline, the key figure and 3-5 points in note form (about 8
-    # words), never the spoken sentences.
-    assert card["headline"] == "We can afford small office…"
+    # §11.34 (F109): a small slide. F158 (fix round 8): the headline is the key figure and every point is a whole
+    # sentence of the agent's own, never a note with words dropped and never cut with "…".
+    assert card["headline"] == "Runway: 14.3 months"
     assert card["key"] == card["figures"][0]
     assert card["points"] == [
-        "We can afford small office if local rents…",
-        "Our cash position steady this quarter",
-        "Runway: 14.3 months",
+        "We can afford a small office if local rents stay flat.",
+        "Our cash position is steady this quarter.",
     ]
-    assert 3 <= len(card["points"]) <= 5 and card["speaker"] == "financial_analyst"
+    assert card["speaker"] == "financial_analyst"
 
 
 @pytest.mark.parametrize("policy", POLICIES)
@@ -342,13 +342,15 @@ async def test_g26_each_finding_carries_its_speakers_card_timed_with_the_voice(f
         await asyncio.sleep(0.05)
         await meeting(session, wire)
         cards = [m for m in wire.of("say") if m.get("card")]
-        assert len(cards) >= 2  # each presenter's finding
+        # F158 (fix round 8): a card shows the presenter's figures and the whole sentences it does not say aloud; an
+        # agent whose every sentence is said has no card to read along
+        assert len(cards) >= 1
         for m in cards:
             assert m["card"]["speaker"] == m["speaker"] != HOST  # beside the face that is speaking
             assert "starts_in_ms" in m  # shown when the line is heard, faded when it ends (client)
             assert m["card"]["headline"] and len(m["card"]["points"]) <= 5
-            assert not any(p.endswith(".") for p in m["card"]["points"])  # slide bullets, not the spoken sentences
-            assert all(len(p.split()) <= 9 for p in m["card"]["points"])  # §11.41: about 8 words each
+            # F158 (fix round 8): whole sentences (or a figure line), never cut with "…"
+            assert not any(p.endswith(("\u2026", "...")) for p in m["card"]["points"])
             spoken = boardroom._words(m["text"])
             runs = {tuple(spoken[i : i + 6]) for i in range(len(spoken) - 5)}
             for line in [m["card"]["headline"], *m["card"]["points"]]:  # §11.41: never read out (6+ words)

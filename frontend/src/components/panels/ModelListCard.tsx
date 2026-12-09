@@ -17,6 +17,7 @@ import {
   setModelEnabled,
   setModelOptions,
   setRowModel,
+  testModelRow,
   type ModelListView,
   type ModelRowView,
 } from "@/lib/api";
@@ -41,13 +42,19 @@ const STATUS_CLASS: Record<ModelRowView["status"], string> = {
   pending: "border-attention-border bg-attention text-foreground",
 };
 
-/** "Cooling until 14:05" in the member's own clock (the server sends when, as a timestamp). */
+function hhmm(stamp: number): string {
+  const when = new Date(stamp * 1000);
+  const hh = String(when.getHours()).padStart(2, "0");
+  const mm = String(when.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+/** "Cooling until 14:05" in the member's own clock (the server sends when, as a timestamp). F154: a 429 says what
+ * it is, "Rate limited · back at 14:05", never "provider busy". */
 function statusText(row: ModelRowView): string {
+  if (row.limited && row.back_at) return `Rate limited · back at ${hhmm(row.back_at)}`;
   if (row.status === "cooling" && row.cooling_until) {
-    const until = new Date(row.cooling_until * 1000);
-    const hh = String(until.getHours()).padStart(2, "0");
-    const mm = String(until.getMinutes()).padStart(2, "0");
-    return `Cooling until ${hh}:${mm}`;
+    return `Cooling until ${hhmm(row.cooling_until)}`;
   }
   return row.status_text;
 }
@@ -69,6 +76,7 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
   const [switched, setSwitched] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
+  const [testing, setTesting] = useState<string | null>(null);
   const [masked] = useState(cssMaskWorks);
 
   useEffect(() => {
@@ -118,6 +126,18 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
       changed(await call());
     } catch {
       setFailure("That change could not be saved. Try again.");
+    }
+  };
+
+  const runTest = async (id: string) => {
+    setTesting(id);
+    setFailure(null);
+    try {
+      changed(await testModelRow(id));
+    } catch {
+      setFailure("The test could not run. Try again.");
+    } finally {
+      setTesting(null);
     }
   };
 
@@ -433,6 +453,28 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
                 >
                   {statusText(row)}
                 </span>
+                {/* F154: check the key now; the result shows here, in the row */}
+                <button
+                  type="button"
+                  data-testid="row-test"
+                  aria-label={`Test ${row.provider} ${row.model}`}
+                  disabled={testing === row.id}
+                  onClick={() => void runTest(row.id)}
+                  className="ml-2 rounded-md border border-border-strong px-2 py-0.5 text-xs disabled:opacity-50"
+                >
+                  {testing === row.id ? "Testing…" : "Test"}
+                </button>
+                {row.test ? (
+                  <p
+                    data-testid="row-test-result"
+                    className={cn(
+                      "mt-0.5 text-[11px]",
+                      row.test.ok ? "text-ok" : "text-muted-foreground",
+                    )}
+                  >
+                    {row.test.text}
+                  </p>
+                ) : null}
               </td>
               <td className="py-1.5">
                 <input

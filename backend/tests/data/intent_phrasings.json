@@ -1089,6 +1089,117 @@
     "confirm_intent"
    ],
    "f141": true
+  },
+  {
+   "text": "I'm okay with that.",
+   "state": {
+    "place": "home",
+    "asked": "deeper",
+    "pending": "Should we open an office in Dubai?",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
+  },
+  {
+   "text": "I'm okay with that, go ahead.",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
+  },
+  {
+   "text": "Fine.",
+   "state": {
+    "place": "home",
+    "asked": "intent",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "offer_deeper_look",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
+  },
+  {
+   "text": "Sounds good.",
+   "state": {
+    "place": "home",
+    "asked": "deeper",
+    "pending": "Should we open an office in Dubai?",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
+  },
+  {
+   "text": "That works.",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
+  },
+  {
+   "text": "Agreed.",
+   "state": {
+    "place": "home",
+    "asked": "intent",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "offer_deeper_look",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
+  },
+  {
+   "text": "Go ahead.",
+   "state": {
+    "place": "home",
+    "asked": "deeper",
+    "pending": "Should we open an office in Dubai?",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
+  },
+  {
+   "text": "That works for me.",
+   "state": {
+    "place": "home",
+    "asked": "intent",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "offer_deeper_look",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
   }
  ]
 }

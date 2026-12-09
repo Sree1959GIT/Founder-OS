@@ -30,7 +30,8 @@ from typing import Any, Literal
 from loguru import logger
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from app.conversation.agree import decision_in
+from app.conversation import gate
+from app.conversation.agree import agrees, decision_in
 from app.llm.base import LLMError, Message, parse_json_text
 
 ACTIONS: tuple[str, ...] = (
@@ -60,7 +61,9 @@ Action = Literal[
 ]  # fmt: skip
 MIN_CONFIDENCE = 0.5
 PROMPT = Path(__file__).resolve().parent.parent / "agents" / "prompts" / "intent_router.md"
-LIMITED = "Just so you know, I'm on simpler understanding for a moment, so I may ask you to put things plainly."
+LIMITED = gate.app_line(
+    "Just so you know, I'm on simpler understanding for a moment, so I may ask you to put things plainly."
+)
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -173,7 +176,6 @@ ASKED = {
     "number": "She asked him to confirm a number she heard.",
     "stop": "She asked whether to stop the running team.",
     "cost": "She said what has been spent and asked whether to continue.",
-    "switch_back": "She offered to switch back to the cloud model.",
     "time": "She offered more time on the meeting.",
     "resume": "She answered his question and asked to return to the proposal.",
     "amendment": "She offered to rerun with a change.",
@@ -240,6 +242,10 @@ _CORRECTION = re.compile(
 )
 
 
+# F157: what a yes to her open question means (the same answers ASKED tells the model)
+_YES_MEANS = {"intent": "offer_deeper_look", "deeper": "agree_team", "team": "agree_team", "restart_team": "agree_team"}
+
+
 def mend(u: Understood, text: str, state: TurnState, find: Callable[[str], str | None]) -> Understood:
     """F116 (local model 59/68): what a smaller model leaves out, filled from the owner's own words.
 
@@ -251,6 +257,10 @@ def mend(u: Understood, text: str, state: TurnState, find: Callable[[str], str |
     - F141: a first statement of a decision on Home is new_decision, with the decision taken from his words when the
       model left it out ("So I want to start an office over there." -> "start an office in Dubai").
     """
+    yes_means = _YES_MEANS.get(state.asked)
+    if yes_means is not None and u.action != yes_means and agrees(text):
+        # F157 (9 Dec): an agreement phrase ("I'm okay with that.", "That works.") answers her latest question as yes
+        return u.model_copy(update={"action": yes_means, "agent": ""})
     confirming = state.asked == "intent" and not state.in_meeting
     if u.action == "new_decision" and confirming and _CORRECTION.search(text.strip()):
         return u.model_copy(update={"action": "confirm_intent", "decision": u.decision or text.strip()})

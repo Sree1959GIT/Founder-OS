@@ -288,6 +288,12 @@ class ModelPool:
         row_id = getattr(provider, "row_id", None)
         return next((row for row in self.rows if row.id == row_id), None)
 
+    @staticmethod
+    def _cool_for(exc: BaseException) -> float:
+        """Seconds to rest a row: the provider's reset hint, else about a minute."""
+        wait = getattr(exc, "retry_after", None)
+        return min(max(float(wait), 1.0), MAX_COOL_S) if isinstance(wait, int | float) and wait else COOL_S
+
     def failed(self, provider: LLMProvider, exc: BaseException) -> str:
         """A call on this row failed: it cools until its reset (or about a minute), or, for a refused key, it stops
         until the member switches it on again. Returns the kind."""
@@ -298,6 +304,8 @@ class ModelPool:
         state = self.state(row.id)
         if row.pending and kind != "key":
             row.last_reason = reason  # F151: still not checked; the next re-check tries it again
+            if kind in ("rate_limit", "quota"):  # F154: Settings says "Rate limited · back at hh:mm", never "busy"
+                state.cooling_until, state.reason = self.clock() + self._cool_for(exc), kind
             return kind
         if kind == "key":
             state.failed = f"Key failed: {reason}"
@@ -315,8 +323,7 @@ class ModelPool:
                 except Exception:  # the re-pick must never break the call that is falling back
                     logger.exception("AI models: the re-pick could not start")
             return kind
-        wait = getattr(exc, "retry_after", None)
-        seconds = min(max(float(wait), 1.0), MAX_COOL_S) if isinstance(wait, int | float) and wait else COOL_S
+        seconds = self._cool_for(exc)
         state.cooling_until, state.reason = self.clock() + seconds, kind
         logger.info("AI models: {} {} cools for {:.0f} s ({})", row.preset, row.model, seconds, reason)
         return kind

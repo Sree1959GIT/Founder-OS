@@ -792,6 +792,11 @@ export interface ModelRowView {
   status_tip?: string;
   /** F151: when a "not checked yet" row was last tried, hh:mm. */
   last_tried?: string | null;
+  /** F154: a 429 (rate limit or quota): the row rests until `back_at` (a timestamp). */
+  limited?: boolean;
+  back_at?: number | null;
+  /** F154: the result of the row's "Test" button ("Works · tested 14:05", "Rate limited · back at 14:06"). */
+  test?: { ok: boolean; text: string; at: string } | null;
 }
 export interface ModelProviderOption {
   id: string;
@@ -848,6 +853,12 @@ export const setRowModel = (id: string, model: string) =>
     `/api/settings/ai-models/rows/${encodeURIComponent(id)}`,
     "PATCH",
     { model },
+  );
+/** F154: check the row's key now; the result shows in the row. */
+export const testModelRow = (id: string) =>
+  send<ModelListView>(
+    `/api/settings/ai-models/rows/${encodeURIComponent(id)}/test`,
+    "POST",
   );
 export const deleteModel = (id: string) =>
   send<ModelListView>(

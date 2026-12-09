@@ -92,8 +92,9 @@ def _known(name: str) -> str | None:
 def fake_qwen(rows: list[dict[str, Any]]) -> FakeProvider:
     """The fake qwen: a model that makes the local model's mistakes of 7 Dec (F116, F123): agents left out of talk_to
     and repeat, a named member
-    under a proposal read as a talk-to, clarify for the two ambiguous turns, and (F141, 8 Dec) a first decision on Home
-    read as confirm_intent with no decision; right on everything else. It never fills `decision`."""
+    under a proposal read as a talk-to, clarify for the two ambiguous turns, (F141, 8 Dec) a first decision on Home
+    read as confirm_intent with no decision, and (F157, 9 Dec) an agreement phrase read as clarify; right on everything
+    else. It never fills `decision`."""
     by_text = {r["text"]: r for r in rows}
 
     def answer(messages: list[Any], tools: Any, schema: Any) -> str:
@@ -108,6 +109,8 @@ def fake_qwen(rows: list[dict[str, Any]]) -> FakeProvider:
             action = "new_decision"  # F123 (7 Dec): a correction while she confirms, read as a new decision
         if row.get("f141"):
             action = "confirm_intent"  # F141 (8 Dec): the local model's label, with no decision
+        if row.get("f157"):
+            action = "clarify"  # F157 (9 Dec 07:14:54): an agreement phrase read as unclear ("I missed that")
         if said in ("Come again?", "Is it time to let the contractors go?"):
             action = "clarify"
         return json.dumps({"action": action, "agent": agent, "reply": "", "confidence": 0.9})

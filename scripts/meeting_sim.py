@@ -6,6 +6,8 @@
                                                           use the backend run.bat already started
     python scripts/meeting_sim.py --fake --strict         fake models (CI): fails on any loop, misroute, filler or
                                                           new run inside a meeting
+    python scripts/meeting_sim.py --local --script all    your own Ollama qwen3:8b only (fix round 8): no keys, no
+                                                          cloud, a fresh workspace; text only (no voice models)
     python scripts/meeting_sim.py --list                  the scripted sequences
 
 Each founder turn is typed into `/ws/voice` exactly as the boardroom's text box does, so the floor, the meeting
@@ -450,13 +452,43 @@ def log_errors(log: Path) -> list[str]:
     ]
 
 
+# Fix round 8: `--local` runs the scripts against the founder's own Ollama qwen3:8b, nothing cloud. Every key is
+# blanked (an empty value overrides the one in .env) and cloud use is off; the workspace is the simulator's own fresh
+# folder, so no AI model list or saved key is read. Text only: the voice models are not needed.
+LOCAL_ONLY_ENV = {
+    "LLM_PROVIDER": "ollama",
+    "OLLAMA_CHAT_MODEL": "qwen3:8b",
+    "FAST_LANE_MODEL": "",
+    "DEEP_PROVIDER": "ollama",
+    "DECISION_PROVIDER": "fake",
+    "CLOUD_ALLOWED": "false",
+    "ANTHROPIC_API_KEY": "",
+    "GEMINI_API_KEY": "",
+    "VERTEX_API_KEY": "",
+    "OPENAI_API_KEY": "",
+    "OPENAI_COMPATIBLE_API_KEY": "",
+    "JEV_API_KEY": "",
+    "VOICE_STT": "fake",
+    "VOICE_TTS": "fake",
+    "QDRANT_URL": "",
+}
+
+
 class Backend:
     """The real backend on a free port with its own data folder (the Northwind sample data)."""
 
     def __init__(
-        self, data_dir: Path, log: Path, *, fake: bool, approval: str, extra: dict[str, str] | None = None
+        self,
+        data_dir: Path,
+        log: Path,
+        *,
+        fake: bool,
+        approval: str,
+        extra: dict[str, str] | None = None,
+        local: bool = False,
     ) -> None:
         self.extra = dict(extra or {})
+        self.local = local
         self.port = free_port()
         self.base = f"http://127.0.0.1:{self.port}"
         self.data_dir, self.log, self.fake, self.approval = data_dir, log, fake, approval
@@ -489,6 +521,8 @@ class Backend:
                 # Advisor's brain and the memory of earlier meetings are read on every turn, as on the PC.
                 VOICE_INTENT_ON_FAKE="true",
             )
+        if self.local:
+            env.update(LOCAL_ONLY_ENV)
         env.update(self.extra)
         python = ROOT / ".venv" / "Scripts" / "python.exe"
         exe = str(python if python.is_file() else sys.executable)
@@ -1200,6 +1234,11 @@ def main(argv: list[str] | None = None) -> int:
         "--use-its-workspace", action="store_true", help="allow --url to write meetings and memos into its workspace"
     )
     parser.add_argument("--fake", action="store_true", help="start the backend with fake models (CI)")
+    parser.add_argument(
+        "--local",
+        action="store_true",
+        help="start the backend on your own Ollama qwen3:8b only: no keys, nothing cloud (fix round 8)",
+    )
     parser.add_argument("--runs", type=int, default=1, help="meetings per script")
     parser.add_argument("--script", nargs="*", default=["dubai_5dec"], help=f"scripts: {', '.join(SCRIPTS)}, or 'all'")
     parser.add_argument("--approval", default="always", choices=["always", "cloud_only", "never"])
@@ -1212,6 +1251,8 @@ def main(argv: list[str] | None = None) -> int:
         for name, steps in SCRIPTS.items():
             print(f"{name}: " + " → ".join(s.say for s in steps))
         return 0
+    if args.local and (args.fake or args.url):
+        parser.error("--local starts its own backend on your Ollama qwen3:8b: leave out --fake and --url")
     if args.script == ["all"]:
         args.script = DEFAULT_SCRIPTS
     unknown = [s for s in args.script if s not in SCRIPTS]
@@ -1230,7 +1271,7 @@ def main(argv: list[str] | None = None) -> int:
             n = len(backends)
             data = out / "data" if not args.fake else Path(tempfile.mkdtemp(prefix="meeting_sim_"))
             log = out / ("backend.log" if not n else f"backend-{n}.log")
-            started = Backend(data, log, fake=args.fake, approval=args.approval, extra=dict(extra))
+            started = Backend(data, log, fake=args.fake, approval=args.approval, extra=dict(extra), local=args.local)
             if args.fake:
                 seed_records(data)
             started.start()
@@ -1248,7 +1289,10 @@ def main(argv: list[str] | None = None) -> int:
             wait_for_health(args.url.rstrip("/"))
             label = f"{args.url.rstrip('/')} (running)"
         else:
-            label = f"started here ({'fake models' if args.fake else 'real local model'}, approval {args.approval})"
+            models = "real local model"
+            if args.fake or args.local:
+                models = "fake models" if args.fake else "Ollama qwen3:8b only, no cloud"
+            label = f"started here ({models}, approval {args.approval})"
         meetings: list[Meeting] = []
         number = 0
         for script in args.script:

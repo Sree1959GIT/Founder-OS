@@ -20,6 +20,7 @@ from typing import Any
 from app.agents import role_cards
 from app.agents.decision_frame import cost_phrase
 from app.agents.verifier import extract_figures, format_money, split_sentences, verify_numbers
+from app.conversation import gate
 from app.voice.cast import HOST, name_of
 from app.voice.spoken import field_points, field_sentences, spoken_text, summarise
 
@@ -146,8 +147,12 @@ def statements(agent: Any) -> list[str]:
     # F120 (fix round 7): "**Costs only: …**\n\nThe cost implications …" came through as one piece: split it again
     # once the markdown is gone, so each sentence is checked (and said) on its own.
     plain = [part for piece in pieces for part in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])", _plain(piece))]
+    caveat_said = False
     for sentence in plain:
-        sentence = sentence.strip()
+        # Fix round 8: through the one output gate first (no citation marks, no model talk about switching, models,
+        # keys or limits, the app's "no new revenue" caveat once and never restated).
+        sentence = gate.clean(sentence.strip(), caveat_said=caveat_said)
+        caveat_said = caveat_said or gate.caveat(sentence)
         if len(sentence) < 12 or sentence.endswith("?") or sentence.endswith(":"):
             continue
         if len(sentence.split()) > MAX_WORDS:
@@ -258,45 +263,8 @@ def finding(agent: Any, currency: str = "USD") -> list[str]:
 
 MAX_CARD_FIGURES = 3
 MAX_CARD_POINTS = 3
-HEADLINE_WORDS = 12
-BULLET_WORDS = 12
-# §11.34: a slide bullet is the main clause of a sentence; the reasoning after these is what the agent says aloud.
-_CLAUSE_END = re.compile(
-    r";|\s[\u2013\u2014]\s|,\s(?:so|which|because|but|while|and that)\s|\s(?:because|whereas)\s", re.I
-)
-
-
-def slide_text(sentence: str, words: int = BULLET_WORDS) -> str:
-    """§11.34 (F109): a sentence as a short slide line: its main clause, no closing full stop, at most `words` words.
-    A figure stays as the sentence had it (the sentence was already checked against the engine)."""
-    text = sentence.strip()
-    cut = _CLAUSE_END.search(text)
-    if cut is not None and cut.start() > 12:
-        text = text[: cut.start()]
-    text = text.rstrip(" .,;:")
-    parts = text.split()
-    if len(parts) > words:
-        text = " ".join(parts[:words]).rstrip(" ,;:") + "…"
-    return text
-
-
 MIN_CARD_POINTS, CARD_POINTS = 3, 5
-POINT_WORDS = 8
-HEADLINE_NOTE = 5  # shorter than a run that could be read out
 CARD_RUN = 6  # §11.41: a run of this many words spoken as on the card is reading it out
-_NOTE_DROP = frozenset(
-    ("the", "a", "an", "is", "are", "was", "were", "be", "been", "would", "will", "that", "which", "of", "at", "its",
-     "it", "modelled", "there", "has", "have", "about", "around", "so", "just", "very", "also", "currently")
-)  # fmt: skip
-
-
-def note_point(sentence: str, words: int = POINT_WORDS) -> str:
-    """§11.41: a card point in note form, about 8 words: the main clause without its small words ("Full Dubai office
-    $30,000.00 up front"). The agent's spoken sentence explains it; the note never reads as the sentence."""
-    text = slide_text(sentence, 40)
-    parts = [w for w in text.split() if w.lower().strip(",;:()") not in _NOTE_DROP]
-    out = " ".join(parts[:words]).rstrip(" ,;:")
-    return out + ("…" if len(parts) > words else "")
 
 
 def _shared_run(line: str, spoken: str, run: int = CARD_RUN) -> int | None:
@@ -309,18 +277,6 @@ def _shared_run(line: str, spoken: str, run: int = CARD_RUN) -> int | None:
         if len(tokens) >= run and tuple(tokens[:run]) in grams:
             return i
     return None
-
-
-def unread(line: str, spoken: str) -> str:
-    """§11.41: the card line with no run of 6+ words that the speaker says word for word (a word is left out)."""
-    for _ in range(12):
-        at = _shared_run(line, spoken)
-        if at is None:
-            return line
-        parts = line.split()
-        drop = min(at + 2, len(parts) - 1)  # a word inside the run goes: the note stays readable
-        line = " ".join(parts[:drop] + parts[drop + 1 :])
-    return line
 
 
 def presenter_card(agent: Any, spoken: str = "") -> dict[str, Any] | None:
@@ -367,54 +323,55 @@ def presenter_card(agent: Any, spoken: str = "") -> dict[str, Any] | None:
     if not figures and not said:
         return None
     whole = field_points(str(getattr(agent, "text", "") or ""))
+    source = " · ".join(sources[: 2 + len(borrowed)]) if sources else ""
     if whole:  # F153: one whole field per point, never cut mid-field
-        return {
-            "speaker": getattr(agent, "type", ""),
-            "title": getattr(agent, "name", ""),
-            "headline": whole[0],
-            "key": figures[0] if figures else None,
-            "figures": figures,
-            "source": " · ".join(sources[: 2 + len(borrowed)]) if sources else "",
-            "points": whole[1 : CARD_POINTS + 1],
-        }
-    headline = unread(note_point(said[0], HEADLINE_NOTE), spoken) if said else str(figures[0]["label"])
+        return gate.card(
+            {
+                "speaker": getattr(agent, "type", ""),
+                "title": getattr(agent, "name", ""),
+                "headline": whole[0],
+                "key": figures[0] if figures else None,
+                "figures": figures,
+                "source": source,
+                "points": whole[1 : CARD_POINTS + 1],
+            }
+        )
+    # F158 (fix round 8): every point is a whole sentence of the agent's own, never a note with words dropped and
+    # never cut with "…". §11.41 still holds: what the agent says aloud is not on the card (a sentence sharing a run of
+    # 6+ words with `spoken` stays off it), so the card shows the rest of its points and its figures.
+    unspoken = [s for s in said if _shared_run(s, spoken) is None] if spoken else list(said)
+    figure_lines = [f"{f['label']}: {format_figure(f['value'], f['unit'])}" for f in figures]
+    if figure_lines:
+        headline = figure_lines[0]
+    elif unspoken:
+        headline = unspoken.pop(0)
+    else:
+        headline = str(getattr(agent, "name", ""))
     points: list[str] = []
-    shown: list[str] = []  # F120 (fix round 7): the sentences behind the headline and the points, compared whole
-    for sentence in said[: CARD_POINTS + 1]:
-        point = unread(note_point(sentence), spoken)
-        # F120: never the same point twice, in other words or any case; the headline is the first point shortened, so
-        # a point that only lengthens it ("Costs only: no new revenue…" and "Costs only: no new revenue from this
-        # decision…") is not shown again, and two notes of one caveat are compared by their whole sentences.
-        if not point or _lengthens(point, headline) or repeats(sentence, shown) or repeats(point, points):
-            shown.append(sentence)
-            continue
-        shown.append(sentence)
-        points.append(point)
-    for figure in figures:  # a short figure line where the sentences give fewer than three points
+    for sentence in unspoken:
+        if len(points) >= CARD_POINTS:
+            break
+        if repeats(sentence, points) or repeats(sentence, [headline]):
+            continue  # F120: never the same point twice, in other words or any case
+        points.append(sentence)
+    for line in figure_lines[1:]:  # a figure line where the sentences give fewer than three points
         if len(points) >= MIN_CARD_POINTS:
             break
-        line = f"{figure['label']}: {format_figure(figure['value'], figure['unit'])}"
         if not repeats(line, points):
             points.append(line)
-    return {
-        "speaker": getattr(agent, "type", ""),
-        "title": getattr(agent, "name", ""),
-        "headline": headline,
-        "key": figures[0] if figures else None,
-        "figures": figures,
-        "source": " · ".join(sources[: 2 + len(borrowed)]) if sources else "",
-        "points": points[:CARD_POINTS],
-    }
-
-
-_CAVEAT = re.compile(r"\b(no new revenue|costs? only|assumed|assumes|assumption)\b", re.I)
-
-
-def _lengthens(point: str, headline: str) -> bool:
-    """Is `point` a caveat headline again, or that headline with more words after it? A plain claim may open the
-    card and stay as its first, fuller point (G26); a caveat said twice is the founder's F120 repeat."""
-    head = _words(headline.rstrip("…"))
-    return bool(head) and bool(_CAVEAT.search(point)) and _words(point.rstrip("…"))[: len(head)] == head
+    if not points and not figures and headline == str(getattr(agent, "name", "")):
+        return None  # everything it has is said aloud: no card to read along
+    return gate.card(
+        {
+            "speaker": getattr(agent, "type", ""),
+            "title": getattr(agent, "name", ""),
+            "headline": headline,
+            "key": figures[0] if figures else None,
+            "figures": figures,
+            "source": source,
+            "points": points[:CARD_POINTS],
+        }
+    )
 
 
 def format_figure(value: Any, unit: str) -> str:

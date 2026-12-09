@@ -20,6 +20,27 @@ from typing import Literal
 from app.conversation.classifier import plain, thinking_of
 from app.voice.cast import HOST, Cast, load_cast, name_of
 
+# F157 (fix round 8, 9 Dec 07:14:54): "I'm okay with that." after "Do you agree with the findings…?" got "Sorry, I
+# think I missed that". An agreement phrase answers her latest question as yes, whatever the question.
+AGREEMENT = re.compile(
+    r"^(?:(?:yes|yeah|yep|ok(?:ay)?|sure|right|fine|good|great|well|alright)\s+)*"
+    r"(?:(?:i'?m|i am|we'?re|we are|that'?s|that is|it'?s|it is|all)\s+)?"
+    r"(?:(?:(?:perfectly|totally|completely|quite|absolutely)\s+)?(?:ok(?:ay)?|fine|happy|good|comfortable)"
+    r"(?:\s+with\s+(?:that|this|it|those|them|the findings|the options))?"
+    r"|sounds\s+(?:good|fine|right|great)|that\s+works(?:\s+for\s+(?:me|us))?|works\s+for\s+(?:me|us)|agreed"
+    r"|i\s+agree(?:\s+with\s+(?:that|it|you|this|the findings))?|go\s+ahead|fair\s+enough|yes|yeah|yep)"
+    r"(?:\s+(?:(?:yes|so\s+)?(?:go\s+ahead|sounds\s+good|that\s+works|agreed|let'?s\s+go|carry\s+on|go\s+on)))*"
+    r"(?:\s+(?:then|please|thanks|thank you))?$",
+    re.I,
+)
+
+
+def agrees(text: str) -> bool:
+    """F157: is the owner's turn an agreement phrase ("I'm okay with that.", "Fine.", "Sounds good.", "That works.",
+    "Agreed.", "Go ahead.")? Marks and case do not matter."""
+    return bool(AGREEMENT.match(plain(text.replace("\u2019", "'"))))
+
+
 ANYONE_ELSE = "Anyone else, or fewer?"
 TO_BOARDROOM = "Let's go to the boardroom."  # §11.25 (F98)
 WORTH_IT = "That's worth a proper discussion."

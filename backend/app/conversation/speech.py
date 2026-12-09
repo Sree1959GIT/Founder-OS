@@ -27,7 +27,7 @@ from typing import Any
 from loguru import logger
 
 from app.agents.verifier import split_sentences
-from app.conversation.handoff import SWITCH_TALK, without_switch_talk
+from app.conversation import gate
 from app.llm.base import Message
 from app.voice.spoken import speakable
 
@@ -205,6 +205,8 @@ class Speech:
     async def _generate(self, line: str, situation: str, speaker: str) -> str | None:
         if self.clock() < self.rest_until:
             return None  # the model was too slow a moment ago: say it now, as written
+        if not gate.generation_ok(line):
+            return None  # fix round 8 (F146, F120): a line about the model, a switch or the caveat: as written
         provider = self.pick()
         if provider is None:
             return None
@@ -229,8 +231,8 @@ class Speech:
             logger.info("Generated speech unavailable ({}): the line is said as written", type(exc).__name__)
             return None
         text = speakable((completion.text or "").strip().strip('"'))
-        if not SWITCH_TALK.search(line):
-            text = without_switch_talk(text)  # F146: a model never says a switch of its own; the badge shows it
+        if gate.line(text) != text:
+            return None  # fix round 8: the model added what the output gate removes (a switch, a caveat, a citation)
         limit = max(3, len(split_sentences(line)) + 1)
         if (
             not text

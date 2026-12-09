@@ -32,7 +32,7 @@ from app.agents.registry import REGISTRY
 from app.agents.runtime import Plan, _instance, provider_label, single_metric
 from app.agents.verifier import extract_figures, split_sentences
 from app.conversation import agree as meet
-from app.conversation import glossary
+from app.conversation import gate, glossary
 from app.conversation.classifier import (
     Classified,
     TurnClassifier,
@@ -118,7 +118,7 @@ TO_BOARDROOM_ASK = re.compile(
 KEEP_DELIBERATING = "Of course. Let's keep going."
 NOTHING_KEPT = "There's no meeting kept open to continue."  # §11.13
 COST_GO = "Okay, carrying on."  # §11.12
-COST_LOCAL = "Okay, I'll finish on the local model."
+COST_LOCAL = gate.app_line("Okay, I'll finish on the local model.")
 AGENT_TOKENS = (8000, 1200)  # §11.12: what one agent's part of a decision usually takes (input, output tokens)
 
 
@@ -467,7 +467,7 @@ WHAT_WERE_WE = re.compile(
 RESUMING = "Sure, let's carry on."
 NOTHING_YET = "We haven't started on anything yet. What's on your mind?"
 # F146 (9 Dec, §11.39 and M7h-lite item 7 as replaced): only a fall back to the local model is said, once per meeting.
-LIMIT_SWITCH = "I'm switching to local mode for now."
+LIMIT_SWITCH = gate.app_line("I'm switching to local mode for now.")
 # F146: a move to the next row (same provider or another) is shown, never said: a badge by the Advisor's face (~4 s)
 SWITCHING_TO = "Switching to {to}"
 SWITCH_BADGE_S = 4.0
@@ -897,6 +897,10 @@ class ConversationManager:
         team line and one line a stage, not every step)."""
         if session.quiet:
             return
+        if not extra.get("chatter") and not (self.spec11 and self._status_line(type_, text, extra)):
+            text = gate.line(text)  # fix round 8: a line said or shown in the conversation passes the output gate
+            if not text:
+                return
         if self.spec11 and self._status_line(type_, text, extra):
             # §11.38 (F113): status chatter belongs in the Agents window only: never spoken, never in the conversation.
             extra = {**extra, "chatter": True}
@@ -1047,7 +1051,7 @@ class ConversationManager:
         until the member says so ("Continue on Qwen on our server" / "Keep waiting" on the card)."""
         name = self._agent_name(run_id, event.agent_id)
         reason = str(event.data.get("reason") or "the cloud model is slow")
-        text = (
+        text = gate.app_line(
             f"{name} is taking longer than usual: {reason}. "
             "I can continue it on Qwen on our server, or we keep waiting. Your choice."
         )
@@ -1155,13 +1159,13 @@ class ConversationManager:
             return "" if self.spec11 else "I held the team back: no agent ran."
         name = self._agent_name(run_id, event.agent_id)
         if event.type == "agent.status" and data.get("status") == "waiting_cloud":
-            return f"{name} is waiting for a cloud model."
+            return gate.app_line(f"{name} is waiting for a cloud model.")
         if event.type == "agent.step" and "sent back by the Verifier" in str(data.get("step", "")):
             return f"The Verifier sent {name} back to check a figure."
         if event.type == "agent.rerun":
             return f"{name} restarted with your edited brief."
         if event.type == "agent.fallback":  # founder F19: a switch to Qwen is said, never silent
-            return str(data.get("text") or f"{name} finished on Qwen on our server.")
+            return gate.app_line(str(data.get("text") or f"{name} finished on Qwen on our server."))
         return ""
 
     def _finished(self, session: Session, run_id: str, event: AgentEvent) -> None:
@@ -1721,7 +1725,7 @@ class ConversationManager:
 
     def _generated(self, line: str) -> str:
         """A line the understanding step already wrote in her words (§12.12): spoken as it is, not generated twice."""
-        said = speakable_reply(without_switch_talk(line))  # F146: no switch line of a model's own
+        said = speakable_reply(gate.line(without_switch_talk(line)))  # F146: no switch line of a model's own
         if self.speech is not None and said:
             self.speech.rendered.append(said)
         return said
@@ -1907,8 +1911,8 @@ class ConversationManager:
         # same answer whatever its case and its marks: "Yes?", "yes.", "Yeah!", "okay?".
         words = plain(text)
         yes_too, no_too = _YES_BY_KIND.get(asked.kind), _NO_BY_KIND.get(asked.kind)
-        if _YES.match(words) or (yes_too is not None and yes_too.match(words)):
-            return True
+        if _YES.match(words) or (yes_too is not None and yes_too.match(words)) or meet.agrees(text):
+            return True  # F157: an agreement phrase answers her latest question as yes
         if _NO.match(words) or (no_too is not None and no_too.match(words)):
             return False
         return None
@@ -2848,8 +2852,9 @@ class ConversationManager:
         label = self.local_since[0] if self.local_since is not None else "the cloud model"
         if yes:
             self._back_to_cloud()
-            return self._reply(session, rules, f"Okay, switching the team back to {label}.", session.run_id)
-        return self._reply(session, rules, "Okay, we'll stay on the local model.", session.run_id)
+            back = gate.app_line(f"Okay, switching the team back to {label}.")
+            return self._reply(session, rules, back, session.run_id)
+        return self._reply(session, rules, gate.app_line("Okay, we'll stay on the local model."), session.run_id)
 
     def _back_to_cloud(self) -> None:
         self.orchestrator.router.stay_local = False
@@ -3124,7 +3129,7 @@ class ConversationManager:
             # a yes answers her latest question, never the agenda's older one (it gave the options instead).
             return None
         words = plain(text)
-        if CONCUR_YES.match(words) or _YES.match(words):
+        if CONCUR_YES.match(words) or _YES.match(words) or meet.agrees(text):  # F157: "I'm okay with that." is a yes
             return session.floor.owner_answered()
         if waiting[1] == "continue" and _NO.match(words):
             session.floor.owner_answered()
@@ -3601,7 +3606,8 @@ class ConversationManager:
         or park it?" decides on the leading option, the one every screen shows (F133): she says so, the meeting record
         keeps it, and the closing follows (§4 step 7, §7)."""
         asked, session.decide_ask = session.decide_ask, None
-        if asked is None or not session.floor.in_meeting or not DECIDE_YES.match(text.strip().replace("\u2019", "'")):
+        yes = DECIDE_YES.match(text.strip().replace("\u2019", "'")) or meet.agrees(text)  # F157: "That works."
+        if asked is None or not session.floor.in_meeting or not yes:
             return None
         run = self.orchestrator.runs.get(asked)
         leading = boardroom.leading_option(run.result) if run is not None and run.result is not None else None
@@ -3891,6 +3897,7 @@ class ConversationManager:
         return None
 
     def _reply(self, session: Session, classified: Classified, reply: str, run_id: str | None) -> TurnOutcome:
+        reply = gate.line(reply)  # fix round 8: every reply passes the one output gate, whichever path wrote it
         if reply:
             session.local.add("lane", reply)
         return TurnOutcome(

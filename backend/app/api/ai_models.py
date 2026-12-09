@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import time
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -37,9 +38,9 @@ from app.llm.ai_model import (
     preset_for,
     retry_when_busy,
 )
-from app.llm.base import LLMError
+from app.llm.base import LLMError, Message
 from app.llm.costs import DEFAULT_PRICES
-from app.llm.model_list import ModelListStore, ModelPool, ModelRow, RowState, last3
+from app.llm.model_list import ModelListStore, ModelPool, ModelRow, RowState, classify, last3
 from app.llm.presets import PRESETS, detect_preset, load_key_shapes
 
 router = APIRouter(prefix="/settings/ai-models", tags=["settings"])
@@ -123,6 +124,18 @@ def view(request: Request) -> dict[str, Any]:
         tried = _local_hhmm(row.last_tried) if row.last_tried is not None else ""
         if status == "pending" and tried:
             text = f"{text} · last tried {tried}"  # F151: the member sees the re-checks happen
+        # F154 (fix round 8): the status tells the truth. A 429 is a rate limit with a time it ends, never "busy".
+        limited = (
+            status in ("cooling", "pending")
+            and state.reason in ("rate_limit", "quota")
+            and state.cooling_until > time.time()
+        )
+        back_at = state.cooling_until if limited else None
+        if not limited and status == "pending" and row.last_tried is not None and "error 429" in row.last_reason:
+            # a re-check saw a 429 before a restart: the next re-check is when it is tried again
+            limited, back_at = True, row.last_tried.timestamp() + settings.ai_model_recheck_s
+        if limited and back_at is not None:
+            text = rate_limited_text(back_at)
         tip = ""
         if status == "pending":
             tip = row.last_reason or "The provider has not answered yet."  # F151: the provider's actual reason
@@ -145,6 +158,10 @@ def view(request: Request) -> dict[str, Any]:
                 "status_tip": tip,
                 "last_tried": tried or None,
                 "cooling_until": state.cooling_until if status == "cooling" else None,
+                "limited": limited,
+                "back_at": back_at,
+                # F154: the result of the row's "Test" button, shown in the row
+                "test": getattr(request.app.state, "model_tests", {}).get(row.id),
                 "price_known": price is not None and price != CONSERVATIVE_PRICE,
             }
         )
@@ -181,6 +198,11 @@ def view(request: Request) -> dict[str, Any]:
             for preset_id, label in PROVIDERS
         ],
     }
+
+
+def rate_limited_text(until: float) -> str:
+    """F154: "Rate limited · back at hh:mm" (the PC's own clock)."""
+    return "Rate limited · back at " + datetime.fromtimestamp(until).strftime("%H:%M")
 
 
 def _changed(request: Request) -> dict[str, Any]:
@@ -358,6 +380,7 @@ async def recheck_pending(app: Any) -> int:
     store = ModelListStore(settings.workspace_data_dir())
     box = SecretBox.from_settings(settings)
     promoted, refused = 0, {}
+    limited: dict[str, str] = {}
     results: dict[str, tuple[str, tuple[str, str] | None, list[str]]] = {}
     for row in [r for r in store.load().rows if r.pending]:
         key = box.decrypt(row.key_token)
@@ -385,7 +408,15 @@ async def recheck_pending(app: Any) -> int:
         else:
             row.last_reason = failure[1]
             logger.info("AI models: {} still busy on a re-check ({})", row.preset, failure[0])
+            if failure[0] == "free_limit" or "error 429" in failure[1]:
+                limited[row.id] = failure[0]  # F154: a 429 is a rate limit, shown as such with when it ends
     store.save(data)
+    pool = app.state.orchestrator.router.pool
+    for row_id, code in limited.items():
+        if pool is not None:
+            state = pool.state(row_id)
+            state.cooling_until = time.time() + settings.ai_model_recheck_s
+            state.reason = "quota" if code == "free_limit" else "rate_limit"
     if promoted or refused:
         reapply(app)
         pool = app.state.orchestrator.router.pool
@@ -500,6 +531,55 @@ async def update_row(row_id: str, body: RowUpdate, request: Request) -> dict[str
     if (body.enabled or body.model is not None) and pool is not None:
         pool.states.pop(row_id, None)  # switched on again: a failed key or a cooling is tried afresh
     return _changed(request)
+
+
+TEST_PROMPT = "Reply with the word OK."
+
+
+@router.post("/rows/{row_id}/test")
+async def test_row(row_id: str, request: Request) -> dict[str, Any]:
+    """F154 (fix round 8): the row's "Test" button: one tiny request on this row's key now, and the result in the row.
+    A 429 is "Rate limited · back at hh:mm" (the row rests until then), a refused key "Key failed: <reason>", an
+    answer "Works · tested hh:mm" (a "not checked yet" row is Ready from now on). Never "provider busy" for a limit."""
+    store = _store(request)
+    data = store.load()
+    row = _row(data, row_id)
+    pool: ModelPool | None = request.app.state.orchestrator.router.pool
+    provider = pool.providers.get(row_id) if pool is not None else None
+    at = datetime.now().strftime("%H:%M")
+    tests: dict[str, dict[str, Any]] | None = getattr(request.app.state, "model_tests", None)
+    if tests is None:
+        tests = request.app.state.model_tests = {}
+    if pool is None or provider is None:
+        tests[row_id] = {"ok": False, "text": "Key failed: it can no longer be read (enter it again)", "at": at}
+        return view(request)
+    timeout = _settings(request).ai_model_test_timeout_s
+    try:
+        await asyncio.wait_for(provider.complete([Message.user(TEST_PROMPT)]), timeout=timeout)
+    except (LLMError, TimeoutError) as exc:
+        kind, reason = classify(exc)
+        pool.failed(provider, exc)  # the row rests (a limit) or stops (a refused key), as in a meeting
+        state = pool.state(row_id)
+        if kind in ("rate_limit", "quota"):
+            state.cooling_until = state.cooling_until or time.time() + 60
+            state.reason = kind
+            text = rate_limited_text(state.cooling_until)
+        elif kind == "key":
+            text = state.failed or f"Key failed: {reason}"
+        else:
+            text = f"No answer: {reason} · tested {at}"
+        logger.info("AI models: Test on {} {}: {}", row.preset, row.model, kind)
+        tests[row_id] = {"ok": False, "text": text, "at": at}
+        return view(request)
+    pool.states.pop(row_id, None)  # it answered: no cooling, no failure
+    if row.pending or row.key_failed:
+        row.pending, row.key_failed, row.last_reason = False, "", ""
+        row.verified_at = datetime.now(UTC)
+        store.save(data)
+        reapply(request.app)
+    logger.info("AI models: Test on {} {}: answered", row.preset, row.model)
+    tests[row_id] = {"ok": True, "text": f"Works · tested {at}", "at": at}
+    return view(request)
 
 
 @router.delete("/rows/{row_id}")

@@ -1136,6 +1136,10 @@ class AgentRunner:
         """The model call. A cloud call that runs well past its usual time is named on the card and to the Advisor
         (`agent.slow`); the member may then continue this agent on Qwen (founder F8). Nothing switches on its own."""
         privacy: Any = "local" if self.on_local else spec.privacy
+        if self.router.pool is not None and inst.is_cloud and not self.on_local and self.slow_after_s > 0:
+            moved = await self._next_row_when_slow(spec, inst, privacy, messages, tools)
+            if moved is not None:
+                return moved
         call = self.router.complete(privacy, messages, tools=tools, agent_type=spec.name)
         # Founder F8c: every check is logged in plain words, so the backend window shows where the offer stops.
         skip = (
@@ -1217,6 +1221,46 @@ class AgentRunner:
             switch.cancel()
             if not task.done():
                 task.cancel()
+
+    async def _next_row_when_slow(
+        self,
+        spec: AgentType,
+        inst: AgentInstance,
+        privacy: Any,
+        messages: list[Message],
+        tools: list[ToolSpec] | None,
+    ) -> Completion | None:
+        """F156 (fix round 8): with the member's list of models, a cloud call well past its usual time moves to the
+        next row on its own (the row cools, and the switch badge shows it); no "taking longer than usual … Your
+        choice." card or line, and nothing interrupts the agenda. None: this call is not on a cloud row."""
+        pool = self.router.pool
+        cloud = self.router.primary(privacy, needs_tools=bool(tools), agent_type=spec.name)
+        if pool is None or not cloud.is_cloud or pool.row_of(cloud) is None:
+            return None
+        limit, _usual = self.slow_limit(spec.name)
+        task = asyncio.ensure_future(self.router.complete(privacy, messages, tools=tools, agent_type=spec.name))
+        try:
+            done, _ = await asyncio.wait({task}, timeout=limit)
+        finally:
+            if not task.done():
+                task.cancel()
+        if task in done:
+            return task.result()
+        where = provider_label(cloud.name)
+        pool.failed(cloud, TimeoutError())  # the row cools; the next ready row (or Local) takes the call
+        to = self.router.primary(privacy, needs_tools=bool(tools), agent_type=spec.name)
+        logger.info("Slow: {} had not answered in {:.0f} s; {} moves to the next row ({})", where, limit, inst.name,
+                    provider_label(to.name))  # fmt: skip
+        self._emit("agent.step", inst.id, step=f"{where} was slow, so this moved to {provider_label(to.name)}")
+        if self.router.on_limit is not None:
+            try:
+                self.router.on_limit(cloud.name, to=to)  # the switch badge (and, to Local, the one spoken line)
+            except Exception:  # the badge must never break the call
+                logger.exception("The switch badge failed")
+        completion = await self.router.complete(privacy, messages, tools=tools, agent_type=spec.name)
+        completion.fallback_from = completion.fallback_from or cloud.name
+        completion.fallback_reason = completion.fallback_reason or "slow"
+        return completion
 
     def _account(self, result: AgentResult, completion: Completion, inst: AgentInstance | None = None) -> None:
         if inst is not None and completion.fallback_from and completion.provider == self.router.local.name:

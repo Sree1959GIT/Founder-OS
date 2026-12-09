@@ -126,7 +126,9 @@ class MeetingRecord:
     def add_finding(
         self, agent: str, text: str, figures: list[str] | None = None, sources: list[str] | None = None
     ) -> None:
-        text = " ".join(text.split())
+        from app.conversation import gate
+
+        text = " ".join(gate.findings(text).split())  # fix round 8: through the one output gate
         if not text or any(f.text == text for f in self.findings.get(agent, [])):
             return
         self.findings.setdefault(agent, []).append(Finding(agent, text, list(figures or []), list(sources or [])))

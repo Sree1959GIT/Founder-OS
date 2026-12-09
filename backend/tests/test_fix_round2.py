@@ -197,7 +197,7 @@ def test_11_41_card_points_are_short_notes_never_read_out() -> None:
     card = boardroom.presenter_card(fa, sentence)
     assert card is not None
     for line in [card["headline"], *card["points"]]:
-        assert len(line.split()) <= 9
+        assert not line.endswith(("\u2026", "..."))  # F158 (fix round 8): whole sentences, never cut
         assert boardroom._shared_run(line, sentence) is None, line
 
 
@@ -443,7 +443,9 @@ def test_f125_a_bare_ok_is_never_summed_up_as_what_the_team_found(monkeypatch: p
 def test_f120_the_findings_round_never_repeats_a_sentence_another_agent_reported() -> None:
     from types import SimpleNamespace
 
-    caveat = "Costs only; no new revenue is assumed."
+    from app.agents.decision_frame import COSTS_ONLY
+
+    caveat = COSTS_ONLY  # fix round 8 (F120): the app's caveat; a model's restatement never reaches the round
 
     def agent(kind: str, name: str, text: str) -> Any:
         return SimpleNamespace(type=kind, name=name, status="done", text=text, summary=text, figures=[], citations=[])
