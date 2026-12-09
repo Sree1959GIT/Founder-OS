@@ -433,8 +433,19 @@ def in_other_words(sentences: list[str], card: dict[str, Any] | None, context: s
     return out
 
 
+_FRAMED = re.compile(r"(^|(?<=[.!?]\s))(?:What stands out is that|On top of that,|And) (\w)")
+
+
+def unframed(text: str) -> str:
+    """The agent's own sentences without the framing `in_other_words` put in front of them."""
+    return _FRAMED.sub(lambda m: m.group(1) + m.group(2).upper(), str(text or ""))
+
+
 def _card_key(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", str(text).lower()))
+
+
+_CAVEAT_KEY = _card_key(gate.COSTS_ONLY)
 
 
 def reads_card(spoken: str, card: dict[str, Any] | None) -> bool:
@@ -442,7 +453,9 @@ def reads_card(spoken: str, card: dict[str, Any] | None) -> bool:
     if not card:
         return False
     shown = {_card_key(x) for x in [card.get("headline") or "", *(card.get("points") or [])] if x}
-    return any(_card_key(s) in shown for s in split_sentences(spoken))
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+", spoken) if s.strip()]
+    # the app's own caveat (F120), shown and said once, is no card read out
+    return any(_card_key(s) in shown for s in sentences if not gate.is_app_line(s) and _card_key(s) != _CAVEAT_KEY)
 
 
 def format_figure(value: Any, unit: str) -> str:

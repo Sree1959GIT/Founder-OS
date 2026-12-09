@@ -149,7 +149,7 @@ def test_agents_report_their_own_findings_and_the_advisor_chairs() -> None:
     reports = [x.speaker for x in table if x.kind == "report"]
     assert reports == ["librarian", "financial_analyst", "market_scout"]  # Librarian, FA, Market Scout, others
     assert table[1].text == "Librarian, what do we know?"
-    assert table[2].text == FINDINGS["Librarian"]  # its own words, in its own voice: 1-2 sentences
+    assert boardroom.unframed(table[2].text) == FINDINGS["Librarian"]  # its own words, in its own voice: 1-2 sentences
     kinds = [k for _, k in who]
     assert kinds.index("challenge") < kinds.index("options") < kinds.index("recommendation") < kinds.index("decide")
     challenge = who[kinds.index("challenge") - 1 : kinds.index("challenge") + 4]
@@ -420,10 +420,13 @@ async def test_the_meeting_is_said_in_each_agents_own_voice(finance: Any) -> Non
         reporters = {
             who
             for who, t in table
-            if t in FINDINGS.values() or t in {" ".join(v.split(". ")[:2]) for v in FINDINGS.values()}
+            if boardroom.unframed(t) in FINDINGS.values()
+            or t in {" ".join(v.split(". ")[:2]) for v in FINDINGS.values()}
         }
         assert len({w for w in reporters if w != HOST}) >= 2  # at least two agents spoke their own findings
-        assert all(who != HOST for who, t in table if t in FINDINGS.values())  # never the Advisor reading them
+        assert all(
+            who != HOST for who, t in table if boardroom.unframed(t) in FINDINGS.values()
+        )  # never the Advisor reading them
         assert any(who == "devils_advocate" for who, _ in table)  # the challenge round
         assert next(who for who, t in table if t.startswith("My recommendation is")) == HOST
         assert wire.of("meeting")

@@ -472,6 +472,7 @@ CONTINUE_WORDS = re.compile(
     r"\b(?:continue|go on|carry on|keep going|finish(?: (?:your|the) (?:point|answer|thought))?)\b", re.I
 )
 CONTINUE_ASK = "Please go on with what you were saying."
+MEETING_WORDS = re.compile(r"\b(?:meeting|team|agenda|discussion|discussing|advisor|everyone|all of you)\b", re.I)
 NOTHING_YET = "We haven't started on anything yet. What's on your mind?"
 # F146 (9 Dec, §11.39 and M7h-lite item 7 as replaced): only a fall back to the local model is said, once per meeting.
 LIMIT_SWITCH = gate.app_line("I'm switching to local mode for now.")
@@ -2363,6 +2364,8 @@ class ConversationManager:
         if named:
             return None
         agent = session.talking_to
+        if MEETING_WORDS.search(said):
+            return None  # "go on with the meeting", "back to the team": the Advisor's agenda resumes (F135)
         if agent and agent != "advisor" and agent in REGISTRY and RESUME.match(plain(said).replace("\u2019", "'")):
             return agent
         return None

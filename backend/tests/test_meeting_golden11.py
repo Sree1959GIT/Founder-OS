@@ -356,7 +356,7 @@ async def test_g20_continue_a_kept_open_meeting_without_intros(finance: Any, pol
         await said_after(wire, mark, lambda t: t == boardroom.DECIDE_ASK, 30)
         after = texts(wire)[mark:]
         assert any(t.startswith("The options.") for t in after)
-        assert not any(t in FINDINGS.values() for t in after)  # no findings round again
+        assert not any(boardroom.unframed(t) in FINDINGS.values() for t in after)  # no findings round again
         no_loops(wire, voices)
     finally:
         await session.close()

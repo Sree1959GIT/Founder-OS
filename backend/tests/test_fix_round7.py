@@ -224,7 +224,8 @@ async def test_f151_a_recheck_shows_last_tried_and_the_providers_reason(api: Any
     hhmm = datetime.now(UTC).astimezone().strftime("%H:%M")
     assert row["status"] == "pending"
     assert row["last_tried"] in (hhmm, datetime.now(UTC).astimezone().strftime("%H:%M"))
-    assert row["status_text"].startswith("Rate limited · back at ")  # fix round 8 (F154): a 429 reads so
+    # fix round 8 (F154): a 429 reads so; fix round 9 (F154 finished): Gemini's RESOURCE_EXHAUSTED is its free tier
+    assert row["status_text"].startswith(("Rate limited · back at ", "Free-tier limit reached · "))
     assert row["status_tip"] and row["status_tip"] != row["status_text"]  # the provider's reason, in the tooltip
 
 

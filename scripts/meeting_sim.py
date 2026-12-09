@@ -138,6 +138,7 @@ NOTHING_LINE = re.compile(
     r"|\bnothing to (?:add|present)\b",
     re.I,
 )  # F129: a seated agent with nothing to present says why (no card)
+HELLO_LINE = re.compile(r"^[\w&' ]+ here\.$")  # an intro hello ("Financial Analyst here."), not a presentation
 PLACEHOLDER_TOPIC = re.compile(r"^(?:this|that|the|a|an|it)\b(?:\s+\w+)?$", re.I)  # F127: "on This hire."
 CLOSE_ACK_S = 1.0  # "Close the meeting" is acknowledged within a second (founder, 6 Dec)
 WORKSPACE = "meeting_sim"  # the simulator's own workspace: never the founder's vault
@@ -798,7 +799,8 @@ class Meeting:
         """F165 (fix round 9): every agent presenting in the findings round shows its card."""
         heard, out = self.said(), []
         for i, h in enumerate(heard):
-            if self._called(heard, i) and not h.card and not NOTHING_LINE.search(h.text):
+            silent = NOTHING_LINE.search(h.text) or HELLO_LINE.match(h.text)
+            if self._called(heard, i) and not h.card and not silent:
                 out.append(f"{h.at:.1f} s: {h.speaker} presented with no card: {h.text[:60]!r}")
         return out
 

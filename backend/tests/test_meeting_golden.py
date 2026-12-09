@@ -189,7 +189,7 @@ async def test_g3_the_full_agenda_in_order(finance: Any, policy: str) -> None:
         assert agenda[0][0] == HOST and agenda[0][1].endswith(
             "Sreedhar has this question. Let's hear from each of you."
         )
-        reporters = [who for who, t in agenda if who != HOST and t in FINDINGS.values()]
+        reporters = [who for who, t in agenda if who != HOST and boardroom.unframed(t) in FINDINGS.values()]
         assert len(set(reporters)) >= 2  # each agent in its own voice
         if "librarian" in reporters:
             assert reporters[0] == "librarian"  # Librarian first: what we know
@@ -336,7 +336,9 @@ async def test_g8_join_in_during_findings_then_the_agenda_resumes(finance: Any, 
         await say(session, "Yes")
         await said_after(wire, 0, lambda t: t.endswith("Anyone else, or fewer?"), 15)
         await say(session, "That's fine")
-        await said_after(wire, 0, lambda t: t in FINDINGS.values(), 30)  # the findings round has begun
+        await said_after(
+            wire, 0, lambda t: boardroom.unframed(t) in FINDINGS.values(), 30
+        )  # the findings round has begun
         await session.control({"type": "join_in"})
         await said_after(wire, 0, lambda t: t.endswith("go ahead."), 15)  # the floor is the member's
         mark = len(texts(wire))
@@ -397,7 +399,7 @@ async def test_g10_close_mid_speech_finish_or_stop_then_one_summary(finance: Any
         await say(session, "Yes")
         await said_after(wire, 0, lambda t: t.endswith("Anyone else, or fewer?"), 30)
         await say(session, "That's fine")
-        await said_after(wire, 0, lambda t: t in FINDINGS.values(), 60)
+        await said_after(wire, 0, lambda t: boardroom.unframed(t) in FINDINGS.values(), 60)
         await wait_for(lambda: heard(session) not in (None, HOST), 60)  # an agent is mid-point
         await say(session, "Close the meeting")
         await said_after(
@@ -440,7 +442,7 @@ async def test_g10_close_mid_speech_finish_lets_that_one_point_end(finance: Any,
         await say(session, "Yes")
         await said_after(wire, 0, lambda t: t.endswith("Anyone else, or fewer?"), 30)
         await say(session, "That's fine")
-        await said_after(wire, 0, lambda t: t in FINDINGS.values(), 60)
+        await said_after(wire, 0, lambda t: boardroom.unframed(t) in FINDINGS.values(), 60)
         await wait_for(lambda: heard(session) not in (None, HOST), 60)  # an agent is mid-point
         await say(session, "Close the meeting")
         await said_after(wire, 0, lambda t: t.endswith("finish the point, or stop now?"))

@@ -351,11 +351,12 @@ async def test_g26_each_finding_carries_its_speakers_card_timed_with_the_voice(f
             assert m["card"]["headline"] and len(m["card"]["points"]) <= 5
             # F158 (fix round 8): whole sentences (or a figure line), never cut with "…"
             assert not any(p.endswith(("\u2026", "...")) for p in m["card"]["points"])
-            spoken = boardroom._words(m["text"])
-            runs = {tuple(spoken[i : i + 6]) for i in range(len(spoken) - 5)}
-            for line in [m["card"]["headline"], *m["card"]["points"]]:  # §11.41: never read out (6+ words)
-                words = boardroom._words(line)
-                assert not any(tuple(words[i : i + 6]) in runs for i in range(len(words) - 5)), line
+            # F165 (fix round 9, §11.41): the card stays; a line is never read out word for word
+            assert not boardroom.reads_card(m["text"], m["card"]), (
+                m["text"],
+                m["card"]["headline"],
+                m["card"]["points"],
+            )
         assert not any(m.get("card") for m in wire.of("say") if m.get("speaker") == HOST)
         no_loops(wire, voices)
     finally:

@@ -173,6 +173,7 @@ STOCK_PHRASE = re.compile(
     r"thanks\s+for\s+watching(?:\s+and\s+see\s+you\s+next\s+time)?|please\s+subscribe|bye(?:[\s-]+bye)?|you)\W*$",
     re.I,
 )
+PLAYING_KEEP = 32  # heard chunks kept for echo checks
 STOCK_MAX_MS = 1500.0  # audio shorter than this that reads as a stock phrase is Whisper's habit, not the owner
 STOCK_QUIET_RMS = 0.02  # or audio this quiet (or under half the owner's learnt level)
 
@@ -383,7 +384,7 @@ class VoiceSession:
         # M7g-1: the meeting. Its profile store, its cast of voices, and the state of this connection's meeting.
         self.meeting = meeting or Meeting()
         self._last_played: _Say | None = None  # the line whose audio went out last
-        self._playing: deque[tuple[float, _Say]] = deque(maxlen=32)  # (when its audio ends, line) as it went out
+        self._playing: deque[tuple[float, _Say]] = deque()  # (when its audio ends, line) as it went out; see _played
         self._cut: tuple[float, list[_Say]] = (0.0, [])  # what the last interrupt dropped, and when
         self._joined: list[_Say] | None = None  # Join in: the lines to resume once the member has been answered
         self._join_timer: asyncio.Task[Any] | None = None
@@ -1461,11 +1462,12 @@ class VoiceSession:
         if not any(s.run_id == meeting and s.lane == "answer" for s in [*queued, *playing]):
             return
         cut = await self._interrupt("tap")
-        kept = [s for s in cut if s.run_id == meeting and s.lane == "answer"]
+        turn = self.current_turn
+        kept = [s for s in cut if (s.run_id == meeting and s.lane == "answer") or self._earlier(s, turn)]
         self._agenda_held = [*kept, *self._agenda_held]
         self._unask_held(kept)
         for s in cut:
-            if not (s.run_id == meeting and s.lane == "answer"):
+            if not any(s is k for k in kept):
                 self._says.put_nowait(dataclasses.replace(s, epoch=self.epoch))
 
     def _unask_held(self, kept: list[_Say]) -> None:
@@ -1485,6 +1487,15 @@ class VoiceSession:
         """A line of the meeting's agenda (not the reply to this turn)."""
         return s.kind in AGENDA_KINDS and s.turn is not turn and s.lane == "answer"
 
+    @staticmethod
+    def _earlier(s: _Say, turn: TurnMetric | None) -> bool:
+        """F163 (fix round 9): a line still unheard from an earlier turn (the Advisor's framing, say). It waits with
+        the held agenda, so it never comes between a hand-over and that agent's answer."""
+        return s.turn is not None and turn is not None and s.turn is not turn
+
+    def _held_line(self, s: _Say, turn: TurnMetric | None) -> bool:
+        return self._agenda_line(s, turn) or self._earlier(s, turn)
+
     async def _hold_for_owner(self) -> None:
         """§11.42: the owner speaks during the agenda (introductions, findings round, summary): the agenda pauses at
         once (the line being heard is said again from its start later), the owner's turn is answered, and only then
@@ -1501,11 +1512,11 @@ class VoiceSession:
             return
         del playing
         cut = await self._interrupt("owner")
-        kept = [s for s in cut if self._agenda_line(s, turn)]
+        kept = [s for s in cut if self._held_line(s, turn)]
         self._agenda_held = [*kept, *self._agenda_held]
         self._unask_held(kept)
         for s in cut:
-            if not self._agenda_line(s, turn):
+            if not self._held_line(s, turn):
                 self._says.put_nowait(dataclasses.replace(s, epoch=self.epoch))
 
     def _with_seats(self, message: dict[str, Any]) -> dict[str, Any]:
@@ -2239,7 +2250,15 @@ class VoiceSession:
             await self._set_state("speaking")
             await self._play(audio, item.epoch)
             if item.epoch == self.epoch:
-                self._playing.append((self.speaking_until, item))
+                self._played(item)
+
+    def _played(self, item: _Say) -> None:
+        """Records a chunk that went out. Only lines already heard are forgotten: a fixed-size list dropped the
+        line still playing once many chunks were sent ahead, and the app lost who was mid-point."""
+        self._playing.append((self.speaking_until, item))
+        now = self.clock()
+        while len(self._playing) > PLAYING_KEEP and self._playing[0][0] <= now:
+            self._playing.popleft()
 
     async def _floor_free(self) -> bool:
         """Waits until the founder has finished and been answered. False: still not free after `FLOOR_WAIT_S`."""

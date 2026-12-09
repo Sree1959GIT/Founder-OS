@@ -104,12 +104,17 @@ def test_gate_coverage_founder_findings_texts() -> None:
     assert gate.findings(ANALYST_PANEL) == COSTS_ONLY
     assert "[decisions/" not in gate.findings(SCOUT_PANEL)
     result = AgentResult(agent_id="a", type="market_scout", name="Market Scout", brief="", text=SCOUT_PANEL)
-    assert result.model_dump()["text"] == "Two rivals opened offices in the free zone this year. Rents in the free " \
+    assert (
+        result.model_dump()["text"] == "Two rivals opened offices in the free zone this year. Rents in the free "
         "zones keep rising."
+    )
 
 
 # --- F165: every presenting agent shows its card ------------------------------------------------------------------
-DA_TEXT = "The demand is unproven because only three clients asked. A pilot would show whether they pay for local support."
+QUOTA = "RESOURCE_EXHAUSTED"
+DA_TEXT = (
+    "The demand is unproven because only three clients asked. A pilot would show whether they pay for local support."
+)
 SCOUT_TEXT = "Two rivals opened offices in the free zone this year. Rents in the free zones keep rising."
 
 
@@ -135,8 +140,12 @@ def test_f165_the_agenda_gives_every_reporter_a_card_and_explains_it() -> None:
     people = [
         _person("devils_advocate", "Devil's Advocate", DA_TEXT, artifacts=[]),
         _person("market_scout", "Market Scout", SCOUT_TEXT, artifacts=[]),
-        _person("librarian", "Librarian", "We decided against a Dubai office in 2024. The reason was the cost.",
-                artifacts=[]),  # fmt: skip
+        _person(
+            "librarian",
+            "Librarian",
+            "We decided against a Dubai office in 2024. The reason was the cost.",
+            artifacts=[],
+        ),
     ]
     frame = SimpleNamespace(subject="Dubai office", currency="USD", options=[])
     result = SimpleNamespace(agents=people, decision_frame=frame, status="done", verification=None)
@@ -166,7 +175,8 @@ GREETING = "Good evening, Sreedhar. I'm using your Groq key, which is paid. You 
 def test_f160_app_lines_pass_the_gate_whole() -> None:
     from app.voice.session import PROVIDER_LABELS
 
-    notice = gate.app_line(f"I'm using your {PROVIDER_LABELS['groq']} key, which is paid. You can switch to local in Settings.")
+    groq = PROVIDER_LABELS["groq"]
+    notice = gate.app_line(f"I'm using your {groq} key, which is paid. You can switch to local in Settings.")
     line = f"Good evening, Sreedhar. {notice}"
     assert gate.line(line, replying=False) == GREETING
     assert gate.line(line) == GREETING
@@ -176,7 +186,7 @@ async def test_f160_a_line_the_gate_drops_whole_still_ends_the_turn(finance: Any
     """Whatever the gate drops, the voice turn ends and listening starts again (the state never stays thinking)."""
     from app.voice.metrics import TurnMetric
 
-    session, wire, _manager, _voices = golden(finance, mode="duplex")
+    session, _wire, _manager, _voices = golden(finance, mode="duplex")
     await session.start()
     try:
         await asyncio.sleep(0.05)
@@ -282,7 +292,7 @@ async def test_f166_an_agent_alone_on_local_gets_no_line_and_the_header_says_so(
     from app.conversation.manager import LIMIT_SWITCH
     from tests.test_fix_round7 import _meeting
 
-    session, manager, state = await _meeting(finance)
+    session, manager, _state = await _meeting(finance)
     try:
         router = manager.orchestrator.router
         router.pool = SimpleNamespace(row_of=lambda _p: None)  # a list of models: no single-key stay-local
@@ -330,7 +340,7 @@ async def test_f163_i_want_devils_advocate_to_continue(finance: Any) -> None:
 async def test_f163_the_hand_over_is_followed_by_the_agents_whole_answer(finance: Any) -> None:
     from tests.test_fix_round4 import _mid_findings
 
-    session, wire, manager, _voices = await _mid_findings("always", finance)
+    session, wire, _manager, _voices = await _mid_findings("always", finance)
     try:
         mark = len(texts(wire))
         await say(session, "I want Devil's Advocate to continue")
@@ -340,7 +350,7 @@ async def test_f163_the_hand_over_is_followed_by_the_agents_whole_answer(finance
         )
         after = [(m.get("speaker") or HOST, m["text"]) for m in wire.of("say")[mark:]]
         i = next(i for i, (_, t) in enumerate(after) if t == boardroom.hand_over_to("devils_advocate"))
-        assert after[i + 1][0] == "devils_advocate", after[i : i + 3]
+        assert after[i + 1][0] == "devils_advocate", [(s, t[:50]) for s, t in after]
         assert after[i + 1][1].rstrip().endswith((".", "!", "?")), after[i + 1]
     finally:
         await session.close()
@@ -385,7 +395,7 @@ async def test_f154_a_free_limit_on_a_recheck_says_free_tier_limit_never_busy(ap
     srv.reply = lambda request: (
         ok_reply(request)
         if request.method == "GET"
-        else httpx.Response(429, json={"error": {"message": "You exceeded your current quota", "status": "RESOURCE_EXHAUSTED"}})
+        else httpx.Response(429, json={"error": {"message": "You exceeded your current quota", "status": QUOTA}})
     )
     client.post("/api/settings/ai-models/add", json={"preset": "gemini", "api_key": GEMINI_KEY})
     logged: list[str] = []
@@ -396,9 +406,9 @@ async def test_f154_a_free_limit_on_a_recheck_says_free_tier_limit_never_busy(ap
         logger.remove(sink)
     row = client.get("/api/settings/ai-models").json()["rows"][0]
     assert row["status_text"].startswith("Free-tier limit reached"), row["status_text"]
-    assert row["status_text"] in (
-        "Free-tier limit reached · until the provider resets it",
-    ) or re.match(r"Free-tier limit reached · back at \d\d:\d\d$", row["status_text"])
+    assert row["status_text"] in ("Free-tier limit reached · until the provider resets it",) or re.match(
+        r"Free-tier limit reached · back at \d\d:\d\d$", row["status_text"]
+    )
     assert "busy" not in row["status_text"].lower()
     recheck = [m for m in logged if "re-check" in m]
     assert recheck and not any("busy" in m for m in recheck), recheck

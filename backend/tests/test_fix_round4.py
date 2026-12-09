@@ -60,7 +60,7 @@ async def test_f135_go_on_resumes_the_held_agenda(finance: Any, policy: str) -> 
         # The hold is set before the hand-over line goes out; on a slow runner (Windows CI) it lands later.
         await wait_for(lambda: any("hand over" in t for t in texts(wire)), 20)
         mark = len(texts(wire))
-        await say(session, "Go on")
+        await say(session, "Go on with the meeting")  # F163 (fix round 9): a plain "Go on" is for that agent
         await wait_for(lambda: boardroom.CONCUR_ASK in texts(wire)[mark:], 30)
         after = texts(wire)[mark:]  # lines the agent had already queued may still land first on a slow runner
         assert RESUMING in after and after.index(RESUMING) < after.index(boardroom.CONCUR_ASK), after

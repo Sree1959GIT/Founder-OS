@@ -215,7 +215,7 @@ def _limit_reason(last_reason: str) -> str:
     """What a pending row's saved reason says: "quota" (its free or usage limit is reached), "rate_limit" (a 429), or
     ""."""
     low = (last_reason or "").lower()
-    if "free limit" in low or "usage limit" in low or "quota" in low:
+    if "free limit" in low or "usage limit" in low:  # FREE_LIMIT_LINES; a busy minute may say "check quota"
         return "quota"
     return "rate_limit" if "error 429" in low else ""
 
