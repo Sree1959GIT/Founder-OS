@@ -342,7 +342,8 @@ def presenter_card(agent: Any, spoken: str = "") -> dict[str, Any] | None:
     points: list[str] = []
     for sentence in said[: CARD_POINTS + 1]:
         point = unread(note_point(sentence), spoken)
-        if point and not repeats(point, [headline, *points]):  # F120: also in other words, any case or punctuation
+        # F120: never the same point twice, in other words or any case (the headline is the first point shortened)
+        if point and point != headline and not repeats(point, points):
             points.append(point)
     for figure in figures:  # a short figure line where the sentences give fewer than three points
         if len(points) >= MIN_CARD_POINTS:
