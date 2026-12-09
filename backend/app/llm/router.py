@@ -67,6 +67,8 @@ class LLMRouter:
         # provider, as before). `gate` lets an owner turn go first on the local model (item 9).
         self.pool: ModelPool | None = None
         self.gate = LocalGate()
+        # F151: is a meeting on? (set by the conversation manager) A pending row is tried only then.
+        self.in_meeting: Callable[[], bool] | None = None
 
     def _limited(self, provider: LLMProvider, exc: LLMError, to: LLMProvider | None = None) -> None:
         """A cloud call failed and the next model takes over. With the list (M7h-lite item 7) any switch is told to
@@ -109,7 +111,10 @@ class LLMRouter:
                     if refusal:
                         logger.warning("Skipping {} for {}: {}", provider.model, agent_type or "this call", refusal)
                         rows.remove(provider)
-            return [*rows, self.local]
+            # F151: a "not checked yet" row is tried once, quietly, when the rows above fail, before Local
+            meeting = self.in_meeting is not None and self.in_meeting()
+            trials = [p for p in self.pool.trials() if not (needs_tools and not p.supports_tools)] if meeting else []
+            return [*rows, *trials, self.local]
         cloud = self._cloud_for(agent_type)
         if cloud is None or (needs_tools and not cloud.supports_tools):
             return [self.local]
@@ -208,6 +213,8 @@ class LLMRouter:
                 if provider.is_cloud and self.cloud_gate is not None:
                     await self.cloud_gate()
                 payload, report = self._payload(provider, messages)
+                if self.pool is not None and provider.is_cloud:
+                    self.pool.trying(provider)
                 if provider.is_cloud:
                     completion = await provider.complete(payload, tools=tools, json_schema=json_schema)
                 else:
@@ -225,6 +232,8 @@ class LLMRouter:
                 self._limited(provider, exc, chain[i + 1])
                 continue
             self._record(provider, agent_type, started, report, completion, failed)
+            if self.pool is not None and provider.is_cloud:
+                self.pool.answered(provider)  # F151: a pending row that answered is Ready from now on
             if failed:
                 completion.fallback_reason = reason
             return self._with_real_names(provider, completion)

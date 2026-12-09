@@ -23,6 +23,7 @@ from typing import Any
 from loguru import logger
 
 HOST = "advisor"
+TABLE_HEADER = "| Time | Speaker | Line | Via | Floor | Answered by run |\n|---|---|---|---|---|---|\n"
 NOTHING_YET = "I haven't made a point in this meeting yet. What would you like me to look at?"
 TALK_IN_PROMPT = 10  # §11.20: the last ~10 turns of talk go to every agent turn
 _FILLER = re.compile(r"^(?:let me look at that|sure, i'll hand over|okay|thank you, everyone|i said:|.* said:)", re.I)
@@ -103,6 +104,9 @@ class MeetingRecord:
     dropped: bool = False  # §11.46: the owner dropped this decision (kept in the record, no longer offered)
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
     owner_name: Callable[[], str] = field(default=lambda: "")  # F149: "Owner (<name>)" in the transcript
+    # F152 (fix round 7): this session of the meeting has written its table header (a continued meeting writes a
+    # "Continued hh:mm" heading and a header of its own first)
+    _md_open: bool = field(default=False, repr=False)
 
     # ------------------------------------------------------------------------------------------------- writing
     def note(
@@ -248,7 +252,22 @@ class MeetingRecord:
     # ------------------------------------------------------------------------------------------------- the files
     @property
     def stem(self) -> str:
-        return f"{self.started.strftime('%Y-%m-%d')}-{slug(self.objective)}"
+        """F152 (9 Dec): one file per meeting: its date and start time (a 04:29 meeting never goes into the 02:02
+        one's file), and its id when another meeting started in the same minute on the same topic."""
+        base = f"{self.started.strftime('%Y-%m-%d-%H%M')}-{slug(self.objective)}"
+        if self.folder is not None:
+            md = self.folder / f"{base}.md"
+            try:
+                head = md.read_text(encoding="utf-8")[:600] if md.is_file() else ""
+            except OSError:
+                head = ""
+            if head and f"meeting `{self.meeting_id}`" not in head:
+                return f"{base}-{slug(self.meeting_id, 12)}"
+        return base
+
+    def continued(self) -> None:
+        """F152: a kept meeting goes on: its next line starts a "Continued hh:mm" part with its own header row."""
+        self._md_open = False
 
     def paths(self) -> tuple[Path, Path] | None:
         if self.folder is None:
@@ -285,10 +304,14 @@ class MeetingRecord:
                 header = (
                     f"# Meeting: {self.objective}\n\n"
                     f"Started {self.started.strftime('%Y-%m-%d %H:%M')} UTC · workspace `{self.workspace}` · "
-                    f"meeting `{self.meeting_id}`\n\n"
-                    "| Time | Speaker | Line | Via | Floor | Answered by run |\n|---|---|---|---|---|---|\n"
+                    f"meeting `{self.meeting_id}`\n\n" + TABLE_HEADER
                 )
                 md.write_text(header, encoding="utf-8")
+            elif not self._md_open:
+                # F152: the same meeting again (kept open, then continued): its own part, with its own header row
+                with md.open("a", encoding="utf-8") as out:
+                    out.write(f"\n## Continued {self.clock().strftime('%H:%M')}\n\n" + TABLE_HEADER)
+            self._md_open = True
             who = self.owner_label() if said.speaker == "founder" else _name(said.speaker)
             line = said.text.replace("|", "\\|")
             with md.open("a", encoding="utf-8") as out:

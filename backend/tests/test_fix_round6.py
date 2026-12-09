@@ -237,7 +237,7 @@ async def test_f146_only_the_fall_back_to_local_is_said_once_per_meeting(finance
         manager._usage_limit("groq", to=local)
         manager._usage_limit("gemini", to=local)
         assert said == ["I'm switching to local mode for now."] == [LIMIT_SWITCH]
-        assert shown[0]["text"] == "Switching to Local (Qwen)"
+        assert shown[0]["text"] == f"Switching to Local · {local.model}"  # F146 round 7: the local model named
     finally:
         await session.close()
 

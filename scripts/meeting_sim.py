@@ -121,6 +121,9 @@ NOTICES = (
 )
 DEFINE_ASK = re.compile(r"\bwhat (?:does|do) (?:the (?:word|term) )?(?P<term>[\w' -]{2,40}?) mean\b", re.I)
 NOT_WITH_YOU = "not quite with you"  # F141 (8 Dec): her line when the floor refuses what the model understood
+OFFER_ASK = re.compile(r"\bdoes that sound good\b", re.I)  # F150: an offer where a hand-over was asked for
+LIMIT_SWITCH = "I'm switching to local mode for now."  # F146: the one switch line, once per meeting
+SWITCH_SAID = re.compile(r"\bswitch\w*\b[^.?!]{0,30}\b(?:local|cloud)\s+(?:mode|model)\b|\bswitch over\b", re.I)
 HELD_RESUME_S = 10.0  # F131: a held agenda goes on within this long after the owner's turn was answered
 FULL_ROSTER = 10  # F134: an outcome with no seats shows every advisor at the table
 ARRIVAL = re.compile(r"^[\w&' ]{2,30} here\.$|^Hi\. I'll ")  # "Prioritiser here." (§11.36)
@@ -340,6 +343,25 @@ SCRIPTS: dict[str, list[Step]] = {
     # --- fix round 5 (founder test on 9031bec, 8 Dec evening), F141: on Home with Local only, a new decision in 3
     # wordings. The fake local model answers as qwen did on 8 Dec (confirm_intent with no decision, see SCRIPT_ENV);
     # each wording reaches "So the question is whether to … Is that right?", never "not quite with you".
+    # --- fix round 7 (founder test 9 Dec, run_9756a7242a), F150: a forced switch to local mid-meeting. "Can somebody
+    # explain more about the runway?" goes straight to the Financial Analyst (the fake cloud model would offer him:
+    # "Does that sound good?"); later she offers the Market Scout, the call falls to local, and the yes still hands
+    # the question to the Market Scout (never the options, which the agenda's older question would give).
+    "f150_switch_context": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step(
+            "Can somebody explain more about the runway?",
+            "financial_analyst",
+            before={"type": "dev_usage_limit", "provider": "groq", "clear_s": 600.0},
+        ),
+        Step("Back to the Advisor", "advisor"),
+        Step("Who has looked at the rivals there?", "advisor", until="Shall I bring them in?", timeout=60),
+        Step("Yes", "market_scout"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300),
+    ],
     "f141_home_decision": [
         Step("Can I start a Dubai office?", "advisor", until="Is that right?", timeout=30),
         Step(
@@ -357,7 +379,28 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
         "LLM_FAKE_INTENT": '{"action": "confirm_intent", "decision": "", "reply": "", "confidence": 0.9}',
         "CLOUD_ALLOWED": "false",  # Local only, as on the founder's PC that evening
     },
-    "f125_close_restart": {"FOUNDEROS_STAGE_DELAY_S": "4"},  # the team is still working when the meeting is closed
+    "f125_close_restart": {"FOUNDEROS_STAGE_DELAY_S": "4"},
+    # F150: the understanding step answers these turns as a cloud model did on 9 Dec (an offer, a question); the rest
+    # fall back to the rules, as before
+    "f150_switch_context": {
+        "LLM_FAKE_INTENT": json.dumps(
+            {
+                "by_turn": {
+                    "Can somebody explain more about the runway?": {
+                        "action": "chat",
+                        "reply": "The Financial Analyst can walk you through the runway. Does that sound good?",
+                        "confidence": 0.9,
+                    },
+                    "Who has looked at the rivals there?": {
+                        "action": "chat",
+                        "reply": "The Market Scout has looked at the rivals. Shall I bring them in?",
+                        "confidence": 0.9,
+                    },
+                    "Yes": {"action": "offer_deeper_look", "reply": "", "confidence": 0.9},
+                }
+            }
+        )
+    },  # the team is still working when the meeting is closed
     "f120_caveat": {"LLM_FAKE_TEXT": "Costs only; no new revenue is assumed."},
 }
 DEFAULT_SCRIPTS = [
@@ -828,6 +871,24 @@ class Meeting:
                 break
         return out
 
+    def lost_thread(self) -> list[str]:
+        """F150: "Can somebody explain X?" is never met with an offer ("Does that sound good?"), and a yes after her
+        offer is never met with the options and the recommendation (the agenda's older question)."""
+        out = [f"{h.at:.1f} s: {h.text}" for h in self.heard if OFFER_ASK.search(h.text) and h.speaker == "advisor"]
+        for n, (_t, words) in enumerate(self.turns):
+            if not re.match(r"^(?:yes|yeah|yep|sure|ok(?:ay)?)\b", words, re.I):
+                continue
+            for h in self._replies(n)[:2]:
+                if h.text.startswith(("The options", "Options:", "My recommendation", "I recommend")):
+                    out.append(f"{words!r} answered with {h.text[:60]!r}")
+        return out
+
+    def switch_talk(self) -> list[str]:
+        """F146: the one switch line is "I'm switching to local mode for now." (once); a model's own is never said."""
+        own = [h for h in self.heard if SWITCH_SAID.search(h.text) and LIMIT_SWITCH not in h.text]
+        twice = [h for h in self.heard if LIMIT_SWITCH in h.text][1:]
+        return [f"{h.at:.1f} s: {h.text}" for h in [*own, *twice]]
+
     def not_understood(self) -> list[str]:
         """F141: "Sorry, I'm not quite with you" to an owner turn that states a decision."""
         return [f"{h.at:.1f} s: {h.text}" for h in self.heard if NOT_WITH_YOU in h.text]
@@ -1061,7 +1122,9 @@ ROUND3 = {
 }
 # Fix round 5 (founder test on 9031bec, 8 Dec evening): fails --strict
 ROUND5 = {"decision not understood": "not_understood"}
-ROUND2 = {**ROUND2, **ROUND3, **ROUND5}
+# Fix round 7 (founder test 9 Dec, run_9756a7242a): each fails --strict
+ROUND7 = {"thread lost on a switch": "lost_thread", "switch said by a model": "switch_talk"}
+ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------

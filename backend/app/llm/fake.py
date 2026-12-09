@@ -73,7 +73,7 @@ class FakeProvider(LLMProvider):
         else:
             entry = json.dumps(schema_example(json_schema)) if json_schema is not None else self.text
             if json_schema is not None and self.intent_json and "action" in (json_schema.get("properties") or {}):
-                entry = self.intent_json
+                entry = self._intent_for(messages)
         if callable(entry) and not isinstance(entry, BaseException | Completion):
             entry = entry(messages, tools, json_schema)
         if isinstance(entry, BaseException):
@@ -86,6 +86,20 @@ class FakeProvider(LLMProvider):
         return Completion(
             text=text, provider=self.name, model=self.model, usage=Usage(input_tokens=10, output_tokens=len(text) // 4)
         )
+
+    def _intent_for(self, messages: list[Message]) -> str:
+        """The simulator's understanding answer: one for every turn, or (fix round 7, F150) `{"by_turn": {owner
+        phrase: answer}}`, where a turn not listed gets the schema's minimal answer (the rules take it)."""
+        try:
+            table = json.loads(self.intent_json)
+        except json.JSONDecodeError:
+            return self.intent_json
+        if not isinstance(table, dict) or "by_turn" not in table:
+            return self.intent_json
+        user = str(messages[-1].content) if messages else ""
+        said = user.split("## The owner just said\n", 1)[-1].split("\n\nReturn the JSON", 1)[0].strip()
+        meant = table["by_turn"].get(said)
+        return json.dumps(meant) if meant is not None else json.dumps({"action": "chat", "reply": "", "confidence": 0})
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         from app.engine.embeddings import FakeEmbedder

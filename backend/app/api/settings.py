@@ -98,9 +98,10 @@ def _apply(app: Any, settings: Settings, choices: dict[str, Any]) -> Settings:
         states=llm.pool.states if llm.pool is not None else None,
     )
     if llm.pool is not None:  # F143: a retired model is re-picked from the provider's live list, never "Key failed"
-        from app.api.ai_models import start_repick
+        from app.api.ai_models import save_row, start_repick
 
         llm.pool.on_model_gone = lambda row: start_repick(app, row)
+        llm.pool.on_row_changed = lambda row: save_row(app, row)  # F151: a pending row that answered (or refused)
     if llm.pool is not None:  # the first ready row stands for "the cloud model" where one is named (notices)
         llm.cloud = next((llm.pool.providers.get(r.id) for r in llm.pool.ready()), None)
     if llm.ledger is not None:

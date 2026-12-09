@@ -36,6 +36,7 @@ FILE_NAME = "ai_models.json"
 MIGRATED_ID = "m7a-key"  # row 1 when it came from the M7a card
 COOL_S = 60.0  # item 4: a row with no reset time from the provider cools for about a minute
 MAX_COOL_S = 3600.0
+TRIAL_S = 60.0  # F151: a "not checked yet" row is tried in a meeting at most once a minute
 Mode = Literal["fallback", "share"]
 
 
@@ -58,6 +59,11 @@ class ModelRow(BaseModel):
     note: str = ""
     # F144 (9 Dec): a keyed hash of the API key (HMAC under the server secret), to refuse the same key twice.
     key_hash: str = ""
+    # F151 (9 Dec, fix round 7): when a "not checked yet" row was last tried, and the provider's own reason; a key the
+    # provider truly refused ("Key failed: <reason>"), kept across a restart (cleared by switching the row off and on).
+    last_tried: datetime | None = None
+    last_reason: str = ""
+    key_failed: str = ""
 
     @property
     def group(self) -> tuple[str, str, str]:
@@ -201,6 +207,10 @@ class ModelPool:
         self._turn: dict[tuple[str, str, str], int] = {}  # "Share the load": where each group's rotation is
         # F143: told when a row's model is gone (retired), so a current model is picked from the live list
         self.on_model_gone: Callable[[ModelRow], None] | None = None
+        # F151: a "not checked yet" row is tried once, quietly, when the rows above fail (before Local); when it
+        # answers it becomes Ready and `on_row_changed` saves that. `trial_after`: no new try before then.
+        self.trial_after: dict[str, float] = {}
+        self.on_row_changed: Callable[[ModelRow], None] | None = None
 
     def state(self, row_id: str) -> RowState:
         return self.states.setdefault(row_id, RowState())
@@ -235,6 +245,45 @@ class ModelPool:
             ready = ordered
         return [p for p in (self.providers.get(row.id) for row in ready) if p is not None]
 
+    def trials(self) -> list[LLMProvider]:
+        """F151: the "not checked yet" rows to try once, quietly, after the ready rows and before Local."""
+        if self.local_only:
+            return []
+        now = self.clock()
+        rows = [
+            row
+            for row in self.rows
+            if row.pending and row.enabled and row.model and not self.state(row.id).failed
+            and self.trial_after.get(row.id, 0.0) <= now
+        ]  # fmt: skip
+        return [p for p in (self.providers.get(row.id) for row in rows) if p is not None]
+
+    def is_trial(self, provider: LLMProvider) -> bool:
+        row = self.row_of(provider)
+        return row is not None and row.pending
+
+    def trying(self, provider: LLMProvider) -> None:
+        """F151: once per round: a pending row that was just tried waits for the next re-check before another try."""
+        row = self.row_of(provider)
+        if row is not None and row.pending:
+            self.trial_after[row.id] = self.clock() + TRIAL_S
+
+    def answered(self, provider: LLMProvider) -> None:
+        """F151: a pending row answered a real call: it is Ready from now on (saved by `on_row_changed`)."""
+        row = self.row_of(provider)
+        if row is None or not row.pending:
+            return
+        row.pending, row.last_reason = False, ""
+        logger.info("AI models: {} {} answered in a meeting: Ready now", row.preset, row.model)
+        self._changed(row)
+
+    def _changed(self, row: ModelRow) -> None:
+        if self.on_row_changed is not None:
+            try:
+                self.on_row_changed(row)
+            except Exception:  # saving it must never break the call
+                logger.exception("AI models: the row could not be saved")
+
     def row_of(self, provider: LLMProvider) -> ModelRow | None:
         row_id = getattr(provider, "row_id", None)
         return next((row for row in self.rows if row.id == row_id), None)
@@ -247,8 +296,14 @@ class ModelPool:
         if row is None:
             return kind
         state = self.state(row.id)
+        if row.pending and kind != "key":
+            row.last_reason = reason  # F151: still not checked; the next re-check tries it again
+            return kind
         if kind == "key":
             state.failed = f"Key failed: {reason}"
+            if row.pending:  # F151: a pending row whose key is truly refused: "Key failed", kept after a restart
+                row.pending, row.key_failed = False, state.failed
+                self._changed(row)
             logger.warning("AI models: {} {} stopped ({})", row.preset, row.model, reason)
             return kind
         if kind == "model":  # F143: never "Key failed"; skipped for a moment while a current model is picked
@@ -320,6 +375,8 @@ def build_pool(
     for row in data.rows:
         key = box.decrypt(row.key_token)
         provider: LLMProvider | None = None
+        if row.key_failed:  # F151: a key the provider refused stays "Key failed" after a restart
+            states.setdefault(row.id, RowState()).failed = row.key_failed
         if key is None:
             states.setdefault(row.id, RowState()).failed = "Key failed: it can no longer be read (enter it again)"
         else:

@@ -120,6 +120,14 @@ def view(request: Request) -> dict[str, Any]:
             text = state.failed or "Key failed: it can no longer be read (enter it again)"
         elif status == "cooling":
             text = "Cooling until " + datetime.fromtimestamp(state.cooling_until).strftime("%H:%M")
+        tried = _local_hhmm(row.last_tried) if row.last_tried is not None else ""
+        if status == "pending" and tried:
+            text = f"{text} · last tried {tried}"  # F151: the member sees the re-checks happen
+        tip = ""
+        if status == "pending":
+            tip = row.last_reason or "The provider has not answered yet."  # F151: the provider's actual reason
+        elif status == "failed":
+            tip = text
         price = prices.get(row.model)
         rows.append(
             {
@@ -134,6 +142,8 @@ def view(request: Request) -> dict[str, Any]:
                 "enabled": row.enabled,
                 "status": status,
                 "status_text": text,
+                "status_tip": tip,
+                "last_tried": tried or None,
                 "cooling_until": state.cooling_until if status == "cooling" else None,
                 "price_known": price is not None and price != CONSERVATIVE_PRICE,
             }
@@ -180,7 +190,18 @@ def _changed(request: Request) -> dict[str, Any]:
 
 @router.get("")
 async def get_models(request: Request) -> dict[str, Any]:
+    if any(r.pending for r in _store(request).load().rows):
+        start_rechecks(request.app)  # F151: a "not checked yet" row always has its once-a-minute re-check running
     return view(request)
+
+
+def _local_hhmm(when: datetime) -> str:
+    """hh:mm in the PC's own clock."""
+    stamp = when if when.tzinfo is not None else when.replace(tzinfo=UTC)
+    return stamp.astimezone().strftime("%H:%M")
+
+
+SAME_ACCOUNT = "Keys from the same account share one rate limit."
 
 
 def _fail(request: Request, code: str, message: str | None, note: str = "") -> dict[str, Any]:
@@ -238,6 +259,7 @@ async def add_model(body: AddRequest, request: Request) -> dict[str, Any]:
         logger.info("AI models: {} was {} while adding a key: saved as not checked yet", preset.id, code)
     store = _store(request)
     data = store.load()
+    same_provider = any(r.preset == preset.id for r in data.rows)
     data.rows.append(
         ModelRow(
             preset=preset.id,
@@ -249,6 +271,8 @@ async def add_model(body: AddRequest, request: Request) -> dict[str, Any]:
             pending=pending,
             models=models,
             key_hash=box.fingerprint(key),
+            last_tried=datetime.now(UTC) if pending else None,
+            last_reason=failure[1] if pending and failure is not None else "",
         )
     )
     if len(data.rows) == 1:
@@ -271,6 +295,8 @@ async def add_model(body: AddRequest, request: Request) -> dict[str, Any]:
         "code": "pending" if pending else "ok",
         "message": f"{note}. {message}" if note else message,
         "switched": note or None,
+        # F151: a quiet note when this provider is already in the list (one account's keys share one rate limit)
+        "hint": SAME_ACCOUNT if same_provider else None,
         "view": view(request),
     }
 
@@ -325,35 +351,63 @@ async def _check(
 
 
 async def recheck_pending(app: Any) -> int:
-    """F140: test each "not checked yet" row again. One that answers is used from now on; one whose key is refused
-    shows "Key failed"; one still busy waits for the next round. Returns how many rows are now in use."""
+    """F140/F151: test each "not checked yet" row again. One that answers is used from now on; one whose key is refused
+    shows "Key failed: <reason>" (kept after a restart); one still busy waits for the next round, with when it was last
+    tried and the provider's own reason. Returns how many rows are now in use."""
     settings: Settings = app.state.base_settings
     store = ModelListStore(settings.workspace_data_dir())
-    data = store.load()
     box = SecretBox.from_settings(settings)
     promoted, refused = 0, {}
-    for row in [r for r in data.rows if r.pending]:
+    results: dict[str, tuple[str, tuple[str, str] | None, list[str]]] = {}
+    for row in [r for r in store.load().rows if r.pending]:
         key = box.decrypt(row.key_token)
         if key is None:
             continue
-        model, failure, models = await _check(settings, preset_for(row.preset), key, row.base_url, row.model)
+        results[row.id] = await _check(settings, preset_for(row.preset), key, row.base_url, row.model)
+    if not results:
+        return 0
+    data = store.load()  # the list may have changed while the providers answered
+    now = datetime.now(UTC)
+    for row in data.rows:
+        if row.id not in results or not row.pending:
+            continue
+        model, failure, models = results[row.id]
+        row.last_tried = now
         if failure is None:
-            row.pending, row.verified_at, row.model = False, datetime.now(UTC), model
+            row.pending, row.verified_at, row.model, row.last_reason = False, now, model, ""
             row.models = models or row.models
             promoted += 1
             logger.info("AI models: {} {} answered on a re-check: in use now", row.preset, row.model)
         elif failure[0] not in PENDING_CODES:
-            row.pending = False
-            refused[row.id] = failure[1]
+            row.pending, row.last_reason = False, failure[1]
+            row.key_failed = refused[row.id] = f"Key failed: {failure[1]}"
             logger.info("AI models: {} {} refused on a re-check: {}", row.preset, row.model, failure[0])
+        else:
+            row.last_reason = failure[1]
+            logger.info("AI models: {} still busy on a re-check ({})", row.preset, failure[0])
+    store.save(data)
     if promoted or refused:
-        store.save(data)
         reapply(app)
         pool = app.state.orchestrator.router.pool
         for row_id, reason in refused.items():
             if pool is not None:
-                pool.state(row_id).failed = f"Key failed: {reason}"
+                pool.state(row_id).failed = reason
     return promoted
+
+
+def save_row(app: Any, changed: ModelRow) -> None:
+    """F151: a "not checked yet" row answered in a meeting (Ready now) or its key was refused: saved, so Settings shows
+    it and it stays that way after a restart."""
+    settings: Settings = app.state.base_settings
+    store = ModelListStore(settings.workspace_data_dir())
+    data = store.load()
+    for row in data.rows:
+        if row.id == changed.id:
+            row.pending, row.key_failed, row.last_reason = changed.pending, changed.key_failed, changed.last_reason
+            if not changed.pending and not changed.key_failed:
+                row.verified_at = datetime.now(UTC)
+            store.save(data)
+            return
 
 
 async def _recheck_loop(app: Any) -> None:
@@ -439,6 +493,8 @@ async def update_row(row_id: str, body: RowUpdate, request: Request) -> dict[str
         row.model, row.note = body.model, ""
     if body.enabled is not None:
         row.enabled = body.enabled
+        if body.enabled:
+            row.key_failed = ""  # F151: switched on again, a refused key is tried afresh
     store.save(data)
     pool = request.app.state.orchestrator.router.pool
     if (body.enabled or body.model is not None) and pool is not None:

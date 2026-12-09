@@ -21,7 +21,7 @@ from app.agents import role_cards
 from app.agents.decision_frame import cost_phrase
 from app.agents.verifier import extract_figures, format_money, split_sentences, verify_numbers
 from app.voice.cast import HOST, name_of
-from app.voice.spoken import spoken_text, summarise
+from app.voice.spoken import field_points, field_sentences, spoken_text, summarise
 
 # Who reports at the table: everyone the founder met, except the ones whose work is not a finding of their own.
 NOT_REPORTING = {HOST, "planner", "verifier", "memo_writer", "devils_advocate"}
@@ -140,8 +140,14 @@ def statements(agent: Any) -> list[str]:
     when every figure is one the engine gave it."""
     known = _known(agent)
     out: list[str] = []
-    for piece in split_sentences(str(getattr(agent, "text", "") or "")):
-        sentence = _plain(piece)
+    raw = str(getattr(agent, "text", "") or "")
+    natural = field_sentences(raw)  # F153: "Owner: … Trade-off: … First steps: 1. …" said as natural sentences
+    pieces = natural or split_sentences(raw)
+    # F120 (fix round 7): "**Costs only: …**\n\nThe cost implications …" came through as one piece: split it again
+    # once the markdown is gone, so each sentence is checked (and said) on its own.
+    plain = [part for piece in pieces for part in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])", _plain(piece))]
+    for sentence in plain:
+        sentence = sentence.strip()
         if len(sentence) < 12 or sentence.endswith("?") or sentence.endswith(":"):
             continue
         if len(sentence.split()) > MAX_WORDS:
@@ -217,6 +223,28 @@ def new_point(sentence: str, said: Any) -> bool:
         return False
     figures = _values(sentence)
     return not (figures and figures <= {v for other in said for v in _values(other)})
+
+
+def borrowed_point(sentence: str, agent: Any, people: list[Any]) -> bool:
+    """F147 (fix round 7, 9 Dec 04:30): "Librarian, you had a point?" then "It involves a full Dubai office, which
+    reduces runway by 2.07 months", the Financial Analyst's figure. A sentence with a figure is not this agent's own
+    point when another agent at the table has that figure, or when its subject (runway) is another seated agent's."""
+    figures = _values(sentence)
+    if not figures:
+        return False
+    others = [p for p in people if p is not agent]
+    theirs = {v for p in others for v in _values(str(getattr(p, "text", "") or ""))}
+    for p in others:
+        for fact in _known(p):
+            value = getattr(fact, "value", fact)
+            try:
+                theirs.add(round(float(value), 2))
+            except (TypeError, ValueError):
+                continue
+    if figures & theirs:
+        return True
+    subject = owner_of(sentence, [p.type for p in people])
+    return subject is not None and subject != getattr(agent, "type", None)
 
 
 def _said(sentence: str, currency: str) -> str:
@@ -338,13 +366,30 @@ def presenter_card(agent: Any, spoken: str = "") -> dict[str, Any] | None:
     said = [s for s in statements(agent) if not _DISCLAIMER.search(s)]
     if not figures and not said:
         return None
+    whole = field_points(str(getattr(agent, "text", "") or ""))
+    if whole:  # F153: one whole field per point, never cut mid-field
+        return {
+            "speaker": getattr(agent, "type", ""),
+            "title": getattr(agent, "name", ""),
+            "headline": whole[0],
+            "key": figures[0] if figures else None,
+            "figures": figures,
+            "source": " · ".join(sources[: 2 + len(borrowed)]) if sources else "",
+            "points": whole[1 : CARD_POINTS + 1],
+        }
     headline = unread(note_point(said[0], HEADLINE_NOTE), spoken) if said else str(figures[0]["label"])
     points: list[str] = []
+    shown: list[str] = []  # F120 (fix round 7): the sentences behind the headline and the points, compared whole
     for sentence in said[: CARD_POINTS + 1]:
         point = unread(note_point(sentence), spoken)
-        # F120: never the same point twice, in other words or any case (the headline is the first point shortened)
-        if point and point != headline and not repeats(point, points):
-            points.append(point)
+        # F120: never the same point twice, in other words or any case; the headline is the first point shortened, so
+        # a point that only lengthens it ("Costs only: no new revenue…" and "Costs only: no new revenue from this
+        # decision…") is not shown again, and two notes of one caveat are compared by their whole sentences.
+        if not point or _lengthens(point, headline) or repeats(sentence, shown) or repeats(point, points):
+            shown.append(sentence)
+            continue
+        shown.append(sentence)
+        points.append(point)
     for figure in figures:  # a short figure line where the sentences give fewer than three points
         if len(points) >= MIN_CARD_POINTS:
             break
@@ -360,6 +405,12 @@ def presenter_card(agent: Any, spoken: str = "") -> dict[str, Any] | None:
         "source": " · ".join(sources[: 2 + len(borrowed)]) if sources else "",
         "points": points[:CARD_POINTS],
     }
+
+
+def _lengthens(point: str, headline: str) -> bool:
+    """Is `point` the headline again, or the headline with more words after it?"""
+    head = _words(headline.rstrip("…"))
+    return bool(head) and _words(point.rstrip("…"))[: len(head)] == head
 
 
 def format_figure(value: Any, unit: str) -> str:
@@ -792,7 +843,11 @@ def agenda_lines(
         # F147: "<Agent>, you had a point?" only for a point not already made by anyone at the table (in other words or
         # by its figure); otherwise no hand goes up and the agent says it has nothing to add.
         heard = [*said, *(line.text for line in lines if line.speaker != HOST)]
-        new = [s for s in statements(agent) if new_point(s, heard) and not _DISCLAIMER.search(s)]
+        new = [
+            s
+            for s in statements(agent)
+            if new_point(s, heard) and not _DISCLAIMER.search(s) and not borrowed_point(s, agent, people)
+        ]
         if new:
             said.add(new[0])
             lines.append(Line(HOST, you_had_a_point(agent.type), "give", hand=agent.type, gives=agent.type))

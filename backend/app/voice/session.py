@@ -829,6 +829,10 @@ class VoiceSession:
             else:
                 await self._set_state("listening" if self.config.mode == "duplex" else "idle")
             return
+        if heard.text.strip():
+            # F149 (fix round 7): every owner turn is a transcript row as heard, a one-word "Yes" included, also one
+            # taken below as a listening noise, a hush, a raised hand or a read-back answer
+            self.manager.note_owner(self.session_id, heard.text, via="voice")
         words = plain(heard.text)
         if words and HUSH.match(words) and not self.manager.has_question(self.session_id, heard.text):
             # M7g-1 (brief item 5): a bare "stop" or "quiet" stops the speech only, never the work.
@@ -898,7 +902,7 @@ class VoiceSession:
             return
         text = await self._sure_of(words, heard.confidence)
         if text:
-            await self._turn(text, end_t, heard.ms, speech_ms)
+            await self._turn(text, end_t, heard.ms, speech_ms, noted=True)
         else:
             await self._set_state("listening" if self.config.mode == "duplex" else "idle")
 
@@ -980,7 +984,9 @@ class VoiceSession:
         simple = (_APPROVE, _HOLD, _ASK_IT, _DROP_IT, _RESTART, _KEEP, _MORE, _NO_MORE)
         return not any(pattern.match(plain(text)) for pattern in simple)
 
-    async def _turn(self, text: str, end_t: float, stt_ms: float | None, speech_ms: float = 0.0) -> None:
+    async def _turn(
+        self, text: str, end_t: float, stt_ms: float | None, speech_ms: float = 0.0, *, noted: bool = False
+    ) -> None:
         self._last_outcome = None
         if self._silence is not None:
             self._silence.cancel()  # §11.8: the owner spoke; the one silence question is for the next answer
@@ -992,7 +998,7 @@ class VoiceSession:
             self._close_remind = None
         self._turns_running += 1
         try:
-            await self._take_turn(text, end_t, stt_ms, speech_ms)
+            await self._take_turn(text, end_t, stt_ms, speech_ms, noted=noted)
         except Exception as exc:
             # F117/F118: a bug in a turn never leaves the room silent. The Advisor says one short line, and anything
             # paused for the owner (the agenda, a cut line) carries on below as after any answered turn.
@@ -1048,7 +1054,7 @@ class VoiceSession:
                     self._says.put_nowait(dataclasses.replace(point, epoch=self.epoch))
                     await asyncio.sleep(0.05)
                     await self._line_done(speaker)
-            await self._take_turn(CLOSE_WORDS, end_t, stt_ms, speech_ms)
+            await self._take_turn(CLOSE_WORDS, end_t, stt_ms, speech_ms, noted=True)
             return True
         if command != "close" or floor.state.value in ("closing", "closed"):
             return False
@@ -1117,7 +1123,9 @@ class VoiceSession:
         if self._finish_or_move is not None:
             await self._say("conversation", boardroom.FINISH_OR_MOVE_ON, None, None, keep=True)
 
-    async def _take_turn(self, text: str, end_t: float, stt_ms: float | None, speech_ms: float = 0.0) -> None:
+    async def _take_turn(
+        self, text: str, end_t: float, stt_ms: float | None, speech_ms: float = 0.0, *, noted: bool = False
+    ) -> None:
         turn = TurnMetric(session_id=self.session_id, mode=self.config.mode, text=text, speech_ms=speech_ms)
         turn.stt_ms = stt_ms
         self._turns_taken += 1
@@ -1127,8 +1135,10 @@ class VoiceSession:
         self._ends[turn.id] = end_t
         if len(self._ends) > 200:
             self._ends.pop(next(iter(self._ends)))
-        # F149: every owner turn goes into the meeting transcript as heard, however it is then handled below
-        self.manager.note_owner(self.session_id, text, via="typed" if stt_ms is None else "voice")
+        # F149: every owner turn goes into the meeting transcript as heard, however it is then handled below (a heard
+        # turn was noted the moment it was heard; "Close" chosen at "finish or stop?" is not a turn of its own)
+        if not noted:
+            self.manager.note_owner(self.session_id, text, via="typed" if stt_ms is None else "voice")
         if self._naming is not None and await self._name_turn(text):
             turn.kind = "name"
             return
@@ -1146,6 +1156,9 @@ class VoiceSession:
             if self._moderating is not None and await self._moderation_answer(text, turn):
                 return
             waiting = floor.waiting
+            newer = self.manager.session(self.session_id).asked
+            if newer is not None and newer.kind in ("offer", "open"):
+                waiting = None  # F150 (c): her newer question takes this turn; the agenda's question still waits
             unheard = waiting is not None and waiting[1] == "concur" and self._concur_unheard == waiting[0]
             if unheard and GO_ON.match(plain(text).replace("\u2019", "'")):
                 waiting = None  # F135: "Go on" before the question was heard is not its answer: the agenda goes on

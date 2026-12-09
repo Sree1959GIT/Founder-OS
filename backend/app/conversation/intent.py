@@ -124,6 +124,11 @@ class TurnState:
     closing: bool = False  # she asked "memo or keep it open?"
     talking_to: str = ""  # the agent of a one-to-one, or ""
     decision: str = ""  # the decision at hand (confirmed, pending or the meeting's objective)
+    # F150 (a): what she is doing, kept in app state and given to whichever model answers next (cloud or local)
+    asked_text: str = ""  # her open question in her words (kind "open"), or the owner's question an offer is for
+    asked_ref: str = ""  # an offer: the agent she offered
+    latest_question: str = ""  # the owner's newest real question
+    agenda: str = ""  # where the meeting's agenda stands
 
     def describe(self) -> str:
         lines = [
@@ -139,7 +144,18 @@ class TurnState:
             lines.append(f"Seated team: {', '.join(self.team)}.")
         if self.talking_to:
             lines.append(f"One-to-one with: {self.talking_to}.")
-        if self.asked:
+        if self.agenda:
+            lines.append(f"Agenda: {self.agenda}.")
+        if self.latest_question:
+            lines.append(f"The owner's latest question: {self.latest_question}")
+        if self.asked == "offer":
+            lines.append(
+                f"She offered to bring in {self.asked_ref} for the owner's question ({self.asked_text}); a yes "
+                f"answers this offer (talk_to {self.asked_ref}, refers_to that question), never an earlier question."
+            )
+        elif self.asked == "open":
+            lines.append(f'She just asked: "{self.asked_text}". A yes or no answers it, never an earlier question.')
+        elif self.asked:
             lines.append(ASKED.get(self.asked, f"Her open question is of kind: {self.asked}."))
         lines.append(f"Agents that exist: {', '.join(self.roster)}.")
         return "\n".join(lines)

@@ -67,6 +67,7 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
   const [failure, setFailure] = useState<string | null>(null);
   const [added, setAdded] = useState<string | null>(null);
   const [switched, setSwitched] = useState<string | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [masked] = useState(cssMaskWorks);
 
@@ -75,6 +76,19 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
       .then(setView)
       .catch(() => setFailure("The AI model list could not be loaded."));
   }, []);
+
+  // F151: while a row is "not checked yet", the list is read again every minute, so its "last tried hh:mm" and a
+  // row that turned Ready (or "Key failed: …") show without a refresh.
+  const anyPending = view?.rows.some((r) => r.status === "pending") ?? false;
+  useEffect(() => {
+    if (!anyPending) return;
+    const timer = window.setInterval(() => {
+      fetchModelList()
+        .then(setView)
+        .catch(() => undefined);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [anyPending]);
 
   if (!view) {
     return (
@@ -112,6 +126,7 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
     setBusy(true);
     setFailure(null);
     setAdded(null);
+    setHint(null);
     try {
       const result = await addModel({
         preset,
@@ -123,6 +138,7 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
       setSwitched(null); // the server's own line says it, when it switched
       if (result.ok) {
         setAdded(result.message);
+        setHint(result.hint ?? null);
         setModel("");
         changed(result.view);
       } else {
@@ -303,6 +319,14 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
           {added}
         </p>
       ) : null}
+      {hint ? (
+        <p
+          className="mb-2 text-xs text-muted-foreground"
+          data-testid="model-hint"
+        >
+          {hint}
+        </p>
+      ) : null}
 
       {/* Item 2: top = tried first. Drag the handle, or use the arrows. */}
       <table
@@ -401,6 +425,7 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
               <td className="py-1.5">
                 <span
                   data-testid="model-status"
+                  title={row.status_tip || undefined}
                   className={cn(
                     "rounded-full border px-2 py-0.5 text-xs",
                     STATUS_CLASS[row.status],

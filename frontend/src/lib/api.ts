@@ -788,6 +788,10 @@ export interface ModelRowView {
   models?: string[];
   /** F143: a quiet note after a retired model was re-picked from the live list. */
   note?: string;
+  /** F151: the provider's actual reason (pending or failed), for the status tooltip. */
+  status_tip?: string;
+  /** F151: when a "not checked yet" row was last tried, hh:mm. */
+  last_tried?: string | null;
 }
 export interface ModelProviderOption {
   id: string;
@@ -820,6 +824,8 @@ export interface ModelAddResult {
   message: string | null;
   /** F139: "This looks like a Gemini key, so I've switched to Gemini" when the key's prefix chose the provider. */
   switched?: string | null;
+  /** F151: "Keys from the same account share one rate limit." when the provider is already listed. */
+  hint?: string | null;
   view: ModelListView;
 }
 export const fetchModelList = () =>

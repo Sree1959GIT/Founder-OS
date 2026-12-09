@@ -547,6 +547,9 @@ def speakable(text: str) -> str:
 def meeting_turn(text: str, limit: int = 3) -> str:
     """§11.37 (F112): an agent's answer inside an open meeting, as a spoken turn: no memo labels ("Owner:",
     "Trade-off:", "First steps:"), lists, emoji or markdown, and at most `limit` sentences."""
+    natural = field_sentences(text)  # F153: labelled fields become natural sentences, never read out raw
+    if natural:
+        return " ".join(natural[: min(limit, 2)])
     out = speakable(text)
     if not out:
         return out
@@ -555,3 +558,77 @@ def meeting_turn(text: str, limit: int = 3) -> str:
     sentences = [p.strip() for p in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\"'])", out) if p.strip()]
     kept = " ".join(s[:1].upper() + s[1:] for s in sentences[:limit])
     return kept if re.search(r"[.!?]$", kept) else f"{kept}."
+
+
+# --- F153 (fix round 7): People & Ops answers in labelled fields ---------------------------------------------------
+# "Owner: You (People & Ops)\nTrade-off: …\nKey person: …\nFirst steps: 1. … 2. … 3. …". Said aloud they were read out
+# raw and stopped at "First steps: 1.". Spoken: one or two natural sentences. On the card: whole points, never cut
+# mid-field.
+_FIELD = re.compile(
+    r"(?:^|(?<=[\s.!?;]))\**\s*(?P<label>owner|trade-?offs?|key[- ]person(?: risk| dependency)?|first steps?|"
+    r"next steps?)\s*\**\s*:\s*",
+    re.I,
+)
+_STEP = re.compile(r"(?:^|\s)\(?\d{1,2}[.)]\s+|\n\s*[-*•]\s+")
+
+
+def fields(text: str) -> list[tuple[str, str]]:
+    """The labelled fields of a memo-style answer, in order: [("owner", "You"), ("trade-off", "…"), …]. Fewer than two
+    labels: [] (an ordinary answer)."""
+    found = list(_FIELD.finditer(_EMOJI.sub("", text or "")))
+    if len(found) < 2:
+        return []
+    clean = _EMOJI.sub("", text)
+    out: list[tuple[str, str]] = []
+    for i, match in enumerate(found):
+        end = found[i + 1].start() if i + 1 < len(found) else len(clean)
+        value = clean[match.end() : end].strip().replace("**", "")
+        label = match["label"].lower().replace(" ", "-")
+        label = "key-person" if label.startswith("key") else "trade-off" if label.startswith("trade") else label
+        label = "steps" if "step" in label else label
+        out.append((label, " ".join(value.split())))
+    return [(k, v) for k, v in out if v]
+
+
+def _steps(value: str) -> list[str]:
+    parts = [p.strip(" .;,") for p in _STEP.split(" " + value) if p.strip(" .;,")]
+    return parts or [value.strip(" .")]
+
+
+def _clause(value: str) -> str:
+    value = re.sub(r"\s*\((?:people\s*(?:&|and)\s*ops|you)\)", "", value.strip(), flags=re.I).strip(" .;")
+    return value[:1].lower() + value[1:] if value[:2] != value[:2].upper() else value
+
+
+def field_sentences(text: str) -> list[str]:
+    """F153: the fields as natural sentences ("You would own this.", "The trade-off is that …", "The first step
+    would be to …"), whole: never a raw label, never a list cut after "1."."""
+    out: list[str] = []
+    for label, value in fields(text):
+        if label == "owner":
+            who = _clause(value)
+            out.append("You would own this." if who.lower() in ("you", "the owner", "you, the owner") else
+                       f"{who[:1].upper()}{who[1:]} would own this.")  # fmt: skip
+        elif label == "trade-off":
+            what = _clause(value).rstrip(".")
+            subject = re.match(r"(?:you|we|it|they|this|that|the)\b", what, re.I)
+            out.append(f"The trade-off is that {what}." if subject else f"The trade-off: {what}.")
+        elif label == "key-person":
+            out.append(f"The key-person risk: {_clause(value).rstrip('.')}.")
+        elif label == "steps":
+            first = _clause(_steps(value)[0]).rstrip(".")
+            out.append(f"The first step: {first}.")
+    return out
+
+
+def field_points(text: str) -> list[str]:
+    """F153: the card's points, one whole field each ("Owner: You", "Trade-off: …", "First step: …")."""
+    points: list[str] = []
+    for label, value in fields(text):
+        if label == "steps":
+            for n, step in enumerate(_steps(value)[:3], start=1):
+                points.append(f"Step {n}: {step.rstrip('.')}")
+            continue
+        name = {"owner": "Owner", "trade-off": "Trade-off", "key-person": "Key person"}.get(label, label.title())
+        points.append(f"{name}: {_clause(value).rstrip('.')}" if label != "owner" else f"Owner: {value.rstrip('.')}")
+    return [re.sub(r"\s*\((?:people\s*(?:&|and)\s*ops)\)", "", p, flags=re.I) for p in points]

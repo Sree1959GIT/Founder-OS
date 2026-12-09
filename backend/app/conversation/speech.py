@@ -27,6 +27,7 @@ from typing import Any
 from loguru import logger
 
 from app.agents.verifier import split_sentences
+from app.conversation.handoff import SWITCH_TALK, without_switch_talk
 from app.llm.base import Message
 from app.voice.spoken import speakable
 
@@ -228,6 +229,8 @@ class Speech:
             logger.info("Generated speech unavailable ({}): the line is said as written", type(exc).__name__)
             return None
         text = speakable((completion.text or "").strip().strip('"'))
+        if not SWITCH_TALK.search(line):
+            text = without_switch_talk(text)  # F146: a model never says a switch of its own; the badge shows it
         limit = max(3, len(split_sentences(line)) + 1)
         if (
             not text
