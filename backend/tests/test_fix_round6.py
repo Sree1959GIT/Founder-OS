@@ -187,7 +187,7 @@ def test_f144_a_row_saved_before_the_hash_still_counts(api: Any) -> None:
     assert _add(client)["message"] == "This key is already in your list (row 1)."
 
 
-# --- F146: a switch is shown, not spoken -------------------------------------------------------------------------------
+# --- F146: a switch is shown, not spoken -----------------------------------------------------------------------------
 async def _meeting(finance: Any) -> tuple[Any, Any, list[str], list[dict[str, Any]]]:
     from app.llm.model_list import ModelListData, ModelPool
     from tests.test_fix_round4 import _mid_findings
@@ -219,7 +219,10 @@ async def test_f146_a_move_to_the_next_row_flashes_a_badge_and_says_nothing(fina
         manager._usage_limit("groq", to=gemini)  # another provider
         manager._usage_limit("groq", to=gemini)  # the same switch again within 4 s: one badge
         assert said == []
-        assert [d["text"] for d in shown] == ["Switching to Groq · openai/gpt-oss-120b", "Switching to Gemini · gemini-3.8-flash"]
+        assert [d["text"] for d in shown] == [
+            "Switching to Groq · openai/gpt-oss-120b",
+            "Switching to Gemini · gemini-3.8-flash",
+        ]
         assert all(d["chatter"] is True for d in shown)  # never spoken, never a conversation line
     finally:
         await session.close()
@@ -250,7 +253,7 @@ def test_f146_the_spec_text_is_replaced() -> None:
     assert "Switching to <row label>" in lite and "A switch is said once per meeting" not in lite
 
 
-# --- F147: no invented raised hands; F120 again: paraphrased caveats ---------------------------------------------------
+# --- F147: no invented raised hands; F120 again: paraphrased caveats -------------------------------------------------
 def _person(kind: str, name: str, text: str, facts: list[float] | None = None) -> Any:
     from types import SimpleNamespace
 
@@ -302,7 +305,9 @@ def test_f147_a_real_new_point_still_gets_the_floor() -> None:
     from app.voice import boardroom
 
     lines = _table(
-        _person("financial_analyst", "Financial Analyst", "Our runway is 14.3 months. Costs are from the ledger.", [14.3]),
+        _person(
+            "financial_analyst", "Financial Analyst", "Our runway is 14.3 months. Costs are from the ledger.", [14.3]
+        ),
         _person(
             "market_scout",
             "Market Scout",
@@ -323,14 +328,16 @@ async def test_f147_a_give_line_whose_hand_never_went_up_is_not_said(finance: An
 
     session, _wire, _manager, _voices = golden(finance, "always")
     try:
-        give = _Say(lane="answer", run_id=None, turn=None, epoch=0, text=boardroom.you_had_a_point("librarian"), speaker="advisor", gives="librarian",
-                    kind="give")  # fmt: skip
-        add = _Say(lane="answer", run_id=None, turn=None, epoch=0, text="With 14.3 months of cash left there is time.", speaker="librarian", kind="add")
+
+        def line(text: str, speaker: str, **kw: Any) -> Any:
+            return _Say(lane="answer", run_id=None, turn=None, epoch=0, text=text, speaker=speaker, **kw)
+
+        give = line(boardroom.you_had_a_point("librarian"), "advisor", gives="librarian", kind="give")
+        add = line("With 14.3 months of cash left there is time.", "librarian", kind="add")
         assert session._hand_check(give) is False and session._hand_check(add) is False
-        raised = _Say(lane="answer", run_id=None, turn=None, epoch=0, text="Anything to add before I sum up?", speaker="advisor", hand="market_scout")
+        raised = line("Anything to add before I sum up?", "advisor", hand="market_scout")
         assert session._hand_check(raised) is True
-        give_ok = _Say(lane="answer", run_id=None, turn=None, epoch=0, text=boardroom.you_had_a_point("market_scout"), speaker="advisor",
-                       gives="market_scout", kind="give")  # fmt: skip
+        give_ok = line(boardroom.you_had_a_point("market_scout"), "advisor", gives="market_scout", kind="give")
         assert session._hand_check(give_ok) is True
     finally:
         await session.close()
@@ -442,7 +449,8 @@ def test_f148_the_role_card_says_whose_sources_are_whose() -> None:
 # --- F149: owner turns in the transcript ------------------------------------------------------------------------------
 def _rows(md: Any) -> list[list[str]]:
     lines = md.read_text(encoding="utf-8").splitlines()
-    return [[c.strip() for c in line.strip("|").split(" | ")] for line in lines if line.startswith("| ") and ":" in line[:12]]
+    rows = [line for line in lines if line.startswith("| ") and ":" in line[:12]]
+    return [[c.strip() for c in line.strip("|").split(" | ")] for line in rows]
 
 
 def test_f149_an_owner_row_says_who_what_and_how(tmp_path: Any) -> None:

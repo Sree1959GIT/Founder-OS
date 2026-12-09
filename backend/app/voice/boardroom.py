@@ -216,9 +216,7 @@ def new_point(sentence: str, said: Any) -> bool:
     if repeats(sentence, said):
         return False
     figures = _values(sentence)
-    if figures and figures <= {v for other in said for v in _values(other)}:
-        return False
-    return True
+    return not (figures and figures <= {v for other in said for v in _values(other)})
 
 
 def _said(sentence: str, currency: str) -> str:

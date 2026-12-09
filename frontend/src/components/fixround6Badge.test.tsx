@@ -88,8 +88,13 @@ afterEach(() => {
   ws.switching = null;
 });
 
-const advisorSeat = () =>
-  within(screen.getByTestId("boardroom-table")).getAllByTestId("seat").find((s) => s.getAttribute("data-type") === "advisor")!;
+const advisorSeat = (): HTMLElement => {
+  const seat = within(screen.getByTestId("boardroom-table"))
+    .getAllByTestId("seat")
+    .find((s) => s.getAttribute("data-type") === "advisor");
+  if (!seat) throw new Error("no Advisor seat");
+  return seat;
+};
 
 describe("F146: switching is shown, not spoken", () => {
   it("the lane event becomes state, never a conversation turn", () => {

@@ -29,8 +29,8 @@ from app.config import Settings
 from app.llm.ai_model import (
     CONSERVATIVE_PRICE,
     SecretBox,
-    check_base_url,
     auto_pick,
+    check_base_url,
     explain_failure,
     list_models,
     pick_models,
@@ -388,7 +388,8 @@ async def repick(app: Any, row_id: str) -> str:
     old = row.model
     model, failure, models = await _check(settings, preset_for(row.preset), key, row.base_url, "", avoid=old)
     if failure is not None or not model or model == old:
-        logger.info("AI models: no current {} model could be picked now ({})", row.preset, failure[0] if failure else "")
+        reason = failure[0] if failure else "no other model listed"
+        logger.info("AI models: no current {} model could be picked now ({})", row.preset, reason)
         return ""
     data = store.load()  # the list may have changed while the provider answered
     row = next((r for r in data.rows if r.id == row_id), None)

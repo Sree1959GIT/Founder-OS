@@ -60,7 +60,7 @@ describe("fix round 6: live model lists (F143)", () => {
     render(<ModelListCard />);
     const select = (await screen.findByTestId("row-model")) as HTMLSelectElement;
     expect(select.value).toBe("openai/gpt-oss-140b");
-    expect([...select.options].map((o) => o.value)).toEqual(view.rows[0].models);
+    expect([...select.options].map((o) => o.value)).toEqual(view.rows[0]?.models);
     expect(screen.getByTestId("row-note")).toHaveTextContent(
       "Groq no longer offers openai/gpt-oss-120b",
     );

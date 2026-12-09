@@ -369,7 +369,8 @@ async def test_every_meeting_writes_a_transcript_and_a_record(finance: Any, tmp_
         md = next(manager.meetings_dir.glob("*.md")).read_text(encoding="utf-8")
         assert "| Time | Speaker | Line | Via | Floor | Answered by run |" in md  # F149: the Via column
         assert "| Repeat what you said | typed | AGENT(devils_advocate) |" in md
-        assert any(line.startswith("| ") and "| Owner" in line and "Repeat what you said" in line for line in md.splitlines())
+        rows = md.splitlines()
+        assert any(row.startswith("| ") and "| Owner" in row and "Repeat what you said" in row for row in rows)
         assert "| Devil's Advocate | I said:" in md
         assert "| ROUND |" in md  # the agenda's lines carry the floor state
         await say(session, "Close the meeting")
