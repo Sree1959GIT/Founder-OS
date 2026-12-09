@@ -396,6 +396,10 @@ class VoiceSession:
         self._moderating: str | None = None  # §11.10: "Shall we come back to <agent> after?" asked about this agent
         self._silence: asyncio.Task[Any] | None = None  # §11.8: the one "Anything else …?" after an answer
         self._heard_at: list[asyncio.TimerHandle] = []  # §11.4: floor changes due when a line's audio is heard
+        # F147 (9 Dec): hands raised by a line that was actually said (not dropped), and the agent whose "add" is not
+        # said because its "…, you had a point?" was not (its hand never went up)
+        self._hands_said: set[str] = set()
+        self._skip_add: str | None = None
         # §11.42: after a question to the owner nothing else is said until the owner replies or QUESTION_WAIT_S pass:
         # (when the question's audio ends, how many owner turns there had been)
         self._owner_asked: tuple[float, int] | None = None
@@ -2098,6 +2102,8 @@ class VoiceSession:
             if allowed != item.text:
                 item = dataclasses.replace(item, text=allowed, spoken="")
                 spoken = for_speech(allowed)
+            if self.config.spec11 and not self._hand_check(item):
+                continue
             speech = self.manager.speech
             if speech is not None and item.lane != "answer" and not item.spoken:
                 # §12.12: said in the moment, from the style guide (fixed lines and agents' own findings as they are)
@@ -2114,6 +2120,23 @@ class VoiceSession:
                 await self._speak(item, spoken)
             finally:
                 self._current = None
+
+    def _hand_check(self, item: _Say) -> bool:
+        """F147 (9 Dec): "<Agent>, you had a point?" is said only when that agent's hand actually went up (the line
+        that raises it was said, not dropped); otherwise neither it nor that agent's "add" is said."""
+        if item.gives and item.hand != item.gives:
+            if item.gives not in self._hands_said:
+                self._skip_add = item.gives
+                logger.info("Voice: no hand went up for {}: its 'you had a point?' is not said", item.gives)
+                return False
+            self._hands_said.discard(item.gives)
+            return True
+        if item.kind == "add" and self._skip_add is not None and item.speaker == self._skip_add:
+            self._skip_add = None
+            return False
+        if item.hand:
+            self._hands_said.add(item.hand)
+        return True
 
     def _dropped(self, item: _Say) -> bool:
         """A line that must not be said after all: the answer of a run the founder stopped (S1), or an offer that

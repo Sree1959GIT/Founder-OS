@@ -248,3 +248,129 @@ def test_f146_the_spec_text_is_replaced() -> None:
     assert "Switching to <row label>" in spec and "I'm switching to local mode for now." in spec
     assert "We're hitting the {provider}" not in spec and "We're hitting the Groq usage limit" not in spec
     assert "Switching to <row label>" in lite and "A switch is said once per meeting" not in lite
+
+
+# --- F147: no invented raised hands; F120 again: paraphrased caveats ---------------------------------------------------
+def _person(kind: str, name: str, text: str, facts: list[float] | None = None) -> Any:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        type=kind, name=name, status="done", text=text, summary=text, figures=[], citations=[], facts=facts or []
+    )
+
+
+def _table(*people: Any) -> list[Any]:
+    from types import SimpleNamespace
+
+    from app.voice import boardroom
+
+    frame = SimpleNamespace(subject="Dubai office", currency="USD", options=[])
+    result = SimpleNamespace(agents=list(people), decision_frame=frame, status="done", verification=None)
+    return boardroom.agenda_lines(result, open_line=False)
+
+
+def test_f147_the_9_dec_case_no_point_for_a_runway_figure_already_given() -> None:
+    """9 Dec: "Librarian, you had a point?" with no hand raised, and she repeated the Financial Analyst's runway."""
+    from app.voice import boardroom
+
+    lines = _table(
+        _person(
+            "financial_analyst",
+            "Financial Analyst",
+            "Our runway is 14.3 months at the current burn. The office adds rent and two salaries. "
+            "Costs are from the ledger.",
+            [14.3],
+        ),
+        _person(
+            "librarian",
+            "Librarian",
+            "No earlier decision on Dubai is on record. Last memo was about hiring in London. "
+            "With 14.3 months of cash left, there is time to test the market.",
+            [14.3],
+        ),
+    )
+    texts = [line.text for line in lines]
+    assert boardroom.you_had_a_point("librarian") not in texts, texts
+    assert not any("14.3" in line.text for line in lines if line.speaker == "librarian"), texts
+    # every "you had a point?" follows a line that raised that agent's hand, and brings a point not made before
+    for i, line in enumerate(lines):
+        if line.kind == "give" and line.gives:
+            assert lines[i - 1].hand == line.gives or line.hand == line.gives, (i, texts)
+
+
+def test_f147_a_real_new_point_still_gets_the_floor() -> None:
+    from app.voice import boardroom
+
+    lines = _table(
+        _person("financial_analyst", "Financial Analyst", "Our runway is 14.3 months. Costs are from the ledger.", [14.3]),
+        _person(
+            "market_scout",
+            "Market Scout",
+            "Demand for support staff in Dubai is rising. Rival firms already serve the free zones. "
+            "Visa processing takes about six weeks.",
+        ),
+    )
+    texts = [line.text for line in lines]
+    assert boardroom.you_had_a_point("market_scout") in texts, texts
+
+
+async def test_f147_a_give_line_whose_hand_never_went_up_is_not_said(finance: Any) -> None:
+    """At speaking time: if the line that raises the hand was dropped (never heard), the Advisor does not say
+    "<Agent>, you had a point?" and that agent's add is not said either."""
+    from app.voice import boardroom
+    from app.voice.session import _Say
+    from tests.test_meeting_golden import golden
+
+    session, _wire, _manager, _voices = golden(finance, "always")
+    try:
+        give = _Say(lane="answer", run_id=None, turn=None, epoch=0, text=boardroom.you_had_a_point("librarian"), speaker="advisor", gives="librarian",
+                    kind="give")  # fmt: skip
+        add = _Say(lane="answer", run_id=None, turn=None, epoch=0, text="With 14.3 months of cash left there is time.", speaker="librarian", kind="add")
+        assert session._hand_check(give) is False and session._hand_check(add) is False
+        raised = _Say(lane="answer", run_id=None, turn=None, epoch=0, text="Anything to add before I sum up?", speaker="advisor", hand="market_scout")
+        assert session._hand_check(raised) is True
+        give_ok = _Say(lane="answer", run_id=None, turn=None, epoch=0, text=boardroom.you_had_a_point("market_scout"), speaker="advisor",
+                       gives="market_scout", kind="give")  # fmt: skip
+        assert session._hand_check(give_ok) is True
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("No new revenues assumed.", "Assumes no new revenue."),
+        ("Costs only; no new revenue is assumed.", "COSTS ONLY - NO NEW REVENUES ASSUMED!"),
+        ("Rents are estimates for you to confirm.", "Rent is an estimate for you to confirm."),
+    ],
+)
+def test_f120_paraphrased_caveats_count_as_the_same(first: str, second: str) -> None:
+    from app.voice.boardroom import repeats
+
+    assert repeats(second, [first]) and repeats(first, [second])
+
+
+def test_f120_a_caveat_is_said_once_and_shown_once_on_the_card() -> None:
+    from app.voice import boardroom
+
+    analyst = _person(
+        "financial_analyst",
+        "Financial Analyst",
+        "The office costs more than the pilot. No new revenues assumed. Rent is from local listings. "
+        "Assumes no new revenue.",
+    )
+    assert sum("revenue" in s.lower() for s in boardroom.statements(analyst)) == 1
+    card = boardroom.presenter_card(analyst)
+    assert card is not None
+    shown = [card["headline"], *card["points"]]
+    assert sum("revenue" in p.lower() for p in shown) <= 1, shown
+    regulator = _person("regulatory_tax", "Regulatory & Tax", "Assumes no new revenue. Check the licence rules first.")
+    lines = _table(analyst, regulator)
+    said = [line.text for line in lines if line.speaker != "advisor"]
+    assert sum("revenue" in t.lower() for t in said) == 1, said
+
+
+def test_f120_the_negation_still_matters() -> None:
+    from app.voice.boardroom import repeats
+
+    assert not repeats("New revenue is assumed from month three.", ["No new revenue is assumed."])

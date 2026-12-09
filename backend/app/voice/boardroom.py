@@ -164,20 +164,61 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[\w$%]+", text.lower())
 
 
+_NEGATIONS = frozenset(("no", "not", "none", "without", "never"))
+_NEGATED = frozenset(("no", "not", "non", "without", "never"))  # the negations as `_stem` leaves them
+_IRREGULAR = {"isn": "not", "aren": "not", "don": "not", "doesn": "not", "won": "not", "nothing": "no", "zero": "no"}
+
+
+def _stem(word: str) -> str:
+    """F120 (9 Dec): one form per word, so "No new revenues assumed" and "Assumes no new revenue" match: plural and
+    verb endings off ("revenues" → "revenu", "assumed"/"assumes" → "assum"), a final "e" off."""
+    word = _IRREGULAR.get(word, word)
+    if len(word) > 4 and word.endswith("ies"):
+        word = word[:-3] + "y"
+    elif len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        word = word[:-1]
+    for ending in ("ing", "ed"):
+        if len(word) > len(ending) + 2 and word.endswith(ending):
+            word = word[: -len(ending)]
+            break
+    if len(word) > 3 and word.endswith("e"):
+        word = word[:-1]
+    return word
+
+
 def _content(sentence: str) -> set[str]:
-    return {w for w in _words(sentence) if len(w) > 2 and w not in _STOP}
+    """The sentence's content words, normalised (case, punctuation, word endings), negations kept ("no", "not")."""
+    return {_stem(w) for w in _words(sentence) if (len(w) > 2 and w not in _STOP) or w in _NEGATIONS}
 
 
 def repeats(sentence: str, said: Any) -> bool:
     """F120: is `sentence` already among `said`, word for word or in other words (most of its content words)?"""
     key = _content(sentence)
-    if len(key) < 3:
-        return sentence in said
+    if len(key) < 3:  # F120: a short line is the same line in any case or punctuation
+        return sentence in said or (bool(key) and any(_content(other) == key for other in said))
+    negated = bool(key & _NEGATED)
     for other in said:
         theirs = _content(other)
+        if negated != bool(theirs & _NEGATED):
+            continue  # "No new revenue is assumed" is not "New revenue is assumed from month three"
         if len(theirs) >= 3 and len(key & theirs) / min(len(key), len(theirs)) >= 0.75:
             return True
     return False
+
+
+def _values(text: str) -> set[float]:
+    return {round(float(f.value), 2) for f in extract_figures(text) if f.value is not None}
+
+
+def new_point(sentence: str, said: Any) -> bool:
+    """F147 (9 Dec): a point not already made at the table: not the same sentence in other words (F120), and not a
+    figure someone already gave (the Librarian repeating the Financial Analyst's runway was no point of her own)."""
+    if repeats(sentence, said):
+        return False
+    figures = _values(sentence)
+    if figures and figures <= {v for other in said for v in _values(other)}:
+        return False
+    return True
 
 
 def _said(sentence: str, currency: str) -> str:
@@ -293,13 +334,13 @@ def presenter_card(agent: Any, spoken: str = "") -> dict[str, Any] | None:
     points: list[str] = []
     for sentence in said[: CARD_POINTS + 1]:
         point = unread(note_point(sentence), spoken)
-        if point and point != headline and point not in points:
+        if point and not repeats(point, [headline, *points]):  # F120: also in other words, any case or punctuation
             points.append(point)
     for figure in figures:  # a short figure line where the sentences give fewer than three points
         if len(points) >= MIN_CARD_POINTS:
             break
         line = f"{figure['label']}: {format_figure(figure['value'], figure['unit'])}"
-        if line not in points:
+        if not repeats(line, points):
             points.append(line)
     return {
         "speaker": getattr(agent, "type", ""),
@@ -739,7 +780,10 @@ def agenda_lines(
     lines.append(Line(HOST, ANYTHING_TO_ADD, "phase"))
     quiet = 0
     for agent in people:
-        new = [s for s in statements(agent) if not repeats(s, said) and not _DISCLAIMER.search(s)]
+        # F147: "<Agent>, you had a point?" only for a point not already made by anyone at the table (in other words or
+        # by its figure); otherwise no hand goes up and the agent says it has nothing to add.
+        heard = [*said, *(line.text for line in lines if line.speaker != HOST)]
+        new = [s for s in statements(agent) if new_point(s, heard) and not _DISCLAIMER.search(s)]
         if new:
             said.add(new[0])
             lines.append(Line(HOST, you_had_a_point(agent.type), "give", hand=agent.type, gives=agent.type))
