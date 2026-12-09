@@ -41,8 +41,8 @@ class RoleCard(BaseModel):
         # F148 (9 Dec): only its own brain and sources are its own; another agent's brain note is that agent's finding
         lines.append(
             "- Your sources are your own brain (agents/<you>/) and the sources you looked up. A note from another "
-            "agent's brain (agents/<other>/) is that agent's finding: attribute it by that agent's name (\"<Agent> found …\"), "
-            "never present it as your own source."
+            "agent's brain (agents/<other>/) is that agent's finding: attribute it by that agent's name "
+            '("<Agent> found …"), never present it as your own source.'
         )
         if self.dont_know:
             need = f" Say \"I don't know; I'd need {self.needs}.\" instead of guessing." if self.needs else ""
