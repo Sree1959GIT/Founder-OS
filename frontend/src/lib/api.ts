@@ -784,6 +784,10 @@ export interface ModelRowView {
   status_text: string;
   cooling_until: number | null;
   price_known: boolean;
+  /** F143: the provider's live list of chat models for this key (the row's dropdown). */
+  models?: string[];
+  /** F143: a quiet note after a retired model was re-picked from the live list. */
+  note?: string;
 }
 export interface ModelProviderOption {
   id: string;
@@ -831,6 +835,13 @@ export const setModelEnabled = (id: string, enabled: boolean) =>
     `/api/settings/ai-models/rows/${encodeURIComponent(id)}`,
     "PATCH",
     { enabled },
+  );
+/** F143: another model from the row's live list. */
+export const setRowModel = (id: string, model: string) =>
+  send<ModelListView>(
+    `/api/settings/ai-models/rows/${encodeURIComponent(id)}`,
+    "PATCH",
+    { model },
   );
 export const deleteModel = (id: string) =>
   send<ModelListView>(

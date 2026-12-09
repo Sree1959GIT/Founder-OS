@@ -65,7 +65,7 @@ describe("fix round 5: Settings → AI model", () => {
     expect(providerOfKey(SHAPES, "something-else")).toBeNull();
   });
 
-  it("F139: a Gemini key pasted with Provider = Groq switches to Gemini, picks its best model, and says so", async () => {
+  it("F139: a Gemini key pasted with Provider = Groq switches to Gemini and says so (F143: the model is picked on Add)", async () => {
     render(<ModelListCard />);
     const select = (await screen.findByTestId(
       "add-provider",
@@ -76,7 +76,7 @@ describe("fix round 5: Settings → AI model", () => {
     });
     expect(select.value).toBe("gemini");
     expect((screen.getByTestId("add-model") as HTMLInputElement).value).toBe(
-      "gemini-3.8-flash",
+      "",
     );
     expect(screen.getByTestId("key-switched")).toHaveTextContent(
       "This looks like a Gemini key, so I've switched to Gemini",

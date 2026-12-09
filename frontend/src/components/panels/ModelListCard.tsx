@@ -16,6 +16,7 @@ import {
   orderModels,
   setModelEnabled,
   setModelOptions,
+  setRowModel,
   type ModelListView,
   type ModelRowView,
 } from "@/lib/api";
@@ -135,8 +136,9 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
     }
   };
 
-  // F139: pasting a key picks its provider and that provider's best model, as the M7a card did. Other
-  // OpenAI-compatible is never switched (such servers often take "sk-" keys).
+  // F139: pasting a key picks its provider. F143: the model is left to the server, which picks a current chat model
+  // from the provider's live list on Add (never a name written in the app). Other OpenAI-compatible is never
+  // switched (such servers often take "sk-" keys).
   const pasted = (value: string) => {
     setApiKey(value);
     const found = providerOfKey(view.key_shapes, value);
@@ -144,12 +146,10 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
     if (!target || preset === "custom") return;
     if (target.id !== preset) {
       setPreset(target.id);
-      setModel(target.models[0] ?? "");
+      setModel("");
       setSwitched(
         `This looks like a ${target.label} key, so I've switched to ${target.label}`,
       );
-    } else if (!model) {
-      setModel(target.models[0] ?? "");
     }
   };
 
@@ -227,7 +227,7 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
             className={inputClass}
             list="model-options"
             value={model}
-            placeholder="Best for this key"
+            placeholder="Best current model (from the live list)"
             onChange={(e) => setModel(e.target.value)}
           />
           <datalist id="model-options">
@@ -364,7 +364,39 @@ export function ModelListCard({ onChanged }: { onChanged?: () => void }) {
                 </span>
               </td>
               <td className="py-1.5">{row.provider}</td>
-              <td className="py-1.5 font-mono text-xs">{row.model}</td>
+              <td className="py-1.5 font-mono text-xs">
+                {(row.models?.length ?? 0) > 1 ? (
+                  <select
+                    data-testid="row-model"
+                    aria-label={`${row.provider} model`}
+                    className="h-8 max-w-[16rem] rounded-md border border-border-strong bg-background px-1 font-mono text-xs"
+                    value={row.model}
+                    onChange={(e) =>
+                      void act(() => setRowModel(row.id, e.target.value))
+                    }
+                  >
+                    {row.models?.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  row.model || (
+                    <span className="font-sans text-muted-foreground">
+                      picked when it answers
+                    </span>
+                  )
+                )}
+                {row.note ? (
+                  <p
+                    data-testid="row-note"
+                    className="mt-0.5 font-sans text-[11px] text-muted-foreground"
+                  >
+                    {row.note}
+                  </p>
+                ) : null}
+              </td>
               <td className="py-1.5 font-mono text-xs">{row.key}</td>
               <td className="py-1.5">
                 <span
