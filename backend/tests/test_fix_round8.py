@@ -184,7 +184,8 @@ def test_f155_the_gate_drops_an_acknowledgement_nobody_asked_for() -> None:
     gate = _gate()
     assert gate.line("Got it. Market Scout, what do we know?", replying=False) == "Market Scout, what do we know?"
     assert gate.line("Sure, let's carry on.", replying=False) == "Let's carry on."
-    assert gate.line("Got it. Market Scout, what do we know?") == "Got it. Market Scout, what do we know?"
+    # F162 (fix round 9): no line opens with "Got it", replying or not
+    assert gate.line("Got it. Market Scout, what do we know?") == "Market Scout, what do we know?"
 
 
 async def test_f155_the_greeting_names_the_model_and_has_no_got_it(finance: Any) -> None:
@@ -253,10 +254,12 @@ def test_f158_card_points_are_whole_sentences_never_cut(agent: Any) -> None:
         card = boardroom.presenter_card(agent, spoken)
         if card is None:
             continue
+        whole = [boardroom.card_point(x) for x in said]  # F165: a long sentence shows as its main clause, whole
         for point in [card["headline"], *card["points"]]:
             assert not point.endswith(("…", "...")), point
-            assert point in said or point == agent.name or ":" in point, point  # a sentence of its own, word for word
-            assert boardroom._shared_run(point, spoken) is None, point  # never read out (§11.41)
+            assert point in said or point in whole or point == agent.name or ":" in point, point
+        # F165 (fix round 9): the card stays; the agent explains it and never reads a line out word for word
+        assert not boardroom.reads_card(" ".join(boardroom.in_other_words(said[:2], card, agent.text)), card)
     card = boardroom.presenter_card(agent)
     assert card is not None and "Market size your industry in Dubai not" not in str(card)
 
@@ -265,8 +268,8 @@ def test_f158_the_gate_never_shows_a_point_cut_with_an_ellipsis() -> None:
     gate = _gate()
     cut = ["Rivals opened offices…", "Rents keep rising.", "Two rivals opened offices..."]
     card = gate.card({"title": "Market Scout", "headline": "Market size your industry in Dubai not…", "points": cut})
-    assert card["points"] == ["Rents keep rising."]
-    assert card["headline"] == "Market Scout"
+    # F165 (fix round 9): a fragment as the headline gives way to the first whole point
+    assert card["headline"] == "Rents keep rising." and card["points"] == []
 
 
 def test_f158_the_financial_analysts_card_keeps_its_figures_and_whole_sentences() -> None:
@@ -348,7 +351,7 @@ async def test_f156_a_slow_cloud_call_moves_to_the_next_row_with_the_badge_and_n
     router = LLMRouter(FakeProvider(text="From Local.", name="ollama", model="qwen3:8b"), cloud_allowed=True)
     router.pool = ModelPool(ModelListData(rows=[groq_row, gemini_row]), {groq_row.id: groq, gemini_row.id: gemini})
     switched: list[tuple[str, str]] = []
-    router.on_limit = lambda name, to=None: switched.append((name, getattr(to, "name", "")))
+    router.on_limit = lambda name, to=None, **_: switched.append((name, getattr(to, "name", "")))
     bus = EventBus()
     runner = AgentRunner(router, bus, "run_slow", lambda _aid: None)  # type: ignore[arg-type,return-value]
     runner.slow_after_s, runner.slow_min_s = 0.05, 0.0  # no go_local: nobody has to choose anything

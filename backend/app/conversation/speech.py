@@ -49,7 +49,7 @@ FIXED_START = re.compile(
 )
 _NUMBER = re.compile(r"(?:[₹$€£]\s?)?\d[\d,]*(?:\.\d+)?\s?(?:%|k|K|m|M|lakh|crore)?")
 _LISTY = re.compile(r"(?m)^\s*(?:[-*•]|\d+[.)])\s+|\*\*|^#+\s")
-ACKS = ("Got it.", "Fair enough.", "Right.", "Okay.", "Sure.", "Ah, okay.", "Mm, good.", "Alright.", "Understood.",
+ACKS = ("Fair enough.", "Right.", "Okay.", "Sure.", "Ah, okay.", "Mm, good.", "Alright.", "Understood.",
         "Good.", "I see.", "Makes sense.")  # fmt: skip
 _LEAD_ACK = re.compile(
     r"^(?:okay|ok|sure|right|got it|fair enough|alright|good|great|understood|i see|ah,? okay|mm,? good|"

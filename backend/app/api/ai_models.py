@@ -131,11 +131,17 @@ def view(request: Request) -> dict[str, Any]:
             and state.cooling_until > time.time()
         )
         back_at = state.cooling_until if limited else None
-        if not limited and status == "pending" and row.last_tried is not None and "error 429" in row.last_reason:
-            # a re-check saw a 429 before a restart: the next re-check is when it is tried again
+        free = limited and state.reason == "quota"
+        reset_known = state.reset_known
+        if not limited and status == "pending" and row.last_tried is not None and _limit_reason(row.last_reason):
+            # a re-check saw a 429 or a used-up free tier before a restart: the next re-check is when it is tried again
             limited, back_at = True, row.last_tried.timestamp() + settings.ai_model_recheck_s
+            free = _limit_reason(row.last_reason) == "quota"
+            reset_known = not free
         if limited and back_at is not None:
-            text = rate_limited_text(back_at)
+            text = limit_text("quota" if free else "rate_limit", back_at, reset_known)
+        if free and not reset_known:
+            back_at = None  # F154 (fix round 9): no made-up reset time
         tip = ""
         if status == "pending":
             tip = row.last_reason or "The provider has not answered yet."  # F151: the provider's actual reason
@@ -203,6 +209,33 @@ def view(request: Request) -> dict[str, Any]:
 def rate_limited_text(until: float) -> str:
     """F154: "Rate limited · back at hh:mm" (the PC's own clock)."""
     return "Rate limited · back at " + datetime.fromtimestamp(until).strftime("%H:%M")
+
+
+def _limit_reason(last_reason: str) -> str:
+    """What a pending row's saved reason says: "quota" (its free or usage limit is reached), "rate_limit" (a 429), or
+    ""."""
+    low = (last_reason or "").lower()
+    if "free limit" in low or "usage limit" in low or "quota" in low:
+        return "quota"
+    return "rate_limit" if "error 429" in low else ""
+
+
+FREE_LIMIT_UNKNOWN = "Free-tier limit reached · until the provider resets it"
+
+
+def free_limit_text(until: float | None) -> str:
+    """F154 (fix round 9): a used-up free tier is said as such, never "busy": "Free-tier limit reached · back at
+    hh:mm" when the provider said when it resets, else "… until the provider resets it"."""
+    if until is None:
+        return FREE_LIMIT_UNKNOWN
+    return "Free-tier limit reached · back at " + datetime.fromtimestamp(until).strftime("%H:%M")
+
+
+def limit_text(reason: str, until: float | None, reset_known: bool = True) -> str:
+    """The row's words for a limit: a free-tier quota or a rate limit, each with when it ends where that is known."""
+    if reason == "quota" or reason == "free_limit":
+        return free_limit_text(until if reset_known else None)
+    return rate_limited_text(until) if until is not None else "Rate limited · back soon"
 
 
 def _changed(request: Request) -> dict[str, Any]:
@@ -407,9 +440,13 @@ async def recheck_pending(app: Any) -> int:
             logger.info("AI models: {} {} refused on a re-check: {}", row.preset, row.model, failure[0])
         else:
             row.last_reason = failure[1]
-            logger.info("AI models: {} still busy on a re-check ({})", row.preset, failure[0])
             if failure[0] == "free_limit" or "error 429" in failure[1]:
                 limited[row.id] = failure[0]  # F154: a 429 is a rate limit, shown as such with when it ends
+                # F154 (fix round 9): the log says what it is, never "busy"
+                logger.info("AI models: {} {} on a re-check", row.preset,
+                            FREE_LIMIT_UNKNOWN if failure[0] == "free_limit" else "rate limited")  # fmt: skip
+            else:
+                logger.info("AI models: {} not answering yet on a re-check ({})", row.preset, failure[0])
     store.save(data)
     pool = app.state.orchestrator.router.pool
     for row_id, code in limited.items():
@@ -417,6 +454,7 @@ async def recheck_pending(app: Any) -> int:
             state = pool.state(row_id)
             state.cooling_until = time.time() + settings.ai_model_recheck_s
             state.reason = "quota" if code == "free_limit" else "rate_limit"
+            state.reset_known = code != "free_limit"  # the re-check time is ours, not the provider's reset
     if promoted or refused:
         reapply(app)
         pool = app.state.orchestrator.router.pool
@@ -563,7 +601,8 @@ async def test_row(row_id: str, request: Request) -> dict[str, Any]:
         if kind in ("rate_limit", "quota"):
             state.cooling_until = state.cooling_until or time.time() + 60
             state.reason = kind
-            text = rate_limited_text(state.cooling_until)
+            state.reset_known = bool(getattr(exc, "retry_after", None)) or kind == "rate_limit"
+            text = limit_text(kind, state.cooling_until, state.reset_known)
         elif kind == "key":
             text = state.failed or f"Key failed: {reason}"
         else:

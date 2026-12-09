@@ -19,7 +19,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Literal
 
 from loguru import logger
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
 
 from app.agents import role_cards
 from app.agents.decision_frame import DecisionFrame, OptionCost, build_frame, cost_phrase, names_goal
@@ -313,6 +313,14 @@ class AgentResult(BaseModel):
     # Founder F12: model calls this agent made, for the spend report (cloud per provider label; local counted).
     cloud_calls: dict[str, int] = Field(default_factory=dict)
     local_calls: int = 0
+
+    @field_serializer("text")
+    def _gated_text(self, text: str) -> str:
+        """Gate coverage (fix round 9): the findings panel, the run result and every API reader show the agent's text
+        through the one output gate (no restated caveat, no citation marks, no model talk)."""
+        from app.conversation import gate
+
+        return gate.findings(text)
 
     @property
     def numbers(self) -> list[float]:
@@ -1254,7 +1262,7 @@ class AgentRunner:
         self._emit("agent.step", inst.id, step=f"{where} was slow, so this moved to {provider_label(to.name)}")
         if self.router.on_limit is not None:
             try:
-                self.router.on_limit(cloud.name, to=to)  # the switch badge (and, to Local, the one spoken line)
+                self.router.on_limit(cloud.name, to=to, agent=spec.name)  # the badge (Local for the Advisor: the line)
             except Exception:  # the badge must never break the call
                 logger.exception("The switch badge failed")
         completion = await self.router.complete(privacy, messages, tools=tools, agent_type=spec.name)

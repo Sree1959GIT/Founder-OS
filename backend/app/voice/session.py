@@ -167,6 +167,25 @@ ECHO_TAIL_S = 1.0
 OWN_WORDS_S = 20.0  # how long a line it said stays "just said"
 GATE_TAIL_S = 0.3  # the echo gate stays on this long after the last audio
 # One word that is an answer in its own right is never taken for an echo ("yes" over the end of "Say yes to stop.").
+# F164 (fix round 9): what Whisper writes for silence or a breath. Only this, from short or quiet audio, is no turn.
+STOCK_PHRASE = re.compile(
+    r"^\W*(?:thank\s+you(?:\s+(?:so\s+much|very\s+much|for\s+watching|for\s+listening))?|thanks(?:\s+for\s+watching)?|"
+    r"thanks\s+for\s+watching(?:\s+and\s+see\s+you\s+next\s+time)?|please\s+subscribe|bye(?:[\s-]+bye)?|you)\W*$",
+    re.I,
+)
+STOCK_MAX_MS = 1500.0  # audio shorter than this that reads as a stock phrase is Whisper's habit, not the owner
+STOCK_QUIET_RMS = 0.02  # or audio this quiet (or under half the owner's learnt level)
+
+
+def stock_phrase(text: str, speech_ms: float, level: float, voice_level: float | None = None) -> bool:
+    """F164: a transcript that is only a stock phrase ("Thank you.", "Thanks for watching.") from short or quiet
+    audio: Whisper's habit on silence. It is dropped: no row, no turn."""
+    if not STOCK_PHRASE.match(text or ""):
+        return False
+    quiet = level < STOCK_QUIET_RMS or (voice_level is not None and level < 0.5 * voice_level)
+    return speech_ms < STOCK_MAX_MS or quiet
+
+
 _PLAIN_ANSWER = re.compile(r"^(yes|yeah|yep|yup|no|nope|nah|stop|cancel|okay|ok|sure|restart)$", re.I)
 ACKS = (
     ACK_METRIC,
@@ -821,6 +840,16 @@ class VoiceSession:
                 "confidence": heard.confidence,
             }
         )
+        if stock_phrase(heard.text, speech_ms, rms(samples), self._voice_level):
+            # F164 (fix round 9): "Thank you." made out of silence or a breath is never a turn. F160: what she was
+            # saying goes on, and listening starts again.
+            logger.info("Voice: dropped a stock-phrase transcript {!r} ({:.0f} ms)", heard.text, speech_ms)
+            await self._emit({"type": "echo", "text": heard.text})
+            if paused:
+                await self._resume(seq)
+            else:
+                await self._set_state("listening" if self.config.mode == "duplex" else "idle")
+            return
         if not paused and self.barge is not None and seq == self._barge_seq and not self.barge.text:
             self.barge.text = heard.text  # a barge-in decided by its length: its words, once they are known
         if overlapped and self._own_echo(heard.text):
@@ -2045,6 +2074,9 @@ class VoiceSession:
         spoken = gate.line(spoken, replying=replying) if spoken else spoken
         card = gate.card(card)
         if self.quiet or not text.strip():
+            if turn is not None and not self.speaking() and self._says.empty():
+                # F160 (fix round 9): whatever the gate drops, the owner's turn still ends and listening starts.
+                await self._set_state("listening" if self.config.mode == "duplex" else "idle")
             return
         if self.config.spec11 and (intro or speaker != HOST) and self.place != "boardroom":
             await self.go_to_boardroom()

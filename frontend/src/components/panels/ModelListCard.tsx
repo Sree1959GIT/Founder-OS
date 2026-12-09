@@ -52,6 +52,9 @@ function hhmm(stamp: number): string {
 /** "Cooling until 14:05" in the member's own clock (the server sends when, as a timestamp). F154: a 429 says what
  * it is, "Rate limited · back at 14:05", never "provider busy". */
 function statusText(row: ModelRowView): string {
+  // F154 (fix round 9): a used-up free tier says so ("Free-tier limit reached · back at 14:05", or "… until the
+  // provider resets it"), never "busy"; the server words it, with the reset time only where the provider gave one.
+  if (row.limited && row.status_text.startsWith("Free-tier limit reached")) return row.status_text;
   if (row.limited && row.back_at) return `Rate limited · back at ${hhmm(row.back_at)}`;
   if (row.status === "cooling" && row.cooling_until) {
     return `Cooling until ${hhmm(row.cooling_until)}`;

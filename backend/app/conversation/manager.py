@@ -53,7 +53,7 @@ from app.conversation.classifier import (
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
 from app.conversation.counsel import Counsel, fallback_turn, home_prompt, natural
 from app.conversation.floor import TIME_OFFER, Floor, FloorState
-from app.conversation.handoff import explain_request, offered_agent, without_switch_talk
+from app.conversation.handoff import explain_request, named_agents, offered_agent, without_switch_talk
 from app.conversation.intent import LIMITED, IntentRouter, TurnState, Understood, check, safety
 from app.conversation.record import MeetingRecord
 from app.conversation.speech import Speech, numbers
@@ -61,6 +61,7 @@ from app.conversation.topic import is_decision_question
 from app.knowledge.layers import AdvisorBrain
 from app.llm.base import LLMError, LLMProvider, LLMUnavailable, Message, Usage
 from app.llm.model_list import OWNER_TURN
+from app.llm.router import fallback_reason
 from app.llm.spend import symbol
 from app.voice import boardroom
 from app.voice.domain import count_reading
@@ -465,9 +466,16 @@ WHAT_WERE_WE = re.compile(
     re.I,
 )
 RESUMING = "Sure, let's carry on."
+# F163 (fix round 9): "I want Devil's Advocate to continue", "Devil's Advocate, go on", or a plain "continue" while
+# talking to an agent: that agent goes on, never the Advisor's agenda.
+CONTINUE_WORDS = re.compile(
+    r"\b(?:continue|go on|carry on|keep going|finish(?: (?:your|the) (?:point|answer|thought))?)\b", re.I
+)
+CONTINUE_ASK = "Please go on with what you were saying."
 NOTHING_YET = "We haven't started on anything yet. What's on your mind?"
 # F146 (9 Dec, §11.39 and M7h-lite item 7 as replaced): only a fall back to the local model is said, once per meeting.
 LIMIT_SWITCH = gate.app_line("I'm switching to local mode for now.")
+LOCAL_AGENT_S = 120.0  # F166: how long the header names an agent that fell to the local model
 # F146: a move to the next row (same provider or another) is shown, never said: a badge by the Advisor's face (~4 s)
 SWITCHING_TO = "Switching to {to}"
 SWITCH_BADGE_S = 4.0
@@ -744,6 +752,11 @@ class _UnderstandingModel(LLMProvider):
                     )
                 except (LLMError, TimeoutError) as exc:
                     logger.info("Understanding: no cloud model answered ({}); the local model takes the turn", exc)
+                    if isinstance(exc, LLMError) and fallback_reason(exc) == "rate_limit":
+                        # F166: her own calls moved to local: the badge and the one line now agree with the header
+                        self.manager._usage_limit(
+                            getattr(router.cloud, "name", "cloud"), to=router.local, agent="advisor"
+                        )
             local = self.manager.fast or router.local
             return await asyncio.wait_for(
                 router.local_call(local, messages, json_schema), self.manager.local_understanding_s
@@ -899,6 +912,12 @@ class ConversationManager:
             return
         if not extra.get("chatter") and not (self.spec11 and self._status_line(type_, text, extra)):
             text = gate.line(text)  # fix round 8: a line said or shown in the conversation passes the output gate
+            if not text:
+                return
+        else:
+            # Gate coverage (fix round 9): the team's status lines are the app's (they may name a provider), but no
+            # citation mark, restated caveat or "Got it" reaches the Agents window either.
+            text = gate.clean(text, model_talk=False)
             if not text:
                 return
         if self.spec11 and self._status_line(type_, text, extra):
@@ -1449,7 +1468,12 @@ class ConversationManager:
             return outcome
         if command is None and not self._closing(session):
             # §11.32, §11.40: who speaks next is the owner's choice, from any state (mid-answer, mid-question).
-            chosen = self._respond(session, text) or self._explain(session, text) or self._add_member(session, text)
+            chosen = (
+                self._continue_agent(session, text)
+                or self._respond(session, text)
+                or self._explain(session, text)
+                or self._add_member(session, text)
+            )
             if chosen is not None:
                 return chosen
         if self.spec11 and session.floor.waiting is not None:
@@ -1663,9 +1687,14 @@ class ConversationManager:
             return None
         if self._explain_owner(session, text) is not None:
             return None  # F150 (b): "Can somebody explain X?" goes to X's agent by rule, never to a model's guess
+        if self._continue_target(session, text) is not None:
+            return None  # F163 (fix round 9): "continue" goes to the agent being talked to (or named), by rule
         offer = session.asked is not None and session.asked.kind == "offer"
         if offer and session.asked is not None and self._yes_no(session.asked, text) is not None:
             return None  # F150 (c): a yes or no to her offer is answered by rule, whichever model is up now
+        team_ask = session.asked or self._open_team(session, text)
+        if team_ask is not None and team_ask.kind in ("team", "deeper", "resume") and _YES.match(plain(text)):
+            return None  # F161 (fix round 9): a plain yes to "Want a deeper look?" or the team card, by rule
         if session.asked is not None and session.asked.kind not in (
             "team", "deeper", "resume", "intent", "close_next", "open", "offer"
         ):  # fmt: skip
@@ -1884,12 +1913,33 @@ class ConversationManager:
     def has_question(self, session_id: str, text: str) -> bool:
         """True when `text` answers the question the lane has open, so no other listener should take it."""
         session = self.sessions.get(session_id)
-        asked = (session.asked or self._open_change(session, text)) if session is not None else None
+        asked = (
+            (session.asked or self._open_change(session, text) or self._open_team(session, text))
+            if session is not None
+            else None
+        )
         if asked is not None and asked.kind == "more":
             return False  # the voice says the risks itself, with their figures (the lane never states one)
         if asked is not None and asked.kind == "team":
             return meet.team_answer(text, self.agent_named) is not None
         return asked is not None and self._yes_no(asked, text) is not None
+
+    def _open_team(self, session: Session, text: str) -> Asked | None:
+        """F161 (fix round 9): "Want a deeper look?" or the team card is still on screen after a line in between
+        closed the lane's question (a model notice, a switch line): a plain yes answers it, never "Sorry, I missed
+        that", and the team card's yes approves the team."""
+        if not _YES.match(plain(text)):
+            return None
+        for run_id in reversed(list(session.deeper)):
+            run = self.orchestrator.runs.get(run_id)
+            if run is not None and self._pending_agreement(run) and run_id not in session.superseded:
+                return Asked(kind="deeper", ref=run_id)
+        run = self.orchestrator.runs.get(session.run_id) if session.run_id else None
+        if run is not None and self._pending_agreement(run) and run.run_id not in session.superseded:
+            pending = session.floor.pending
+            if pending is not None and pending.run_id == run.run_id and run.plan is not None:
+                return Asked(kind="team", ref=run.run_id)
+        return None
 
     def _open_change(self, session: Session, text: str) -> Asked | None:
         """Founder RZ re-test S3: a change still on its card after the answer is the open question, even when a
@@ -1921,7 +1971,7 @@ class ConversationManager:
     async def _answer_asked(self, session: Session, text: str, spoken: bool = False) -> TurnOutcome | None:
         """Yes or no to what the lane asked. Any other turn is taken as itself: a stop or a number that was not
         confirmed lapses (nothing changed), while an offer with a card on screen stays on its card."""
-        asked, session.asked = session.asked or self._open_change(session, text), None
+        asked, session.asked = session.asked or self._open_change(session, text) or self._open_team(session, text), None
         if asked is None:
             return None
         if asked.kind == "team":
@@ -2298,6 +2348,36 @@ class ConversationManager:
         roster = [a for a in REGISTRY if a not in ("planner", "advisor") and REGISTRY[a].spawnable]
         agent = role_cards.owner_of(topic, seats) or role_cards.owner_of(topic, roster)
         return (agent, topic) if agent is not None else None
+
+    def _continue_target(self, session: Session, text: str) -> str | None:
+        """F163: the agent a "continue" or "go on" is for: the one named with it, else the one being talked to.
+        None: not such a turn (a plain "continue" with the Advisor resumes her agenda, as before)."""
+        if not self.spec11:
+            return None
+        said = text.strip().replace("\u2019", "'")
+        if not CONTINUE_WORDS.search(said) or len(said.split()) > 12:
+            return None
+        named = [a for a in named_agents(said) if a in REGISTRY and REGISTRY[a].spawnable]
+        if len(named) == 1:
+            return named[0]
+        if named:
+            return None
+        agent = session.talking_to
+        if agent and agent != "advisor" and agent in REGISTRY and RESUME.match(plain(said).replace("\u2019", "'")):
+            return agent
+        return None
+
+    def _continue_agent(self, session: Session, text: str) -> TurnOutcome | None:
+        agent = self._continue_target(session, text)
+        if agent is None:
+            return None
+        session.asked = None
+        earlier = self._latest_question(session, before_this=True)
+        question = f"{CONTINUE_ASK} {earlier}".strip() if earlier else CONTINUE_ASK
+        logger.info("Continue: {} goes on", agent)
+        if session.talking_to == agent:
+            return self._ask_one(session, question)  # already with that agent: no hand-over line again
+        return self.talk_to(session.id, agent, question=question)
 
     def _explain(self, session: Session, text: str) -> TurnOutcome | None:
         """F150 (b): the topic goes straight to its agent, with no "Does that sound good?" in between."""
@@ -2777,7 +2857,7 @@ class ConversationManager:
         return None  # not an answer: the turn is taken as itself
 
     # --- §11.39 announced fallback to the local model ------------------------------------------------------------
-    def _usage_limit(self, provider: str, to: LLMProvider | None = None) -> None:
+    def _usage_limit(self, provider: str, to: LLMProvider | None = None, agent: str = "") -> None:
         """A cloud call failed over to another model (§11.39 and M7h-lite item 7, as replaced by F146 on 9 Dec).
 
         - To the next row in the member's list (the same provider or another): nothing is said. A small badge flashes
@@ -2795,6 +2875,13 @@ class ConversationManager:
         if router.pool is None or to is None:
             router.stay_local = True
             self.local_since = (label, self.clock())
+        # F166 (fix round 9): the line, the badge and the header agree. "I'm switching to local mode for now." is said
+        # only when the Advisor's own calls move to local (all calls, or hers); an agent alone on local is named in
+        # the header, with no line.
+        advisor = router.stay_local or agent in ("", "advisor")
+        if local and not advisor:
+            router.local_agents[agent] = time.time() + LOCAL_AGENT_S  # the header names it; nothing is said
+            return
         local_model = getattr(to if to is not None and not to.is_cloud else router.local, "model", "") or "Qwen"
         target = f"Local · {local_model}" if local or to is None else f"{provider_label(to.name)} · {to.model}"
         for session in meeting:

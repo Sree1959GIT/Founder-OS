@@ -134,6 +134,7 @@ class RowState(BaseModel):
     cooling_until: float = 0.0  # wall clock (time.time()); 0 when not cooling
     failed: str = ""  # "Key failed: <reason>" in plain words; cleared when the row is turned off and on again
     reason: str = ""  # why it is cooling: rate_limit, quota, timeout, busy, error
+    reset_known: bool = True  # F154 (fix round 9): False when the provider gave no reset time (a free-tier limit)
 
 
 Status = Literal["ready", "cooling", "failed", "off", "pending"]
@@ -306,6 +307,7 @@ class ModelPool:
             row.last_reason = reason  # F151: still not checked; the next re-check tries it again
             if kind in ("rate_limit", "quota"):  # F154: Settings says "Rate limited · back at hh:mm", never "busy"
                 state.cooling_until, state.reason = self.clock() + self._cool_for(exc), kind
+                state.reset_known = bool(getattr(exc, "retry_after", None))
             return kind
         if kind == "key":
             state.failed = f"Key failed: {reason}"

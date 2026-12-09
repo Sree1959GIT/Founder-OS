@@ -18,7 +18,7 @@ from app.voice.cast import Cast, load_cast
 
 ASK_NAME = "What should I call you?"
 ASK_SAY_AS = "Sorry. How do you say it?"
-GOT_IT = "Got it."
+GOT_IT = "Okay, thanks."  # F162 (fix round 9): no line opens with "Got it"
 RESUME = "As I was saying, "
 JOIN_WAIT_S = 8.0  # Join in with nothing said: the speaker carries on after this long
 HUSHED_NOTE = "Speech stopped. The team keeps working. Say “stop the team” to stop the work."

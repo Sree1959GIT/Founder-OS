@@ -32,7 +32,7 @@ REACTIONS = {
     "why": ("That's a big step.", "Okay, that's worth thinking through.", "Interesting."),
     "outcome": ("That makes sense.", "Okay, that helps.", "Right, that's a good reason."),
     "timing": ("Good, that's clear.", "Okay.", "That's useful to know."),
-    "limits": ("Got it.", "Okay, that's fair.", "Makes sense."),
+    "limits": ("Fair enough.", "Okay, that's fair.", "Makes sense."),
 }
 OPEN_QUESTION = "What's on your mind?"
 WHAT_DECISION = "What's the decision you're weighing, then?"

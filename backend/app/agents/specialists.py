@@ -36,6 +36,7 @@ from app.agents.sources import (
     without_unsupported,
 )
 from app.agents.verifier import Fact, extract_figures, number_supported, split_sentences, verify_numbers
+from app.conversation import gate
 from app.engine.calibration import PredictionIn
 from app.vault.manager import NoteExistsError
 from app.vault.memo_versions import find_memo_for, keep_version
@@ -902,14 +903,15 @@ def render_body(
         # An agent's text was checked when it finished. This holds for a result that came from anywhere else too.
         text = _pull_unbacked(r.text, evidence or simple_evidence(r.known_facts, message), moved)
         moved[before:] = [f"{r.name}: {line}" for line in moved[before:]]
+        text = gate.findings(text)  # gate coverage (fix round 9): the memo shows what every other renderer shows
         if text:
             findings.append(f"**{r.name}{'' if r.verified else ' (not verified)'}:** {_one_line(text)}")
     predictions = [p.line() for p in draft.predictions]
     return "\n\n".join(
         [
             f"# {draft.title}",
-            f"## Decision\n{draft.decision}",
-            f"## Context\n{draft.context or 'None recorded.'}",
+            f"## Decision\n{gate.findings(draft.decision)}",
+            f"## Context\n{gate.findings(draft.context) or 'None recorded.'}",
             f"## Goal check\n{_bullets(_goal_lines(frame, draft.chosen), 'No goals found in profile/company.md.')}",
             f"## Cost model\n{_cost_section(frame)}",
             f"## Options\n{_bullets(_option_lines(draft, frame))}",

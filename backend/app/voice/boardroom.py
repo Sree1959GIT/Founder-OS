@@ -319,7 +319,7 @@ def presenter_card(agent: Any, spoken: str = "") -> dict[str, Any] | None:
         if label and label not in sources:
             sources.append(label)
     sources = [*sources[:2], *borrowed] if borrowed else sources
-    said = [s for s in statements(agent) if not _DISCLAIMER.search(s)]
+    said = [s for s in statements(agent) if not _DISCLAIMER.search(s)] or statements(agent)  # F165: its note at least
     if not figures and not said:
         return None
     whole = field_points(str(getattr(agent, "text", "") or ""))
@@ -336,31 +336,33 @@ def presenter_card(agent: Any, spoken: str = "") -> dict[str, Any] | None:
                 "points": whole[1 : CARD_POINTS + 1],
             }
         )
-    # F158 (fix round 8): every point is a whole sentence of the agent's own, never a note with words dropped and
-    # never cut with "…". §11.41 still holds: what the agent says aloud is not on the card (a sentence sharing a run of
-    # 6+ words with `spoken` stays off it), so the card shows the rest of its points and its figures.
-    unspoken = [s for s in said if _shared_run(s, spoken) is None] if spoken else list(said)
+    # F165 (fix round 9, §11.41 as the founder reads it): a presenting agent always shows its card: the key figure (or
+    # a whole sentence) as the headline and 2-3 short whole-sentence points of its own. Only reading the card out word
+    # for word is wrong (`in_other_words` frames what is said), never the card itself. F158: whole sentences, never
+    # "…"; the headline is never a fragment or raw markdown.
     figure_lines = [f"{f['label']}: {format_figure(f['value'], f['unit'])}" for f in figures]
+    short = [card_point(s) for s in said]
+    short = [s for s in short if s]
     if figure_lines:
         headline = figure_lines[0]
-    elif unspoken:
-        headline = unspoken.pop(0)
+    elif short:
+        headline = short.pop(0)
     else:
         headline = str(getattr(agent, "name", ""))
     points: list[str] = []
-    for sentence in unspoken:
-        if len(points) >= CARD_POINTS:
+    for sentence in short:
+        if len(points) >= MAX_CARD_POINTS:
             break
         if repeats(sentence, points) or repeats(sentence, [headline]):
             continue  # F120: never the same point twice, in other words or any case
         points.append(sentence)
-    for line in figure_lines[1:]:  # a figure line where the sentences give fewer than three points
-        if len(points) >= MIN_CARD_POINTS:
+    for line in figure_lines[1:]:  # a figure line where the sentences give fewer than two points
+        if len(points) >= 2:
             break
         if not repeats(line, points):
             points.append(line)
-    if not points and not figures and headline == str(getattr(agent, "name", "")):
-        return None  # everything it has is said aloud: no card to read along
+    if not points and headline == str(getattr(agent, "name", "")):
+        return None
     return gate.card(
         {
             "speaker": getattr(agent, "type", ""),
@@ -369,9 +371,78 @@ def presenter_card(agent: Any, spoken: str = "") -> dict[str, Any] | None:
             "key": figures[0] if figures else None,
             "figures": figures,
             "source": source,
-            "points": points[:CARD_POINTS],
+            "points": points[:MAX_CARD_POINTS],
         }
     )
+
+
+CARD_POINT_WORDS = 14  # F165: a card point is short: a longer sentence is cut back to its main clause
+_CLAUSE_BREAK = re.compile(
+    r",\s+(?:so|because|which|while|but|and|as|since|although)\s+|;\s+|\s+[\u2013\u2014]\s+|\s+because\s+"
+)
+
+
+def card_point(sentence: str) -> str:
+    """F165: a short whole sentence for the card: the sentence itself, or for a long one its main clause (never cut
+    with "…", never fewer than four words)."""
+    text = re.sub(r"\s+", " ", str(sentence or "")).strip()
+    if not text:
+        return ""
+    if len(text.split()) <= CARD_POINT_WORDS:
+        return text
+    match = _CLAUSE_BREAK.search(text)
+    if match is not None:
+        head = text[: match.start()].rstrip(" ,;:")
+        if len(head.split()) >= 4:
+            return head + "."
+    return text
+
+
+_LEADS = ("What stands out is that", "On top of that,", "And")
+
+
+def _lower_lead(sentence: str, context: str) -> str:
+    """The sentence with its first word in lower case, unless that word is a name (capitalised elsewhere in
+    `context`, or with capitals inside it, or "I")."""
+    first = sentence.split(" ", 1)[0]
+    word = re.sub(r"\W", "", first)
+    if (
+        not word
+        or word == "I"
+        or word[1:] != word[1:].lower()
+        or re.search(rf"(?<![.!?]\s)(?<!^)\b{re.escape(word)}\b", context)
+    ):
+        return sentence
+    return sentence[:1].lower() + sentence[1:]
+
+
+def in_other_words(sentences: list[str], card: dict[str, Any] | None, context: str = "") -> list[str]:
+    """F165 (§11.41): what the agent says while its card is shown explains the points; it never reads a card line out
+    word for word. A sentence that is a card line as it stands is said framed ("What stands out is that …")."""
+    if not card:
+        return list(sentences)
+    shown = {_card_key(x) for x in [card.get("headline") or "", *(card.get("points") or [])] if x}
+    out: list[str] = []
+    framed = 0
+    for sentence in sentences:
+        if _card_key(sentence) in shown and not gate.caveat(sentence) and not gate.is_app_line(sentence):
+            lead = _LEADS[min(framed, len(_LEADS) - 1)]
+            framed += 1
+            sentence = f"{lead} {_lower_lead(sentence, context)}"
+        out.append(sentence)
+    return out
+
+
+def _card_key(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", str(text).lower()))
+
+
+def reads_card(spoken: str, card: dict[str, Any] | None) -> bool:
+    """Is a card line said word for word (a whole sentence of what is said is that line)?"""
+    if not card:
+        return False
+    shown = {_card_key(x) for x in [card.get("headline") or "", *(card.get("points") or [])] if x}
+    return any(_card_key(s) in shown for s in split_sentences(spoken))
 
 
 def format_figure(value: Any, unit: str) -> str:
@@ -780,8 +851,10 @@ def agenda_lines(
         hand = "devils_advocate" if agent.type == target else None
         if hand is not None and repeats(challenged[0], reported):
             hand = target = None  # F120: its challenge was already said: it speaks in the round instead (F129)
+        card = presenter_card(agent, report)
+        if own:  # F165: the card lists the points; the agent explains them in other words, never reads them out
+            report = " ".join(in_other_words(own, card, str(getattr(agent, "text", "") or "")))
         spoken = _said(report, currency)
-        card = presenter_card(agent, f"{report} {spoken}")
         lines.append(Line(agent.type, report, "report", spoken, hand=hand, card=card))
         rest = [s for s in statements(agent) if not repeats(s, said) and not _DISCLAIMER.search(s)]
         why = next((s for s in rest if _FOLLOW_HINT.search(s)), None)

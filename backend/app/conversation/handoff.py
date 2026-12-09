@@ -40,16 +40,29 @@ EXPLAIN = re.compile(
     + _REST,
     re.I,
 )
-_VAGUE = re.compile(r"^(?:it|this|that|them|those|these|what (?:you|they|he|she) (?:said|meant))$", re.I)
+# F150 (fix round 9): "I want to understand more on the runway", "Explain the runway", "Tell me about the runway",
+# "Help me understand the runway": no agent named, only a topic, which goes to the agent who owns it.
+DIRECT = re.compile(
+    _LEAD + r"(?:(?:i|we)\s+(?:want|wanna|would\s+like|'d\s+like|need|wish)\s+to\s+(?:understand|know|learn|hear)"
+    r"|(?:can|could|would)\s+you\s+(?:please\s+)?(?:help\s+me\s+understand|" + _TELL + r")"
+    r"|(?:please\s+)?help\s+(?:me|us)\s+understand|(?:please\s+)?" + _TELL + r")" + _REST,
+    re.I,
+)
+_VAGUE = re.compile(
+    r"^(?:it|this|that|them|those|these|more|everything|anything|something|what (?:you|they|he|she) (?:said|meant))$",
+    re.I,
+)
 
 
 def explain_request(text: str) -> str | None:
     """The topic of "Can somebody explain (more about) X?" (no agent named), or None."""
-    match = EXPLAIN.match(text.strip().replace("\u2019", "'"))
+    said = text.strip().replace("\u2019", "'")
+    match = EXPLAIN.match(said) or DIRECT.match(said)
     if match is None:
         return None
     topic = match["topic"].strip(" ,.;:?!")
-    if not topic or _VAGUE.match(topic) or len(topic.split()) > 10:
+    topic = re.sub(r"^(?:more|a\s+bit\s+more|a\s+little\s+more)\s+(?:about|on|regarding|of)\s+", "", topic, flags=re.I)
+    if not topic or _VAGUE.match(topic) or len(topic.split()) > 10 or named_agents(topic):
         return None
     return topic
 

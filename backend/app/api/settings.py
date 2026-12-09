@@ -185,6 +185,27 @@ def _listed_in_use(data: ModelListData, pool: ModelPool | None) -> dict[str, Any
     return None
 
 
+def with_local_agents(in_use: dict[str, Any] | None, router: Any) -> dict[str, Any] | None:
+    """F166 (fix round 9): the header, the badge and the spoken line agree. While the Advisor is on the cloud model
+    and some agents fell to the local model, the header says so: "Groq · openai/gpt-oss-120b · Market Scout on
+    local"."""
+    if not in_use or in_use.get("cooling") or router is None:
+        return in_use
+    import time
+
+    from app.conversation.agree import name_of
+
+    now = time.time()
+    local = {a: until for a, until in dict(getattr(router, "local_agents", {}) or {}).items() if until > now}
+    if hasattr(router, "local_agents"):
+        router.local_agents = local
+    if not local:
+        return in_use
+    names = [name_of(a) for a in local]
+    who = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return {**in_use, "text": f"{in_use['text']} · {who} on local", "local_agents": list(local)}
+
+
 def _label_of(preset_id: str) -> str:
     try:
         return preset_for(preset_id).label
@@ -281,7 +302,7 @@ def _view(request: Request) -> dict[str, Any]:
             for spec in REGISTRY.values()
         ],
         "spend": ledger,
-        "ai_model": ai_model_in_use(settings, llm.pool),
+        "ai_model": with_local_agents(ai_model_in_use(settings, llm.pool), llm),
         "cloud_usable": cloud_usable(settings, llm.pool),
         "member_currency": settings.member_currency,
         # Founder F12: the member's currency and today's rate (US dollars when there is none). The cap stays in USD.

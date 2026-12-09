@@ -131,6 +131,13 @@ FULL_ROSTER = 10  # F134: an outcome with no seats shows every advisor at the ta
 ARRIVAL = re.compile(r"^[\w&' ]{2,30} here\.$|^Hi\. I'll ")  # "Prioritiser here." (§11.36)
 SHORT_ANSWER_WORDS = 4  # F128: an agent asked directly answers in a real sentence
 CARD_RUN = 6  # §11.41: a run of 6+ words of a card line spoken word for word
+COSTS_ONLY = "Costs only: no new revenue from this decision is assumed."  # app.agents.decision_frame.COSTS_ONLY
+CONTINUE_TURN = re.compile(r"\b(?:continue|go on|carry on|keep going)\b", re.I)  # F163
+NOTHING_LINE = re.compile(
+    r"^(?:Nothing|No (?:challenge|figures)|No, that covers it|All said|I couldn.t finish my part)"
+    r"|\bnothing to (?:add|present)\b",
+    re.I,
+)  # F129: a seated agent with nothing to present says why (no card)
 PLACEHOLDER_TOPIC = re.compile(r"^(?:this|that|the|a|an|it)\b(?:\s+\w+)?$", re.I)  # F127: "on This hire."
 CLOSE_ACK_S = 1.0  # "Close the meeting" is acknowledged within a second (founder, 6 Dec)
 WORKSPACE = "meeting_sim"  # the simulator's own workspace: never the founder's vault
@@ -361,6 +368,19 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Back to the Advisor", "advisor"),
         Step("Who has looked at the rivals there?", "advisor", until="Shall I bring them in?", timeout=60),
         Step("Yes", "market_scout"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300),
+    ],
+    # --- fix round 9 (founder test 9 Dec 21:31-21:49 IST), F163: "continue" while talking to an agent goes to that
+    # agent; "I want Devil's Advocate to continue" too. F165: every agent in the round presents with its card.
+    "f163_continue": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("I want to speak to Devil's Advocate", "devils_advocate"),
+        Step("Continue", "devils_advocate"),
+        Step("Back to the Advisor", "advisor"),
+        Step("I want Devil's Advocate to continue", "devils_advocate"),
         Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
         Step("Write the memo", "advisor", until=THANKS, timeout=300),
     ],
@@ -760,17 +780,46 @@ class Meeting:
         return out
 
     def card_read(self) -> list[str]:
-        """§11.41: the spoken words never repeat a card line word for word (a run of 6+ words)."""
+        """§11.41 as the founder reads it (F165, fix round 9): the card lists the points and the agent explains them;
+        reading a card line out word for word (a spoken sentence that is that line) is wrong, never the card."""
         out = []
         for h in self.said():
             if not h.card:
                 continue
-            spoken = _tokens(h.text)
-            grams = {tuple(spoken[i : i + CARD_RUN]) for i in range(len(spoken) - CARD_RUN + 1)}
+            spoken = {" ".join(_tokens(s)) for s in re.split(r"(?<=[.!?])\s+", h.text) if s.strip()}
             for line in [h.card.get("headline") or "", *(h.card.get("points") or [])]:
-                words = _tokens(str(line))
-                if any(tuple(words[i : i + CARD_RUN]) in grams for i in range(len(words) - CARD_RUN + 1)):
+                if str(line).startswith(COSTS_ONLY):
+                    continue  # the app's own caveat (F120), shown and said once, is no card read out
+                if line and " ".join(_tokens(str(line))) in spoken:
                     out.append(f"{h.speaker}: {line!r}")
+        return out
+
+    def card_missing(self) -> list[str]:
+        """F165 (fix round 9): every agent presenting in the findings round shows its card."""
+        heard, out = self.said(), []
+        for i, h in enumerate(heard):
+            if self._called(heard, i) and not h.card and not NOTHING_LINE.search(h.text):
+                out.append(f"{h.at:.1f} s: {h.speaker} presented with no card: {h.text[:60]!r}")
+        return out
+
+    def continue_wrong(self) -> list[str]:
+        """F163 (fix round 9): "continue" or "go on" while talking to an agent (or with the agent named) is answered by
+        that agent, never by the Advisor's agenda ("Right, let's keep going.")."""
+        out: list[str] = []
+        talking: str | None = None
+        for n, (_t, words) in enumerate(self.turns):
+            replies = [h for h in self._replies(n) if not h.text.startswith(ACTED) and not ARRIVAL.search(h.text)]
+            named = [a for a, names in AGENT_NAMES.items() if any(x in words.lower() for x in names)]
+            target = None
+            if CONTINUE_TURN.search(words):
+                target = named[0] if len(named) == 1 else talking
+            if target is not None and target != "advisor":
+                first = replies[0] if replies else None
+                if first is None or first.speaker != target:
+                    who = first.speaker if first is not None else "nobody"
+                    out.append(f"{words!r}: answered by {who}, not {target}")
+            speakers = {h.speaker for h in replies}
+            talking = next(iter(speakers)) if len(speakers) == 1 else ("advisor" if "advisor" in speakers else talking)
         return out
 
     def caveats(self) -> list[str]:
@@ -1158,7 +1207,9 @@ ROUND3 = {
 ROUND5 = {"decision not understood": "not_understood"}
 # Fix round 7 (founder test 9 Dec, run_9756a7242a): each fails --strict
 ROUND7 = {"thread lost on a switch": "lost_thread", "switch said by a model": "switch_talk"}
-ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7}
+# Fix round 9 (founder test 9 Dec 21:31-21:49 IST on 87b8611): each fails --strict
+ROUND9 = {"card missing": "card_missing", "continue went to the wrong speaker": "continue_wrong"}
+ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from app import __version__
-from app.api.settings import ai_model_in_use, cloud_usable
+from app.api.settings import ai_model_in_use, cloud_usable, with_local_agents
 from app.deps import ProbesDep, SettingsDep
 from app.llm.model_list import ModelListStore
 from app.probes import DependencyState, DependencyStatus, run_probes
@@ -63,7 +63,7 @@ async def health(request: Request, settings: SettingsDep, probes: ProbesDep) -> 
             # Founder F6: a verified AI model card key is a key, and it is what the deep-work agents use.
             current = getattr(request.app.state, "effective_settings", settings)
             pool = orchestrator.router.pool
-            in_use = ai_model_in_use(current, pool)
+            in_use = with_local_agents(ai_model_in_use(current, pool), orchestrator.router)
             dependency.info["ai_model"] = in_use
             if ModelListStore(current.workspace_data_dir()).load().rows:
                 # F142: with a list of models, the list says whether a cloud row can be used (not `.env` keys)

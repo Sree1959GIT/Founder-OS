@@ -69,8 +69,13 @@ class LLMRouter:
         self.gate = LocalGate()
         # F151: is a meeting on? (set by the conversation manager) A pending row is tried only then.
         self.in_meeting: Callable[[], bool] | None = None
+        # F166 (fix round 9): agents whose calls fell to the local model while the Advisor stays on the cloud (agent
+        # type -> until when, wall clock): the header says so ("… · Market Scout on local").
+        self.local_agents: dict[str, float] = {}
 
-    def _limited(self, provider: LLMProvider, exc: LLMError, to: LLMProvider | None = None) -> None:
+    def _limited(
+        self, provider: LLMProvider, exc: LLMError, to: LLMProvider | None = None, agent_type: str = ""
+    ) -> None:
         """A cloud call failed and the next model takes over. With the list (M7h-lite item 7) any switch is told to
         `on_limit` (said once per meeting); without it only a usage or rate limit is (§11.39)."""
         kind = self.pool.failed(provider, exc) if self.pool is not None and self.pool.row_of(provider) else ""
@@ -78,7 +83,7 @@ class LLMRouter:
             return
         try:
             if self.pool is not None and to is not None:
-                self.on_limit(provider.name, to=to)
+                self.on_limit(provider.name, to=to, agent=agent_type)  # F166: whose calls moved
             else:
                 self.on_limit(provider.name)
         except Exception:  # the announcement must never break the call that is falling back
@@ -229,7 +234,7 @@ class LLMRouter:
                     raise exc from caught
                 logger.warning("LLM {} failed, falling back to {}: {}", provider.name, chain[i + 1].name, exc)
                 failed, reason = provider.name, fallback_reason(exc)
-                self._limited(provider, exc, chain[i + 1])
+                self._limited(provider, exc, chain[i + 1], agent_type)
                 continue
             self._record(provider, agent_type, started, report, completion, failed)
             if self.pool is not None and provider.is_cloud:
@@ -287,7 +292,7 @@ class LLMRouter:
                     raise exc from caught
                 logger.warning("LLM {} failed, falling back to {}: {}", provider.name, chain[i + 1].name, exc)
                 failed, reason = provider.name, fallback_reason(exc)
-                self._limited(provider, exc, chain[i + 1])
+                self._limited(provider, exc, chain[i + 1], agent_type)
 
     def can_search_web(self, privacy: Privacy, agent_type: str) -> bool:
         return any(p.is_cloud and p.supports_web_search for p in self.chain(privacy, agent_type=agent_type))

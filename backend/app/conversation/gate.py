@@ -59,6 +59,35 @@ MODEL_TALK = re.compile(
     re.I,
 )
 
+# --- F167 offers of what the app cannot do (a web search on request) -------------------------------------------------
+_WEB = (
+    r"(?:web\s+search(?:es)?|search(?:ing)?\s+(?:the\s+)?(?:web|internet|online)|online\s+search|google\s+it|"
+    r"browse\s+the\s+web|look\s+(?:it|this|that)\s+up\s+online)"
+)
+WEB_TALK = re.compile(rf"\b{_WEB}\b", re.I)
+OFFER = re.compile(
+    r"\b(?:let\s+me\s+know\s+if\s+you(?:'d|\s+would)\s+like|would\s+you\s+like\s+me\s+to|do\s+you\s+want\s+me\s+to|"
+    r"want\s+me\s+to|shall\s+i|should\s+i|i\s+can\s+(?:run|do|search|look)|i\s+could\s+(?:run|do|search|look)|happy\s+to\s+(?:run|do|search|look))\b",
+    re.I,
+)
+# "To size the market, we'll need to run a web search." → what is missing: "Nothing in our records covers the market."
+_NEEDED_FOR = re.compile(
+    r"\b(?:to\s+(?:find|get|check|confirm|know|see|size|estimate|work\s+out)|for)\s+(?P<what>[^,.;]+?)\s*(?:,|\s+(?:we|i|you)(?:'ll|\s+will|\s+would|'d)?\s)",
+    re.I,
+)
+
+
+def _missing_line(sentence: str) -> str:
+    """F167: a sentence that says a web search is needed, as what is missing only (or "")."""
+    match = _NEEDED_FOR.search(sentence)
+    if match is None:
+        return ""
+    what = re.sub(r"^out\s+", "", match.group("what").strip(), flags=re.I)
+    if not what or WEB_TALK.search(what) or len(what.split()) > 8:
+        return ""
+    return f"Nothing in our records covers {what}."
+
+
 # --- F155 acknowledgements --------------------------------------------------------------------------------------------
 ACK_LEAD = re.compile(
     r"^\W*(?:(?:got\s+it|okay|ok|sure|right|alright|all\s+right|fair\s+enough|understood|i\s+see|makes\s+sense|"
@@ -69,6 +98,8 @@ ACK_LEAD = re.compile(
 
 # Lines app code says only when the owner has acted without words (a tapped face, a button): they keep their "Sure,".
 _ANSWERS_AN_ACT = re.compile(r"^Sure, I'll hand over to\b")
+# F162 (fix round 9, founder preference): no line opens with "Got it", whoever wrote it and whether or not it replies.
+GOT_IT_LEAD = re.compile(r"^\W*got\s+it(?:\s+then)?\s*[,.!\u2014\u2013-]*\s*", re.I)
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])(\s+)")
 _CUT = re.compile(r"(?:…|\.\.\.)\s*$")
@@ -125,7 +156,7 @@ def _without_caveat(sentence: str) -> str:
     return head + "."
 
 
-def clean(text: str, *, replying: bool = True, caveat_said: bool = False) -> str:
+def clean(text: str, *, replying: bool = True, caveat_said: bool = False, model_talk: bool = True) -> str:
     """The text as the owner may hear or see it: no citation marks (F159), no model sentence about switching, local
     mode, providers, keys or limits (F146), the app's caveat at most once and no restatement of it (F120), and no
     acknowledgement in front when the owner has not spoken (`replying=False`, F155)."""
@@ -135,13 +166,24 @@ def clean(text: str, *, replying: bool = True, caveat_said: bool = False) -> str
     parts = _split(out)
     kept: list[str] = []
     said = caveat_said
+    offered_web = False  # F167: a web search came up, so "Let me know if you'd like me to do that" offers it
     for i in range(0, len(parts), 2):
         sentence = parts[i]
         gap = parts[i + 1] if i + 1 < len(parts) else ""
         if not sentence.strip():
             continue
-        if MODEL_TALK.search(sentence) and not is_app_line(sentence):
+        if model_talk and MODEL_TALK.search(sentence) and not is_app_line(sentence):
             continue
+        if not is_app_line(sentence) and (WEB_TALK.search(sentence) or (OFFER.search(sentence) and offered_web)):
+            # F167 (fix round 9): no agent offers what the app cannot do. A web search is never run on request: an
+            # offer of one goes, and "we'll need to run a web search" says only what is missing.
+            if OFFER.search(sentence) or not WEB_TALK.search(sentence):
+                offered_web = True
+                continue
+            offered_web = True
+            sentence = _missing_line(sentence)
+            if not sentence:
+                continue
         if CAVEAT.search(sentence):
             if _key(sentence) == _APP_CAVEAT:
                 if said:
@@ -155,6 +197,9 @@ def clean(text: str, *, replying: bool = True, caveat_said: bool = False) -> str
     out = "".join(kept).strip()
     out = re.sub(r"[ \t]{2,}", " ", out)
     out = re.sub(r"\s+([.,!?;:])", r"\1", out)
+    if GOT_IT_LEAD.match(out):
+        rest = GOT_IT_LEAD.sub("", out, count=1).strip()
+        out = (rest[:1].upper() + rest[1:]) if rest else ("Okay." if replying else "")
     if not replying and not _ANSWERS_AN_ACT.match(out):
         out = ACK_LEAD.sub("", out, count=1).strip()
         out = out[:1].upper() + out[1:] if out else out
@@ -185,10 +230,38 @@ def statements(sentences: Iterable[str]) -> list[str]:
     return out
 
 
+_MARKDOWN = re.compile(r"\*\*|__|`|(?<![\w*])\*(?=\S)|(?<=\S)\*(?![\w*])|^#+\s*|^\s*[-*\u2022]\s+", re.M)
+# "*Who can confirm?* Your finance team." → "Your finance team can confirm."
+_WHO_LABEL = re.compile(r"^who\s+(?P<verb>[^?]+?)\?\s+(?P<who>[^.?!]+?)[.!]?$", re.I)
+_LABEL_QUESTION = re.compile(r"^[^?]+\?\s+\S")
+
+
+def unmarked(text: str) -> str:
+    """No raw markdown: no "**", "*…*", "`", heading or list marks."""
+    out = _MARKDOWN.sub("", str(text or ""))
+    return re.sub(r"\s{2,}", " ", out).strip()
+
+
 def point(text: str) -> str:
-    """F158: a card point is a whole sentence: "" for one that was cut ("…"), else its clean text."""
-    text = clean(str(text or ""))
+    """F158: a card point is a whole sentence: "" for one that was cut ("…"), else its clean text, with no raw
+    markdown (F165)."""
+    text = clean(unmarked(str(text or "")))
     if not text or _CUT.search(text):
+        return ""
+    return text
+
+
+def headline(text: str) -> str:
+    """F165 (fix round 9): the card's headline is the key figure or a whole sentence: never raw markdown, never a
+    fragment ("*Who can confirm?* Your finance team." → "Your finance team can confirm."). "" when it cannot be."""
+    text = point(text)
+    if not text:
+        return ""
+    who = _WHO_LABEL.match(text)
+    if who is not None:
+        person = who.group("who").strip()
+        return f"{person[:1].upper()}{person[1:]} {who.group('verb').strip()}."
+    if _LABEL_QUESTION.match(text) or text.endswith("?") or text[:1].islower() or len(text.split()) < 2:
         return ""
     return text
 
@@ -199,16 +272,20 @@ def card(shown: dict[str, Any] | None) -> dict[str, Any] | None:
     if not shown:
         return shown
     out = dict(shown)
-    headline = point(str(out.get("headline") or ""))
+    raw_points = list(out.get("points") or [])
+    top = headline(str(out.get("headline") or ""))
+    if not top:  # F165: a fragment as the headline: the first whole point takes its place
+        while raw_points and not top:
+            top = headline(str(raw_points.pop(0)))
     points: list[str] = []
-    said = headline != "" and _key(headline) == _APP_CAVEAT
-    for raw in out.get("points") or []:
+    said = top != "" and _key(top) == _APP_CAVEAT
+    for raw in raw_points:
         kept = point(clean(str(raw), caveat_said=said))
-        if not kept or kept in points or kept == headline:
+        if not kept or kept in points or kept == top:
             continue
         said = said or _key(kept) == _APP_CAVEAT
         points.append(kept)
-    out["headline"] = headline or str(out.get("title") or "")
+    out["headline"] = top or str(out.get("title") or "")
     out["points"] = points
     return out
 
