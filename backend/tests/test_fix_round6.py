@@ -15,7 +15,9 @@ from loguru import logger
 
 from tests.test_m7a_ai_model import secured as secured_fixture
 from tests.test_m7h_lite import api as api_fixture
+from tests.test_meeting_golden import finance as finance_fixture
 
+finance = finance_fixture
 secured = secured_fixture
 api = api_fixture
 
@@ -183,3 +185,66 @@ def test_f144_a_row_saved_before_the_hash_still_counts(api: Any) -> None:
     data.rows[0].key_hash = ""  # as rows added before fix round 6
     store.save(data)
     assert _add(client)["message"] == "This key is already in your list (row 1)."
+
+
+# --- F146: a switch is shown, not spoken -------------------------------------------------------------------------------
+async def _meeting(finance: Any) -> tuple[Any, Any, list[str], list[dict[str, Any]]]:
+    from app.llm.model_list import ModelListData, ModelPool
+    from tests.test_fix_round4 import _mid_findings
+
+    session, _wire, manager, _voices = await _mid_findings("always", finance)
+    manager.orchestrator.router.pool = ModelPool(ModelListData(), {})
+    said: list[str] = []
+    shown: list[dict[str, Any]] = []
+    manager._say = lambda _session, text, **_kw: said.append(text)
+    real_emit = manager._emit
+
+    def emit(target: Any, type_: Any, **data: Any) -> None:
+        if data.get("kind") == "switching":
+            shown.append(data)
+        real_emit(target, type_, **data)
+
+    manager._emit = emit
+    return session, manager, said, shown
+
+
+async def test_f146_a_move_to_the_next_row_flashes_a_badge_and_says_nothing(finance: Any) -> None:
+    from app.llm.fake import FakeProvider
+
+    session, manager, said, shown = await _meeting(finance)
+    try:
+        gemini = FakeProvider(name="gemini", model="gemini-3.8-flash", is_cloud=True)
+        groq2 = FakeProvider(name="groq", model="openai/gpt-oss-120b", is_cloud=True)
+        manager._usage_limit("groq", to=groq2)  # the same provider's next row
+        manager._usage_limit("groq", to=gemini)  # another provider
+        manager._usage_limit("groq", to=gemini)  # the same switch again within 4 s: one badge
+        assert said == []
+        assert [d["text"] for d in shown] == ["Switching to Groq · openai/gpt-oss-120b", "Switching to Gemini · gemini-3.8-flash"]
+        assert all(d["chatter"] is True for d in shown)  # never spoken, never a conversation line
+    finally:
+        await session.close()
+
+
+async def test_f146_only_the_fall_back_to_local_is_said_once_per_meeting(finance: Any) -> None:
+    from app.conversation.manager import LIMIT_SWITCH
+
+    session, manager, said, shown = await _meeting(finance)
+    try:
+        local = manager.orchestrator.router.local
+        manager._usage_limit("groq", to=local)
+        manager._usage_limit("gemini", to=local)
+        assert said == ["I'm switching to local mode for now."] == [LIMIT_SWITCH]
+        assert shown[0]["text"] == "Switching to Local (Qwen)"
+    finally:
+        await session.close()
+
+
+def test_f146_the_spec_text_is_replaced() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2] / "docs" / "design"
+    spec = (root / "MEETING_SPEC.md").read_text(encoding="utf-8")
+    lite = (root / "M7H_LITE.md").read_text(encoding="utf-8")
+    assert "Switching to <row label>" in spec and "I'm switching to local mode for now." in spec
+    assert "We're hitting the {provider}" not in spec and "We're hitting the Groq usage limit" not in spec
+    assert "Switching to <row label>" in lite and "A switch is said once per meeting" not in lite

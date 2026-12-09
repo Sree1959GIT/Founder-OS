@@ -103,6 +103,36 @@ function seatsAll(
   return { speaking, seats: [host, ...seats] };
 }
 
+/** F146 (9 Dec): how long the "Switching to …" badge stays by the Advisor's face. */
+export const SWITCH_BADGE_MS = 4000;
+
+/** F146: the latest model switch, while it is under 4 s old (then nothing). */
+function useSwitchBadge(): string | null {
+  const { state } = useWorkspace();
+  const switching = state.switching;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!switching) return;
+    setNow(Date.now());
+    const left = switching.at + SWITCH_BADGE_MS - Date.now();
+    if (left <= 0) return;
+    const timer = setTimeout(() => setNow(Date.now()), left);
+    return () => clearTimeout(timer);
+  }, [switching]);
+  return switching && now - switching.at < SWITCH_BADGE_MS ? switching.text : null;
+}
+
+/** F146: "Switching to <row>" flashes next to the Advisor's face; nothing is said. */
+function SwitchBadge() {
+  const text = useSwitchBadge();
+  if (!text) return null;
+  return (
+    <span role="status" className="rounded-full border border-attention-border bg-attention px-2 py-0.5 text-[11px] leading-4 text-foreground [overflow-wrap:anywhere]" data-testid="switch-badge">
+      {text}
+    </span>
+  );
+}
+
 /**
  * One seat (founder F25, F27): the face in its own colour is a button ("Talk to …"); under it a name tag filled with
  * the agent's colour, its status, and while its voice speaks a "Speaking" tag with a Stop button.
@@ -146,6 +176,7 @@ function SeatView({ seat, speaking, voiceSpeaking, size = 56, order = 0 }: { sea
       >
         {seat.name}
       </span>
+      {seat.type === "advisor" ? <SwitchBadge /> : null}
       {voiceSpeaking ? (
         <span className="inline-flex items-center gap-1 rounded-full bg-signal py-0.5 pl-2 pr-0.5 text-[11px] font-bold uppercase tracking-[0.08em] text-on-signal" data-testid="speaking-tag">
           Speaking

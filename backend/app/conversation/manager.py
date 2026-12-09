@@ -464,12 +464,11 @@ WHAT_WERE_WE = re.compile(
 )
 RESUMING = "Sure, let's carry on."
 NOTHING_YET = "We haven't started on anything yet. What's on your mind?"
-LIMIT_SWITCH = (
-    "We're hitting the {provider} usage limit, so I'm switching the team to the local model for now. Answers may be a "
-    "little slower."
-)
-# M7h-lite item 7: the next model in the member's list took over (said once per meeting, after her answer)
-LIMIT_SWITCH_TO = "We're hitting the {provider} usage limit, so I'm switching the team to {to} for now."
+# F146 (9 Dec, §11.39 and M7h-lite item 7 as replaced): only a fall back to the local model is said, once per meeting.
+LIMIT_SWITCH = "I'm switching to local mode for now."
+# F146: a move to the next row (same provider or another) is shown, never said: a badge by the Advisor's face (~4 s)
+SWITCHING_TO = "Switching to {to}"
+SWITCH_BADGE_S = 4.0
 # §11.39 (F121): "How is it going?" in a meeting with no team at work is answered, never taken as a new question.
 MEETING_GOING = "Going well. The team has reported on {topic}; would you like to decide, ask more, or park it?"
 MEETING_WORKING = "The team is still working on {topic}."
@@ -838,6 +837,7 @@ class ConversationManager:
         self.dev_fault = False  # the simulator's "the next owner turn fails inside" (fake models only)
         self._own_said: dict[tuple[str, str], set[str]] = {}  # F128: findings an agent has given as its own answer
         self.limit_announced: set[str] = set()  # meetings told of the switch (once each)
+        self.switch_shown: dict[str, tuple[str, float]] = {}  # F146: the last badge per session, and when
         self.limit_offered: set[str] = set()  # meetings offered the switch back (once each)
         self.clock: Callable[[], float] = time.monotonic
         orchestrator.router.on_limit = self._usage_limit
@@ -2660,11 +2660,12 @@ class ConversationManager:
 
     # --- §11.39 announced fallback to the local model ------------------------------------------------------------
     def _usage_limit(self, provider: str, to: LLMProvider | None = None) -> None:
-        """A cloud call hit a usage or rate limit. The first time in a meeting the Advisor says once, at the next pause,
-        that the team moves to the local model; from then on no call is tried against the limit in this meeting.
+        """A cloud call failed over to another model (§11.39 and M7h-lite item 7, as replaced by F146 on 9 Dec).
 
-        M7h-lite (item 4, 7): with the member's list the failed row cools by itself and the next row takes over, so
-        nothing is forced local here; the switch is still said once per meeting, naming the model now in use."""
+        - To the next row in the member's list (the same provider or another): nothing is said. A small badge flashes
+          by the Advisor's face for about 4 s, "Switching to <row label>" (an event the boardroom shows, never voiced).
+        - To the local model: the badge, and she says once per meeting, at the next pause, "I'm switching to local mode
+          for now." Without a list (the M7a single key) the meeting then stays local (no call against the limit)."""
         router = self.orchestrator.router
         if not self.spec11 or router.stay_local:
             return
@@ -2672,19 +2673,26 @@ class ConversationManager:
         if not meeting:
             return  # outside a meeting each call falls back on its own, as before
         label = provider_label(provider)
+        local = router.pool is None or to is None or not to.is_cloud
         if router.pool is None or to is None:
             router.stay_local = True
             self.local_since = (label, self.clock())
-            line = LIMIT_SWITCH.format(provider=label)
-        elif to.is_cloud:
-            line = LIMIT_SWITCH_TO.format(provider=label, to=f"{provider_label(to.name)} ({to.model})")
-        else:
-            line = LIMIT_SWITCH.format(provider=label)
+        target = "Local (Qwen)" if local or to is None else f"{provider_label(to.name)} · {to.model}"
         for session in meeting:
-            if session.floor.meeting in self.limit_announced:
-                continue  # once per meeting: per-call switches after it are silent (M7h-lite item 7)
+            self._switch_badge(session, target)
+            if not local or session.floor.meeting in self.limit_announced:
+                continue  # a row-to-row switch is never said; the local line once per meeting
             self.limit_announced.add(session.floor.meeting or "")
-            self._say(session, line, kind="limit")
+            self._say(session, LIMIT_SWITCH, kind="limit")
+
+    def _switch_badge(self, session: Session, target: str) -> None:
+        """F146: "Switching to <row label>" by the Advisor's face; the same switch again within 4 s is not re-sent."""
+        text = SWITCHING_TO.format(to=target)
+        last = self.switch_shown.get(session.id)
+        if last is not None and last[0] == text and self.clock() - last[1] < SWITCH_BADGE_S:
+            return
+        self.switch_shown[session.id] = (text, self.clock())
+        self._emit(session, "narration", text=text, kind="switching", chatter=True)
 
     def dev_fail_turn(self) -> bool:
         """The simulator's "the next owner turn fails inside" (fix round 3, F134: the recovery outcome keeps the agreed

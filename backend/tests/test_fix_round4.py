@@ -221,9 +221,8 @@ async def test_f138_keywords_only_when_no_model_answers_at_all(finance: Any) -> 
     assert session.limited_said and LIMITED in outcome.reply, outcome.reply  # no model at all: the rules, said once
 
 
-# --- M7h-lite item 7: a switch is said once per meeting, naming the model now in use --------------------------------
-async def test_item7_a_switch_to_the_next_row_is_said_once_per_meeting(finance: Any) -> None:
-    from app.conversation.manager import LIMIT_SWITCH_TO
+# --- M7h-lite item 7 (replaced by F146 on 9 Dec): a row-to-row switch is shown, never said --------------------------
+async def test_item7_a_switch_to_the_next_row_is_not_said(finance: Any) -> None:
     from app.llm.fake import FakeProvider
     from app.llm.model_list import ModelListData, ModelPool
 
@@ -235,8 +234,8 @@ async def test_item7_a_switch_to_the_next_row_is_said_once_per_meeting(finance: 
         said: list[str] = []
         manager._say = lambda _session, text, **_kw: said.append(text)
         manager._usage_limit("groq", to=gemini)
-        manager._usage_limit("gemini", to=gemini)  # a later per-call switch: silent
-        assert said == [LIMIT_SWITCH_TO.format(provider="Groq", to="Gemini (gemini-3.8-flash)")]
+        manager._usage_limit("gemini", to=gemini)
+        assert said == []  # F146: the badge shows it (test_fix_round6.py)
         assert router.stay_local is False  # the list's next row answers: nothing is forced local
     finally:
         await session.close()

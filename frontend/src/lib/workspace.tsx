@@ -155,6 +155,11 @@ export interface WorkspaceState {
   seats?: string[] | null;
   /** MEETING_SPEC §11.46: decision runs the owner dropped: kept, never offered again. */
   dropped?: string[];
+  /**
+   * F146 (9 Dec, §11.39): a call moved to the next model in the list. Shown, not spoken: a small badge by the
+   * Advisor's face for about 4 s ("Switching to Gemini · gemini-3.8-flash"). `at` is when it arrived (ms).
+   */
+  switching?: { text: string; at: number } | null;
 }
 
 type Action =
@@ -395,6 +400,10 @@ function laneTurn(original: WorkspaceState, event: AgentEvent): WorkspaceState {
   const state = seats === undefined || sameSeats(original.seats, seats) ? original : { ...original, seats };
   // MEETING_SPEC §11.38 (F113): status chatter ("Team: …", "… is waiting for a cloud model.", "The answer is ready…",
   // the cost after each answer) belongs in the Agents window only, never in the conversation.
+  if (data.kind === "switching" && typeof data.text === "string") {
+    // F146: never a conversation line; the boardroom shows it as a badge by the Advisor's face.
+    return { ...state, switching: { text: data.text, at: Date.now() } };
+  }
   if (data.chatter === true) return state;
   if (event.type === "spend") {
     // Founder F12: what the decision cost, in the member's currency, as one lane line.
