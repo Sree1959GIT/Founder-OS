@@ -537,7 +537,7 @@ async def test_f49_closing_the_meeting_drops_the_cut_summary(finance: Any) -> No
         await asyncio.sleep(0.05)
         session._joined = [_Say("answer", "The trade-off: slower hiring.", None, None, session.epoch, keep=True)]
 
-        async def closed(*_: Any) -> None:
+        async def closed(*_: Any, **__: Any) -> None:
             session._last_outcome = TurnOutcome(session_id="s", reply="", meeting="closed")
 
         session._take_turn = closed  # type: ignore[method-assign]

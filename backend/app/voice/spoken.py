@@ -606,9 +606,13 @@ def field_sentences(text: str) -> list[str]:
     out: list[str] = []
     for label, value in fields(text):
         if label == "owner":
-            who = _clause(value)
-            out.append("You would own this." if who.lower() in ("you", "the owner", "you, the owner") else
-                       f"{who[:1].upper()}{who[1:]} would own this.")  # fmt: skip
+            who = _clause(value).rstrip(".")
+            if who.lower() in ("you", "the owner", "you, the owner"):
+                out.append("You would own this.")
+            elif len(who.split()) > 4:  # a sentence of its own ("You want three support hires in Dubai")
+                out.append(f"{who[:1].upper()}{who[1:]}.")
+            else:
+                out.append(f"{who[:1].upper()}{who[1:]} would own this.")
         elif label == "trade-off":
             what = _clause(value).rstrip(".")
             subject = re.match(r"(?:you|we|it|they|this|that|the)\b", what, re.I)

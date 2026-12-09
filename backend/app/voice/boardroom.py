@@ -407,10 +407,14 @@ def presenter_card(agent: Any, spoken: str = "") -> dict[str, Any] | None:
     }
 
 
+_CAVEAT = re.compile(r"\b(no new revenue|costs? only|assumed|assumes|assumption)\b", re.I)
+
+
 def _lengthens(point: str, headline: str) -> bool:
-    """Is `point` the headline again, or the headline with more words after it?"""
+    """Is `point` a caveat headline again, or that headline with more words after it? A plain claim may open the
+    card and stay as its first, fuller point (G26); a caveat said twice is the founder's F120 repeat."""
     head = _words(headline.rstrip("…"))
-    return bool(head) and _words(point.rstrip("…"))[: len(head)] == head
+    return bool(head) and bool(_CAVEAT.search(point)) and _words(point.rstrip("…"))[: len(head)] == head
 
 
 def format_figure(value: Any, unit: str) -> str:
