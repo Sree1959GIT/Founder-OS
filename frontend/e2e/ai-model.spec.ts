@@ -8,6 +8,8 @@ test("Settings → AI model: add-a-model row, Local last, masked key box", async
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   const card = page.getByTestId("model-list");
   await expect(card).toBeVisible();
+  // the card shows "Loading…" under the same test id first: wait for the list to arrive before reading the options
+  await expect(page.getByTestId("add-provider").locator("option")).toHaveCount(6);
   const providers = await page.getByTestId("add-provider").locator("option").allTextContents();
   expect(providers).toEqual(["Groq", "Gemini", "OpenRouter", "OpenAI", "Anthropic", "Other OpenAI-compatible"]);
   const key = page.getByTestId("add-key");
