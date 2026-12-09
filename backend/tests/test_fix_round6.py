@@ -374,3 +374,66 @@ def test_f120_the_negation_still_matters() -> None:
     from app.voice.boardroom import repeats
 
     assert not repeats("New revenue is assumed from month three.", ["No new revenue is assumed."])
+
+
+# --- F148: the right source per agent ---------------------------------------------------------------------------------
+def test_f148_market_scout_attributes_a_regulatory_tax_brain_finding() -> None:
+    from app.knowledge.brains import attribute_borrowed, borrowed_from
+
+    text = (
+        "Free-zone licences take about four weeks [agents/regulatory_tax/found.md]. "
+        "Rival firms already serve the free zones [market/dubai.md]. "
+        "Demand is rising [agents/market_scout/found.md]."
+    )
+    got = attribute_borrowed(text, "market_scout")
+    assert got.startswith("Regulatory & Tax found: Free-zone licences take about four weeks")
+    assert "Market Scout found" not in got and "found: Rival" not in got and "found: Demand" not in got
+    assert attribute_borrowed(got, "market_scout") == got  # said once
+    assert borrowed_from("agents/regulatory_tax/found.md", "market_scout") == "regulatory_tax"
+    assert borrowed_from("default/agents/market_scout/notes.md", "market_scout") is None
+    assert borrowed_from("market/dubai.md", "market_scout") is None
+
+
+def test_f148_the_card_never_shows_another_agents_brain_as_her_source() -> None:
+    from types import SimpleNamespace
+
+    from app.voice import boardroom
+
+    scout = SimpleNamespace(
+        type="market_scout",
+        name="Market Scout",
+        status="done",
+        text="Regulatory & Tax found: Free-zone licences take about four weeks. Rival firms already serve the zones.",
+        artifacts=[],
+        facts=[],
+        citations=[
+            SimpleNamespace(path="agents/regulatory_tax/found.md", heading="Regulatory & Tax brain"),
+            SimpleNamespace(path="market/dubai.md", heading="Dubai market notes"),
+        ],
+    )
+    card = boardroom.presenter_card(scout)
+    assert card is not None
+    assert "Regulatory & Tax brain" not in card["source"]
+    assert card["source"] == "Dubai market notes · Regulatory & Tax found"
+
+
+def test_f148_her_own_brain_never_records_another_agents_brain_as_her_source(tmp_path: Any) -> None:
+    from types import SimpleNamespace
+
+    from app.knowledge import brains
+
+    vault = SimpleNamespace(vault=SimpleNamespace(root=tmp_path), brains_enabled=True)
+    assert brains.enabled(vault)
+    result = SimpleNamespace(
+        text="Regulatory & Tax found: Free-zone licences take about four weeks.",
+        citations=[SimpleNamespace(path="agents/regulatory_tax/found.md"), SimpleNamespace(path="market/dubai.md")],
+    )
+    brains.remember_result(vault, "market_scout", "Dubai office", result)
+    found = (tmp_path / "agents" / "market_scout" / "found.md").read_text(encoding="utf-8")
+    assert "[[market/dubai]]" in found and "regulatory_tax" not in found
+
+
+def test_f148_the_role_card_says_whose_sources_are_whose() -> None:
+    from app.agents import role_cards
+
+    assert "never present it as your own source" in role_cards.prompt_block("market_scout")

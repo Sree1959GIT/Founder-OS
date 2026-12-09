@@ -32,6 +32,41 @@ _NEED = re.compile(r"I don't know;? I'?d need (?P<need>[^.]+)", re.I)
 _lock = threading.Lock()
 
 
+_BRAIN_PATH = re.compile(r"(?:^|[/\\])agents[/\\]([a-z_]+)[/\\]")
+_CITED = re.compile(r"\[([^\]]+)\]")
+
+
+def brain_owner(path: str) -> str | None:
+    """F148 (9 Dec): the agent whose brain a vault path is in ("agents/regulatory_tax/found.md" → "regulatory_tax")."""
+    match = _BRAIN_PATH.search(path or "")
+    return match.group(1) if match else None
+
+
+def borrowed_from(path: str, own: str) -> str | None:
+    """F148: the other agent whose brain this path is in, or None (the agent's own brain, or a shared vault note)."""
+    owner = brain_owner(path)
+    return owner if owner and owner != own else None
+
+
+def attribute_borrowed(text: str, own: str) -> str:
+    """F148: a sentence of `own`'s answer that cites another agent's brain says whose finding it is ("Regulatory & Tax
+    found: …"), so an agent never presents another agent's brain as its own source."""
+    from app.agents.verifier import split_sentences
+    from app.voice.cast import name_of
+
+    pieces = split_sentences(text or "")
+    for i, piece in enumerate(pieces):
+        others = [o for o in (borrowed_from(p, own) for p in _CITED.findall(piece)) if o]
+        if not others or not piece.strip():
+            continue
+        name = name_of(others[0])
+        if name.lower() in piece.lower():
+            continue  # already attributed
+        stripped = piece.lstrip()
+        pieces[i] = piece[: len(piece) - len(stripped)] + f"{name} found: {stripped}"
+    return "".join(pieces)
+
+
 def _root(vault: Any) -> Path | None:
     manager = getattr(vault, "vault", None)
     root = getattr(manager, "root", None)
@@ -174,7 +209,8 @@ def remember_result(vault: Any, agent: str, question: str, result: Any) -> None:
         return
     try:
         text = str(getattr(result, "text", "") or "")
-        sources = [c.path for c in getattr(result, "citations", []) or []]
+        # F148: another agent's brain is never recorded as one of this agent's own sources
+        sources = [c.path for c in getattr(result, "citations", []) or [] if borrowed_from(c.path, agent) is None]
         needs = [m["need"] for m in _NEED.finditer(text)]
         if len(re.findall(r"[A-Za-z]+", text)) >= 3 and not needs:  # F128: a bare "OK." is not a finding
             brain.add_found(question, text, sources)

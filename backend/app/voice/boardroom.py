@@ -323,10 +323,20 @@ def presenter_card(agent: Any, spoken: str = "") -> dict[str, Any] | None:
                 label = f"{name} ({period})" if period else str(name)
                 if label not in sources:
                     sources.append(label)
+    from app.knowledge.brains import borrowed_from
+
+    borrowed: list[str] = []
     for citation in getattr(agent, "citations", []) or []:
+        other = borrowed_from(str(getattr(citation, "path", "")), str(getattr(agent, "type", "")))
+        if other is not None:  # F148: another agent's brain is that agent's finding, never this agent's source
+            label = f"{name_of(other)} found"
+            if label not in borrowed:
+                borrowed.append(label)
+            continue
         label = str(getattr(citation, "heading", "") or getattr(citation, "path", ""))
         if label and label not in sources:
             sources.append(label)
+    sources = [*sources[:2], *borrowed] if borrowed else sources
     said = [s for s in statements(agent) if not _DISCLAIMER.search(s)]
     if not figures and not said:
         return None
@@ -348,7 +358,7 @@ def presenter_card(agent: Any, spoken: str = "") -> dict[str, Any] | None:
         "headline": headline,
         "key": figures[0] if figures else None,
         "figures": figures,
-        "source": " · ".join(sources[:2]) if sources else "",
+        "source": " · ".join(sources[: 2 + len(borrowed)]) if sources else "",
         "points": points[:CARD_POINTS],
     }
 

@@ -38,6 +38,12 @@ class RoleCard(BaseModel):
         if self.sources:
             lines.append(f"- Sources you may use: {', '.join(self.sources)}.")
         lines.append(f"- How you report: {self.reports}")
+        # F148 (9 Dec): only its own brain and sources are its own; another agent's brain note is that agent's finding
+        lines.append(
+            "- Your sources are your own brain (agents/<you>/) and the sources you looked up. A note from another "
+            "agent's brain (agents/<other>/) is that agent's finding: attribute it (\"Regulatory & Tax found …\"), "
+            "never present it as your own source."
+        )
         if self.dont_know:
             need = f" Say \"I don't know; I'd need {self.needs}.\" instead of guessing." if self.needs else ""
             lines.append(f"- When you don't know: {self.dont_know}{need}")

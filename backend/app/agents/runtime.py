@@ -711,6 +711,7 @@ class AgentRunner:
             # Seen live: a small model can return nothing, twice. Or nothing it said could be backed.
             result.text = RULE_TEXT[spec.name]
         self._finish_specialist(spec, inst, result)
+        result.text = brains.attribute_borrowed(result.text, spec.name)  # F148: another agent's brain, attributed
         _keep_used_sources(result, vault_checker(self.ctx_factory(inst.id)))
         brains.remember_result(self.ctx_factory(inst.id).vault, spec.name, user_message, result)  # §12.11
         return self._finish(inst, result, started)
