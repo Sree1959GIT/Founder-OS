@@ -664,6 +664,7 @@ class Session:
         self.return_after: dict[str, str] = {}  # run -> the paused decision: "Anyway, shall I bring in the team?"
         self.beside: dict[str, str] = {}  # agent -> its one-to-one answer running beside the team's work (§5)
         self.kept_quietly = False  # §11.19: this turn left the closing question; the meeting was kept open quietly
+        self.in_boardroom = False  # F174: the owner's screen is in the boardroom (the voice session tells us)
         # §11.20: the meeting record, the single context every agent turn in the meeting reads (and the transcript)
         self.record: MeetingRecord | None = None
         self.voiced = False  # a voice session says this session's lines (and notes them in the record as said)
@@ -2618,7 +2619,8 @@ class ConversationManager:
             # §11.5: the owner's choice always wins, even over raised hands. §11.3: the boardroom is the meeting room.
             # §11.16: whatever the phrasing and whoever held the floor, "Sure, I'll hand over to <agent>." first.
             session.floor.tap(agent)
-            seated = seats is not None and bool(session.floor.team)  # F174: a team at the table is in the boardroom
+            # F174: a team at the table, or the owner's screen already in the boardroom: no "Let's go to the boardroom"
+            seated = (seats is not None and bool(session.floor.team)) or session.in_boardroom
             if absent:
                 reply = not_at_table(agent)
             elif meeting or seated:

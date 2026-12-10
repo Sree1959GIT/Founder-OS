@@ -38,6 +38,7 @@ import numpy as np
 from loguru import logger
 
 from app.agents.runtime import single_metric
+from app.agents.specialists import REGULATORY_NOTE
 from app.agents.verifier import extract_figures
 from app.conversation import gate
 from app.conversation.agree import TO_BOARDROOM, talk_opening
@@ -407,7 +408,7 @@ class VoiceSession:
         self._close_remind: asyncio.Task[Any] | None = None  # F58: the one reminder of the closing question
         # §11.25 (F98, F100): where the owner's screen is. No agent ever speaks on Home: before an introduction or any
         # agent's line the app is told to go to the boardroom.
-        self.place = "home"
+        self._place = "home"
         self._go_ok = ""  # F174: the one reply that may still say "Let's go to the boardroom" (G36)
         self._closing_choice: str | None = None  # §5: "finish the point, or stop now?" asked about this speaker
         self._close_held: list[_Say] = []  # the lines paused while she asks it
@@ -1683,6 +1684,18 @@ class VoiceSession:
             return True
         return closing and item.speaker != HOST and not item.intro and item.turn is not self.current_turn
 
+    @property
+    def place(self) -> str:
+        return self._place
+
+    @place.setter
+    def place(self, value: str) -> None:
+        self._place = value
+        # F174: the manager knows where the owner's screen is, so a hand-over there never says "go to the boardroom"
+        session = getattr(self.manager, "sessions", {}).get(self.session_id)
+        if session is not None:
+            session.in_boardroom = value == "boardroom"
+
     def _meeting_open_here(self) -> bool:
         """F168, F174: the owner's screen is in the boardroom and the meeting is open there: under way, or its team
         seated before the agenda begins (a restarted meeting's own agreement line is still said once: `_go_ok`)."""
@@ -2033,10 +2046,13 @@ class VoiceSession:
                 kind=item.kind,
             )
         lead = [] if table else list(spoken.lead)
-        if self.config.spec11 and run.solo and not table and len(" ".join(lead).split()) < SHORT_ANSWER_WORDS:
+        body = [x for x in lead if x.strip() != REGULATORY_NOTE]  # fix round 11: "OK." and the note is no answer
+        if self.config.spec11 and run.solo and not table and len(" ".join(body).split()) < SHORT_ANSWER_WORDS:
             # F128: an agent asked directly never answers just "OK.": it answers from its findings and brain, or
             # says what it would need.
             lead = [self.manager.own_answer(self.session_id, run.solo, run.message)]
+        if self.config.spec11 and run.solo and not table and lead and turn is not None:
+            lead[0] = self.manager.session(self.session_id).floor.asked_again(lead[0])  # F178: never silence
         for line in lead:
             if line != said_early:
                 await self._say("answer", line, run_id, turn, speaker=voice_of)

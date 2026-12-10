@@ -71,7 +71,7 @@ class FakeProvider(LLMProvider):
         elif self.default is not None:
             entry = self.default
         else:
-            entry = json.dumps(schema_example(json_schema)) if json_schema is not None else self.text
+            entry = json.dumps(schema_example(json_schema)) if json_schema is not None else self._text_for(messages)
             if json_schema is not None and self.intent_json and "action" in (json_schema.get("properties") or {}):
                 entry = self._intent_for(messages)
         if callable(entry) and not isinstance(entry, BaseException | Completion):
@@ -86,6 +86,23 @@ class FakeProvider(LLMProvider):
         return Completion(
             text=text, provider=self.name, model=self.model, usage=Usage(input_tokens=10, output_tokens=len(text) // 4)
         )
+
+    def _text_for(self, messages: list[Message]) -> str:
+        """The reply to a free-text call: `text`, or (the meeting simulator, fix round 11) `{"by_turn": {owner phrase:
+        answer}, "default": ...}`, the answer of the phrase found latest in the call's last message."""
+        if not self.text.startswith("{"):
+            return self.text
+        try:
+            table = json.loads(self.text)
+        except json.JSONDecodeError:
+            return self.text
+        if not isinstance(table, dict) or not isinstance(table.get("by_turn"), dict):
+            return self.text
+        user = str(messages[-1].content) if messages else ""
+        found = [k for k in table["by_turn"] if k and k in user]
+        if not found:
+            return str(table.get("default", "OK."))
+        return str(table["by_turn"][max(found, key=user.rfind)])  # the latest phrase: the turn being answered
 
     def _intent_for(self, messages: list[Message]) -> str:
         """The simulator's understanding answer: one for every turn, or (fix round 7, F150) `{"by_turn": {owner

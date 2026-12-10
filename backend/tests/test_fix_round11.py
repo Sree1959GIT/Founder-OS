@@ -242,6 +242,37 @@ async def test_f174_a_hand_over_before_the_agenda_never_says_go_to_the_boardroom
         await session.close()
 
 
+@pytest.mark.parametrize("path", ["voice", "typed"])
+async def test_f174_naming_an_agent_at_the_closing_question_never_says_go_to_the_boardroom(
+    finance: Any, path: str
+) -> None:
+    """At "memo or keep open?" the owner, still in the boardroom, turns to an agent: the meeting is kept open quietly
+    and the hand-over said "Let's go to the boardroom; Devil's Advocate is there." (on 18cd4bb, both paths)."""
+    session, wire, _manager, _voices = await at_the_table(finance)
+    try:
+        assert session.place == "boardroom"
+        mark = len(texts(wire))
+        await spoken(session, "Close the meeting.")
+        await wait_for(lambda: any(boardroom.CLOSE_ASK in t for t in texts(wire)[mark:]), 30)
+        await settled(wire, session)
+        mark, start = len(texts(wire)), len(wire.messages)
+        if path == "voice":
+            await spoken(session, "I want to speak to Devil's Advocate.")
+            await wait_for(lambda: any(t.startswith(HAND_OVER) for t in texts(wire)[mark:]), 30)
+            await settled(wire, session)
+        else:
+            await session.control({"type": "text", "text": "I want to speak to Devil's Advocate."})
+            await wait_for(lambda: any(t.startswith(HAND_OVER) for t in texts(wire)[mark:]), 30)
+            await settled(wire, session)
+        replies = [str(o.get("reply") or "") for o in outcomes(wire, start)]
+        assert any(r.startswith(HAND_OVER) for r in replies), replies
+        assert not any("boardroom" in r.lower() for r in replies), replies
+        assert not any(o.get("go_to") == "boardroom" for o in outcomes(wire, start))
+        assert not any("boardroom" in t.lower() for t in texts(wire)[mark:]), texts(wire)[mark:]
+    finally:
+        await session.close()
+
+
 async def test_f174_no_line_of_any_speaker_says_go_to_the_boardroom(finance: Any) -> None:
     session, wire, _manager = await _seated_not_started(finance)
     try:
@@ -439,3 +470,18 @@ async def test_f179_a_one_to_one_after_the_closed_meeting_keeps_its_topic_and_fi
         assert "30,000" in context or "runway" in context.lower(), context  # the analyst's figures
     finally:
         await session.close()
+
+
+def test_f178_the_same_answer_to_a_new_question_is_still_an_answer() -> None:
+    """In the simulator (fake agents answer the same words each time) the second question to Devil's Advocate got
+    silence: the guard drops a line said twice in a row. A new owner turn is answered "I covered that earlier: …"."""
+    from app.conversation.floor import COVERED, NOTHING_MORE, Floor
+
+    floor = Floor()
+    line = "No challenge from me yet; I'd want the costs confirmed first."
+    assert floor.guard("devils_advocate", line, answer=True) == line
+    again = floor.asked_again(line)
+    assert again == COVERED.format(recap=line)
+    assert floor.guard("devils_advocate", again, answer=True) == again
+    assert floor.guard("devils_advocate", line, answer=True) == NOTHING_MORE  # asked a third time: still an answer
+    assert floor.asked_again("Market Scout?") == "Market Scout?"  # a short call is never "asked again"

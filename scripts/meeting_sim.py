@@ -170,6 +170,13 @@ HOME_TURNS = [
     "I don't see Devil's Advocate giving input. I only see you talking to me.",
     "Which risk worries you the most?",
 ]
+DA_ANSWERS = {  # fix round 11 (F178): Devil's Advocate's answer to each one-to-one turn (the fake model's text)
+    "What are your inputs on that?": "The Dubai office assumes demand we have not yet seen in the pipeline.",
+    "give me an input on that": "My main input: a free-zone licence and a year's rent are committed before revenue.",
+    "licensing costs": "Licensing is the fixed cost to challenge; it is paid every year whether customers come or not.",
+    "I only see you talking to me": "Here is my challenge: support could start remote, without an office at all.",
+    "worries you the most": "What worries me most is runway: the office shortens it before any Dubai revenue arrives.",
+}
 WORKSPACE = "meeting_sim"  # the simulator's own workspace: never the founder's vault
 
 
@@ -524,6 +531,9 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
     },
     "f175_keep_deliberating": {"VOICE_TIME_BOX_S": "5"},
     "f178_one_to_one_home": {
+        # each question gets its own answer, as a real model gives (the fake's one "OK." for everything would make
+        # Devil's Advocate say its one fallback line five times: a loop the founder never heard)
+        "LLM_FAKE_TEXT": json.dumps({"by_turn": DA_ANSWERS}),
         "LLM_FAKE_INTENT": json.dumps(
             {
                 "by_turn": {
@@ -535,7 +545,7 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
                     for said in ["I want to speak to Devil's Advocate", *HOME_TURNS]
                 }
             }
-        )
+        ),
     },
 }
 DEFAULT_SCRIPTS = [

@@ -70,6 +70,7 @@ STOP_NOW = re.compile(
     r"^\W*(?:(?:no|ok(?:ay)?|just|please)[,\s]+)*(?:stop(?: now)?|now|cut it|end it)\b[\W\s]*(?:please)?\W*$", re.I
 )
 COVERED = "I covered that earlier: {recap}"
+NOTHING_MORE = "Nothing new from me beyond what I said earlier."  # = boardroom.NOTHING_NEW
 DRIFT_TURNS = 4  # §6: after about four one-to-one turns off the charter
 ONE_TO_ONE_S = 120.0  # §11.10: a one-to-one of about two minutes while others still have findings to give
 THANKS = "Thank you, everyone."  # §11.11: after this line, total silence until the owner starts something new
@@ -363,13 +364,24 @@ class Floor:
             if earlier is not None:
                 line = COVERED.format(recap=earlier[1])
                 if self.said and _key(self.said[-1][1]) == _key(line):
-                    return None
+                    line = NOTHING_MORE  # asked again straight after: still an answer, never the same line twice
+                    if _key(self.said[-1][1]) == _key(line):
+                        return None
             else:
                 recap = re.split(r"(?<=[.!?])\s", line.strip(), maxsplit=1)[0]
                 self.answers[key] = (speaker, recap.rstrip(".!?") + ".")
         self.said.append((speaker, line))
         del self.said[:-50]
         return line
+
+    def asked_again(self, line: str) -> str:
+        """F178: a new question to the agent with the floor whose answer is, word for word, the line just said: it is
+        still answered ("I covered that earlier: …"), never silence. (A line delivered twice is not asked again.)"""
+        key = _key(line)
+        if not (self.said and _key(self.said[-1][1]) == key) or len(key) <= 30:
+            return line
+        earlier = self.answers.get(key)
+        return COVERED.format(recap=earlier[1]) if earlier is not None else NOTHING_MORE
 
     def snapshot(self) -> dict[str, object]:
         """For the screen and for the decision record seam (§8, next session)."""
