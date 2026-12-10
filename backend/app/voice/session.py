@@ -1330,7 +1330,8 @@ class VoiceSession:
             # §5 (F59): never filler ("On it"): in a one-to-one the agent simply answers, and a decision is restated
             # with its offer at once.
             ack = outcome.reply or ("" if quiet_start else (ACK_METRIC if lookup else ACK_TEAM))
-            await self._say("conversation", ack, None, turn, keep=True, first=True)
+            held = outcome.seats if arriving is not None and outcome.reply else None  # B1 (part 8 d)
+            await self._say("conversation", ack, None, turn, keep=True, first=True, seats=held)
             if outcome.opening and outcome.talking_to:
                 # §11.36: the member who has just sat down says its one line, in its own voice, before it answers.
                 await self._say("conversation", outcome.opening, None, turn, keep=True, speaker=outcome.talking_to)
@@ -1870,6 +1871,7 @@ class VoiceSession:
             return
         if session.asked is not None or self._moderating is not None or self._closing_choice is not None:
             return
+        self.manager.turn_step.event(session, "silence")  # B1: an app event goes through the turn step
         await self._say("conversation", SILENCE_ASK, None, None, keep=True)
         self._silence = None
 

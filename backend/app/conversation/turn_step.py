@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING, Any
 
 from app.agents.registry import REGISTRY
 from app.conversation.classifier import by_rules, is_filler, is_noise, plain
-from app.conversation.floor import FloorState
 from app.conversation.situation import Situation, SituationLog, Waiting
 from app.voice import boardroom
 from app.voice.meeting import STOP_WORK
@@ -36,17 +35,18 @@ if TYPE_CHECKING:
 FIRST_NAMES: dict[str, str] = {}
 
 # Founder decision 3 (10 Dec): "Thank you" / "that's all" ends a one-to-one and hands the floor back to the Advisor.
-THANKS_END = re.compile(
-    r"^(?:(?:ok(?:ay)?|great|good|perfect|right|alright|lovely|brilliant|cool|super)[\s,.!]+)*"
-    r"(?:(?:thank\s+you|thanks|cheers)(?:\s+(?:so|very)\s+much)?(?:[\s,.!]+(?:[\w'&]+\s*){0,3}?)?"
-    r"(?:[\s,.!]+(?:that'?s\s+all|that\s+is\s+all|that'?ll\s+be\s+all|that'?s\s+it)(?:\s+for\s+now)?)?"
-    r"|that'?s\s+all(?:\s+for\s+now)?|that\s+is\s+all|that'?ll\s+be\s+all(?:\s+for\s+now)?)"
-    r"[\s.!]*$",
+_ENDS = re.compile(
+    r"\b(?:thank\s+you|thanks|cheers|that'?s\s+all|that\s+is\s+all|that'?ll\s+be\s+all|that\s+will\s+be\s+all|"
+    r"that'?s\s+it)\b",
     re.I,
 )
-# Words after "thank you" that make it something else ("thank you, close the meeting" is a close; "thanks, and what
-# about rents?" a question)
-_MORE_THAN_THANKS = re.compile(r"\b(close|memo|what|why|how|who|when|where|can|could|tell|and|but|next)\b", re.I)
+_SOFT = {"ok", "okay", "great", "good", "perfect", "right", "alright", "lovely", "brilliant", "cool", "super", "so",
+         "much", "very", "for", "now", "then", "really", "that", "helps", "helpful", "you", "the"}  # fmt: skip
+# Words that make it something else ("thank you, close the meeting" is a close; "thanks, and what about rents?" a
+# question; "that's it for now, we can close" a close)
+_MORE_THAN_THANKS = re.compile(
+    r"\b(close|memo|what|why|how|who|when|where|can|could|tell|and|but|next|we|let'?s|should|would|is|are)\b", re.I
+)
 
 # The rules, in the order they are checked (design part 2.1). Each name is logged as the record's `last_rule`.
 RULES = (
@@ -75,15 +75,16 @@ def count_advisor_call() -> None:
 
 
 def thanks_end(text: str) -> bool:
-    """ "Thank you.", "Thanks, that's all.", "Okay, thank you Devil's Advocate.", "That's all for now." """
+    """ "Thank you.", "Thanks, that's all.", "That's all, thanks.", "Okay, thank you Devil's Advocate.", "That's all for
+    now." Not when anything else is asked or said in the same turn (at most a name besides)."""
     said = text.strip().replace("\u2019", "'")
-    if not THANKS_END.match(said):
+    if not _ENDS.search(said) or "?" in said:
         return False
-    thanked = re.search(r"\b(?:thank\s+you|thanks|cheers)\b(?P<rest>.*)$", said, flags=re.I)
-    rest = re.sub(
-        r"\b(?:that'?s|that is|that'?ll be)\s+(?:all|it)(?:\s+for\s+now)?", "", thanked["rest"] if thanked else ""
-    )
-    return not _MORE_THAN_THANKS.search(rest)
+    rest = _ENDS.sub(" ", said)
+    if _MORE_THAN_THANKS.search(rest):
+        return False
+    words = [w for w in re.findall(r"[\w'&]+", rest.lower()) if w not in _SOFT]
+    return len(words) <= 3
 
 
 @dataclass
@@ -108,20 +109,24 @@ class TurnStep:
 
         A meeting at the table: its roster (while the memo is written after the close, the agreed team and the Memo
         Writer). A one-to-one outside a meeting (after a close included, part 8 b): its agent and any member the owner
-        added. A team proposed and waiting for the owner's yes: that team. Otherwise the room at rest: every agent."""
+        added; they stay seated when "thank you" hands the floor back to the Advisor, until a new talk-to, a proposal
+        or a meeting. A team proposed and waiting for the owner's yes: that team. Otherwise the room at rest: every
+        agent."""
         floor = session.floor
         roster = floor.seats()
         if roster is not None:
+            self.tables.pop(session.id, None)  # a meeting at the table: a one-to-one's table outside it is over
             return list(roster)
+        proposed = self.manager.proposed_team(session)
+        if proposed:
+            self.tables.pop(session.id, None)
+            return proposed
         table = self.tables.get(session.id) or []
         if floor.talking_to and floor.talking_to not in table:
             table = [floor.talking_to]
         if table:
             self.tables[session.id] = table
             return list(table)
-        proposed = self.manager.proposed_team(session)
-        if proposed:
-            return proposed
         return [a for a, spec in REGISTRY.items() if spec.spawnable and a != "planner"]
 
     def place(self, session: Session) -> str:
@@ -136,9 +141,6 @@ class TurnStep:
         """Brings the record up to date with the meeting mechanics (the floor's agenda and roster, the run's cost and
         model) before a rule reads it, or after a handler changed them."""
         sit, floor, m = session.situation, session.floor, self.manager
-        over = floor.talking_to is None and not floor.in_meeting and floor.state is not FloorState.AGENT
-        if over and session.id in self.tables and not self._added_here(session):
-            self.tables.pop(session.id, None)  # the one-to-one is over (back to the Advisor, a close): its table too
         sit.place = self.place(session)  # type: ignore[assignment]
         sit.screen = "boardroom" if session.in_boardroom or sit.place != "home" else "home"
         sit.seats = self.seats(session)
@@ -162,10 +164,6 @@ class TurnStep:
         sit.model.model = str(getattr(cloud if sit.model.mode == "cloud" else router.local, "model", "") or "")
         sit.cost_usd = float(getattr(router, "spent_usd", 0.0) or 0.0)
         return sit
-
-    def _added_here(self, session: Session) -> bool:
-        """A table outside a meeting with more than one member stays while the owner is back with the Advisor."""
-        return len(self.tables.get(session.id) or []) > 1 and session.floor.state is not FloorState.CLOSED
 
     def write(self, session: Session, why: str) -> Situation:
         sit = self.refresh(session)
@@ -276,8 +274,6 @@ class TurnStep:
     async def _take(self, session: Session, rule: Rule | None, text: str, spoken: bool) -> TurnOutcome:
         m = self.manager
         name, agent = (rule.name, rule.agent) if rule is not None else ("", "")
-        if name == "thanks":
-            self.tables.pop(session.id, None)  # the one-to-one's table goes with it
         before = list(self.tables.get(session.id) or ([session.floor.agent] if session.floor.talking_to else []))
         outcome = await m.owner_turn(session, text, spoken, rule=name if name in ("thanks", "add") else "", agent=agent)
         if name == "add" and outcome.talking_to == agent and not session.floor.in_meeting:

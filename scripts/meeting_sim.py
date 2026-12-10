@@ -209,6 +209,13 @@ def intent(first: str) -> list[Step]:
     ]
 
 
+B1_ANSWERS = {  # B1 (Context & deliberation): the agent's answer to each one-to-one question (the fake model's text)
+    "What worries you most?": "The licence and a year's rent are committed before any revenue comes in.",
+    "Who would run the office?": "You would own it at first; a local operations lead would follow in month three.",
+    "What comes first?": "First the customer support need, then the office; support can start remote this quarter.",
+}
+
+
 # The founder's 5 Dec sequence (MEETING_SPEC §11.24), in the founder's own words.
 SCRIPTS: dict[str, list[Step]] = {
     "dubai_5dec": [
@@ -530,6 +537,12 @@ SCRIPTS: dict[str, list[Step]] = {
 }
 # Scripts that need their own fake backend (started for them, with these settings on top).
 SCRIPT_ENV: dict[str, dict[str, str]] = {
+    # B1: each one-to-one question gets its own answer, as a real model gives (the fake's one line for everything would
+    # be said twice: a loop the founder never hears)
+    **{
+        name: {"LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS})}
+        for name in ("b1_thank_you", "b1_seats_after_close", "b1_add_from_boardroom", "b1_absent_agent")
+    },
     "f141_home_decision": {
         "LLM_FAKE_INTENT": '{"action": "confirm_intent", "decision": "", "reply": "", "confidence": 0.9}',
         "CLOUD_ALLOWED": "false",  # Local only, as on the founder's PC that evening
@@ -1062,16 +1075,27 @@ class Meeting:
                 out.append(f"{h.speaker} spoke with no seat shown: {h.text[:60]!r}")
         return out
 
+    def _record_for(self, t: float) -> dict[str, Any] | None:
+        """The record that the owner turn a line belongs to left (the line may be heard before that turn's record
+        arrives); before any turn, the latest record."""
+        n = next((i for i in range(len(self.turns) - 1, -1, -1) if self.turns[i][0] <= t), None)
+        if n is not None:
+            stop = self.turns[n + 1][0] if n + 1 < len(self.turns) else float("inf")
+            mine = [r for at, r in self.records if self.turns[n][0] <= at < stop]
+            if mine:
+                return mine[0]
+        before = [r for at, r in self.records if at <= t]
+        return before[-1] if before else None
+
     def speaker_off_floor(self) -> list[str]:
         """In a one-to-one only the agent with the floor speaks (the record's floor), besides the Advisor."""
         out: list[str] = []
         for h in self.said():
             if h.speaker == "advisor":
                 continue
-            before = [r for at, r in self.records if at <= h.got - 0.5]
-            if not before:
+            rec = self._record_for(h.got)
+            if rec is None:
                 continue
-            rec = before[-1]
             if rec.get("place") == "one_to_one" and rec.get("floor") not in ("advisor", h.speaker):
                 out.append(f"{h.speaker} spoke while {rec.get('floor')} had the floor: {h.text[:60]!r}")
         return out

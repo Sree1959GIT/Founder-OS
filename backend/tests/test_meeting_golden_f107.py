@@ -172,7 +172,11 @@ async def test_g39_an_absent_agent_is_seated_and_speaks_in_her_own_voice(finance
         assert "prioritiser" in (floor.seats() or [])  # the seat appears at the table
         assert floor.talking_to == "prioritiser"
         turn = [m for m in wire.of("turn") if (m.get("outcome") or {}).get("talking_to") == "prioritiser"][-1]
-        assert "prioritiser" in (turn["outcome"].get("seats") or [])
+        # B1 (design part 8 d): the seat shows with the line announcing it, not with the turn's outcome before it is
+        # heard: the outcome keeps the seats on screen, the "isn't at the table yet" line carries the new seats
+        assert "prioritiser" not in (turn["outcome"].get("seats") or [])
+        announced = [m for m in wire.of("say") if m.get("text") == not_at_table("prioritiser")][-1]
+        assert "prioritiser" in (announced.get("seats") or [])
         # Her lines are hers: never the Advisor saying "Prioritiser here." or answering as her.
         assert not [t for who, t in says(wire)[mark:] if who == HOST and t.startswith("Prioritiser")]
         if "response" in words:

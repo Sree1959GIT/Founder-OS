@@ -1237,6 +1237,7 @@ class ConversationManager:
         return ""
 
     def _finished(self, session: Session, run_id: str, event: AgentEvent) -> None:
+        self.turn_step.event(session, "agent_done", run=run_id)  # B1: an app event goes through the turn step
         status = event.data.get("status")
         if run_id in session.superseded:
             session.superseded.discard(run_id)
@@ -1284,6 +1285,7 @@ class ConversationManager:
             # §2: near the end of the time box she offers once; the box is a guide, never a limit.
             self._say(session, TIME_OFFER, kind="time")
             session.asked = Asked(kind="time", ref=session.floor.meeting or run_id)
+            self.turn_step.event(session, "time_box")  # B1: the time box is an app event of the turn step
             focus = None  # one steer at a time: the time offer already brings the talk back to the decision
         if focus and status in (None, "done"):
             # M7g-2b (brief item 2): after about four one-to-one turns, or an off-topic one, she steers back.
@@ -2980,6 +2982,8 @@ class ConversationManager:
         if self.speech is not None:
             self.speech.note(text)  # §12.12: never the same phrasing twice in a meeting, whoever said it
         session = self.sessions.get(session_id)
+        if session is not None:
+            self.turn_step.event(session, "said", speaker=speaker, text=text)  # B1: the record's last 20 lines
         record = self.meeting_record(session_id)
         if session is None or record is None:
             return
@@ -3149,6 +3153,7 @@ class ConversationManager:
         if last is not None and last[0] == text and self.clock() - last[1] < SWITCH_BADGE_S:
             return
         self.switch_shown[session.id] = (text, self.clock())
+        self.turn_step.event(session, "model_switch", to=target)  # B1: the record's model status
         self._emit(session, "narration", text=text, kind="switching", chatter=True)
 
     def dev_fail_turn(self) -> bool:
