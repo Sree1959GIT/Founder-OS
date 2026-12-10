@@ -217,6 +217,9 @@ async def _seated_not_started(finance: Any) -> tuple[Any, Any, Any]:
     await say(session, "That's fine")
     await wait_for(lambda: bool(manager.session(session.session_id).floor.seats()), 15)
     await wait_for(lambda: session.place == "boardroom", 15)
+    # G36: the agreement's own "Let's go to the boardroom." is said once, before anyone speaks to an agent (on a slow
+    # runner it may still be queued: wait for it, so a test's mark comes after it)
+    await wait_for(lambda: "Let's go to the boardroom." in texts(wire), 15)
     assert session._agenda_heard is None  # the agenda has not begun
     return session, wire, manager
 
