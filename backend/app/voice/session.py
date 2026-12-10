@@ -1671,10 +1671,11 @@ class VoiceSession:
         return closing and item.speaker != HOST and not item.intro and item.turn is not self.current_turn
 
     def _meeting_open_here(self) -> bool:
-        """F168: the meeting is open and the owner's screen is in the boardroom."""
+        """F168: the meeting is open and under way in the boardroom, with the owner's screen there (a restarted
+        meeting whose agenda has not begun still says "Let's go to the boardroom.")."""
         if not self.config.spec11 or self.place != "boardroom":
             return False
-        return self.manager.session(self.session_id).floor.in_meeting
+        return self._in_the_room()
 
     def _in_the_room(self) -> bool:
         """§11.42: the owner is in the boardroom with the meeting under way (its agenda has begun to be heard)."""
