@@ -21,8 +21,6 @@ import numpy as np
 import pytest
 
 from app.conversation.manager import Asked
-from app.conversation.situation import Situation, SituationLog
-from app.conversation.turn_step import thanks_end
 from app.voice import boardroom
 from app.voice.cast import HOST
 from tests.test_fix_round11 import at_the_table, settled, spoken
@@ -69,6 +67,8 @@ async def home(finance: Any) -> tuple[Any, Any, Any]:
 
 # --- part 1: the record ---------------------------------------------------------------------------------------------
 def test_situation_record_is_saved_with_one_log_line_per_change(tmp_path: Path) -> None:
+    from app.conversation.situation import Situation, SituationLog  # (imported here: the test runs on main too)
+
     log = SituationLog(tmp_path)
     sit = Situation(session_id="ses_1")
     log.write(sit, "start")
@@ -83,6 +83,8 @@ def test_situation_record_is_saved_with_one_log_line_per_change(tmp_path: Path) 
 
 
 def test_situation_keeps_the_last_20_lines() -> None:
+    from app.conversation.situation import Situation
+
     sit = Situation(session_id="s")
     for i in range(30):
         sit.say(HOST, f"line {i}")
@@ -124,6 +126,8 @@ async def test_the_record_is_written_to_the_workspace(finance: Any, path: str, t
 
 # --- part 2: each rule, with no model --------------------------------------------------------------------------------
 def test_thanks_end_phrases() -> None:
+    from app.conversation.turn_step import thanks_end
+
     for said in ("Thank you.", "Thanks, that's all.", "Okay, thank you Devil's Advocate.", "That's all for now.",
                  "Thank you so much.", "Great, thanks."):  # fmt: skip
         assert thanks_end(said), said

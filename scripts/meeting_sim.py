@@ -8,6 +8,8 @@
                                                           new run inside a meeting
     python scripts/meeting_sim.py --local --script all    your own Ollama qwen3:8b only (fix round 8): no keys, no
                                                           cloud, a fresh workspace; text only (no voice models)
+    python scripts/meeting_sim.py --local --script b1     B1 (Context & deliberation): the four item a-d scripts on
+                                                          your Ollama qwen3:8b, no keys
     python scripts/meeting_sim.py --list                  the scripted sequences
 
 Each founder turn is typed into `/ws/voice` exactly as the boardroom's text box does, so the floor, the meeting
@@ -152,7 +154,11 @@ BOARDROOM_GO = re.compile(
 NEXT_STEP_TURN = re.compile(r"\bnext\s+steps?\b|\bmov(?:e|ing)\s+on\b|\boptions\b", re.I)
 # Fix round 11 (founder test 10 Dec ~11:00-11:15 IST on 18cd4bb)
 HAND_OVER = re.compile(r"^Sure, I'll hand over to (?:the )?(?P<who>[\w&' ]+?)\.")  # F173, F178
-BACK_TURN = re.compile(r"\b(?:back to (?:the )?advisor|advisor\b|bring (?:the others|everyone) back)", re.I)
+BACK_TURN = re.compile(
+    r"\b(?:back to (?:the )?advisor|advisor\b|bring (?:the others|everyone) back)"
+    r"|^\W*(?:(?:ok(?:ay)?|great)[\s,]+)?(?:thank you|thanks|that'?s all)\b",  # B1 (founder decision 3)
+    re.I,
+)
 COMMAND_TURN = re.compile(
     r"\b(?:close|memo|keep it open|park it|next steps?|move on|options|local|continue|go on|carry on|"
     r"deliberat\w*)\b",
@@ -476,6 +482,41 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("I want to speak to Devil's Advocate", "devils_advocate"),
         *[Step(said, "devils_advocate") for said in HOME_TURNS],
     ],
+    # --- B1 of Context & deliberation (design part 8 a-d) ------------------------------------------------------------
+    # a: "Thank you" ends a one-to-one (decision 3). b: a one-to-one after a closed meeting seats only its agent.
+    # c: "add X" from the boardroom outside a meeting. d: an absent agent's seat shows with its announcement.
+    "b1_thank_you": [
+        Step("I want to speak to Devil's Advocate", "devils_advocate"),
+        Step("What worries you most?", "devils_advocate"),
+        Step("Thank you.", "advisor", until="I'm back"),
+        Step("What should we look at next?", "advisor"),
+    ],
+    "b1_seats_after_close": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Keep it open", "advisor", timeout=120),
+        Step("I want to speak to Devil's Advocate", "devils_advocate"),
+        Step("What worries you most?", "devils_advocate"),
+        Step("That's all, thanks.", "advisor", until="I'm back"),
+    ],
+    "b1_add_from_boardroom": [
+        Step("I want to speak to Devil's Advocate", "devils_advocate"),
+        Step("Can I get People & Ops in the boardroom?", "people_ops", until="People & Ops here."),
+        Step("Who would run the office?", "people_ops"),
+        Step("Thank you.", "advisor", until="I'm back"),
+    ],
+    "b1_absent_agent": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("I want to speak to the Prioritiser", "prioritiser", until="Prioritiser here."),
+        Step("What comes first?", "prioritiser"),
+        Step("Thanks, that's all.", "advisor"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300),
+    ],
     "f141_home_decision": [
         Step("Can I start a Dubai office?", "advisor", until="Is that right?", timeout=30),
         Step(
@@ -554,6 +595,7 @@ DEFAULT_SCRIPTS = [
     "messy_6dec",
     "floor_6dec_pm",
     *[k for k in SCRIPTS if re.match(r"f1\d\d_", k)],
+    *[k for k in SCRIPTS if k.startswith("b1_")],
 ]
 
 
@@ -731,6 +773,9 @@ class Meeting:
     asked_agents: list[tuple[float, str]] = field(default_factory=list)  # (when, agent) a turn asked one agent
     faults: int = 0  # owner turns the script made fail inside (dev_fail_turn): their recovery line is expected
     seats: list[tuple[float, list[str] | None, str]] = field(default_factory=list)  # (when, outcome seats, go_to)
+    # B1: the situation record as each turn left it (when, brief), and every seats change the screen was sent
+    records: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
+    shown: list[tuple[float, list[str]]] = field(default_factory=list)
 
     def now(self) -> float:
         # perf_counter: on Windows `time.monotonic` ticks every ~15.6 ms, so a reply sent at once could share the
@@ -981,12 +1026,63 @@ class Meeting:
                 found = HAND_OVER.match(h.text)
                 if found is not None:
                     holder = _agent_of(found["who"])
-                elif h.speaker == "advisor" and (THANKS in h.text or CLOSING in h.text or "I'm back" in h.text):
+                elif h.speaker == "advisor" and (
+                    THANKS in h.text or CLOSING in h.text or "I'm back" in h.text or "You're welcome" in h.text
+                ):
                     holder = None
             if BACK_TURN.search(words):
                 holder = None
             out.append(holder)
         return out
+
+    # --- B1 (design part 9) -------------------------------------------------------------------------------------------
+    def _shown_at(self, t: float) -> list[str] | None:
+        seats = None
+        for at, shown in self.shown:
+            if at <= t:
+                seats = shown
+        return seats
+
+    def seats_off_record(self) -> list[str]:
+        """The screen's seats once a turn settles are the record's seats; an agent speaks only from a seat shown."""
+        out: list[str] = []
+        for n, (t, words) in enumerate(self.turns):
+            stop = self.turns[n + 1][0] if n + 1 < len(self.turns) else float("inf")
+            records = [r for at, r in self.records if t <= at < stop]
+            if not records:
+                continue
+            shown = self._shown_at(min(stop, self.now()) - 0.01)
+            if shown is not None and sorted(shown) != sorted(records[-1].get("seats") or []):
+                out.append(f"{words!r}: screen {shown}, record {records[-1].get('seats')}")
+        for h in self.said():
+            if h.speaker == "advisor":
+                continue
+            shown = self._shown_at(h.at + 0.05)
+            if shown is not None and h.speaker not in shown:
+                out.append(f"{h.speaker} spoke with no seat shown: {h.text[:60]!r}")
+        return out
+
+    def speaker_off_floor(self) -> list[str]:
+        """In a one-to-one only the agent with the floor speaks (the record's floor), besides the Advisor."""
+        out: list[str] = []
+        for h in self.said():
+            if h.speaker == "advisor":
+                continue
+            before = [r for at, r in self.records if at <= h.got - 0.5]
+            if not before:
+                continue
+            rec = before[-1]
+            if rec.get("place") == "one_to_one" and rec.get("floor") not in ("advisor", h.speaker):
+                out.append(f"{h.speaker} spoke while {rec.get('floor')} had the floor: {h.text[:60]!r}")
+        return out
+
+    def advisor_calls(self) -> list[str]:
+        """Part 2: at most ONE Advisor model call in an owner turn (rules take the rest with none)."""
+        return [
+            f"turn {r.get('turn')}: {r.get('advisor_calls')} calls ({r.get('rule') or 'model'})"
+            for _at, r in self.records
+            if int(r.get("advisor_calls") or 0) > 1
+        ]
 
     def repeated_hand_over(self) -> list[str]:
         """F173, F178 (fix round 11): no hand-over line to the agent who already has the floor."""
@@ -1313,9 +1409,16 @@ async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake
                             for h in m.heard:  # §11.42: lines not yet heard are flushed by the client
                                 if h.at > now and not h.cut:
                                     h.cut, h.cut_at = True, now
+                        if msg.get("type") == "situation" and isinstance(msg.get("situation"), dict):
+                            m.records.append((m.now(), msg["situation"]))
+                        if msg.get("type") == "say" and isinstance(msg.get("seats"), list):
+                            starts = float(msg.get("starts_in_ms") or 0) / 1000
+                            m.shown.append((m.now() + starts, [str(a) for a in msg["seats"]]))
                         if msg.get("type") == "turn" and isinstance(msg.get("outcome"), dict):
                             outcome = msg["outcome"]
                             seats = outcome.get("seats")
+                            if isinstance(seats, list):
+                                m.shown.append((m.now(), [str(a) for a in seats]))
                             m.seats.append((m.now(), list(seats) if isinstance(seats, list) else None,
                                             str(outcome.get("go_to") or outcome.get("meeting") or "")))  # fmt: skip
                         if msg.get("type") == "say" and msg.get("text"):
@@ -1456,7 +1559,13 @@ ROUND11 = {
     "agent turn answered by the Advisor": "advisor_answered",
     "local request not switched": "local_not_switched",
 }
-ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10, **ROUND11}
+# B1 of Context & deliberation (design part 9): each fails --strict
+ROUNDB1 = {
+    "seats not as in the record": "seats_off_record",
+    "speaker without the floor": "speaker_off_floor",
+    "more than one Advisor call in a turn": "advisor_calls",
+}
+ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10, **ROUND11, **ROUNDB1}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------
@@ -1538,7 +1647,9 @@ def main(argv: list[str] | None = None) -> int:
         help="start the backend on your own Ollama qwen3:8b only: no keys, nothing cloud (fix round 8)",
     )
     parser.add_argument("--runs", type=int, default=1, help="meetings per script")
-    parser.add_argument("--script", nargs="*", default=["dubai_5dec"], help=f"scripts: {', '.join(SCRIPTS)}, or 'all'")
+    parser.add_argument(
+        "--script", nargs="*", default=["dubai_5dec"], help=f"scripts: {', '.join(SCRIPTS)}, 'all', or 'b1'"
+    )
     parser.add_argument("--approval", default="always", choices=["always", "cloud_only", "never"])
     parser.add_argument("--out", type=Path, help="output folder (default: data/meeting_sim/<time>)")
     parser.add_argument("--settle", type=float, help="seconds of quiet that end a turn (default 4, fake 1.5)")
@@ -1553,6 +1664,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--local starts its own backend on your Ollama qwen3:8b: leave out --fake and --url")
     if args.script == ["all"]:
         args.script = DEFAULT_SCRIPTS
+    if args.script == ["b1"]:
+        # B1 of Context & deliberation: the short set the founder runs with --local on his PC (no keys)
+        args.script = [k for k in SCRIPTS if k.startswith("b1_")]
     unknown = [s for s in args.script if s not in SCRIPTS]
     if unknown:
         parser.error(f"unknown script(s): {', '.join(unknown)}")
