@@ -460,6 +460,8 @@ class VoiceSession:
 
     async def close(self) -> None:
         self._closed = True
+        with contextlib.suppress(Exception):
+            self.manager.session(self.session_id).shown_seats = None  # B1: no voice, the lane carries the record's
         tasks = list(self._tasks)
         for task in tasks:
             task.cancel()

@@ -45,8 +45,9 @@ test("11.36: asking for an agent who is not at the table seats it (real backend)
 });
 
 test("11.36: the new member's face is lit while she speaks, never the Advisor's (voice)", async ({ page }) => {
-  // The voice socket is scripted: it seats a team without the Prioritiser, then her line plays before the seats
-  // catch up (the race the founder saw). Her own seat must appear and light up; the Advisor's face stays dark.
+  // B1 (Context & deliberation, part 8 d): the voice socket is scripted as the backend now sends it. The turn's outcome
+  // keeps the seats on screen; the line announcing her carries the record's seats, so her seat appears with it (never
+  // before, and never because she speaks: the screen has no seat logic of its own). Then her line lights her face.
   let send: (m: Record<string, unknown>) => void = () => undefined;
   let connected = false;
   await page.routeWebSocket(/\/ws\/voice/, (ws) => {
@@ -64,21 +65,23 @@ test("11.36: the new member's face is lit while she speaks, never the Advisor's 
   });
   await expect(page.getByTestId("boardroom")).toBeVisible();
   const table = page.getByTestId("boardroom-table");
-  const outcome = { session_id: "ses_1136", reply: "", talking_to: "prioritiser", seats: ["financial_analyst", "market_scout"] };
+  const seated = ["financial_analyst", "market_scout"];
+  const outcome = { session_id: "ses_1136", reply: "", talking_to: "prioritiser", seats: seated };
   send({ type: "turn", text: "I want to speak to the Prioritiser", outcome });
-  await expect(table.locator('[data-testid="seat"][data-type="prioritiser"]')).toHaveCount(0);
-  send({ type: "say", lane: "conversation", text: "The Prioritiser isn't at the table yet. I'll bring them in.", speaker: "advisor", name: "Advisor" });
+  const seat = table.locator('[data-testid="seat"][data-type="prioritiser"]');
+  await expect(seat).toHaveCount(0); // not before the line that announces her
+  const withHer = [...seated, "prioritiser"];
+  send({ type: "say", lane: "conversation", text: "The Prioritiser isn't at the table yet. I'll bring them in.", speaker: "advisor", name: "Advisor", seats: withHer });
   send({ type: "state", state: "speaking" });
   const advisorFace = table.locator('[data-testid="seat"][data-type="advisor"] [data-speaking="true"]');
   await expect(advisorFace).toHaveCount(1); // her own line: her face
+  await expect(seat).toHaveCount(1, { timeout: 10_000 }); // the seat comes with its announcement
   send({ type: "say", lane: "conversation", text: "Prioritiser here.", speaker: "prioritiser", name: "Prioritiser" });
-  const seat = table.locator('[data-testid="seat"][data-type="prioritiser"]');
-  await expect(seat).toHaveCount(1, { timeout: 10_000 });
   await expect(seat.locator('[data-speaking="true"]')).toHaveCount(1);
   await expect(advisorFace).toHaveCount(0); // never the Advisor's face for another agent's line
   await expect(seat.getByTestId("speaking-tag")).toBeVisible();
-  // The seats catch up (the backend's roster now has her): still one seat, still hers lit.
-  send({ type: "turn", text: "", outcome: { ...outcome, seats: ["financial_analyst", "market_scout", "prioritiser"] } });
+  // The next outcome carries the same record: still one seat, still hers lit.
+  send({ type: "turn", text: "", outcome: { ...outcome, seats: withHer } });
   await expect(seat).toHaveCount(1);
   await expect(seat.locator('[data-speaking="true"]')).toHaveCount(1);
   await expect(advisorFace).toHaveCount(0);
