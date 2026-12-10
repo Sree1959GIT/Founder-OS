@@ -141,7 +141,7 @@ def statements(agent: Any) -> list[str]:
     when every figure is one the engine gave it."""
     known = _known(agent)
     out: list[str] = []
-    raw = str(getattr(agent, "text", "") or "")
+    raw = gate.prose(str(getattr(agent, "text", "") or ""))  # F170, F172: tables as sentences, no source notes
     natural = field_sentences(raw)  # F153: "Owner: … Trade-off: … First steps: 1. …" said as natural sentences
     pieces = natural or split_sentences(raw)
     # F120 (fix round 7): "**Costs only: …**\n\nThe cost implications …" came through as one piece: split it again
@@ -322,7 +322,7 @@ def presenter_card(agent: Any, spoken: str = "") -> dict[str, Any] | None:
     said = [s for s in statements(agent) if not _DISCLAIMER.search(s)] or statements(agent)  # F165: its note at least
     if not figures and not said:
         return None
-    whole = field_points(str(getattr(agent, "text", "") or ""))
+    whole = field_points(gate.prose(str(getattr(agent, "text", "") or "")))
     source = " · ".join(sources[: 2 + len(borrowed)]) if sources else ""
     if whole:  # F153: one whole field per point, never cut mid-field
         return gate.card(

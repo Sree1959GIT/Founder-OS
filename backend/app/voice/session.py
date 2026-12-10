@@ -149,6 +149,12 @@ AGENDA_KINDS = frozenset(
      "nothing", "concur", "options", "recommendation", "decide", "pre_mortem")
 )  # fmt: skip
 WE_ARE_THERE = "We're in the boardroom now."
+# F168 (fix round 10): never "Let's head to the boardroom." (or any wording of it) once the meeting is open there.
+BOARDROOM_GO = re.compile(
+    r"\b(?:go|head|move|come(?:\s+on)?\s+through|step|walk|get)\s+(?:on\s+|over\s+|in\s+|back\s+)?(?:to|into)\s+"
+    r"the\s+board\s?room\b",
+    re.I,
+)
 OWNER_QUESTIONS = (
     boardroom.CONCUR_ASK,
     boardroom.DECIDE_ASK,
@@ -269,6 +275,7 @@ class VoiceConfig:
     ack_after_s: float = 0.8  # §11.1: no word for the owner's turn by then: the floor holder acknowledges it
     silence_ask_s: float = 20.0  # §11.8: "Anything else you'd like to discuss on this?" once after this silence
     one_to_one_s: float = 120.0  # §11.10: a one-to-one this long while others have findings ready
+    time_box_s: float = 0.0  # §2: the meeting's time box (0: by depth); dev only (VOICE_TIME_BOX_S)
     # MEETING_SPEC §12.8: a spoken turn the local Whisper is less sure of than this brings one offer of cloud
     # transcription, when the member's cloud provider can transcribe and privacy allows (0: never offer).
     cloud_stt_below: float = 0.0
@@ -435,6 +442,7 @@ class VoiceSession:
         if self.config.spec11:
             self.manager.owner_name = self._owner_name
             self.manager.session(self.session_id).floor.one_to_one_s = self.config.one_to_one_s
+            self.manager.session(self.session_id).floor.time_box_s = self.config.time_box_s
             kept = self.manager.kept_meeting
             if kept is not None:
                 await self._emit({"type": "kept", "run_id": kept[0], "objective": kept[1]})
@@ -1191,6 +1199,20 @@ class VoiceSession:
                 floor.wake()  # §11.11: the owner starts something new: the silence after the meeting ends
             if self._moderating is not None and await self._moderation_answer(text, turn):
                 return
+            moved = self.manager.next_steps_run(self.session_id, text) if command is None else None
+            if moved is not None:
+                # F168 (fix round 10): "next steps", "move on", "let's look at the options", or a yes to "Shall we
+                # move to options, or keep deliberating?": the options and the recommendation now, from whoever had
+                # the floor. What the agenda still held before them is over.
+                turn.kind = "concur"
+                self._agenda_held = [s for s in self._agenda_held if s.kind not in AGENDA_KINDS]
+                self._moderating = None
+                again = self.manager.next_steps_again(self.session_id, moved)
+                if again is not None:  # asked again: a short line and her question, never the options word for word
+                    await self._say("conversation", again, None, turn, keep=True, first=True)
+                    return
+                await self._conclude(moved, turn)
+                return
             waiting = floor.waiting
             newer = self.manager.session(self.session_id).asked
             if newer is not None and newer.kind in ("offer", "open"):
@@ -1648,6 +1670,12 @@ class VoiceSession:
             return True
         return closing and item.speaker != HOST and not item.intro and item.turn is not self.current_turn
 
+    def _meeting_open_here(self) -> bool:
+        """F168: the meeting is open and the owner's screen is in the boardroom."""
+        if not self.config.spec11 or self.place != "boardroom":
+            return False
+        return self.manager.session(self.session_id).floor.in_meeting
+
     def _in_the_room(self) -> bool:
         """§11.42: the owner is in the boardroom with the meeting under way (its agenda has begun to be heard)."""
         floor = self.manager.session(self.session_id).floor
@@ -1728,6 +1756,7 @@ class VoiceSession:
         if run is None or run.result is None:
             return
         floor = self.manager.session(self.session_id).floor
+        self.manager.session(self.session_id).options_given = run_id  # F168: a next step asked again is not a repeat
         for item in boardroom.conclusion_lines(run.result, depth=floor.depth):
             fixed = item.speaker == HOST and item.kind in SCRIPTED
             await self._say(
@@ -2198,6 +2227,15 @@ class VoiceSession:
                 if words != item.text:
                     item = dataclasses.replace(item, words=words)
                     spoken = for_speech(words)
+            if item.speaker == HOST and self._meeting_open_here():
+                said = item.words or item.text
+                kept = " ".join(x for x in re.split(r"(?<=[.!?])\s+", said) if x and not BOARDROOM_GO.search(x))
+                if kept != said.strip():
+                    if not kept and item.turn is None:
+                        continue
+                    kept = kept or WE_ARE_THERE  # an owner turn still gets its answer
+                    item = dataclasses.replace(item, text=kept, words="", spoken="")
+                    spoken = for_speech(kept)
             # §11.20, §11.24: what is said goes on the meeting record and into its transcript.
             if not item.intro:  # the introductions are not part of the meeting's talk
                 self.manager.note_said(self.session_id, item.speaker, item.words or item.text, item.run_id, item.kind)

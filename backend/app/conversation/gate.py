@@ -156,13 +156,102 @@ def _without_caveat(sentence: str) -> str:
     return head + "."
 
 
-def clean(text: str, *, replying: bool = True, caveat_said: bool = False, model_talk: bool = True) -> str:
-    """The text as the owner may hear or see it: no citation marks (F159), no model sentence about switching, local
-    mode, providers, keys or limits (F146), the app's caveat at most once and no restatement of it (F120), and no
-    acknowledgement in front when the owner has not spoken (`replying=False`, F155)."""
+# --- F170 markdown tables, F172 stray markers and inline source notes (fix round 10) ---------------------------------
+_TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$")
+_INDEX_CELL = re.compile(r"^(?:#|no\.?|n|\d+[.)]?)$", re.I)
+# "*(source: Financial Analyst - runway reduction; Librarian - kill criterion)*", "[Source: …]", "(sources: …)"
+SOURCE_NOTE = re.compile(
+    r"\s*[*_]*\s*[(\[]\s*[*_]*\s*(?:sources?|per|via|based\s+on|from|see|cf\.?|ref(?:erence)?s?)\s*[*_]*\s*:"
+    r"[^()\[\]\n]*(?:\([^()\n]*\)[^()\[\]\n]*)*[)\]]\s*[*_]*",
+    re.I,
+)
+_STRAY_MARKS = re.compile(r"\*+|(?<!\w)_{1,2}(?=\S)|(?<=\S)_{1,2}(?!\w)|`+|~~|^\s*#+\s*|^\s*>\s+", re.M)
+
+
+def _cells(line: str) -> list[str]:
+    inner = line.strip()
+    inner = inner[1:] if inner.startswith("|") else inner
+    inner = inner[:-1] if inner.endswith("|") else inner
+    return [_STRAY_MARKS.sub("", c).strip() for c in inner.split("|")]
+
+
+def _row_sentence(cells: list[str], header: list[str]) -> str:
+    """F170: one table row as one whole sentence ("Trade licence costs — estimate: AED 50,000; who can confirm: your
+    finance team."): no index column, no empty cell, no pipe."""
+    pairs: list[tuple[str, str]] = []
+    for i, cell in enumerate(cells):
+        value = cell.strip().rstrip(".;,").strip()
+        label = header[i].strip().rstrip(":") if i < len(header) else ""
+        if not value or _INDEX_CELL.match(value) or value in ("-", "\u2014", "\u2013", "\u2026", "..."):
+            continue
+        if label and _INDEX_CELL.match(label):
+            label = ""
+        pairs.append((label, value))
+    if not pairs:
+        return ""
+    subject = pairs[0][1]
+    rest: list[str] = []
+    for label, value in pairs[1:]:
+        if len(value) > 1 and value[0].isupper() and value[1].islower() and value.split()[0] not in ("I",):
+            value = value[0].lower() + value[1:]
+        rest.append(f"{label[:1].lower()}{label[1:]}: {value}" if label else value)
+    sentence = subject if not rest else f"{subject} — {'; '.join(rest)}"
+    sentence = sentence[:1].upper() + sentence[1:]
+    return sentence if sentence.endswith(("!", "?")) else sentence + "."
+
+
+def tables_as_sentences(text: str) -> str:
+    """F170 (10 Dec): a markdown table (Regulatory & Tax's) becomes whole sentences, one per row; a pipe is never
+    left in the text."""
+    if "|" not in text:
+        return text
+    lines = text.split("\n")
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.count("|") < 2 and not line.strip().startswith("|"):
+            out.append(line)
+            i += 1
+            continue
+        block: list[str] = []
+        while i < len(lines) and (lines[i].count("|") >= 2 or lines[i].strip().startswith("|")):
+            block.append(lines[i])
+            i += 1
+        header: list[str] = []
+        rows = block
+        if len(block) >= 2 and _TABLE_SEP.match(block[1]):
+            header, rows = _cells(block[0]), block[2:]
+        for row in rows:
+            if _TABLE_SEP.match(row):
+                continue
+            sentence = _row_sentence(_cells(row), header)
+            if sentence:
+                out.append(sentence)
+    joined = "\n".join(out)
+    joined = re.sub(r"\s*\|+\s*", ", ", joined)  # a stray pipe outside a table
+    return re.sub(r"(?m)^,\s*|,\s*$", "", joined)
+
+
+def prose(text: str) -> str:
+    """F170, F172 (fix round 10): the text as prose before anything splits it into sentences: tables as whole
+    sentences, no inline source notes (the source stays in the card's source line) and no stray markdown marks."""
     if not text:
         return text
-    out = CITATION.sub("", text)
+    out = tables_as_sentences(str(text))
+    out = SOURCE_NOTE.sub("", out)
+    out = _STRAY_MARKS.sub("", out)
+    return re.sub(r"[ \t]{2,}", " ", out)
+
+
+def clean(text: str, *, replying: bool = True, caveat_said: bool = False, model_talk: bool = True) -> str:
+    """The text as the owner may hear or see it: prose (F170 tables as sentences, F172 no stray markdown or inline
+    source notes), no citation marks (F159), no model sentence about switching, local mode, providers, keys or limits
+    (F146), the app's caveat at most once and no restatement of it (F120), and no acknowledgement in front when the
+    owner has not spoken (`replying=False`, F155)."""
+    if not text:
+        return text
+    out = CITATION.sub("", prose(text))
     parts = _split(out)
     kept: list[str] = []
     said = caveat_said

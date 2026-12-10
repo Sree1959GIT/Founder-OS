@@ -57,6 +57,7 @@ CONCUR = "Do you agree with the findings, or should we look into something?"
 DECIDE = "Would you like to decide, ask more, or park it?"
 CLOSE_ASK = "Shall I write the memo, or keep this open for later?"
 THANKS = "Thank you, everyone."
+TIME_ASK = "We're near our time. Shall we move to options, or keep deliberating?"  # §2 (F168)
 CLOSING = "Thanks, let's close."  # §11.43: the closing has started
 RECOVERY = "I lost my thread"  # F117/F118: the Advisor's line when a turn failed inside the backend
 # F117/F118: in the backend's log, a turn that failed (recovered or not) or a brain layer left out.
@@ -141,6 +142,14 @@ NOTHING_LINE = re.compile(
 HELLO_LINE = re.compile(r"^[\w&' ]+ here\.$")  # an intro hello ("Financial Analyst here."), not a presentation
 PLACEHOLDER_TOPIC = re.compile(r"^(?:this|that|the|a|an|it)\b(?:\s+\w+)?$", re.I)  # F127: "on This hire."
 CLOSE_ACK_S = 1.0  # "Close the meeting" is acknowledged within a second (founder, 6 Dec)
+MEMO_TURN = re.compile(r"\b(?:memo|write it up|record the decision)\b", re.I)  # F169: the memo asked for
+AGENDA_OPEN = re.compile(r"^Our objective:|^Let me bring in the team on")  # F168: the meeting is open in the room
+BOARDROOM_GO = re.compile(
+    r"\b(?:go|head|move|come(?:\s+on)?\s+through|step|walk|get)\s+(?:on\s+|over\s+|in\s+|back\s+)?(?:to|into)\s+"
+    r"the\s+board\s?room\b",
+    re.I,
+)  # F168: never once the meeting is open there
+NEXT_STEP_TURN = re.compile(r"\bnext\s+steps?\b|\bmov(?:e|ing)\s+on\b|\boptions\b", re.I)
 WORKSPACE = "meeting_sim"  # the simulator's own workspace: never the founder's vault
 
 
@@ -385,6 +394,22 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
         Step("Write the memo", "advisor", until=THANKS, timeout=300),
     ],
+    # --- fix round 10 (founder test 10 Dec 07:23-07:35 IST on 32e5184), F168: after "Continue" to Devil's Advocate
+    # she asks "We're near our time. Shall we move to options, or keep deliberating?" (a short time box, SCRIPT_ENV);
+    # "Yeah. Let's look at the next steps." and "Can we move to the next step?" get the options and the
+    # recommendation, never silence or "Let's head to the boardroom.". F169: "Yeah. Prepare the memo." seats only the
+    # agreed team and the Memo Writer.
+    "f168_next_steps": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("I want to speak to Devil's Advocate", "devils_advocate"),
+        Step("Continue", "devils_advocate", until=TIME_ASK, timeout=120),
+        Step("Yeah. Let's look at the next steps.", "advisor", until=DECIDE, timeout=120),
+        Step("Can we move to the next step?", "advisor"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Yeah. Prepare the memo.", "advisor", until=THANKS, timeout=300, linger=3),
+    ],
     "f141_home_decision": [
         Step("Can I start a Dubai office?", "advisor", until="Is that right?", timeout=30),
         Step(
@@ -425,6 +450,7 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
         )
     },  # the team is still working when the meeting is closed
     "f120_caveat": {"LLM_FAKE_TEXT": "Costs only; no new revenue is assumed."},
+    "f168_next_steps": {"VOICE_TIME_BOX_S": "5"},  # the time-box question comes after the next one-to-one answer
 }
 DEFAULT_SCRIPTS = [
     "dubai_5dec",
@@ -804,6 +830,50 @@ class Meeting:
                 out.append(f"{h.at:.1f} s: {h.speaker} presented with no card: {h.text[:60]!r}")
         return out
 
+    def memo_seats(self) -> list[str]:
+        """F169 (fix round 10): when the memo is asked for after the close, the table is the agreed team and the Memo
+        Writer; never every agent in the catalogue (an outcome with no seats shows all of them)."""
+        out: list[str] = []
+        agreed: set[str] | None = None
+        asked_at = [t for t, words in self.turns if MEMO_TURN.search(words)]
+        for when, seats, kind in self.seats:
+            if kind == "boardroom" and seats:
+                agreed = set(seats)
+            if agreed is None or not any(t <= when for t in asked_at) or kind not in ("closed", "kept", ""):
+                continue
+            if not any(0 <= when - t < 30 for t in asked_at):
+                continue
+            words = " ".join(w.lower() for t, w in self.turns if t <= when)
+            asked = {a for a, names in AGENT_NAMES.items() if any(x in words for x in names)}
+            if seats is None:
+                out.append(f"{when:.1f} s: no seats sent at the memo, the table shows all {FULL_ROSTER}")
+            elif extra := set(seats) - agreed - asked - {"memo_writer"}:
+                out.append(f"{when:.1f} s: seated at the memo beyond the agreed team: {sorted(extra)}")
+        return out
+
+    def boardroom_move(self) -> list[str]:
+        """F168 (fix round 10): she never says "Let's head to the boardroom." (or another wording of it) while the
+        meeting is already open there."""
+        out: list[str] = []
+        opened = False
+        for h in self.said():
+            if h.speaker == "advisor" and AGENDA_OPEN.search(h.text):
+                opened = True
+            if h.speaker == "advisor" and (CLOSING in h.text or THANKS in h.text):
+                opened = False
+            if opened and h.speaker == "advisor" and BOARDROOM_GO.search(h.text):
+                out.append(f"{h.at:.1f} s: {h.text!r}")
+        return out
+
+    def no_reply(self) -> list[str]:
+        """F168 (fix round 10): every owner turn in a meeting gets a reply (on 10 Dec "Yeah. Let's look at the next
+        steps." got none)."""
+        out = []
+        for n, (_t, words) in enumerate(self.turns):
+            if NEXT_STEP_TURN.search(words) and not self._replies(n):
+                out.append(f"{words!r}: no reply")
+        return out
+
     def continue_wrong(self) -> list[str]:
         """F163 (fix round 9): "continue" or "go on" while talking to an agent (or with the agent named) is answered by
         that agent, never by the Advisor's agenda ("Right, let's keep going.")."""
@@ -963,6 +1033,9 @@ class Meeting:
         for n, (_t, words) in enumerate(self.turns):
             if not re.match(r"^(?:yes|yeah|yep|sure|ok(?:ay)?)\b", words, re.I):
                 continue
+            last = [h for h in self.said() if h.got < _t and h.speaker == "advisor"]
+            if last and last[-1].text.endswith((TIME_ASK, CONCUR)):
+                continue  # F168: a yes to "move to options?" or to the findings rightly gives the options
             for h in self._replies(n)[:2]:
                 if h.text.startswith(("The options", "Options:", "My recommendation", "I recommend")):
                     out.append(f"{words!r} answered with {h.text[:60]!r}")
@@ -1211,7 +1284,13 @@ ROUND5 = {"decision not understood": "not_understood"}
 ROUND7 = {"thread lost on a switch": "lost_thread", "switch said by a model": "switch_talk"}
 # Fix round 9 (founder test 9 Dec 21:31-21:49 IST on 87b8611): each fails --strict
 ROUND9 = {"card missing": "card_missing", "continue went to the wrong speaker": "continue_wrong"}
-ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9}
+# Fix round 10 (founder test 10 Dec 07:23-07:35 IST on 32e5184): each fails --strict
+ROUND10 = {
+    "seats beyond the agreed team at the memo": "memo_seats",
+    "boardroom move in an open meeting": "boardroom_move",
+    "next-step turn with no reply": "no_reply",
+}
+ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------

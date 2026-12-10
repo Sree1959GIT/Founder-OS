@@ -123,18 +123,22 @@ class Floor:
     agent_since: float | None = None
     moderated: set[str] = field(default_factory=set)
     one_to_one_s: float = ONE_TO_ONE_S
+    time_box_s: float = 0.0  # §2: 0 is by depth (TIME_BOX_S); dev only otherwise (VOICE_TIME_BOX_S)
     # §11.11: "Thank you, everyone." is on its way (lines before it may still be said), then total silence
     hush_pending: bool = False
     hushed: bool = False
     # §11.15: the agreed team (agent types, in seat order) and who of it is seated now. Empty: no meeting at the table
     team: list[str] = field(default_factory=list)
     roster: list[str] = field(default_factory=list)
+    # F169 (fix round 10): the table while the memo is written after the close: the agreed team and the Memo Writer
+    memo_table: list[str] | None = None
 
     # ------------------------------------------------------------------------------------------------ transitions
     def talk_to(self, agent: str, *, handed: bool = False) -> None:
         """ "I want to speak to X" / tap X: AGENT(x). A new "speak to Y" switches to Y at once."""
         if self.state is FloorState.CLOSED:
             self.state = FloorState.ADVISOR  # a new one-to-one after the meeting closed: the table is open again
+            self.memo_table = None
         if self.agent != agent:
             self.one_to_one = 0
         if self.agent != agent or self.state is not FloorState.AGENT:
@@ -152,6 +156,7 @@ class Floor:
     def propose(self, question: str, run_id: str | None = None, *, accepted: bool = False) -> None:
         """A decision proposed to the owner. A new decision replaces a pending one."""
         self.pending = Pending(question, run_id, accepted=accepted)
+        self.memo_table = None
         if self.state is FloorState.CLOSED:
             self.state = FloorState.ADVISOR
 
@@ -169,6 +174,7 @@ class Floor:
         self.meeting, self.objective, self.depth = run_id, objective or self.objective, depth or "quick"
         self.state, self.agent, self.handed = FloorState.ROUND, None, False
         self.round_started = self.clock()
+        self.memo_table = None
         self.time_offered = self.keep_going = False
         self.closing_asked = None
         self.one_to_one = 0
@@ -192,6 +198,7 @@ class Floor:
         """The agreed team takes its seats (agreement, or a kept meeting continued)."""
         seated = [a for a in dict.fromkeys(team) if a and a != HOST]
         self.team, self.roster = list(seated), list(seated)
+        self.memo_table = None
 
     def add_member(self, agent: str) -> bool:
         """The owner adds a member: it joins the table (and the team). False: already seated, or no meeting."""
@@ -220,7 +227,10 @@ class Floor:
 
     def seats(self) -> list[str] | None:
         """Who sits at the table besides the Advisor: the roster while a meeting is at the table, None outside one (the
-        boardroom then shows the full roster). Never derived from whoever is speaking."""
+        boardroom then shows the full roster). Never derived from whoever is speaking. F169: while the memo is written
+        after the close, the agreed team and the Memo Writer (never every agent in the catalogue)."""
+        if self.memo_table is not None and (not self.team or self.state is FloorState.CLOSED):
+            return list(self.memo_table)
         if not self.team or self.state is FloorState.CLOSED:
             return None  # (a meeting whose members were all dropped still has a table: an empty one)
         return list(self.roster)
@@ -311,7 +321,7 @@ class Floor:
         """§2: near the end of the time box the Advisor offers once; never again once the owner keeps going."""
         if not self.in_meeting or self.round_started is None or self.time_offered or self.keep_going:
             return False
-        box = TIME_BOX_S.get(self.depth, TIME_BOX_S["quick"])
+        box = self.time_box_s or TIME_BOX_S.get(self.depth, TIME_BOX_S["quick"])
         if self.clock() - self.round_started < NEAR_END * box:
             return False
         self.time_offered = True

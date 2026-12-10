@@ -52,7 +52,7 @@ from app.conversation.classifier import (
 )
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
 from app.conversation.counsel import Counsel, fallback_turn, home_prompt, natural
-from app.conversation.floor import TIME_OFFER, Floor, FloorState
+from app.conversation.floor import KEEP_GOING, TIME_OFFER, TO_OPTIONS, Floor, FloorState
 from app.conversation.handoff import explain_request, named_agents, offered_agent, without_switch_talk
 from app.conversation.intent import LIMITED, IntentRouter, TurnState, Understood, check, safety
 from app.conversation.record import MeetingRecord
@@ -117,6 +117,14 @@ TO_BOARDROOM_ASK = re.compile(
     re.I,
 )
 KEEP_DELIBERATING = "Of course. Let's keep going."
+OPTIONS_GIVEN = "Those are the options, with my recommendation."  # F168: a next step asked again, never a repeat
+# F168 (fix round 10, 10 Dec): in a meeting these go to the options and the recommendation, whoever has the floor.
+NEXT_STEPS = re.compile(
+    r"\bnext\s+steps?\b|\bmov(?:e|ing)\s+on\b|\bwhat(?:'s|\s+is|\s+do\s+we\s+do)\s+next\b|"
+    r"\b(?:look\s+at|see|hear|have|go\s+(?:to|through|over)|move\s+to|get\s+to|on\s+to|onto|turn\s+to)\s+"
+    r"(?:the\s+|our\s+|those\s+)?options\b",
+    re.I,
+)
 NOTHING_KEPT = "There's no meeting kept open to continue."  # §11.13
 COST_GO = "Okay, carrying on."  # §11.12
 COST_LOCAL = gate.app_line("Okay, I'll finish on the local model.")
@@ -622,6 +630,7 @@ class Session:
         self.last_wave: list[dict[str, Any]] = []  # the stage the last grouped line reported, for the voice
         self.decision_run_id: str | None = None  # the last decision answered: what "that option" refers to
         self.decide_ask: str | None = None  # the run whose "decide, ask more, or park it?" was the last question
+        self.options_given: str | None = None  # F168: the meeting run whose options and recommendation were given
         self.asked: Asked | None = None
         self.more: tuple[str, str, list[str]] | None = None  # founder W3: (run, the offer, what yes says)
         self.chose_asked: str | None = None  # founder Y2: the run whose either/or question a yes was asked about
@@ -1439,6 +1448,7 @@ class ConversationManager:
             outcome = (
                 self._drop_turn(session, text)
                 or self._decide_turn(session, text)
+                or self._next_steps(session, text)
                 or self._define(session, text)
                 or await self._turn(session, text, spoken)
             )
@@ -3110,6 +3120,7 @@ class ConversationManager:
             # Not an answer: the question stays open (F58), and the turn is taken as itself.
             session.asked = asked
             return None
+        seated = session.floor.seats()  # F169: the agreed team, before it leaves the table
         session.floor.closed()
         self._end_cost()
         rules = Classified(kind="answerable_now", by="rules")
@@ -3127,8 +3138,17 @@ class ConversationManager:
                 reply = f"{boardroom.NO_MEMO_YET} {actions}{boardroom.THANKS}"
                 outcome = self._reply(session, rules, reply, session.run_id)
                 return outcome.model_copy(update={"meeting": "closed"})
-            recorded = self._record(session, "Record the decision.", decision if self.spec11 else None)
+            recorded = self._record(
+                session,
+                "Record the decision.",
+                decision if self.spec11 else None,
+                seated=seated if self.spec11 else None,
+            )
             if recorded is not None:
+                if seated is not None:
+                    # F169 (fix round 10): writing the memo adds only the Memo Writer; the seats stay the agreed team.
+                    session.floor.memo_table = [*[a for a in seated if a != "memo_writer"], "memo_writer"]
+                    recorded = self._seated(session, recorded)
                 reply = f"{recorded.reply} {actions}{boardroom.THANKS}"
                 return recorded.model_copy(update={"reply": reply, "meeting": "closed"})
         if self.spec11 and decision is not None and decision.result is not None:
@@ -3186,6 +3206,56 @@ class ConversationManager:
         outcome = outcome.model_copy(update={"go_to": "boardroom", "meeting": "open", "kind": "continue"})
         return self._seated(session, outcome)
 
+    def next_steps_run(self, session_id: str, text: str) -> str | None:
+        """F168 (fix round 10): in a meeting, "next step(s)", "move on", "let's look at the options" and a yes (or any
+        of those) to "Shall we move to options, or keep deliberating?" go to the options and the recommendation,
+        whoever has the floor, by rule before any model. The meeting run whose conclusion follows, or None."""
+        session = self.session(session_id)
+        floor = session.floor
+        if not self.spec11 or not floor.in_meeting or self._closing(session):
+            return None
+        asked = session.asked
+        timed = asked is not None and asked.kind == "time"
+        words = plain(text).replace("\u2019", "'")
+        if timed and KEEP_GOING.search(words):
+            return None  # "keep deliberating": `_time_answered`
+        yes = _YES.match(words) or BARE_YES.match(words) or meet.agrees(text)
+        if not (NEXT_STEPS.search(words) or (timed and (TO_OPTIONS.search(words) or yes))):
+            return None
+        run = self._meeting_run(session)
+        if run is None:
+            return None
+        if timed:
+            session.asked = None
+        floor.back()
+        floor.waiting = None
+        return run.run_id
+
+    def next_steps_again(self, session_id: str, run_id: str) -> str | None:
+        """F168: the options of this run were already given: a short line and her question, never the options word for
+        word again. None: give them."""
+        session = self.session(session_id)
+        if session.options_given != run_id:
+            session.options_given = run_id
+            return None
+        session.decide_ask = run_id
+        return f"{OPTIONS_GIVEN} {boardroom.DECIDE_ASK}"
+
+    def _next_steps(self, session: Session, text: str) -> TurnOutcome | None:
+        """F168 typed (voice off): the options and the recommendation as the reply."""
+        run_id = self.next_steps_run(session.id, text)
+        run = self.orchestrator.runs.get(run_id) if run_id else None
+        if run is None or run.result is None:
+            return None
+        again = self.next_steps_again(session.id, run.run_id)
+        lines = boardroom.conclusion_lines(run.result, depth=session.floor.depth or session.depth or "quick")
+        reply = again or " ".join(line.text for line in lines)
+        if not reply:
+            return None
+        session.decide_ask = run.run_id
+        outcome = self._reply(session, Classified(kind="answerable_now", by="rules"), reply, run.run_id)
+        return outcome.model_copy(update={"talking_to": "advisor"})
+
     def _conclude_typed(self, session: Session, text: str) -> TurnOutcome | None:
         """§11.6 / §11.13 typed (voice off): the agenda's question answered with a yes gives the options and the
         recommendation as the reply. (With voice on, the voice session speaks them and never gets here.)"""
@@ -3197,6 +3267,7 @@ class ConversationManager:
         reply = " ".join(line.text for line in lines)
         if not reply:
             return None
+        session.options_given = run.run_id  # F168
         session.decide_ask = run.run_id  # typed: the reply ends with "decide, ask more, or park it?"
         return self._reply(session, Classified(kind="answerable_now", by="rules"), reply, run.run_id)
 
@@ -4043,7 +4114,9 @@ class ConversationManager:
                 return run
         return None
 
-    def _record(self, session: Session, text: str, chosen: RunContext | None = None) -> TurnOutcome | None:
+    def _record(
+        self, session: Session, text: str, chosen: RunContext | None = None, *, seated: list[str] | None = None
+    ) -> TurnOutcome | None:
         """Founder M6 gate D1: the memo is written from the latest frame of the open decision (its options with their
         costs and runway, the cost model with the founder's own figures, the goal check, what is still to confirm),
         never from a frame rebuilt from the words "record the decision". The team's findings are kept as they were;
@@ -4065,6 +4138,8 @@ class ConversationManager:
         for old in decision.plan.team:
             if old.type == "memo_writer":
                 continue
+            if seated is not None and old.type not in seated:
+                continue  # F169: only the agreed team's findings; no agent who was never at the table joins
             fresh = old.model_copy(update={"id": f"agt_{uuid.uuid4().hex[:8]}"})
             if old.id in earlier and earlier[old.id].status == "done":
                 reuse[fresh.id] = earlier[old.id]

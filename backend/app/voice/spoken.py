@@ -512,7 +512,9 @@ def speakable(text: str) -> str:
     become plain sentences. The screen keeps the full text; only what is spoken goes through here."""
     if not text:
         return text
-    out = _LINK.sub(r"\1", text)
+    from app.conversation import gate  # F170, F172 (fix round 10): tables as sentences, no inline source notes
+
+    out = _LINK.sub(r"\1", gate.prose(text))
     out = _SOURCE_TAG.sub("", out)
     out = _EMOJI.sub("", out)
     out = _AS_FOLLOWS.sub(":", out)

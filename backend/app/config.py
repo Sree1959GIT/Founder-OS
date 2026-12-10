@@ -250,6 +250,9 @@ class Settings(BaseSettings):
     voice_silence_ask_s: float = Field(default=20.0, ge=0, le=600)
     # §11.10: a one-to-one this long, while others have findings ready, brings one moderation question.
     voice_one_to_one_s: float = Field(default=120.0, ge=10, le=3600)
+    # §2 time box in seconds (0: by depth, 5 min quick, 15 min thorough). Dev only: the simulator's F168 script sets a
+    # short box so "We're near our time…" comes up in a few seconds. Env: VOICE_TIME_BOX_S.
+    voice_time_box_s: float = Field(default=0.0, ge=0, le=7200)
     # M7g-2a (brief item 2): a decision's team is proposed and agreed with the founder before it starts.
     conversation_agree_team: bool = True
     # During a team run the voice is silent after its opening turn, but for one "Still working on it." after this
