@@ -40,6 +40,7 @@ from app.agents.runtime import (
     AgentResult,
     AgentRunner,
     Plan,
+    _plan_decision,
     _team,
     advise,
     honest_status,
@@ -222,7 +223,7 @@ class RunContext:
     # Founder answers (3 Dec): agents a proposed team always has (the agent the founder was talking to; Market
     # Scout for a place). The founder can still take anyone off.
     include: list[str] = field(default_factory=list)
-    # F53: an exploring lookup (data and vault, all on the local model). Not a team, so never waits for approval.
+    # F53, MEETING_SPEC §9: an exploring lookup or a one-to-one question. Not a team, so never waits for approval.
     lookup: bool = False
 
 
@@ -312,6 +313,11 @@ class AgentOrchestrator:
         run = self.runs[state["run_id"]]
         started = time.perf_counter()
         the_plan = run.plan_override or await plan(state["message"], self.router, self.decisions)
+        if run.agree and run.plan_override is None and the_plan.intent != "decision":
+            # F55 (founder re-test, 4 Dec): the lane heard a decision ("Can we open dubai office?") and the team
+            # must be agreed first. The intent model may still call it "finance", which skipped the agreement and,
+            # with a local team and `cloud_only`, ran it at once. A decision to agree is planned as a decision.
+            the_plan = await _plan_decision(state["message"], self.router, "lane: a decision to agree", None)
         if the_plan.intent == "decision" and the_plan.frame is None:
             ctx = self.ctx_factory("")
             frame = await asyncio.to_thread(build_frame, state["message"], ctx, the_plan.decision_type)
@@ -331,8 +337,9 @@ class AgentOrchestrator:
                 rest = [i for i in extra if i not in first]
                 the_plan = the_plan.model_copy(update={"team": [*first, *the_plan.team, *rest]})
                 run.plan = the_plan
-        local_lookup = run.lookup and not any(i.is_cloud for i in the_plan.team)
-        needs = (self.needs_approval(the_plan.team) and not local_lookup) or agree
+        # MEETING_SPEC §9: a lookup (explore, or the owner's own one-to-one question) follows the privacy setting and
+        # never waits: the owner asked for it. The meeting's one approval is the agreement of its team.
+        needs = (self.needs_approval(the_plan.team) and not run.lookup) or agree
         self.bus.emit(
             "team.proposed",
             run.run_id,
@@ -431,6 +438,8 @@ class AgentOrchestrator:
         if run is not None:
             runner.go_local = run.go_local.setdefault(inst.id, asyncio.Event())
             runner.slow_after_s, runner.slow_min_s = self.slow_after_s, self.slow_min_s
+            # MEETING_SPEC §11.20: an agent turn inside a meeting reads the meeting record.
+            runner.meeting = str(getattr(getattr(run, "context", None), "meeting", "") or "")
         async with slots:
             return await runner.run(inst, state["message"], state.get("results", []), state["plan"].frame)
 
@@ -527,12 +536,21 @@ class AgentOrchestrator:
             # M7g-2a: the agent the founder asked for answers in its own words (its own prompt and tools, checked by
             # the Verifier like any agent's answer); the Advisor does not rewrite it.
             text = results[0].text.strip()
+            if str(getattr(run.context, "meeting", "") or ""):
+                # §11.37 (F112): inside an open meeting the answer is a turn, said in 1-3 natural sentences: never
+                # memo-style text ("Owner: You… Trade-off… First steps: 2️⃣…"), on screen or aloud.
+                from app.voice.spoken import meeting_turn  # the voice package imports the agents: kept local
+
+                text = meeting_turn(text) or text
             await run.deltas.put(text)
             run.timings["advise"] = _ms(started)
             return {"answer": text, "advisor": {"provider": results[0].provider, "model": results[0].model}}
         run.solo = None  # the agent gave no answer of its own: the Advisor's answer is said in her own voice
         exists = vault_checker(self.ctx_factory(""))
         earlier = _earlier_turns(run.context)
+        meeting = str(getattr(run.context, "meeting", "") or "")
+        if meeting:  # §11.20: the Advisor's turns inside a meeting read the meeting record too
+            earlier = f"{meeting}\n{earlier}".strip()
         async for chunk in advise(
             self.router, state["message"], state["plan"], results, claim_issues, exists, earlier=earlier
         ):
@@ -758,6 +776,8 @@ class AgentOrchestrator:
             frame = self._open_frame_with(run, memo_chosen)
         if frame is None or not frame.options:
             return frame, ""
+        if frame.settled:
+            return frame, ""  # F133: the meeting settled the leading option; a later memo never moves it
         names = {o.name for o in frame.options}
         chosen = _option_named(memo_chosen, names)
         before = self._earlier_proposal(run, frame) or frame.default_option

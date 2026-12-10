@@ -52,7 +52,8 @@ _STATUS = re.compile(
     r"^(what('s| is) the )?(status|progress)( update)?\s*\??$|^where are (we|you)( at| now)?\s*\??$|"
     r"\b(how long (will|does|is) (this|it|that)|how much longer|how far along|still (working|running)|"
     r"are you (done|finished)|is it (done|finished)|who is working|who's working|"
-    r"what are you (doing|working on)|what's happening|which agents)\b",
+    r"what are you (doing|working on)|what's happening|which agents|"
+    r"how('s| is) (it|everything|the meeting) going|how are (we|things) (doing|going))\b",
     re.I,
 )
 # Seen live: "also make it a two person team" was queued as a new question. A change to the running request may
@@ -230,7 +231,7 @@ _TALK_TO = re.compile(
     _LEAD_IN + r"(?:(?:actually|well|sorry)[,\s]+)?"
     r"(?:i(?:'d| would)?\s+(?:just\s+|really\s+|now\s+)?(?:want|like|need)\s+to|i(?:'d| would) like to|can i|could i|"
     r"may i|let me|i want to|i wanna|put me through to|bring me|give me)\s+(?:just\s+|now\s+|quickly\s+)?"
-    r"(?:speak|talk|have a word|chat|a word)\s+(?:to|with)\s+(?:just\s+)?(?:the\s+|our\s+|my\s+|your\s+)?"
+    r"(?:speak|talk|have a word|chat|a word)\s+(?:to|with)\s+(?:just\s+)?(?:the\s+|our\s+|my\s+|your\s+|an?\s+)?"
     r"(?P<who>[^.!?]+?)[\s.!?]*$",
     re.I,
 )
@@ -251,6 +252,30 @@ _THINKING = re.compile(
     r"expand|enter|buy|build|start|close|move|increase|lower|invest|sign|acquire|outsource|relocate)\b.+?)[\s.!?]*$",
     re.I,
 )
+
+
+# §11.16 (F80): "Let me ask Market Scout about rents", "Can I ask the Librarian …": the words after the verb, whose
+# first few words name the agent (resolved by the conversation manager) and the rest is the question for it.
+_ASK_ONE = re.compile(
+    _LEAD_IN + r"(?:(?:actually|well|sorry|ok(?:ay)?)[,\s]+)?"
+    r"(?:let me|can i|could i|may i|i(?:'d| would) like to|i want to|i wanna|i need to)\s+(?:just\s+|quickly\s+)?"
+    r"(?:ask|hear from|turn to|go to|bring in)\s+(?P<rest>.+)$",
+    re.I,
+)
+# "Market Scout, what about rents?" / "Devil's Advocate: …": an agent addressed by name.
+_ADDRESS = re.compile(r"^(?:(?:hey|ok(?:ay)?|so|and|now)[,\s]+)?(?P<who>[^,:;.!?]{3,40})\s*[,:;]\s*(?P<rest>.*)$")
+
+
+def ask_words(text: str) -> str | None:
+    """ "Let me ask Market Scout about rents" -> "Market Scout about rents". None: not that form."""
+    match = _ASK_ONE.match(text.strip().replace("\u2019", "'"))
+    return match["rest"].strip() if match else None
+
+
+def addressed(text: str) -> tuple[str, str] | None:
+    """ "Market Scout, what about rents?" -> ("Market Scout", "what about rents?"). None: not that form."""
+    match = _ADDRESS.match(text.strip().replace("\u2019", "'"))
+    return (match["who"].strip(), match["rest"].strip()) if match else None
 
 
 def talk_target(text: str) -> str | None:

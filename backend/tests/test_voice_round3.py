@@ -330,7 +330,7 @@ async def test_a_team_run_is_one_opening_turn_then_silence_then_findings_outcome
     assert says[1] == (
         "conversation",
         "I've put together a team of five: the Financial Analyst, Librarian, Market Scout, Regulatory and Tax and a "
-        "Devil's Advocate. They're looking at the Dubai office from different angles so the decision holds up.",
+        "Devil's Advocate. They're looking at opening a Dubai office from different angles so the decision holds up.",
     )
     # Nothing else from the lane: no line per agent or stage, no Verifier line, no assumption question.
     assert [lane_ for lane_, _ in says[2:]] == ["answer"] * (len(says) - 2)

@@ -42,12 +42,29 @@ def _http_error(provider: str, exc: Exception, secret: str = "") -> LLMError:
         if secret:
             detail = detail.replace(secret, "***")
         if status in (401, 403, 408, 429) or status >= 500:
-            return LLMUnavailable(f"{provider} unavailable (HTTP {status}): {detail}", status=status, detail=detail)
+            return LLMUnavailable(
+                f"{provider} unavailable (HTTP {status}): {detail}",
+                status=status,
+                detail=detail,
+                retry_after=_retry_after(exc.response.headers),
+            )
         return LLMError(f"{provider} rejected the request (HTTP {status}): {detail}", status=status, detail=detail)
     if isinstance(exc, httpx.HTTPError):
         text = str(exc).replace(secret, "***") if secret else str(exc)
         return LLMUnavailable(f"{provider} not reachable ({type(exc).__name__}: {text})", network=True)
     return LLMError(f"{provider} returned an unreadable response ({type(exc).__name__}: {exc})")
+
+
+def _retry_after(headers: httpx.Headers) -> float | None:
+    """M7h-lite item 4: when the provider's limit resets (Retry-After, or the x-ratelimit-reset-* hints)."""
+    from app.llm.model_list import reset_seconds
+
+    for name in ("retry-after", "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens", "x-ratelimit-reset"):
+        value = headers.get(name)
+        seconds = reset_seconds(value) if value else None
+        if seconds is not None:
+            return seconds
+    return None
 
 
 def _system_text(messages: list[Message]) -> str:
@@ -199,6 +216,10 @@ class AnthropicAPIProvider(LLMProvider):
         return WebAnswer(text=completion.text, sources=list(sources.values()), completion=completion)
 
 
+# F171: Google's documented thought signature for a function call the model did not produce itself (Gemini 3).
+UNSIGNED_CALL = "skip_thought_signature_validator"
+
+
 class GeminiProvider(LLMProvider):
     """Google Gemini `generateContent` over REST: an AI Studio key, or a Vertex AI key (express mode)."""
 
@@ -240,10 +261,17 @@ class GeminiProvider(LLMProvider):
                     out.append({"role": "user", "parts": [part]})
             elif m.role == "assistant":
                 parts: list[dict[str, Any]] = [{"text": m.content}] if m.content else []
-                for c in m.tool_calls:
+                signed = any(c.signature for c in m.tool_calls)
+                for i, c in enumerate(m.tool_calls):
                     call: dict[str, Any] = {"functionCall": {"name": c.name, "args": c.arguments}}
                     if c.signature:
                         call["thoughtSignature"] = c.signature  # Gemini 3 refuses a replayed call without it
+                    elif i == 0 and not signed:
+                        # F171 (fix round 10): a call Gemini did not make (one the app ran before the model's first
+                        # turn, or one another model made before a switch) has no signature of its own. Gemini 3 then
+                        # refuses the whole request ("Function call is missing a thought_signature"); Google's
+                        # documented value for such calls lets it through. Gemini's own calls keep their own.
+                        call["thoughtSignature"] = UNSIGNED_CALL
                     parts.append(call)
                 out.append({"role": "model", "parts": parts or [{"text": ""}]})
             else:

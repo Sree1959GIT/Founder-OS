@@ -58,7 +58,7 @@ def lane(finance: Any, *, agree_team: bool = True, provider: Any = None) -> Conv
         approval_policy="never",
         approval_timeout_s=5,
     )
-    return ConversationManager(orch, agree_team=agree_team)
+    return ConversationManager(orch, agree_team=agree_team, offer_deeper=False)  # the proposal step itself
 
 
 def lines(manager: ConversationManager, session_id: str, kind: str | None = None) -> list[dict[str, Any]]:
@@ -199,7 +199,7 @@ async def test_explore_then_decide_then_agree_the_team(finance: Any) -> None:
     assert not [e for e in manager.bus.history(decide.run_id) if e.type == "agent.spawned"]
 
     agreed = await manager.turn("s", "Just the Financial Analyst")
-    assert agreed.reply == "Just the Financial Analyst, then. Let's take this to the boardroom."
+    assert agreed.reply == "Just the Financial Analyst, then. Let's go to the boardroom."
     assert agreed.go_to == "boardroom"
     await finished(manager, decide.run_id)
     assert run.plan is not None and [i.type for i in run.plan.team] == ["financial_analyst"]  # the founder's choice
@@ -318,12 +318,14 @@ async def test_f52_the_voice_says_no_team_while_exploring(finance: Any) -> None:
         await session.close()
 
 
-async def test_f52_explore_runs_locally_and_never_waits_for_approval(finance: Any) -> None:
+async def test_f52_explore_never_waits_for_approval(finance: Any) -> None:
+    """MEETING_SPEC §9 replaces "explore runs locally": the lookup follows the privacy setting (here only the local
+    model exists) and never waits for an approval."""
     manager = lane(finance)
     manager.orchestrator.approval_policy = "always"  # the founder's PC: cloud_only with a verified key, or always
     explore = await manager.turn("s", "What's the situation in Dubai?")
     run = manager.orchestrator.runs[explore.run_id or ""]
-    assert all(i.local_only and not i.is_cloud for i in run.plan_override.team)  # type: ignore[union-attr]
+    assert run.lookup and not any(i.local_only for i in run.plan_override.team)  # type: ignore[union-attr]
     result = await finished(manager, explore.run_id)
     assert result.status == "done"
 
@@ -340,7 +342,7 @@ async def test_f53_just_the_financial_analyst_typed(finance: Any, before_it_ends
     assert decide.started_run and decide.queue_id is None  # never queued behind the lookup
     await proposed(manager, "s")
     agreed = await manager.turn("s", "Just the Financial Analyst")
-    assert agreed.reply == "Just the Financial Analyst, then. Let's take this to the boardroom."
+    assert agreed.reply == "Just the Financial Analyst, then. Let's go to the boardroom."
     assert agreed.go_to == "boardroom"
     result = await finished(manager, decide.run_id)
     run = manager.orchestrator.runs[decide.run_id or ""]
@@ -354,6 +356,7 @@ async def test_f53_just_the_financial_analyst_spoken(finance: Any) -> None:
     script = ["What's the situation in Dubai?", "I'm thinking of a small office", "Just the Financial Analyst."]
     session, wire, _, _, manager = make(finance, script, mode="duplex", intros=True, approval_policy="always")
     manager.agree_team = True  # as in the app (CONVERSATION_AGREE_TEAM defaults to true)
+    manager.offer_deeper = False  # the proposal step itself
     await session.start()
     try:
         await stream(session, wav_bytes("dubai"))
@@ -361,7 +364,7 @@ async def test_f53_just_the_financial_analyst_spoken(finance: Any) -> None:
         await stream(session, wav_bytes("dubai"))
         await wait_for(lambda: any(m["text"].endswith("Anyone else, or fewer?") for m in wire.of("say")), 15)
         await stream(session, wav_bytes("dubai"))
-        agreed = "Just the Financial Analyst, then. Let's take this to the boardroom."
+        agreed = "Just the Financial Analyst, then. Let's go to the boardroom."
         await wait_for(lambda: agreed in [m["text"] for m in wire.of("say")], 15)
         outcome = wire.of("turn")[-1]["outcome"]
         assert outcome["go_to"] == "boardroom"
@@ -389,7 +392,7 @@ async def test_f53_a_queued_decision_is_agreed_when_it_comes_up(finance: Any) ->
     line = (await proposed(manager, "s"))["text"]
     assert line.endswith("Anyone else, or fewer?")
     agreed = await manager.turn("s", "Just the Financial Analyst")
-    assert agreed.reply == "Just the Financial Analyst, then. Let's take this to the boardroom."
+    assert agreed.reply == "Just the Financial Analyst, then. Let's go to the boardroom."
 
 
 async def test_a_decision_while_talking_to_one_keeps_that_agent_in_the_team(finance: Any) -> None:
@@ -405,7 +408,7 @@ async def test_a_decision_while_talking_to_one_keeps_that_agent_in_the_team(fina
     team = [i.type for i in run.plan.team]  # type: ignore[union-attr]
     assert team[0] == "financial_analyst" and "market_scout" in team
     no = await manager.turn("s", "No.")
-    assert no.reply == "Just the Financial Analyst, then. Let's take this to the boardroom."
+    assert no.reply == "Just the Financial Analyst, then. Let's go to the boardroom."
     await finished(manager, decide.run_id)
     assert [i.type for i in run.plan.team] == ["financial_analyst"]  # type: ignore[union-attr]
 

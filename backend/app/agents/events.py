@@ -34,6 +34,7 @@ EventType = Literal[
     "run.progress",
     "agent.rerun",
     "turn.classified",
+    "turn.understood",  # MEETING_SPEC §12.1: what the understanding step made of an owner turn
     "narration",
     "amendment.offered",
     "queue.added",

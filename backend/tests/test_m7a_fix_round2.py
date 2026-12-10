@@ -189,10 +189,11 @@ def test_f6_top_bar_cloud_section_and_default_show_the_verified_model(client: Te
     assert _test(client, api_key=AQ_KEY)["ok"] is True
     cloud = next(d for d in client.get("/api/health").json()["dependencies"] if d["name"] == "cloud")
     assert cloud["state"] == "ok" and cloud["info"]["cloud_usable"] is True
-    assert cloud["info"]["ai_model"]["text"] == "Gemini · gemini-3.8-flash (from AI model)"
-    assert "Gemini · gemini-3.8-flash (from AI model)" in cloud["detail"]
+    # M7h-lite (F142): the saved key is row 1 of the list of models, and the list names it.
+    assert cloud["info"]["ai_model"]["text"] == "Gemini · gemini-3.8-flash"
+    assert "Gemini · gemini-3.8-flash" in cloud["detail"]
     view = client.get("/api/settings").json()
-    assert view["ai_model"]["text"] == "Gemini · gemini-3.8-flash (from AI model)" and view["cloud_usable"] is True
+    assert view["ai_model"]["text"] == "Gemini · gemini-3.8-flash" and view["cloud_usable"] is True
     assert client.post("/api/settings/ai-model/use-local").status_code == 200
     assert client.get("/api/settings").json()["ai_model"] is None
 
@@ -388,11 +389,21 @@ def test_f12_the_advisor_says_the_cost_at_the_end_in_the_member_currency(client:
     spend = SpendReport(usd=0.012, cloud_calls={"Gemini": 4}, local_parts=True)
     orchestrator.runs["run_cost"] = SimpleNamespace(result=SimpleNamespace(agents=[object()], spend=spend))
     session = manager.session()
-    manager._spend(session, "run_cost")
-    said = [e for e in manager.bus.history() if e.type == "spend"]
-    assert said[-1].data["text"] == "This decision cost about ₹1: Gemini 4 calls; Qwen parts free."
-    assert said[-1].data["spoken"] is True and said[-1].data["usd"] == 0.012
-    assert session.narration == [] or "cost" not in session.narration[-1]  # the "ready" line stays the last one
+    spec11 = manager.spec11
+    try:
+        manager.spec11 = False  # before MEETING_SPEC §11.38: the cost was said after the answer
+        manager._spend(session, "run_cost")
+        said = [e for e in manager.bus.history() if e.type == "spend"]
+        assert said[-1].data["text"] == "This decision cost about ₹1: Gemini 4 calls; Qwen parts free."
+        assert said[-1].data["spoken"] is True and said[-1].data["usd"] == 0.012
+        assert session.narration == [] or "cost" not in session.narration[-1]  # the "ready" line stays the last one
+        # §11.38 (F113): never "This decision cost about ₹…" after each answer, spoken or in the conversation.
+        manager.spec11 = True
+        manager._spend(session, "run_cost")
+        said = [e for e in manager.bus.history() if e.type == "spend"]
+        assert said[-1].data["spoken"] is False and said[-1].data["chatter"] is True
+    finally:
+        manager.spec11 = spec11
 
 
 def test_f12_the_memo_says_what_the_decision_cost(client: TestClient) -> None:

@@ -55,6 +55,20 @@ async def quiet(session_id: str, body: QuietRequest, manager: ManagerDep) -> dic
     return {"session_id": session_id, "quiet": manager.set_quiet(session_id, body.quiet).quiet}
 
 
+@router.post("/conversation/{session_id}/left")
+async def left(session_id: str, manager: ManagerDep) -> TurnOutcome | None:
+    """MEETING_SPEC §11.19: the owner left the boardroom. During "memo or keep open?" the meeting is kept open quietly;
+    otherwise nothing changes (null)."""
+    return manager.left_meeting(session_id)
+
+
+@router.post("/conversation/{session_id}/drop/{run_id}")
+async def drop_decision(session_id: str, run_id: str, manager: ManagerDep) -> dict[str, Any]:
+    """MEETING_SPEC §11.46: "Drop it" on Home's open-decision card, confirmed: the decision is kept in its record,
+    marked dropped, and no longer offered."""
+    return {"session_id": session_id, "run_id": run_id, "dropped": manager.drop_decision(session_id, run_id)}
+
+
 @router.post("/conversation/{session_id}/amendments/{amendment_id}")
 async def answer_amendment(
     session_id: str, amendment_id: str, body: AnswerRequest, manager: ManagerDep

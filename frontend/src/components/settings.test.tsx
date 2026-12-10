@@ -22,6 +22,15 @@ const base: SettingsView = {
 
 const putSettings = vi.fn(async (update: Partial<SettingsView>) => ({ ...base, ...update }));
 vi.mock("@/lib/api", () => ({
+  fetchModelList: vi.fn(async () => ({
+    rows: [],
+    local: { provider: "Local", model: "qwen3:8b", title: "Qwen on our server", status: "ready", status_text: "Ready" },
+    mode: "fallback",
+    local_only: true,
+    secret_ready: true,
+    secret_problem: null,
+    providers: [],
+  })),
   // M7g-1: Settings → You and Look & voice.
   fetchProfile: vi.fn(async () => ({ first_name: "", say_as: "", spoken: "", asked: false, introduced: [] })),
   fetchVoices: vi.fn(async () => ({ voices: [] })),

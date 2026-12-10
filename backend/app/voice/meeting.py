@@ -18,7 +18,7 @@ from app.voice.cast import Cast, load_cast
 
 ASK_NAME = "What should I call you?"
 ASK_SAY_AS = "Sorry. How do you say it?"
-GOT_IT = "Got it."
+GOT_IT = "Okay, thanks."  # F162 (fix round 9): no line opens with "Got it"
 RESUME = "As I was saying, "
 JOIN_WAIT_S = 8.0  # Join in with nothing said: the speaker carries on after this long
 HUSHED_NOTE = "Speech stopped. The team keeps working. Say “stop the team” to stop the work."
@@ -27,6 +27,12 @@ HUSHED_NOTE = "Speech stopped. The team keeps working. Say “stop the team” t
 JOIN_IN = re.compile(
     r"^(excuse me|one moment|one sec(ond)?|i have a point|i've got a point|can i add something|may i add something|"
     r"can i say something|can i jump in|i'd like to add something)\b[\s.!,?]*(please)?[\s.!?]*$",
+    re.I,
+)
+# §11.35 (F110): the owner raises a hand. The speaker finishes the line first (Join in interrupts at once).
+HAND_UP = re.compile(
+    r"^(i want to speak|i'd like to speak|i would like to speak|i have a question|i've got a question|"
+    r"can i say something|may i say something|can i ask something|can i ask a question)\b[\s.!,?]*(please)?[\s.!?]*$",
     re.I,
 )
 # Speech only, never the work (brief item 5).
@@ -41,10 +47,21 @@ STOP_WORK = re.compile(
     re.I,
 )
 MEET_TEAM = re.compile(
-    r"^(yes,?\s+)?(i'd like to\s+|let me\s+|let's\s+)?(meet|introduce|introduce me to)\s+(the|my|your)\s+team"
+    r"^(yes,?\s+)?(i'd like to\s+|let me\s+|let's\s+|please\s+)?(meet|introduce|introduce me to)\s+(the|my|your)\s+"
+    r"(whole\s+|entire\s+)?team"
     r"(\s+again)?[\s.!,]*(please)?[\s.!]*$",
     re.I,
 )
+# M7g-2b (F47): after Skip intro, the agents not yet introduced.
+INTRO_REST = re.compile(
+    r"^(please\s+)?(introduce|continue with|carry on with|go on with|finish)\s+(the\s+)?"
+    r"(rest(\s+of\s+(the|my|your)\s+team)?|other(s| advisors| agents)|remaining( advisors| agents)?|intro(duction)?s)"
+    r"[\s.!,]*(please)?[\s.!]*$|^continue the intro(duction)?s[\s.!,]*(please)?[\s.!]*$",
+    re.I,
+)
+# M7g-2b (F49): the answers to "Shall I finish the summary, or move on?".
+FINISH = re.compile(r"^(yes|yeah|finish( it| the summary)?( please)?|go on|carry on|continue|please do)\b", re.I)
+MOVE_ON = re.compile(r"^(no|nope|move on|let's move on|skip it|leave it|never mind)\b", re.I)
 _YES = re.compile(r"^(yes|yeah|yep|yup|right|correct|that's right|perfect|spot on|exactly|you did)\b", re.I)
 _NO = re.compile(r"^(no|nope|nah|not quite|wrong|not really)\b", re.I)
 _NAME_LEAD = re.compile(
@@ -89,6 +106,11 @@ def opening(profile: Profile, hour: int, place: str = "home") -> Line:
         f"Good {part_of_day(hour)}, {{name}}. Would you like to meet the team, or shall we get started on a decision?",
         profile,
     )
+
+
+def hand_ack(profile: Profile) -> Line:
+    """§11.35: the Advisor gives the owner's raised hand the floor, ahead of any agent's hand."""
+    return named("{name}, you have your hand up. Go ahead.", profile)
 
 
 def join_ack(profile: Profile) -> Line:

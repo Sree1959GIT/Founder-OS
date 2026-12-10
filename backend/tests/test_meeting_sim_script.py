@@ -1,0 +1,169 @@
+"""`scripts/meeting_sim.py` (MEETING_SPEC §11.24): the counts in its report. The end-to-end run against the real
+backend with fake models is a CI step (`python scripts/meeting_sim.py --fake --strict`)."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def sim() -> Any:  # the script, loaded as a module
+    spec = importlib.util.spec_from_file_location("meeting_sim", ROOT / "scripts" / "meeting_sim.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["meeting_sim"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_report_counts_loops_filler_and_new_runs_in_a_meeting(tmp_path: Path) -> None:
+    m = sim()
+    meeting = m.Meeting("dubai_5dec", 1)
+    lines = [
+        ("advisor", "Our objective: Should we open an office in Dubai? Let's hear from each of you."),
+        ("advisor", "Sure, I'll hand over to Devil's Advocate."),
+        ("devils_advocate", "The office costs more than planned because rents keep rising."),
+        ("devils_advocate", "The office costs more than planned because rents keep rising."),  # twice in a row
+        ("advisor", "Sure, I'll hand over to Devil's Advocate."),  # asked again: not a loop
+        ("advisor", "So the question is whether to hire. Want a deeper look? I can have the team work on it."),
+        ("advisor", "The answer is ready. Want me to go on?"),
+        ("advisor", "Thank you, everyone."),
+        ("advisor", "Team: Market Scout."),  # after the meeting closed: not inside it
+    ]
+    for n, (who, text) in enumerate(lines):
+        meeting.heard.append(m.Heard(float(n), who, text, float(n), float(n)))
+    meeting.meeting_open.append((0, 7))
+    assert meeting.loops() == ["twice in a row: The office costs more than planned because rents keep rising."]
+    assert meeting.filler() == ["The answer is ready. Want me to go on?"]
+    assert len(meeting.new_runs()) == 1 and "deeper look" in meeting.new_runs()[0]
+    assert meeting.after_close() == ["advisor: Team: Market Scout."]  # §11.43: nothing after "Thank you, everyone."
+    assert meeting.caveats() == []  # a whole line again is a loop, not a repeated caveat
+    text, failures = m.report([meeting], "test", tmp_path)
+    assert "| 1 | dubai_5dec | 0 | 1 | 0 | 1 | 1 | 0 | 0 | 0 | 1 |" in text and failures == 4
+    assert "Totals: turn errors 0, recoveries 0, loops 1" in text
+
+
+def test_the_report_fails_on_a_recovered_turn_and_on_errors_in_the_backend_log(tmp_path: Path) -> None:
+    """F117/F118: a turn that failed inside the backend fails --strict, even when the Advisor recovered it."""
+    m = sim()
+    meeting = m.Meeting("dubai_5dec", 1)
+    meeting.heard.append(m.Heard(0.0, "advisor", "Sorry, I lost my thread for a moment. Could you say that again?", 0))
+    log = tmp_path / "backend.log"
+    failed = "07:01 | WARNING | The memory layer failed; the turn goes on without it: 'str'"
+    log.write_text(f"{failed}\nok\n", encoding="utf-8")
+    text, failures = m.report([meeting], "test", tmp_path, m.log_errors(log))
+    assert failures == 2 and "turn errors 1, recoveries 1" in text and "backend log: 07:01" in text
+
+
+def test_the_fake_simulator_seeds_a_record_written_by_the_current_code(tmp_path: Path) -> None:
+    import json
+
+    folder = sim().seed_records(tmp_path)
+    (record,) = folder.glob("*.json")
+    data = json.loads(record.read_text(encoding="utf-8"))
+    assert data["options"] and all(isinstance(o, str) for o in data["options"])  # the shape that crashed F117
+
+
+def test_the_scripts_use_the_founders_phrases() -> None:
+    m = sim()
+    said = [s.say for s in m.SCRIPTS["dubai_5dec"]]
+    assert said[:4] == [  # §11.31: she explores and confirms the intent before the deeper look
+        "Should we open an office in Dubai?",
+        "Our clients there keep asking for local support",
+        "We'd want it running before March",
+        "Yes, that's it",
+    ]
+    assert said[7:12] == [
+        "I want to speak to Devil's Advocate",
+        "Repeat what you said",
+        "I want to speak to the Financial Analyst",
+        "I want to hire five people in Dubai",
+        "Devil's Advocate, your take?",
+    ]
+    assert m.main(["--list"]) == 0
+
+
+def test_the_6_dec_messy_script_and_the_simulators_own_workspace(capsys: Any) -> None:
+    m = sim()
+    said = [s.say for s in m.SCRIPTS["messy_6dec"]]
+    for phrase in (
+        "You didn't take me to the boardroom",
+        "speed to Prioritiser",
+        "Can I restart the meeting?",
+        "Bring back the same team",
+    ):
+        assert phrase in said
+    assert any(s.then for s in m.SCRIPTS["messy_6dec"])  # two sentences with a short pause
+    assert m.WORKSPACE != "default"
+    with pytest.raises(SystemExit):  # --url would write into that backend's workspace (the founder's vault, 6 Dec)
+        m.main(["--url", "http://127.0.0.1:9", "--fake"])
+    assert "use-its-workspace" in capsys.readouterr().err
+
+
+def test_an_acknowledgement_is_not_the_answer() -> None:
+    m = sim()
+    assert not m.answers(m.Heard(0.0, "prioritiser", "Let me look at that…", 0.0), "prioritiser")
+    assert m.answers(m.Heard(0.0, "prioritiser", "Start with hiring.", 0.0), "prioritiser")
+    assert not m.answers(m.Heard(0.0, "advisor", "Start with hiring.", 0.0), "prioritiser")
+
+
+def test_the_6_dec_afternoon_script_covers_the_floor_items() -> None:
+    m = sim()
+    said = [s.say for s in m.SCRIPTS["floor_6dec_pm"]]
+    for phrase in (
+        "Can I get response from Financial Analyst?",  # §11.32
+        "Can I have Devil's Advocate comment on that?",  # §11.32
+        "I want Financial Analyst to answer my question",  # §11.32
+        "I want to speak to the Prioritiser",  # §11.36
+        "I'm thinking of hiring three people for my support team in Dubai",  # §11.37
+        "Can I get the Perspective Lens for this meeting?",  # §11.40
+        "I have a question",  # §11.35
+    ):
+        assert phrase in said
+    assert "That's one for" in m.FILLER and "is waiting for a cloud model" in m.FILLER  # §11.37, §11.38
+
+
+def test_an_agenda_line_heard_after_the_close_counts_even_if_it_arrived_first() -> None:
+    """§11.43 (F125, 7 Dec): "Our objective: …" queued before "Close the meeting" but heard after the closing began."""
+    m = sim()
+    meeting = m.Meeting("f125_close_restart", 1)
+    lines = [
+        (2.0, "advisor", "Our objective: What should we decide about the hiring plan?"),
+        (1.0, "advisor", "Thanks, let's close. Shall I write the memo, or keep this meeting open?"),
+        (4.0, "advisor", "Writing the memo. Thank you, everyone."),
+    ]
+    for at, who, text in lines:
+        meeting.heard.append(m.Heard(at, who, text, at + 0.5, at))
+    meeting.turns = [(0.5, "Close the meeting"), (3.5, "Write the memo")]
+    meeting.heard[0].got = 1.5  # sent after the closing began
+    assert meeting.after_close() == ["advisor: Our objective: What should we decide about the hiring plan?"]
+    # sent after the close but flushed by the client before it was heard (7 Dec, old code): still counted
+    late = m.Heard(5.0, "advisor", "Do you agree with the findings, or should we look into something?", 5.5, 0.9)
+    late.cut, late.cut_at = True, 3.5  # queued before the close, flushed only by the next owner turn
+    meeting.heard.append(late)
+    assert len(meeting.after_close()) == 2
+    late.cut_at = 1.1  # flushed by the close itself: not counted
+    assert len(meeting.after_close()) == 1
+
+
+def test_a_reply_with_the_same_timestamp_as_the_owner_turn_is_the_reply() -> None:
+    """Windows CI: `time.monotonic` ticks every ~15.6 ms there, so an instant reply ("Sure, I'm back.") could carry
+    the owner turn's own timestamp. It is the reply, not "the line being heard", and the agenda after it is fine."""
+    m = sim()
+    meeting = m.Meeting("messy_6dec", 1)
+    lines = [
+        (1.0, 1.0, "advisor", "Our objective: Should we open an office in Dubai before March?"),
+        (10.0, 10.0, "advisor", "Sure, I'm back. What shall we look at?"),
+        (10.0, 12.0, "advisor", "Financial Analyst, what do we know?"),
+    ]
+    for got, at, who, text in lines:
+        meeting.heard.append(m.Heard(at, who, text, at + 1.5, got))
+    meeting.turns = [(0.5, "Good to go"), (10.0, "Back to the Advisor")]
+    assert meeting.not_first() == []
+    assert m.Meeting("x", 1).now() >= 0.0  # the simulator's own clock is the high-resolution one

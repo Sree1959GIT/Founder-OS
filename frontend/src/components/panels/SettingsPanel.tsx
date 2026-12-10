@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ErrorNote, Pill, Section } from "@/components/common";
 import { HealthBadge } from "@/components/HealthBadge";
 import { useHealth } from "@/hooks/useHealth";
-import { AIModelCard } from "@/components/panels/AIModelCard";
+import { ModelListCard } from "@/components/panels/ModelListCard";
 import { AgentVoices, YouCard } from "@/components/panels/YouCard";
 import { Button } from "@/components/ui/button";
 import { leaveTo, setNavigationGuard } from "@/hooks/useRoute";
@@ -101,7 +101,6 @@ export function SettingsPanel() {
   const [error, setError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState(false);
   const [leaving, setLeaving] = useState<string | null>(null);
-  const [redetect, setRedetect] = useState(0);
 
   useEffect(() => {
     fetchSettings()
@@ -179,7 +178,6 @@ export function SettingsPanel() {
   const discard = () => {
     setView(saved);
     setSavedNote(false);
-    setRedetect((n) => n + 1); // founder F5: the AI model card reads the key's shape again
   };
 
   if (!view) {
@@ -267,7 +265,8 @@ export function SettingsPanel() {
 
       <YouCard />
 
-      <AIModelCard onChanged={refreshCloud} redetect={redetect} />
+      {/* M7h-lite (founder, 8 Dec): the list of models, tried in order, Local last */}
+      <ModelListCard onChanged={refreshCloud} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Section title="Cloud">

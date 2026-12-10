@@ -47,3 +47,14 @@ describe("F17: one waiting line per agent, updated in place", () => {
     expect(lines).toEqual(["People & Ops is waiting for a cloud model.", "Market Scout is done."]);
   });
 });
+
+describe("§11.38: status chatter stays out of the conversation", () => {
+  it("adds no turn for a lane line marked as chatter", () => {
+    let state = reducer(initialState, { type: "session", id: "s1" });
+    state = reducer(state, { type: "event", event: event("narration", { text: "Team: Market Scout, Financial Analyst.", chatter: true }) });
+    state = reducer(state, { type: "event", event: event("spend", { text: "This decision cost about ₹2.", chatter: true }) });
+    state = reducer(state, { type: "event", event: event("narration", { text: "Prioritiser here." }) });
+    const lines = state.turns.map((t) => (t.role === "lane" ? t.text : ""));
+    expect(lines).toEqual(["Prioritiser here."]);
+  });
+});

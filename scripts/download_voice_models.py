@@ -1,6 +1,6 @@
 """Download the voice models (M5) into <DATA_DIR>/models, once. Re-running skips files already there.
 
-    python scripts/download_voice_models.py                 Whisper small.en + base.en, Kokoro and voices
+    python scripts/download_voice_models.py                 Whisper medium.en + small.en + base.en, Kokoro and voices
     python scripts/download_voice_models.py --kokoro-int8   also the 8-bit Kokoro model (88 MB, from GitHub)
 
 Sources: Whisper as CTranslate2 conversions from Hugging Face (Systran/faster-whisper-*, MIT), Kokoro-82M ONNX from the
@@ -77,7 +77,8 @@ def main() -> int:
     except ImportError:
         print('  faster-whisper is not installed: pip install -e "backend[voice]"')
         return 1
-    sizes = [s for s in (args.whisper or f"{settings.voice_stt_model},{settings.voice_stt_cpu_model}").split(",") if s]
+    default = f"{settings.voice_stt_larger_model},{settings.voice_stt_model},{settings.voice_stt_cpu_model}"
+    sizes = [s for s in (args.whisper or default).split(",") if s]  # §11.33: the larger model is tried when it fits
     for size in dict.fromkeys(sizes):
         path = download_model(size, cache_dir=str(models / "whisper"))
         print(f"  have {size} at {path}")

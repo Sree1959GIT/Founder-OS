@@ -683,12 +683,12 @@ def test_pick_models_prefers_stable_and_newest_within_a_family() -> None:
         m.id
         for m in pick_models([ModelInfo(id=i) for i in ids], Settings(_env_file=None).ai_model_preferences["gemini"])
     ]
-    assert ranked == [
+    assert ranked == [  # F143 (9 Dec): previews are no longer a preferred family, so they rank last
         "gemini-3.8-flash",
         "gemini-2.5-flash",
-        "gemini-4.0-flash-preview-11-2026",
         "gemini-3.8-pro",
         "gemini-x",
+        "gemini-4.0-flash-preview-11-2026",
     ]
     only_preview = pick_models([ModelInfo(id="gemini-4.0-flash-preview-11-2026")], ["gemini-*-flash"])
     assert [m.id for m in only_preview] == ["gemini-4.0-flash-preview-11-2026"]  # used when it is all the key has

@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     ollama_warmup: bool = True
     # ollama: the local provider is OLLAMA_CHAT_MODEL. fake: scripted offline replies (tests, demos without Ollama).
     llm_provider: Literal["ollama", "fake"] = "ollama"
+    # The meeting simulator only: what the fake model answers to a free-text call (default "OK.").
+    llm_fake_text: str = ""
+    # The meeting simulator only (F141): the JSON the fake model gives the understanding step (default: none).
+    llm_fake_intent: str = ""
     llm_timeout_s: float = Field(default=180.0, gt=0, le=1800)
 
     # Agents (M3a)
@@ -139,7 +143,7 @@ class Settings(BaseSettings):
     ai_model_preferences: dict[str, list[str]] = Field(
         default_factory=lambda: {
             "claude": ["claude-sonnet-*", "claude-haiku-*", "claude-opus-*"],
-            "gemini": ["gemini-*-flash", "gemini-*-flash-preview*", "gemini-*-pro", "gemini-*-flash-lite*"],
+            "gemini": ["gemini-*-flash", "gemini-*-pro", "gemini-*-flash-lite*"],
             "openai": ["gpt-*-mini", "gpt-*"],
             "openrouter": ["google/gemini-*-flash", "anthropic/claude-sonnet-*", "openai/gpt-*-mini"],
             "groq": ["openai/gpt-oss-120b", "llama-*-versatile", "qwen/*", "meta-llama/*"],
@@ -157,6 +161,8 @@ class Settings(BaseSettings):
     # Founder F7: a provider that is busy (HTTP 503) or rate limited (429) during Test key is asked again this many
     # times, with a short back-off, inside the test's time limit.
     ai_model_busy_retries: int = Field(default=2, ge=0, le=5)
+    # F140: how often a model saved while its provider was busy is tested again (seconds).
+    ai_model_recheck_s: float = Field(default=60.0, gt=0, le=3600)
     # Founder F8: a cloud agent still waiting after this many seconds (or twice its usual time, whichever is first, but
     # never under CLOUD_SLOW_MIN_S) is named by the Advisor, who offers to continue on Qwen. 0 turns the offer off.
     cloud_slow_after_s: float = Field(default=45.0, ge=0, le=3600)
@@ -184,6 +190,10 @@ class Settings(BaseSettings):
     voice_stt: Literal["faster_whisper", "fake"] = "faster_whisper"
     voice_stt_model: str = "small.en"
     voice_stt_cpu_model: str = "base.en"
+    # MEETING_SPEC §11.33 (F108): the next larger Whisper model, tried first on the GPU when it fits (enough free video
+    # memory beside Ollama); small.en stays the fallback. Empty: never try it.
+    voice_stt_larger_model: str = "medium.en"
+    voice_stt_larger_min_free_gb: float = Field(default=2.5, ge=0)
     voice_stt_device: Literal["auto", "cuda", "cpu"] = "auto"
     voice_stt_compute_type: str = "auto"
     # kokoro: Kokoro-82M ONNX on CPU (leaves the shared GPU to qwen3:8b and Whisper). fake: tests.
@@ -197,7 +207,7 @@ class Settings(BaseSettings):
     # silero: Silero VAD v6 (ONNX, bundled with faster-whisper). energy: an RMS threshold (fallback, tests).
     voice_vad: Literal["silero", "energy"] = "silero"
     voice_vad_threshold: float = Field(default=0.5, gt=0, lt=1)
-    voice_end_silence_ms: int = Field(default=400, ge=100, le=3000)
+    voice_end_silence_ms: int = Field(default=1200, ge=100, le=3000)
     voice_barge_in_ms: int = Field(default=1000, ge=100, le=5000)
     voice_partial_interval_ms: int = Field(default=0, ge=0, le=5000)
     # While FounderOS speaks, sound below this share of the founder's own speech level is its own echo (0: off).
@@ -206,10 +216,43 @@ class Settings(BaseSettings):
     voice_stt_vocabulary: bool = True
     # A spoken turn Whisper is less sure of than this (0 to 1) is read back before it is acted on. 0: never ask.
     voice_confirm_below: float = Field(default=0.45, ge=0, le=1)
+    # MEETING_SPEC §12.8: a spoken turn Whisper is less sure of than this brings ONE offer of cloud transcription
+    # (Whisper large-v3 on the member's Groq key, or OpenAI's), only when privacy allows cloud. 0: never offer.
+    voice_stt_cloud_below: float = Field(default=0.4, ge=0, le=1)
     # M7g-2a (brief item 4, F37): no routine read-back ("Did you say …?"). True: turns below the line are read back.
     voice_read_back: bool = False
     # M7g-1: the team joins one by one with one-line introductions, each agent in its own voice (voices.json).
     voice_intros: bool = True
+    # M7g-2b (brief items 1, 3): agents report their own findings at the table, one challenge round, the Advisor sums
+    # up. False: the Advisor's single spoken summary, as before.
+    voice_meeting: bool = True
+    # MEETING_SPEC §11 (founder re-test 5 Dec): instant acknowledgement, model notice, raised hands, concurrence before
+    # the options, the new closing order and total silence, cost check-in, continue a kept-open meeting.
+    voice_spec11: bool = True
+    # §11.31 (F106): on Home the Advisor converses (explores, confirms the real decision) before "Want a deeper look?".
+    voice_converse: bool = True
+    # MEETING_SPEC §12.1-12.3: every owner turn is understood by one model call (JSON intent), validated by the floor.
+    # False: the keyword rules of §1-11 read every turn (they stay as the fallback and for safety commands).
+    voice_intent: bool = True
+    # The meeting simulator (fake models): run the understanding step anyway, so the brain and memory are exercised.
+    voice_intent_on_fake: bool = False
+    # M7h-lite (F138): when no cloud model answers an owner turn, the local model gets it (same context, ahead of the
+    # agents) for up to this many seconds; the keyword rules read the turn only when no model answers at all.
+    understanding_local_timeout_s: float = Field(default=20.0, gt=0, le=120)
+    # §12.12: the Advisor's lines are said in the moment from a style guide (fixed: safety, closing, cost check-in).
+    voice_natural_speech: bool = True
+    # F119: seconds a line may wait for generated speech; slower and it is said as written, and generation rests for
+    # two minutes (so a slow local model never adds a silence before every line).
+    voice_speech_timeout_s: float = Field(default=4.0, gt=0, le=30)
+    # §12.11: each agent keeps its own brain in vault/<ws>/agents/<agent>/ (found before, still missing, notes).
+    agent_brains: bool = True
+    # §11.8: after an answer, this many seconds of silence bring one "Anything else you'd like to discuss on this?".
+    voice_silence_ask_s: float = Field(default=20.0, ge=0, le=600)
+    # §11.10: a one-to-one this long, while others have findings ready, brings one moderation question.
+    voice_one_to_one_s: float = Field(default=120.0, ge=10, le=3600)
+    # §2 time box in seconds (0: by depth, 5 min quick, 15 min thorough). Dev only: the simulator's F168 script sets a
+    # short box so "We're near our time…" comes up in a few seconds. Env: VOICE_TIME_BOX_S.
+    voice_time_box_s: float = Field(default=0.0, ge=0, le=7200)
     # M7g-2a (brief item 2): a decision's team is proposed and agreed with the founder before it starts.
     conversation_agree_team: bool = True
     # During a team run the voice is silent after its opening turn, but for one "Still working on it." after this

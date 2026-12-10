@@ -19,7 +19,7 @@ from loguru import logger
 
 from app import __version__
 from app.agents.setup import build_conversation, build_orchestrator
-from app.api import ai_model, chat, conversation, data, health, metrics, priorities, scenario, vault
+from app.api import ai_model, ai_models, chat, conversation, data, health, metrics, priorities, scenario, vault
 from app.api import profile as profile_api
 from app.api import settings as settings_api
 from app.api import voice as voice_api
@@ -32,6 +32,7 @@ from app.engine.ingest import IngestError, ingest_directory
 from app.engine.metrics import MetricError
 from app.engine.sql_guard import SqlGuardError
 from app.llm.base import LLMError
+from app.llm.model_list import ModelListStore
 from app.llm.ollama import OllamaProvider
 from app.llm.spend import FxRates
 from app.logging_setup import configure_logging
@@ -82,7 +83,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        configure_logging(settings.log_level)
+        configure_logging(settings.log_level, settings._resolve(settings.data_dir) / "logs" / "backend.log")  # F122
         for directory in (settings.workspace_data_dir(), settings.workspace_vault_dir()):
             try:
                 directory.mkdir(parents=True, exist_ok=True)
@@ -101,7 +102,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         orchestrator = build_orchestrator(settings, services, vault_service)
         app.state.event_bus = orchestrator.bus
         app.state.orchestrator = orchestrator
-        app.state.conversation = build_conversation(settings, orchestrator, services)
+        vault_service.brains_enabled = settings.agent_brains  # MEETING_SPEC §12.11: agents keep their own brains
+        app.state.conversation = build_conversation(settings, orchestrator, services, vault_service)
         app.state.base_settings = settings
         app.state.voice = VoiceService(settings)
         # Voice models load in a worker thread: the canvas never waits for them (R4).
@@ -127,6 +129,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             settings.team_approval,
         )
         logger.info(slow_offer_line(orchestrator.slow_after_s, orchestrator.slow_min_s))
+        if any(r.pending for r in ModelListStore(settings.workspace_data_dir()).load().rows):
+            ai_models.start_rechecks(app)  # F140: a model saved while its provider was busy is tested again
         warmup = (
             asyncio.create_task(warm_up_chat_model(orchestrator.router.local))
             if settings.ollama_warmup and isinstance(orchestrator.router.local, OllamaProvider)
@@ -143,6 +147,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             if warmup is not None:
                 warmup.cancel()
+            recheck = getattr(app.state, "model_recheck", None)
+            if recheck is not None:
+                recheck.cancel()
             await vault_service.stop_watcher()
             if voice_loading is not None and not voice_loading.done():
                 logger.info("Shutting down while the voice models are still loading")
@@ -169,6 +176,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(conversation.router, prefix="/api")
     app.include_router(settings_api.router, prefix="/api")
     app.include_router(ai_model.router, prefix="/api")
+    app.include_router(ai_models.router, prefix="/api")
     app.include_router(priorities.router, prefix="/api")
     app.include_router(profile_api.router, prefix="/api")
     app.include_router(voice_api.router)

@@ -1,0 +1,1205 @@
+{
+ "_about": "MEETING_SPEC §12.9: real owner phrasings (founder transcripts, plus paraphrases) with the action the understanding step must return in that state. Every founder-reported misread is added here.",
+ "phrasings": [
+  {
+   "text": "Pardon, can you come again?",
+   "state": {
+    "place": "home"
+   },
+   "action": "clarify",
+   "agent": "",
+   "source": "founder 6 Dec",
+   "also": [
+    "repeat"
+   ]
+  },
+  {
+   "text": "Sorry, what was that?",
+   "state": {
+    "place": "home"
+   },
+   "action": "clarify",
+   "agent": "",
+   "source": "paraphrase",
+   "also": [
+    "repeat"
+   ]
+  },
+  {
+   "text": "Hi, how are you today?",
+   "state": {
+    "place": "home"
+   },
+   "action": "chat",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Good morning!",
+   "state": {
+    "place": "home"
+   },
+   "action": "chat",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "What's our runway?",
+   "state": {
+    "place": "home"
+   },
+   "action": "chat",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "How did sales do last month?",
+   "state": {
+    "place": "home"
+   },
+   "action": "chat",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Thanks, that's helpful.",
+   "state": {
+    "place": "home"
+   },
+   "action": "chat",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Can I have somebody else talk to me?",
+   "state": {
+    "place": "home"
+   },
+   "action": "clarify",
+   "agent": "",
+   "source": "MEETING_SPEC 12.11"
+  },
+  {
+   "text": "I'm worried about cash in the new year.",
+   "state": {
+    "place": "home"
+   },
+   "action": "chat",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Hmm.",
+   "state": {
+    "place": "home"
+   },
+   "action": "none",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Mm-hmm",
+   "state": {
+    "place": "home"
+   },
+   "action": "none",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "I'm thinking of opening an office in Dubai.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "founder 6 Dec",
+   "also": [
+    "confirm_intent"
+   ]
+  },
+  {
+   "text": "Should we hire two engineers in Dubai?",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase",
+   "also": [
+    "confirm_intent"
+   ]
+  },
+  {
+   "text": "We might raise prices by ten percent next quarter.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase",
+   "also": [
+    "confirm_intent"
+   ]
+  },
+  {
+   "text": "I want to decide whether to open Dubai before March.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase",
+   "also": [
+    "confirm_intent"
+   ]
+  },
+  {
+   "text": "Is it time to let the contractors go?",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase",
+   "also": [
+    "clarify",
+    "confirm_intent"
+   ]
+  },
+  {
+   "text": "Same as yesterday?",
+   "state": {
+    "place": "home"
+   },
+   "action": "clarify",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "The Dubai thing.",
+   "state": {
+    "place": "home"
+   },
+   "action": "clarify",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Yes, that's it.",
+   "state": {
+    "place": "home",
+    "asked": "intent",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "offer_deeper_look",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Exactly.",
+   "state": {
+    "place": "home",
+    "asked": "intent",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "offer_deeper_look",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Right, that's the question.",
+   "state": {
+    "place": "home",
+    "asked": "intent",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "offer_deeper_look",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Not quite, it's about two engineers, not an office.",
+   "state": {
+    "place": "home",
+    "asked": "intent",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "confirm_intent",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "I'm not too sure, but I'd like a discussion with the team",
+   "state": {
+    "place": "home",
+    "asked": "intent",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "propose_team",
+   "agent": "",
+   "source": "founder 6 Dec"
+  },
+  {
+   "text": "Yes please.",
+   "state": {
+    "place": "home",
+    "asked": "deeper",
+    "pending": "Should we open an office in Dubai?",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Sure, go on.",
+   "state": {
+    "place": "home",
+    "asked": "deeper",
+    "pending": "Should we open an office in Dubai?",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Let's do it.",
+   "state": {
+    "place": "home",
+    "asked": "deeper",
+    "pending": "Should we open an office in Dubai?",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Not now.",
+   "state": {
+    "place": "home",
+    "asked": "deeper",
+    "pending": "Should we open an office in Dubai?",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "chat",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "That's okay",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "founder 6 Dec"
+  },
+  {
+   "text": "Good to go",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "I'm good to go",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Go ahead",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Sounds good",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "That's fine",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Okay",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Just the Financial Analyst",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "change_team",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Add People & Ops too",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "change_team",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Drop Market Scout",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "change_team",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Can we have the Prioritiser as well?",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "change_team",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Without Devil's Advocate, please",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "change_team",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Can I have a say here?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "owner_wants_floor",
+   "agent": "",
+   "source": "founder 6 Dec"
+  },
+  {
+   "text": "Let me say something.",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "owner_wants_floor",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "I have a point to make.",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "owner_wants_floor",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "I want to speak to Devil's Advocate",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "talk_to",
+   "agent": "devils_advocate",
+   "source": "founder 6 Dec"
+  },
+  {
+   "text": "Can I speak to the Financial Analyst?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "talk_to",
+   "agent": "financial_analyst",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Speed to Prioritiser",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "talk_to",
+   "agent": "prioritiser",
+   "source": "founder 6 Dec"
+  },
+  {
+   "text": "Let the Financial Analyst answer my previous question",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "talk_to",
+   "agent": "financial_analyst",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Market Scout, what do you think?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "talk_to",
+   "agent": "market_scout",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Can I get a response from People and Ops on hiring three people?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "talk_to",
+   "agent": "people_ops",
+   "source": "founder 6 Dec"
+  },
+  {
+   "text": "What about two people?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "scenario",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "What if rent is higher?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "scenario",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "I want to hire five people in Dubai",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "scenario",
+   "agent": "",
+   "source": "founder 5 Dec"
+  },
+  {
+   "text": "Should we change our pricing in the UK?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Repeat what you said",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?",
+    "talking_to": "devils_advocate",
+    "holder": "devils_advocate"
+   },
+   "action": "repeat",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "What did the Financial Analyst say?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "repeat",
+   "agent": "financial_analyst",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Come again?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?",
+    "talking_to": "devils_advocate",
+    "holder": "devils_advocate"
+   },
+   "action": "repeat",
+   "agent": "",
+   "source": "paraphrase",
+   "also": [
+    "clarify"
+   ]
+  },
+  {
+   "text": "Take me to the boardroom",
+   "state": {
+    "place": "home"
+   },
+   "action": "go_to_boardroom",
+   "agent": "",
+   "source": "founder 6 Dec"
+  },
+  {
+   "text": "You didn't take me to the boardroom",
+   "state": {
+    "place": "home"
+   },
+   "action": "go_to_boardroom",
+   "agent": "",
+   "source": "founder 6 Dec"
+  },
+  {
+   "text": "Can I restart the meeting?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "restart_meeting",
+   "agent": "",
+   "source": "founder 6 Dec"
+  },
+  {
+   "text": "Can we discuss again?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "restart_meeting",
+   "agent": "",
+   "source": "founder 6 Dec"
+  },
+  {
+   "text": "Okay, that's enough for now, thanks.",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?",
+    "talking_to": "devils_advocate",
+    "holder": "devils_advocate"
+   },
+   "action": "stop_speaking",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "I would like to close the meeting right now",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "close_meeting",
+   "agent": "",
+   "source": "founder 6 Dec"
+  },
+  {
+   "text": "Stop the meeting",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "close_meeting",
+   "agent": "",
+   "source": "founder 6 Dec"
+  },
+  {
+   "text": "Let's wrap this up.",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "close_meeting",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "We're done here, close it.",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "close_meeting",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Write the memo",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?",
+    "closing": true,
+    "asked": "close_next"
+   },
+   "action": "memo_or_keep_open",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Keep it open for later",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?",
+    "closing": true,
+    "asked": "close_next"
+   },
+   "action": "memo_or_keep_open",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Let's keep it open, I'll come back to it",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?",
+    "closing": true,
+    "asked": "close_next"
+   },
+   "action": "memo_or_keep_open",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Memo please",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate",
+     "people_ops"
+    ],
+    "decision": "Should we open an office in Dubai?",
+    "closing": true,
+    "asked": "close_next"
+   },
+   "action": "memo_or_keep_open",
+   "agent": "",
+   "source": "paraphrase"
+  },
+  {
+   "text": "Can I start a Dubai office?",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "founder 8 Dec (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "I have a few customers in Dubai who require support. So I want to start an office over there.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "founder 8 Dec (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "We are planning to open a branch in Riyadh.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "I would like to hire a sales manager for the UK.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "Our clients in Riyadh keep asking for local help. I think we should open an office there.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "I'd like to set up a support team in Dubai.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "Could we move our warehouse to Leeds?",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "Let's open a shop in Abu Dhabi.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (F141)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "I'm okay with that.",
+   "state": {
+    "place": "home",
+    "asked": "deeper",
+    "pending": "Should we open an office in Dubai?",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
+  },
+  {
+   "text": "I'm okay with that, go ahead.",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
+  },
+  {
+   "text": "Fine.",
+   "state": {
+    "place": "home",
+    "asked": "intent",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "offer_deeper_look",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
+  },
+  {
+   "text": "Sounds good.",
+   "state": {
+    "place": "home",
+    "asked": "deeper",
+    "pending": "Should we open an office in Dubai?",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
+  },
+  {
+   "text": "That works.",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ],
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
+  },
+  {
+   "text": "Agreed.",
+   "state": {
+    "place": "home",
+    "asked": "intent",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "offer_deeper_look",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
+  },
+  {
+   "text": "Go ahead.",
+   "state": {
+    "place": "home",
+    "asked": "deeper",
+    "pending": "Should we open an office in Dubai?",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "agree_team",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
+  },
+  {
+   "text": "That works for me.",
+   "state": {
+    "place": "home",
+    "asked": "intent",
+    "decision": "Should we open an office in Dubai?"
+   },
+   "action": "offer_deeper_look",
+   "agent": "",
+   "source": "founder 9 Dec (F157)",
+   "f157": true
+  }
+ ]
+}

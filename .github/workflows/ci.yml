@@ -36,6 +36,24 @@ jobs:
         run: ruff check .. && ruff format --check ..
       - name: Pytest
         run: pytest -q
+      - name: Intent eval on the fake qwen (MEETING_SPEC 12.9, must be 68/68)
+        working-directory: .
+        run: python scripts/intent_eval.py --fake-qwen
+      - name: Meeting simulator (MEETING_SPEC 11.24, real backend with fake models)
+        working-directory: .
+        run: python scripts/meeting_sim.py --fake --strict --script all --out meeting-sim
+      - name: Print the simulator's transcripts when it fails
+        if: failure()
+        working-directory: .
+        shell: bash
+        run: cat meeting-sim/report.md meeting-sim/sim-*.md || true
+      - name: Keep the simulator's transcripts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: meeting-sim-${{ matrix.os }}
+          path: meeting-sim
+          if-no-files-found: ignore
       - name: Demo data is reproducible
         if: runner.os == 'Linux'
         working-directory: .

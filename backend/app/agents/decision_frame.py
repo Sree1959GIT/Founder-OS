@@ -534,6 +534,9 @@ class DecisionFrame(BaseModel):
     cost_model: CostModel | None = None
     options: list[OptionCost] = Field(default_factory=list)
     default_option: str = ""
+    # F133 (8 Dec): the meeting settled the leading option (what the team recommended aloud). A memo written later
+    # proposes exactly this option, and no later run moves the mark: one source of truth for every screen.
+    settled: bool = False
     goals: list[GoalCheck] = Field(default_factory=list)
     questions: list[str] = Field(default_factory=list)
     baseline: list[BaselineFigure] = Field(default_factory=list)

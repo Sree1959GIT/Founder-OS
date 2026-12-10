@@ -28,11 +28,20 @@ class LLMError(Exception):
     reached at all.
     """
 
-    def __init__(self, message: str = "", *, status: int | None = None, detail: str = "", network: bool = False):
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        status: int | None = None,
+        detail: str = "",
+        network: bool = False,
+        retry_after: float | None = None,
+    ):
         super().__init__(message)
         self.status = status
         self.detail = detail
         self.network = network
+        self.retry_after = retry_after  # M7h-lite: seconds until the provider's limit resets, when it says
 
 
 class LLMUnavailable(LLMError):

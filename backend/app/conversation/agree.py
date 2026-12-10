@@ -20,8 +20,29 @@ from typing import Literal
 from app.conversation.classifier import plain, thinking_of
 from app.voice.cast import HOST, Cast, load_cast, name_of
 
+# F157 (fix round 8, 9 Dec 07:14:54): "I'm okay with that." after "Do you agree with the findings…?" got "Sorry, I
+# think I missed that". An agreement phrase answers her latest question as yes, whatever the question.
+AGREEMENT = re.compile(
+    r"^(?:(?:yes|yeah|yep|ok(?:ay)?|sure|right|fine|good|great|well|alright)\s+)*"
+    r"(?:(?:i'?m|i am|we'?re|we are|that'?s|that is|it'?s|it is|all)\s+)?"
+    r"(?:(?:(?:perfectly|totally|completely|quite|absolutely)\s+)?(?:ok(?:ay)?|fine|happy|good|comfortable)"
+    r"(?:\s+with\s+(?:that|this|it|those|them|the findings|the options))?"
+    r"|sounds\s+(?:good|fine|right|great)|that\s+works(?:\s+for\s+(?:me|us))?|works\s+for\s+(?:me|us)|agreed"
+    r"|i\s+agree(?:\s+with\s+(?:that|it|you|this|the findings))?|go\s+ahead|fair\s+enough|yes|yeah|yep)"
+    r"(?:\s+(?:(?:yes|so\s+)?(?:go\s+ahead|sounds\s+good|that\s+works|agreed|let'?s\s+go|carry\s+on|go\s+on)))*"
+    r"(?:\s+(?:then|please|thanks|thank you))?$",
+    re.I,
+)
+
+
+def agrees(text: str) -> bool:
+    """F157: is the owner's turn an agreement phrase ("I'm okay with that.", "Fine.", "Sounds good.", "That works.",
+    "Agreed.", "Go ahead.")? Marks and case do not matter."""
+    return bool(AGREEMENT.match(plain(text.replace("\u2019", "'"))))
+
+
 ANYONE_ELSE = "Anyone else, or fewer?"
-TO_BOARDROOM = "Let's take this to the boardroom."
+TO_BOARDROOM = "Let's go to the boardroom."  # §11.25 (F98)
 WORTH_IT = "That's worth a proper discussion."
 BACK_TO_ADVISOR = "Sure, I'm back. What shall we look at?"
 HELD = "Okay, I'll hold the team back. Tell me when you'd like to look at it."
@@ -62,13 +83,26 @@ _HIRES = re.compile(
 )
 # A place the founder explored: the capitalised words after "in", "about", "on" ("What's the situation in Dubai?").
 _PLACE = re.compile(r"\b(?:in|about|on|for|around|with)\s+(?:the\s+)?(?P<place>[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*){0,2})")
-_SHOULD = re.compile(r"^(?:(?:so|ok|okay|and|now|then)[,\s]+)*(?:should|shall)\s+(?:we|i)\s+(?P<what>.+?)\s*\??$", re.I)
+_SHOULD = re.compile(
+    r"^(?:(?:so|ok|okay|and|now|then)[,\s]+)*(?:should|shall|can|could)\s+(?:we|i)\s+(?P<what>.+?)\s*\??$", re.I
+)
+# F55: typed in lower case, "Can we open dubai office?" still names a place: the word before "office".
+_OFFICE_WORD = re.compile(
+    r"\bopen(?:ing)?\s+(?:an?\s+|the\s+|our\s+)?(?:(?:small|new|big|first|second)\s+)?(?P<place>[a-z][\w'-]+)\s+office\b",
+    re.I,
+)
+_NOT_PLACES = {"an", "a", "the", "our", "small", "new", "big", "local", "sales", "regional", "satellite", "branch"}
 
 
 def place_in(text: str) -> str:
     """The place or subject an exploring question is about: "What's the situation in Dubai?" -> "Dubai"."""
     found = [m["place"] for m in _PLACE.finditer(text.strip())]
-    return found[-1].strip() if found else ""
+    if found:
+        return found[-1].strip()
+    office = _OFFICE_WORD.search(text)
+    if office is not None and office["place"].lower() not in _NOT_PLACES:
+        return office["place"][:1].upper() + office["place"][1:]
+    return ""
 
 
 def _as_action(what: str) -> str:
@@ -88,6 +122,75 @@ def _as_action(what: str) -> str:
     return f"go ahead with {what}"
 
 
+# F141 (8 Dec): a decision stated in the owner's own words, found sentence by sentence (the last one wins).
+_LEAD = re.compile(
+    r"^(?:(?:so|ok|okay|and|now|then|well|yes|yeah|right|maybe|perhaps|i think(?: that)?|i guess|i feel like)[,\s]+)+",
+    re.I,
+)
+_WANT = re.compile(
+    r"^(?:i|we)(?:'d|'m|'re| would| am| are)?\s+(?:really\s+|also\s+|just\s+)?"
+    r"(?:want|wanna|would like|like|planning|plan|intending|intend|hoping|hope|need|going|looking|considering|"
+    r"thinking about|might|may|could|should|must|ought to|have to)\s+(?:to\s+)?(?P<what>.+)$",
+    re.I,
+)
+_TIME_TO = re.compile(r"^(?:is it|is now)\s+(?:the\s+)?(?:right\s+)?time\s+to\s+(?P<what>.+?)\??$", re.I)
+_LETS = re.compile(r"^let'?s\s+(?P<what>.+)$", re.I)
+_DECIDE_WHETHER = re.compile(
+    r"^(?:to\s+)?(?:decide|choose|work out|figure out)\s+(?:on\s+)?(?:whether|if)\s+(?:or not\s+)?"
+    r"(?:to\s+|we should\s+|i should\s+)?",
+    re.I,
+)
+_THERE = re.compile(r"\s+(?:over\s+)?(?:there|here)$", re.I)
+# Verbs that ask for something rather than state a decision ("I want to know more", "Can I ask the team?").
+_NOT_DECIDING = {
+    "know", "see", "ask", "talk", "speak", "hear", "understand", "learn", "check", "say", "discuss", "chat", "look",
+    "think", "tell", "find", "get", "go", "continue", "carry", "have", "be", "do", "start", "make",
+}  # fmt: skip
+_DECIDING_OBJECT = re.compile(r"\b(?:an?|the|our|my|some|\w+ing|two|three|four|five|\d+)\b", re.I)
+
+
+def decision_in(text: str, earlier: str = "") -> str:
+    """F141: the decision a turn states, as a clean action ("start an office in Dubai"), or "" when it states none.
+    "I have a few customers in Dubai who require support. So I want to start an office over there." -> "start an
+    office in Dubai". `earlier`: what was said before, for "over there" when the place was named in an earlier turn."""
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()]
+    for sentence in reversed(sentences):
+        s = _LEAD.sub("", sentence).strip().rstrip(".!")
+        noun = thinking_of(s)
+        what = ""
+        if noun is None:
+            for pattern in (_SHOULD, _TIME_TO, _WANT, _LETS):
+                found = pattern.match(s)
+                if found is not None:
+                    what = found["what"]
+                    break
+        what = _DECIDE_WHETHER.sub("", (what or noun or "").strip().rstrip(".!?"))
+        what = re.sub(r"^to\s+", "", what, flags=re.I)
+        there = bool(_THERE.search(what))
+        what = _THERE.sub("", what).strip()
+        words = what.split()
+        if not words:
+            continue
+        if noun is not None:
+            action = _as_action(what)
+        else:
+            action = _as_action(what) if words[0].lower().endswith("ing") else what
+            low = action.split()[0].lower()
+            if low in {"a", "an", "the", "some", "more", "your", "my", "our", "to"}:
+                continue  # "I'd like a discussion with the team": a request, not a decision
+            # "start/get/make X" decides only with an object ("start an office"); "know more" never does
+            with_object = len(words) > 1 and _DECIDING_OBJECT.match(words[1]) is not None
+            if low in _NOT_DECIDING and not (low in {"start", "get", "make"} and with_object):
+                continue
+        place = place_in(text) or place_in(earlier)
+        if place and place.lower() in action.lower() and place not in action:
+            action = re.sub(rf"\b{re.escape(place.lower())}\b", place, action, flags=re.I)
+        if place and place.lower() not in action.lower() and (there or _OPENS.search(action) or _HIRES.search(action)):
+            action = f"{action} in {place}"
+        return action
+    return ""
+
+
 @dataclass(frozen=True)
 class Restated:
     question: str  # what the team works on ("Should we open a small office in Dubai?")
@@ -105,6 +208,10 @@ def restate(text: str, place: str = "") -> Restated:
             return Restated(question, f"So the question is: {question.rstrip('.!? ')}. {WORTH_IT}")
         what = should["what"]
     action = _as_action(what)
+    place = place or place_in(text)
+    if place and place.lower() in action.lower() and place not in action:
+        action = re.sub(rf"\b{re.escape(place.lower())}\b", place, action, flags=re.I)  # "dubai" -> "Dubai"
+        action = re.sub(rf"^open {re.escape(place)} office$", f"open an office in {place}", action)
     if place and place.lower() not in action.lower():
         action = f"{action} in {place}"
     return Restated(f"Should we {action}?", f"So the question is whether to {action}. {WORTH_IT}")
@@ -171,6 +278,17 @@ def team_names(team: list[str]) -> str:
     return _joined([the(name_of(a)) for a in dict.fromkeys(team)])
 
 
+def names_proposal(team: list[str]) -> str:
+    """§11.2: "I'd bring in the Financial Analyst, Market Scout and Devil's Advocate. Anyone else, or fewer?" """
+    members = [a for a in dict.fromkeys(team) if a]
+    return f"I'd bring in {team_names(members)}. {ANYONE_ELSE}" if members else ""
+
+
+def to_boardroom(agent: str) -> str:
+    """§11.3: talking to an agent from Home: "Let's go to the boardroom; Market Scout is there." """
+    return f"Let's go to the boardroom; {the(name_of(agent))} is there."
+
+
 def talk_opening(agent: str, cast: Cast | None = None) -> str:
     """What an agent says when the founder asks for it alone (brief item 3), in its own role."""
     return (cast or load_cast()).get(agent).open
@@ -188,7 +306,9 @@ _HOLD = re.compile(
     re.I,
 )
 _GO = re.compile(
-    r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|fine|good|great|perfect|right|no|nope|nah|all good|looks good|sounds good|"
+    # §11.22 (F88): "Good to go", "I'm good to go" agree the team as well
+    r"^(?:(?:(?:i'm |i am |we're |we are |all )?good to go|all set|"
+    r"yes|yeah|yep|yup|sure|ok|okay|fine|good|great|perfect|right|no|nope|nah|all good|looks good|sounds good|"
     r"that's fine|that is fine|that's good|that works|that's perfect|that's everyone|that's all|that's it|"
     r"no one else|nobody else|no,? that's fine|go|go ahead|let's go|let's do it|let's start|start|start it|"
     r"please do|do it|carry on|go on|thanks|thank you|bring them in|that's the team|approve|approved|run it)\b"

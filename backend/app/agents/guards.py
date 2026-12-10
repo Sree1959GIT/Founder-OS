@@ -81,13 +81,18 @@ _DOUBLE_NEGATIVE = re.compile(
 
 def without_repeats(text: str) -> str:
     """A sentence said twice in one text is said once (founder review 26: "Costs only: ..." twice in a finding)."""
+    from app.voice.boardroom import repeats  # F120 (fix round 7): the same caveat in other words is a repeat too
+
     seen: set[str] = set()
+    earlier: list[str] = []
     kept: list[str] = []
     for piece in split_sentences(text):
         key = re.sub(r"\W+", " ", piece).strip().lower()
-        if key and len(key) > 12 and key in seen:
+        if key and len(key) > 12 and (key in seen or repeats(key, earlier)):
             continue
         seen.add(key)
+        if len(key) > 12:
+            earlier.append(key)
         kept.append(piece)
     out = "".join(kept)
     return out if len(out) == len(text) else out.rstrip() + text[len(text.rstrip()) :]

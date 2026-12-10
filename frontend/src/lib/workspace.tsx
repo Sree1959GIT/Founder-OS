@@ -115,7 +115,12 @@ export function decisionQuestion(runs: RunView[]): string | null {
   );
 }
 
-export function openDecision(runs: RunView[]): RunView | null {
+export function openDecision(runs: RunView[], dropped: string[] = []): RunView | null {
+  // §11.46: a dropped decision, and every run on the same decision, is no longer offered.
+  const gone = runs.filter((r) => dropped.includes(r.id));
+  const sameAsGone = (r: RunView) =>
+    gone.some((g) => g.id === r.id || (g.frame && r.frame && g.frame.type === r.frame.type && g.frame.subject === r.frame.subject) || g.message === r.message);
+  runs = runs.filter((r) => !sameAsGone(r));
   const asked = runs.filter((r) => (r.frame || r.decisionType) && isDecisionQuestion(r.message));
   const same = (r: RunView) =>
     Boolean(r.frame) && asked.some((d) => d.frame && d.frame.type === r.frame?.type && d.frame.subject === r.frame?.subject);
@@ -141,6 +146,23 @@ export interface WorkspaceState {
   held: AgentEvent[];
   /** M7g-2a (brief item 3): the one agent the founder is talking to; null: the Advisor and the whole team. */
   talkingTo?: string | null;
+  /** M7g-2b (F50): the meeting was closed: the agents have left the table (the decision stays open). */
+  meetingClosed?: boolean;
+  /**
+   * MEETING_SPEC §11.15 (F79): the meeting's roster (agent types) seated at the table, from the backend's floor; null
+   * outside a meeting (the boardroom shows the full roster). Never derived from the run that is speaking.
+   */
+  seats?: string[] | null;
+  /** F179 (fix round 11): the decision a one-to-one carries, from the backend: the table's topic when no decision run
+   * is open on screen (never "Your next decision" right after the meeting on it). */
+  topic?: string | null;
+  /** MEETING_SPEC §11.46: decision runs the owner dropped: kept, never offered again. */
+  dropped?: string[];
+  /**
+   * F146 (9 Dec, §11.39): a call moved to the next model in the list. Shown, not spoken: a small badge by the
+   * Advisor's face for about 4 s ("Switching to Gemini · gemini-3.8-flash"). `at` is when it arrived (ms).
+   */
+  switching?: { text: string; at: number } | null;
 }
 
 type Action =
@@ -156,9 +178,14 @@ type Action =
   | { type: "run-ended"; runId: string; status: RunView["status"] }
   | { type: "amendment"; id: string; status: "accepted" | "declined" }
   | { type: "card-last"; id: string }
+  | { type: "uncard"; runIds: string[] }
+  | { type: "drop"; runId: string }
   | { type: "queue"; id: string; status: "accepted" | "declined" }
   | { type: "slow"; id: string; status: "local" | "waiting" }
-  | { type: "talking"; agent: string | null };
+  | { type: "talking"; agent: string | null }
+  | { type: "meeting"; closed: boolean }
+  | { type: "seats"; seats: string[] | null }
+  | { type: "topic"; topic: string };
 
 export const initialState: WorkspaceState = {
   sessionId: null,
@@ -328,13 +355,60 @@ function withRunEvent(run: RunView, event: AgentEvent): RunView {
   return next;
 }
 
-function laneTurn(state: WorkspaceState, event: AgentEvent): WorkspaceState {
+/** §11.15: the seats a backend message carries; undefined when it says nothing about them (an older backend). */
+export function seatsIn(data: Record<string, unknown>): string[] | null | undefined {
+  if (!("seats" in data)) return undefined;
+  const seats = data.seats;
+  return Array.isArray(seats) ? seats.map(String) : null;
+}
+
+/**
+ * F118 (founder test 7 Dec): a run that belongs to a meeting (the agreed team moving to the boardroom, or any run while
+ * the table is seated) is presented at the table by its agents, so with the voice on it gets no "Advisor answer" card.
+ */
+export function inMeeting(data: Record<string, unknown>): boolean {
+  const seats = seatsIn(data);
+  return data.go_to === "boardroom" || (Array.isArray(seats) && seats.length > 0);
+}
+
+/**
+ * F118: whether a newly started run gets an "Advisor answer" card in the conversation. With the voice on, a meeting run
+ * is presented at the table by its agents, so it gets none; typed (voice off), the card is where its answer is read.
+ */
+export function answerCard(
+  outcome: Record<string, unknown>,
+  voiced: boolean,
+  seated: string[] | null | undefined = null,
+  boardroom = false,
+): boolean {
+  // F118 again (7 Dec, live): an outcome may carry no seats (a restarted meeting, a turn mid-agenda), so the table
+  // already seated, or the boardroom page itself, also makes it a meeting run.
+  const atTable = inMeeting(outcome) || (Array.isArray(seated) && seated.length > 0) || boardroom;
+  return !(voiced && atTable);
+}
+
+function sameSeats(a: string[] | null | undefined, b: string[] | null): boolean {
+  if (!a || !b) return (a ?? null) === b;
+  return a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
+function laneTurn(original: WorkspaceState, event: AgentEvent): WorkspaceState {
   const data = event.data;
   const id = `lane-${event.seq}`;
-  if (state.turns.some((t) => t.id === id)) return state;
+  if (original.turns.some((t) => t.id === id)) return original;
   const sessionId = data.session_id as string | undefined;
-  if (state.sessionId && sessionId && sessionId !== state.sessionId) return state;
-  if (!state.sessionId) return state; // another window's conversation
+  if (original.sessionId && sessionId && sessionId !== original.sessionId) return original;
+  if (!original.sessionId) return original; // another window's conversation
+  // §11.15: every lane event says who is seated (the floor's roster).
+  const seats = seatsIn(data);
+  const state = seats === undefined || sameSeats(original.seats, seats) ? original : { ...original, seats };
+  // MEETING_SPEC §11.38 (F113): status chatter ("Team: …", "… is waiting for a cloud model.", "The answer is ready…",
+  // the cost after each answer) belongs in the Agents window only, never in the conversation.
+  if (data.kind === "switching" && typeof data.text === "string") {
+    // F146: never a conversation line; the boardroom shows it as a badge by the Advisor's face.
+    return { ...state, switching: { text: data.text, at: Date.now() } };
+  }
+  if (data.chatter === true) return state;
   if (event.type === "spend") {
     // Founder F12: what the decision cost, in the member's currency, as one lane line.
     const turn: Turn = { id, role: "lane", text: data.text as string, kind: "recap" };
@@ -427,6 +501,12 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
   switch (action.type) {
     case "talking":
       return { ...state, talkingTo: action.agent };
+    case "meeting":
+      return { ...state, meetingClosed: action.closed };
+    case "seats":
+      return sameSeats(state.seats, action.seats) ? state : { ...state, seats: action.seats };
+    case "topic":
+      return state.topic === action.topic ? state : { ...state, topic: action.topic };
     case "session": {
       let next: WorkspaceState = { ...state, sessionId: action.id };
       for (const event of state.held) {
@@ -503,6 +583,14 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       if (!run || run.status !== "running") return state;
       return { ...state, runs: { ...state.runs, [action.runId]: { ...run, status: action.status } } };
     }
+    case "drop":
+      return (state.dropped ?? []).includes(action.runId) ? state : { ...state, dropped: [...(state.dropped ?? []), action.runId] };
+    case "uncard": {
+      // F118 (third time): a run started on Home that turns out to be the meeting's (its team agreed, the table seated)
+      // is presented at the table: its "Advisor answer" card leaves the conversation, before or after its answer.
+      const gone = state.turns.filter((t) => t.role === "advisor" && action.runIds.includes(t.runId));
+      return gone.length ? { ...state, turns: state.turns.filter((t) => !gone.includes(t)) } : state;
+    }
     case "card-last": {
       const card = state.turns.filter((t) => t.role === "amendment" && t.amendmentId === action.id && t.status === "offered");
       return card.length ? { ...state, turns: [...state.turns.filter((t) => !card.includes(t)), ...card] } : state;
@@ -571,6 +659,7 @@ export const EVENT_TYPES = [
   "run.finished",
   "run.progress",
   "turn.classified",
+  "turn.understood",
   ...LANE_EVENTS,
 ];
 
@@ -624,10 +713,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return () => source.close();
   }, []);
 
-  const follow = useCallback((runId: string, message: string) => {
+  const follow = useCallback((runId: string, message: string, card = true) => {
     followed.current.add(runId);
     dispatch({ type: "run", runId, message });
-    dispatch({ type: "turn", turn: { id: `advisor-${runId}`, role: "advisor", runId } });
+    if (card) dispatch({ type: "turn", turn: { id: `advisor-${runId}`, role: "advisor", runId } });
     void (async () => {
       try {
         const result = await streamRun(runId, (text) => dispatch({ type: "delta", runId, text }));
@@ -653,15 +742,30 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const chain = useRef<Promise<void>>(Promise.resolve());
   // What the lane decided about a turn, typed or spoken (M5: the voice socket sends the same outcome).
   const adopt = useCallback(
-    async (clean: string, outcome: TurnOutcome) => {
+    async (clean: string, outcome: TurnOutcome, voiced = false) => {
         const isNewSession = stateRef.current.sessionId === null;
         // Set at once, not on the next render: a turn chained right behind this one must join the same session,
         // not open a second one (and a second run) of its own.
         stateRef.current = { ...stateRef.current, sessionId: outcome.session_id };
         dispatch({ type: "session", id: outcome.session_id });
         if (outcome.talking_to) dispatch({ type: "talking", agent: outcome.talking_to === "advisor" ? null : outcome.talking_to });
+        // §11.15: who sits at the table comes from the floor's roster, with every outcome.
+        const seats = seatsIn(outcome as unknown as Record<string, unknown>);
+        if (seats !== undefined) dispatch({ type: "seats", seats });
+        if (outcome.topic) dispatch({ type: "topic", topic: outcome.topic }); // F179
         // M7g-2a (brief item 1): an agreed discussion moves from Home to the boardroom, with the Advisor seated.
         if (outcome.go_to === "boardroom" && onHome()) window.location.hash = "#/boardroom";
+        if (outcome.dropped) dispatch({ type: "drop", runId: outcome.dropped }); // §11.46: dropped by voice
+        if (voiced && inMeeting(outcome as unknown as Record<string, unknown>)) {
+          // F118 (third time, 8 Dec): the decision run began on Home ("Yes" to the deeper look) before any seat was
+          // filled, so it was given a card then. Once its team sits at the table it is a meeting run: no card.
+          const runIds = [outcome.run_id, stateRef.current.currentRunId].filter((id): id is string => Boolean(id));
+          if (runIds.length) dispatch({ type: "uncard", runIds });
+        }
+        // M7g-2b (F50): a closed meeting empties the table; the next agreed team (or new run) sits down again.
+        // §11.11: kept open is closed too (the team leaves); §11.13: continuing re-seats the same team.
+        if (outcome.meeting === "closed" || outcome.meeting === "kept") dispatch({ type: "meeting", closed: true });
+        else if (outcome.go_to || (outcome.started_run && !outcome.talking_to)) dispatch({ type: "meeting", closed: false });
         if (isNewSession && stateRef.current.quiet) {
           await setQuiet(outcome.session_id, true).catch(() => dispatch({ type: "quiet", quiet: false }));
         }
@@ -710,7 +814,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             title = offered && offered.role === "queued" ? offered.text : clean;
           }
         }
-        if (startedRun && outcome.run_id) follow(outcome.run_id, title);
+        const card = answerCard(
+          outcome as unknown as Record<string, unknown>,
+          voiced,
+          seatsIn(outcome as unknown as Record<string, unknown>) ?? stateRef.current.seats,
+          !onHome(),
+        );
+        if (startedRun && outcome.run_id) follow(outcome.run_id, title, card);
     },
     [follow],
   );
@@ -733,7 +843,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const spoken = useCallback(
     (text: string, outcome: TurnOutcome) => {
       dispatch({ type: "turn", turn: { id: `you-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, role: "you", text } });
-      void adopt(text, outcome);
+      void adopt(text, outcome, true);
     },
     [adopt],
   );
@@ -818,7 +928,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       slow,
       spoken,
       currentRun: state.currentRunId ? (state.runs[state.currentRunId] ?? null) : null,
-      decisionRun: openDecision(Object.values(state.runs)),
+      decisionRun: openDecision(Object.values(state.runs), state.dropped ?? []),
       restoredTurnIds,
     }),
     [state, send, follow, toggleQuiet, amendment, queued, slow, spoken, restoredTurnIds],

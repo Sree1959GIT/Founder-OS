@@ -65,8 +65,8 @@ describe("F22 the app always opens on Welcome", () => {
     render(<App />);
     expect(await screen.findByTestId("welcome")).toBeInTheDocument();
     expect(screen.queryByTestId("boardroom")).not.toBeInTheDocument();
-    expect(screen.getByTestId("open-decision")).toHaveTextContent(/You have an open decision: Dubai office\.\s*Continue it\?/);
-    fireEvent.click(screen.getByRole("link", { name: /Continue it/ }));
+    expect(screen.getByTestId("open-decision")).toHaveTextContent(/You have an open decision: Dubai office\.\s*Continue/);
+    fireEvent.click(screen.getByRole("link", { name: /Continue/ })); // §11.46: Continue, Not now, Drop it
     expect(await screen.findByTestId("boardroom")).toBeInTheDocument();
     // What was said before stays folded: the Advisor does not recite it.
     const earlier = screen.getAllByTestId("earlier-turns")[0];

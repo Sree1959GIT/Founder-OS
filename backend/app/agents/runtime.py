@@ -19,8 +19,9 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Literal
 
 from loguru import logger
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
 
+from app.agents import role_cards
 from app.agents.decision_frame import DecisionFrame, OptionCost, build_frame, cost_phrase, names_goal
 from app.agents.dedupe import near_duplicate, without_repeats
 from app.agents.events import Artifact, Citation, EventBus
@@ -76,6 +77,7 @@ from app.agents.verifier import (
 from app.decision.base import DecisionError, DecisionService
 from app.engine.hybrid_rag import bm25_tokens
 from app.engine.lineage import Lineage
+from app.knowledge import brains
 from app.llm.base import Completion, LLMError, Message, StreamChunk, ToolCall, ToolSpec, Usage
 from app.llm.presets import PRESETS
 from app.llm.router import LLMRouter
@@ -311,6 +313,14 @@ class AgentResult(BaseModel):
     # Founder F12: model calls this agent made, for the spend report (cloud per provider label; local counted).
     cloud_calls: dict[str, int] = Field(default_factory=dict)
     local_calls: int = 0
+
+    @field_serializer("text")
+    def _gated_text(self, text: str) -> str:
+        """Gate coverage (fix round 9): the findings panel, the run result and every API reader show the agent's text
+        through the one output gate (no restated caveat, no citation marks, no model talk)."""
+        from app.conversation import gate
+
+        return gate.findings(text)
 
     @property
     def numbers(self) -> list[float]:
@@ -609,6 +619,8 @@ class AgentRunner:
         # Founder F8b: when this agent's first cloud call started. The limit is for the agent as a whole: Groq answers
         # each call in 2-3 s, so an 11 s agent of four calls never passed a 3 s limit on any single call.
         self.cloud_started: float | None = None
+        # MEETING_SPEC §11.20: inside a meeting, the meeting record (charter, findings, challenge, options, last turns)
+        self.meeting = ""
 
     def _emit(self, type_: Any, agent_id: str, **data: Any) -> None:
         self.bus.emit(type_, self.run_id, agent_id, **data)
@@ -642,8 +654,17 @@ class AgentRunner:
         findings = f"\nTeam findings so far:\n{findings_for_advisor(upstream)}" if upstream else ""
         framed = frame.for_agents() if frame is not None else ""
         messages = [
-            Message.system(spec.prompt() + await self._data_context(spec) + _decisions_context(result) + framed),
-            Message.user(f"Brief: {inst.brief}\nFounder's message: {user_message}{findings}"),
+            Message.system(
+                # MEETING_SPEC §3: the role card is read at every turn (data, `role_cards.json`).
+                spec.prompt()
+                + role_cards.prompt_block(spec.name)
+                # MEETING_SPEC §12.11: its own brain first (what it found before, what it still lacks), then the vault
+                + brains.brain_block(self.ctx_factory(inst.id).vault, spec.name, user_message)
+                + await self._data_context(spec)
+                + _decisions_context(result)
+                + framed
+            ),
+            Message.user(f"{self._meeting_block()}Brief: {inst.brief}\nFounder's message: {user_message}{findings}"),
         ]
         if spec.name == "memo_writer":
             if frame is not None:
@@ -698,8 +719,15 @@ class AgentRunner:
             # Seen live: a small model can return nothing, twice. Or nothing it said could be backed.
             result.text = RULE_TEXT[spec.name]
         self._finish_specialist(spec, inst, result)
+        result.text = brains.attribute_borrowed(result.text, spec.name)  # F148: another agent's brain, attributed
         _keep_used_sources(result, vault_checker(self.ctx_factory(inst.id)))
+        brains.remember_result(self.ctx_factory(inst.id).vault, spec.name, user_message, result)  # §12.11
         return self._finish(inst, result, started)
+
+    def _meeting_block(self) -> str:
+        if not self.meeting:
+            return ""
+        return f"{self.meeting}\n\nYou are answering inside this meeting: use the record above for what was said.\n\n"
 
     async def _metric_written_by_code(
         self, spec: AgentType, inst: AgentInstance, user_message: str, result: AgentResult
@@ -1116,6 +1144,10 @@ class AgentRunner:
         """The model call. A cloud call that runs well past its usual time is named on the card and to the Advisor
         (`agent.slow`); the member may then continue this agent on Qwen (founder F8). Nothing switches on its own."""
         privacy: Any = "local" if self.on_local else spec.privacy
+        if self.router.pool is not None and inst.is_cloud and not self.on_local and self.slow_after_s > 0:
+            moved = await self._next_row_when_slow(spec, inst, privacy, messages, tools)
+            if moved is not None:
+                return moved
         call = self.router.complete(privacy, messages, tools=tools, agent_type=spec.name)
         # Founder F8c: every check is logged in plain words, so the backend window shows where the offer stops.
         skip = (
@@ -1198,13 +1230,55 @@ class AgentRunner:
             if not task.done():
                 task.cancel()
 
+    async def _next_row_when_slow(
+        self,
+        spec: AgentType,
+        inst: AgentInstance,
+        privacy: Any,
+        messages: list[Message],
+        tools: list[ToolSpec] | None,
+    ) -> Completion | None:
+        """F156 (fix round 8): with the member's list of models, a cloud call well past its usual time moves to the
+        next row on its own (the row cools, and the switch badge shows it); no "taking longer than usual … Your
+        choice." card or line, and nothing interrupts the agenda. None: this call is not on a cloud row."""
+        pool = self.router.pool
+        cloud = self.router.primary(privacy, needs_tools=bool(tools), agent_type=spec.name)
+        if pool is None or not cloud.is_cloud or pool.row_of(cloud) is None:
+            return None
+        limit, _usual = self.slow_limit(spec.name)
+        task = asyncio.ensure_future(self.router.complete(privacy, messages, tools=tools, agent_type=spec.name))
+        try:
+            done, _ = await asyncio.wait({task}, timeout=limit)
+        finally:
+            if not task.done():
+                task.cancel()
+        if task in done:
+            return task.result()
+        where = provider_label(cloud.name)
+        pool.failed(cloud, TimeoutError())  # the row cools; the next ready row (or Local) takes the call
+        to = self.router.primary(privacy, needs_tools=bool(tools), agent_type=spec.name)
+        logger.info("Slow: {} had not answered in {:.0f} s; {} moves to the next row ({})", where, limit, inst.name,
+                    provider_label(to.name))  # fmt: skip
+        self._emit("agent.step", inst.id, step=f"{where} was slow, so this moved to {provider_label(to.name)}")
+        if self.router.on_limit is not None:
+            try:
+                self.router.on_limit(cloud.name, to=to, agent=spec.name)  # the badge (Local for the Advisor: the line)
+            except Exception:  # the badge must never break the call
+                logger.exception("The switch badge failed")
+        completion = await self.router.complete(privacy, messages, tools=tools, agent_type=spec.name)
+        completion.fallback_from = completion.fallback_from or cloud.name
+        completion.fallback_reason = completion.fallback_reason or "slow"
+        return completion
+
     def _account(self, result: AgentResult, completion: Completion, inst: AgentInstance | None = None) -> None:
         if inst is not None and completion.fallback_from and completion.provider == self.router.local.name:
             self._fell_back(inst, completion)
         if completion.provider == self.router.local.name:
             result.local_calls += 1
         else:
+            # M7h-lite item 7: the cost line names the model that answered ("Groq · llama-3.3-70b 4 calls")
             label = provider_label(completion.provider)
+            label = f"{label} · {completion.model}" if completion.model else label
             result.cloud_calls[label] = result.cloud_calls.get(label, 0) + 1
         result.provider, result.model = completion.provider, completion.model
         result.usage = result.usage + completion.usage

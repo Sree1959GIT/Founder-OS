@@ -28,6 +28,7 @@ from app.voice.audio import OUT_RATE, float_to_pcm16
 from app.voice.cast import load_cast
 from app.voice.service import VoiceService
 from app.voice.session import VoiceSession
+from app.voice.stt import cloud_stt_from
 from app.voice.tts import for_speech
 
 router = APIRouter(tags=["voice"])
@@ -123,6 +124,15 @@ async def voice_socket(websocket: WebSocket) -> None:
         metrics=service.metrics,
         meeting=service.meeting,
     )
+    router = app.state.conversation.orchestrator.router
+
+    def cloud_stt() -> Any:
+        # MEETING_SPEC §12.8: offered only when privacy allows cloud and the member's provider can transcribe
+        if not router.cloud_allowed or router.stay_local:
+            return None
+        return cloud_stt_from(router.cloud, prompt=getattr(engines.stt, "prompt", "") or "")
+
+    session.cloud_stt = cloud_stt
     await send(
         {
             "type": "ready",

@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 
 import { ErrorNote, Section } from "@/components/common";
 import { Button } from "@/components/ui/button";
-import { fetchPriorities, putPriorities, type Criterion, type OptionScore, type ScoredOption } from "@/lib/api";
+import { fetchPriorities, putPriorities, removePriority, type Criterion, type OptionScore, type ScoredOption } from "@/lib/api";
 import { moneyShort } from "@/lib/format";
-import { movedLine, QUADRANTS } from "@/lib/priorities";
+import { movedLine, QUADRANTS, spread } from "@/lib/priorities";
 
 /** A 0..1 axis position as the 1–5 score a member reads. */
 const outOfFive = (position: number | null | undefined) => (MIN + (position ?? 0.5) * (MAX - MIN)).toFixed(1);
@@ -41,6 +41,33 @@ export function PriorityMatrix() {
   // The newest scores, also between a save and its re-render: a quick second move compares against these.
   const latest = useRef<OptionScore[]>([]);
   const [moved, setMoved] = useState("");
+  // M7g-2b (F41): the entry just taken off, for Undo.
+  const [removed, setRemoved] = useState<{ option: ScoredOption; at: number } | null>(null);
+
+  const remove = async (who: string) => {
+    const at = options.findIndex((o) => o.name === who);
+    const option = options[at];
+    if (!option) return;
+    try {
+      const view = await removePriority(who);
+      setOptions(view.options);
+      latest.current = view.scoring?.options ?? [];
+      setScores(latest.current);
+      setShares(view.scoring?.weights ?? {});
+      setRemoved({ option, at });
+      setMoved("");
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That entry could not be removed");
+    }
+  };
+  const undoRemove = () => {
+    if (!removed) return;
+    const next = [...options];
+    next.splice(Math.min(removed.at, next.length), 0, removed.option);
+    setRemoved(null);
+    void save(criteria, next);
+  };
 
   useEffect(() => {
     fetchPriorities()
@@ -118,6 +145,7 @@ export function PriorityMatrix() {
   };
 
   const biggest = Math.max(1, ...scores.map((s) => s.cost ?? 0));
+  const shown = spread(scores.map((s) => ({ name: s.name, x: s.feasibility ?? 0.5, y: s.value ?? 0.5 })));
   const ranked = [...scores].sort((a, b) => a.rank - b.rank);
 
   return (
@@ -158,8 +186,8 @@ export function PriorityMatrix() {
               ) : null}
               {scores.map((s) => {
                 const held = dragging?.name === s.name ? dragging : null;
-                const x = held ? held.x : (s.feasibility ?? 0.5);
-                const y = held ? held.y : (s.value ?? 0.5);
+                const x = held ? held.x : (shown[s.name]?.x ?? s.feasibility ?? 0.5);
+                const y = held ? held.y : (shown[s.name]?.y ?? s.value ?? 0.5);
                 const size = 28 + 44 * Math.sqrt((s.cost ?? biggest * 0.25) / biggest);
                 // Founder F32: the bubble's own tooltip: its title and scores.
                 const about = `${s.name} · value ${outOfFive(s.value)}/5 · feasibility ${outOfFive(s.feasibility)}/5 · score ${s.total.toFixed(2)} · rank ${s.rank}${s.cost ? ` · ${moneyShort(s.cost)}` : ""}`;
@@ -180,7 +208,7 @@ export function PriorityMatrix() {
                       left: `calc(${x * 100}% - ${size / 2}px)`,
                       top: `calc(${(1 - y) * 100}% - ${size / 2}px)`,
                     }}
-                    onKeyDown={(e) => onKey(e, s.name, x, y)}
+                    onKeyDown={(e) => onKey(e, s.name, s.feasibility ?? 0.5, s.value ?? 0.5)}
                     onPointerDown={(e) => {
                       e.currentTarget.setPointerCapture(e.pointerId);
                       setDragging({ name: s.name, ...pointerPosition(e) });
@@ -216,9 +244,28 @@ export function PriorityMatrix() {
               <span className="min-w-0 flex-1 truncate">{s.name}</span>
               <span className="text-xs text-muted-foreground">{s.quadrant}</span>
               <span className="num text-xs">{s.total.toFixed(2)}</span>
+              <button
+                type="button"
+                className="min-h-[32px] rounded-full px-2 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+                aria-label={`Remove ${s.name} from the matrix`}
+                title="Remove from the matrix"
+                onClick={() => void remove(s.name)}
+                data-testid="matrix-remove"
+              >
+                Remove
+              </button>
             </li>
           ))}
         </ol>
+
+        {removed ? (
+          <p role="status" className="flex items-center gap-2 text-[13px]" data-testid="matrix-removed">
+            Removed {removed.option.name}.
+            <Button variant="ghost" size="sm" onClick={undoRemove}>
+              Undo
+            </Button>
+          </p>
+        ) : null}
 
         <div className="flex gap-2">
           <label htmlFor="new-initiative" className="sr-only">

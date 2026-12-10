@@ -16,6 +16,10 @@ interface Saved {
   turns: Turn[];
   runs: Record<string, RunView>;
   currentRunId: string | null;
+  /** M7g-2b (F50): a closed meeting stays closed after F5. */
+  meetingClosed?: boolean;
+  /** §11.46: dropped decisions stay dropped after F5. */
+  dropped?: string[];
 }
 
 function storage(): Storage | null {
@@ -39,12 +43,18 @@ export function snapshot(state: WorkspaceState): Saved {
     if (run) runs[id] = run;
   });
   const turns = state.turns.filter((t) => t.role !== "advisor" || keep.has(t.runId)).slice(-MAX_TURNS);
-  return { sessionId: state.sessionId, quiet: state.quiet, turns, runs, currentRunId: state.currentRunId };
+  return { sessionId: state.sessionId, quiet: state.quiet, turns, runs, currentRunId: state.currentRunId, meetingClosed: Boolean(state.meetingClosed), dropped: state.dropped ?? [] };
+}
+
+/** F43: once the backend has restarted, nothing more is saved before the page reloads. */
+let frozen = false;
+export function freezeSaves(on = true): void {
+  frozen = on;
 }
 
 export function save(state: WorkspaceState): void {
   const store = storage();
-  if (!store) return;
+  if (!store || frozen) return;
   try {
     store.setItem(STORAGE_KEY, JSON.stringify(snapshot(state)));
   } catch {
@@ -69,6 +79,8 @@ export function load(initial: WorkspaceState): WorkspaceState {
       turns: saved.turns,
       runs: saved.runs ?? {},
       currentRunId: saved.currentRunId ?? null,
+      meetingClosed: Boolean(saved.meetingClosed),
+      dropped: Array.isArray(saved.dropped) ? saved.dropped.map(String) : [],
     };
   } catch {
     return initial;
@@ -88,4 +100,20 @@ export function unfinished(state: WorkspaceState): string[] {
   return Object.values(state.runs)
     .filter((r) => r.status === "running")
     .map((r) => r.id);
+}
+
+export const BOOT_KEY = "founderos.boot";
+
+/** M7g-2b (F43): has the backend restarted since this browser last saw it? The first answer is remembered; a new one
+ * means the sessions and the meeting the tab shows are gone on the backend. */
+export function backendRestarted(boot: string | undefined): boolean {
+  const store = storage();
+  if (!store || !boot) return false;
+  try {
+    const seen = store.getItem(BOOT_KEY);
+    store.setItem(BOOT_KEY, boot);
+    return seen !== null && seen !== boot;
+  } catch {
+    return false;
+  }
 }
