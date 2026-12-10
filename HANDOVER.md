@@ -36,7 +36,13 @@ Replaced (no fallback): `manager._held_by` (now `TurnStep.held` + `manager.not_f
 - Simulator: new strict counts (part 9) "seats not as in the record", "speaker without the floor", "more than one Advisor call in a turn"; new scripts `b1_thank_you`, `b1_seats_after_close`, `b1_add_from_boardroom`, `b1_absent_agent`; `--script b1` runs those four. The fix-round-11 counts read "thank you" as handing the floor back.
 
 ### Checks (this container)
-CHECKS_PLACEHOLDER
+All on this branch's head (612b5a9, plus HANDOVER-only commits):
+- Backend `pytest -q -n 4`: **2463 passed, 1 skipped** (was 2414 on main; +49 B1 tests). `ruff check` and `ruff format --check`: clean.
+- `meeting_sim --fake --strict --script all`: **25 meetings, every count 0** (35 counts, the three new ones included), exit 0. `--script b1`: 4 meetings, every count 0.
+- `intent_eval --fake-qwen`: **84/84** with the mends (55/84 without, as on main).
+- Frontend: lint, `tsc --noEmit`, vitest (40 files, 214 tests), build: all pass. Playwright smoke: passes (both `meeting-1136` tests, locally and in CI).
+- On a fc2ed4b worktree: all 49 B1 backend tests fail, and 2 of the 3 B1 vitest tests fail (the third is the guard for the room at rest).
+- Not run here: `meeting_sim --local` (needs Ollama; Windows step 8).
 
 ### Windows checklist (B1, on this PR's head; PowerShell in the repo, `run.bat` as usual, voice hands-free)
 1. **a.** On Home say "I want to speak to Devil's Advocate.", ask one question, then say "Thank you.". **Expected:** "Sure, I'm back. What shall we look at?" from the Advisor; Devil's Advocate says nothing more; your next question is answered by the Advisor. Repeat inside a meeting with "Thanks, that's all.": "You're welcome. Let's carry on." and the agenda goes on.
