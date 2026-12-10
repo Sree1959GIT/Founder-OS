@@ -1013,6 +1013,9 @@ class Meeting:
                 continue
             replies = [h for h in self._replies(n) if not h.text.startswith(NOTICES) and not ARRIVAL.search(h.text)]
             replies = [h for h in replies if h.text != TIME_ASK and not h.text.startswith("We've used about")]
+            # her floor lines are not answers in the agent's place: a hand-over ("Sure, I'll hand over to …") or the
+            # floor given ("…, you have your hand up. Go ahead.")
+            replies = [h for h in replies if not HAND_OVER.match(h.text) and "Go ahead." not in h.text]
             if replies and replies[0].speaker == "advisor":
                 out.append(f"{words!r}: answered by the Advisor ({replies[0].text[:60]!r}), not {agent}")
         return out

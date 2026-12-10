@@ -1536,8 +1536,13 @@ class ConversationManager:
         held = self._held_by(session, text) if command is None and not self._closing(session) else None
         if held is not None and not self._pending_agreement(running):
             # F178 (fix round 11): the one-to-one is open: the agent answers in substance, never the Advisor in its
-            # place, never a hand-over line or a re-introduction.
-            return self._held_answer(session, text)
+            # place, never a hand-over line or a re-introduction. Its own record rules come first: "repeat what you
+            # said" (G28), a scenario inside the meeting (G29).
+            return (
+                self._recall(session, text)
+                or self._meeting_follow_up(session, text)
+                or self._held_answer(session, text)
+            )
         seated = self._seat_turn(session, text)
         if seated is not None:
             return seated
