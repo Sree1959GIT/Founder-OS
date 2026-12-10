@@ -13,15 +13,22 @@
   - one output gate with one queue for everything said or shown.
 - **Also in the design:** threads with "Continue a discussion" (§8, 11.47, 11.48), the intent conversation (proposed MEETING_SPEC §13, which does not exist yet), agent first names and a speed budget for Groq and local qwen3:8b.
 - **Build plan:**
-  - B1, record and turn step (Medium);
+  - B1, record and turn step (**Major**: it replaces the whole turn path; founder, 10 Dec);
   - B2, gate, names and speed (Medium);
   - B3, threads and intent (Major, the milestone gate).
 - **Acceptance:** `meeting_sim --fake --strict` and `meeting_sim --local` (real Ollama, founder's PC) with every listed count at 0.
-- **Before B1:** the founder answers the 5 "Decisions needed" at the end of the design (agent names, a name for the Advisor, "Thank you" ending a one-to-one, confirm and offer in one line, replacing the old paths with no fallback). Then B1 starts from `main` and reads the design doc in place of the fix-round sections below.
+- **Founder decisions (10 Dec, PR #23 comment): all 5 yes.**
+  1. Agent names: George (Financial Analyst), Leo (Market Scout), Emma (Librarian), Priya (People & Ops), Ravi (Revenue & Customer), Arjun (Regulatory & Tax), Sarah (Prioritiser), Isabel (Perspective Lens), Victor (Devil's Advocate), Alice (Memo Writer).
+  2. The Advisor is named Meera; her seat still reads "Advisor".
+  3. "Thank you" / "that's all" ends a one-to-one and hands the floor back to Meera.
+  4. On Home she confirms and offers the team in one line.
+  5. The old turn paths are replaced with no fallback. Rollback is a git revert, not an in-app switch.
+  - Change: B1 is a **Major** gate.
+- **Next:** once PR #23 is merged, B1 starts from `main` and reads the design doc in place of the fix-round sections below.
 
 ## Quick status
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
-- **Next milestone:** **Context & deliberation** (design in `docs/design/CONTEXT_DELIBERATION.md`, draft PR [Sree1959GIT/Founder-OS#23](https://github.com/Sree1959GIT/Founder-OS/pull/23); build sessions B1–B3 after the founder answers its "Decisions needed"). M7g-2b ACCEPTED (2026-12-10, PR #22 merged at fe8306b). Then M7c. M7g-2a PASSED (2026-12-03). M7b ACCEPTED. v1 (M0–M6) ACCEPTED, tagged `v1.0-local`.
+- **Next milestone:** **Context & deliberation** (design in `docs/design/CONTEXT_DELIBERATION.md`, draft PR [Sree1959GIT/Founder-OS#23](https://github.com/Sree1959GIT/Founder-OS/pull/23); founder decisions recorded 10 Dec; next is build session B1, Major gate). M7g-2b ACCEPTED (2026-12-10, PR #22 merged at fe8306b). Then M7c. M7g-2a PASSED (2026-12-03). M7b ACCEPTED. v1 (M0–M6) ACCEPTED, tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
 - **Last updated:** 2026-12-10 (Context & deliberation design session, branch `claude/intelligent-wright-rnfj8e`; before that fix round 11, PR #22)
 
@@ -1124,4 +1131,4 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | M7g-2a The conversation | [Sree1959GIT/Founder-OS#20](https://github.com/Sree1959GIT/Founder-OS/pull/20) | Medium | PASSED (SM, 2026-12-03), Medium; A1–A7, A9, R1–R6 pass; merged PR #20; carried: F54, A8 name flow re-check (→ M7g-2b) |
 | M7g-2b The meeting | [Sree1959GIT/Founder-OS#21](https://github.com/Sree1959GIT/Founder-OS/pull/21) | **Major** | Founder re-test 2026-12-04: F55–F58 blocking, fixed in the fix round of 4 Dec; then rebuilt the same day to MEETING_SPEC §1–7, §9 (F59–F63). then 2026-12-05 re-test: G1, G2, G9, G10 pass; F64–F77 built to MEETING_SPEC §11. Re-test 5 Dec afternoon: G13, G15, G17, G18, G20 pass; G14, G16, G19, G21 fail (F79, F80, F82); §11.14–11.19 (F78–F83) built; CI green on all 5 jobs (3a2394c). Founder test 5 Dec on 35f54e3: one-to-ones had no meeting context, a follow-up replaced the meeting; §11.20–11.24 (F84–F89: meeting record, follow-ups in the meeting, transcripts, `meeting_sim.py` in CI) built. Founder test 6 Dec on f006bd7: legacy paths beside the floor, intros on Home, the Advisor echoed; §11.25–11.31 (F98–F106) built, CI green (0a37aea). Founder test 6 Dec on 0a37aea: steps 1, 2, 5, 6 pass; the floor, runs in a meeting, chatter, silent fallback, STT fail; §11.32–11.40 (F107–F115) built. AWAITING FOUNDER: checklist "MEETING_SPEC §11.32–11.40" |
 | M7g-2b The meeting (fix rounds 6–11) | [Sree1959GIT/Founder-OS#22](https://github.com/Sree1959GIT/Founder-OS/pull/22) | **Major** | ACCEPTED (SM, 2026-12-10), Major; fix round 11 checks 1–5 pass on Windows by voice (F169 memo seats, F173/F178 one-to-one stays with the agent, F174 no boardroom line, F175 keep deliberating, F176 local on request), F179 topic and context carried; after 11 fix rounds. Carried to Context & deliberation: (a) "Thank you" does not end a one-to-one (the agent goes on); (b) the table shows all 11 seats again in a one-to-one after a closed meeting; (c) "Can I get People & Ops in the boardroom?" not understood; (d) "isn't at the table yet, I'll bring them in" said after the seat already appears; (e) Home re-confirm "So you'd like to… Is that right?" too wordy (§13); (f) slow turns on real models (real-model baseline: timeouts, silences >3 s, misroutes); (g) Groq free-tier TPM limits; (h) Gemini tool calls untested on the real API (F171); (i) agent first names (founder decision 10 Dec) |
-| Context & deliberation (design) | [Sree1959GIT/Founder-OS#23](https://github.com/Sree1959GIT/Founder-OS/pull/23) (draft) | n/a (design only; build B1, B2 Medium, B3 **Major**) | AWAITING FOUNDER: read `docs/design/CONTEXT_DELIBERATION.md` and answer its 5 "Decisions needed" |
+| Context & deliberation (design) | [Sree1959GIT/Founder-OS#23](https://github.com/Sree1959GIT/Founder-OS/pull/23) (draft) | n/a (design only; build B1 **Major**, B2 Medium, B3 **Major**) | DECISIONS ANSWERED 2026-12-10 (all 5 yes; B1 raised to Major). Awaiting merge, then B1 |

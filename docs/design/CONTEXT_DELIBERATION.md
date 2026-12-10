@@ -39,7 +39,7 @@ Lines leave on one queue to the speakers and the screen, so a line's seat, card 
 She reacts briefly, adds one useful fact from the workspace, and asks the one question that fills the next gap in what, why or limits. After at most 3 turns, she sums it up and offers in the same line: "Sounds like the real question is a Dubai pilot before March, under ₹40 lakh. Want the team to dig in?" Plain facts get a direct answer. "So the question is … Is that right?" (`manager.py:1910`) goes.
 
 ## 6. Agent first names (founder decision, 10 Dec)
-Each agent has a fixed first name that matches its voice. Names are kept in `voices.json`, show on seats and cards ("George · Financial Analyst") and work for talk-to and in the Whisper prompt. The Advisor still chairs.
+Each agent has a fixed first name that matches its voice: George (Financial Analyst), Leo (Market Scout), Emma (Librarian), Priya (People & Ops), Ravi (Revenue & Customer), Arjun (Regulatory & Tax), Sarah (Prioritiser), Isabel (Perspective Lens), Victor (Devil's Advocate), Alice (Memo Writer). The Advisor is Meera; her seat still reads "Advisor". Names are kept in `voices.json`, show on seats and cards ("George · Financial Analyst") and work for talk-to and in the Whisper prompt. Meera still chairs.
 
 ## 7. Speed budget
 | Per turn | Groq | Local qwen3:8b |
@@ -68,13 +68,9 @@ The rest are covered elsewhere. Parts 5 and 6 cover e (the re-confirm is too wor
 ## 10. Build plan (3 sessions)
 | Session (tier) | Scope; what it removes | Risk | Windows check |
 |---|---|---|---|
-| B1 Record, turn step (Medium) | Parts 1–2 and a–d. Removes the voice rules, the chain and the flags | Old fixes lost: every fix test and sim script moves over | a–d by voice; round 11 checks; `--fake` at 0 |
+| B1 Record, turn step (**Major**: it replaces the whole turn path) | Parts 1–2 and a–d. Removes the voice rules, the chain and the flags | Old fixes lost: every fix test and sim script moves over | a–d by voice; round 11 checks; `--fake` at 0 |
 | B2 Gate, names, speed (Medium) | Parts 3, 6, 7 and f–i. Removes the scattered checks and the rewording | Weak header from the local model: she asks | First names; a Groq and a Gemini meeting; `--local` |
-| B3 Threads, intent (**Major**) | Parts 4–5, e and G11. Removes `last_record` and the re-confirm | Wrong thread matched: she asks first | Continue Dubai next day; Home chat; `--local` at 0 |
+| B3 Threads, intent (**Major**, milestone gate) | Parts 4–5, e and G11. Removes `last_record` and the re-confirm | Wrong thread matched: she asks first | Continue Dubai next day; Home chat; `--local` at 0 |
 
-## Decisions needed
-1. **Names:** George (Financial Analyst), Leo (Market Scout), Emma (Librarian), Priya (People & Ops), Ravi (Revenue & Customer), Arjun (Regulatory & Tax), Sarah (Prioritiser), Isabel (Perspective Lens), Victor (Devil's Advocate), Alice (Memo Writer). *Recommended: yes. Each fits its voice and can be changed in `voices.json`.*
-2. **Should the Advisor be named "Meera"?** *Recommended: yes, and her seat still reads "Advisor".*
-3. **Should "Thank you" end a one-to-one and hand back to the Advisor?** *Recommended: yes.*
-4. **Should she confirm and offer in one line on Home?** *Recommended: yes.*
-5. **Should the old turn paths be replaced with no fallback?** *Recommended: yes.*
+## Founder decisions (10 Dec, on PR #23)
+All 5 answered yes: (1) the names in part 6; (2) the Advisor is Meera, seat still "Advisor"; (3) "Thank you" / "that's all" ends a one-to-one and hands back to Meera; (4) on Home she confirms and offers in one line; (5) the old turn paths are replaced with no fallback; rollback is a git revert, not an in-app switch. Because B1 replaces the whole turn path, it is a **Major** gate.
