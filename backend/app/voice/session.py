@@ -408,7 +408,8 @@ class VoiceSession:
         self._close_remind: asyncio.Task[Any] | None = None  # F58: the one reminder of the closing question
         # §11.25 (F98, F100): where the owner's screen is. No agent ever speaks on Home: before an introduction or any
         # agent's line the app is told to go to the boardroom.
-        self._place = "home"
+        self._place = ""
+        self.place = "home"  # (the manager is told: F174)
         self._go_ok = ""  # F174: the one reply that may still say "Let's go to the boardroom" (G36)
         self._closing_choice: str | None = None  # §5: "finish the point, or stop now?" asked about this speaker
         self._close_held: list[_Say] = []  # the lines paused while she asks it
