@@ -185,13 +185,16 @@ STOCK_MAX_MS = 1500.0  # audio shorter than this that reads as a stock phrase is
 STOCK_QUIET_RMS = 0.02  # or audio this quiet (or under half the owner's learnt level)
 
 
-def stock_phrase(text: str, speech_ms: float, level: float, voice_level: float | None = None) -> bool:
+def stock_phrase(
+    text: str, speech_ms: float, level: float, voice_level: float | None = None, *, one_to_one: bool = False
+) -> bool:
     """F164: a transcript that is only a stock phrase ("Thank you.", "Thanks for watching.") from short or quiet
-    audio: Whisper's habit on silence. It is dropped: no row, no turn."""
+    audio: Whisper's habit on silence. It is dropped: no row, no turn. B1 (part 8 a, founder decision 3): in a
+    one-to-one "Thank you." ends it, so a short one at the owner's level is a turn; only quiet audio is dropped."""
     if not STOCK_PHRASE.match(text or ""):
         return False
     quiet = level < STOCK_QUIET_RMS or (voice_level is not None and level < 0.5 * voice_level)
-    return speech_ms < STOCK_MAX_MS or quiet
+    return quiet if one_to_one else speech_ms < STOCK_MAX_MS or quiet
 
 
 _PLAIN_ANSWER = re.compile(r"^(yes|yeah|yep|yup|no|nope|nah|stop|cancel|okay|ok|sure|restart)$", re.I)
@@ -302,6 +305,7 @@ class _Say:
     card: dict[str, Any] | None = None  # §11.18: what the speaker presents (engine figures, source, key points)
     kind: str = ""  # the agenda line's kind (report, challenge, reply…), for the meeting record (§11.20)
     words: str = ""  # MEETING_SPEC §12.12: the line as said in the moment (`text` stays the gist the logic reads)
+    seats: list[str] | None = None  # B1 (part 8 d): the record's seats, shown on the screen as this line is heard
 
 
 @dataclass
@@ -489,6 +493,11 @@ class VoiceSession:
             self.place = "boardroom"  # §11.25: the app moves there with this outcome
         if turn:
             message = self._with_seats(message)  # type: ignore[arg-type]
+        if isinstance(message, dict):
+            shown = (message.get("outcome") or {}).get("seats") if turn else message.get("seats")
+            if isinstance(shown, list):
+                # B1 (part 8 d): what the screen shows now; the lane's own events carry the same seats
+                self.manager.session(self.session_id).shown_seats = list(shown)
         try:
             await self.send(message)
         except Exception:  # the socket closed under us: the session ends with it
@@ -864,7 +873,8 @@ class VoiceSession:
                 "confidence": heard.confidence,
             }
         )
-        if stock_phrase(heard.text, speech_ms, rms(samples), self._voice_level):
+        one_to_one = self.manager.session(self.session_id).floor.talking_to is not None
+        if stock_phrase(heard.text, speech_ms, rms(samples), self._voice_level, one_to_one=one_to_one):
             # F164 (fix round 9): "Thank you." made out of silence or a breath is never a turn. F160: what she was
             # saying goes on, and listening starts again.
             logger.info("Voice: dropped a stock-phrase transcript {!r} ({:.0f} ms)", heard.text, speech_ms)
@@ -1065,6 +1075,9 @@ class VoiceSession:
             await self._say("conversation", self.manager.RECOVERY, None, self.current_turn, keep=True, first=True)
         finally:
             self._turns_running -= 1
+            # B1: the record as this turn left it (the screen and the simulator read who is seated and has the floor)
+            with contextlib.suppress(Exception):
+                await self._emit({"type": "situation", "situation": self.manager.end_turn(self.session_id)})
             if self.config.spec11 and self._agenda_held and self.current_turn is not None:
                 self._spawn(self._resume_after(self.current_turn))
             if self._joined is not None and self._last_outcome is not None and self._last_outcome.meeting:
@@ -1198,6 +1211,7 @@ class VoiceSession:
         # turn was noted the moment it was heard; "Close" chosen at "finish or stop?" is not a turn of its own)
         if not noted:
             self.manager.note_owner(self.session_id, text, via="typed" if stt_ms is None else "voice")
+        self.manager.begin_turn(self.session_id, text)  # B1: every spoken turn is the turn step's
         if self._naming is not None and await self._name_turn(text):
             turn.kind = "name"
             return
@@ -1294,7 +1308,11 @@ class VoiceSession:
         turn.kind = outcome.kind or "run"
         if outcome.answered:  # "yes" to an offer: recorded as what it did, like the offer's own words
             turn.kind = _ANSWERED[str(outcome.answered["what"]), bool(outcome.answered["accept"])]
-        await self._emit({"type": "turn", "text": text, "outcome": outcome.model_dump(mode="json")})
+        dumped = outcome.model_dump(mode="json")
+        arriving = self._arriving(outcome)
+        if arriving is not None:
+            dumped["seats"] = arriving  # B1 (part 8 d): the new seat shows with its announcement, not before it
+        await self._emit({"type": "turn", "text": text, "outcome": dumped})
         if outcome.kind == "stop":
             # Founder re-test S1: a stopped run is never summarised or spoken. Its queued lines go now, nothing of
             # its answer is said later, and no offer of an earlier summary is left to say yes to.
@@ -1354,7 +1372,8 @@ class VoiceSession:
                 # §11.42 (F124): already there: the screen is sent there again, and she never says "Let's go".
                 await self.go_to_boardroom()
                 reply = WE_ARE_THERE
-            await self._say("conversation", reply, outcome.run_id, turn, keep=True, first=True)
+            seats = outcome.seats if arriving is not None else None
+            await self._say("conversation", reply, outcome.run_id, turn, keep=True, first=True, seats=seats)
             if not outcome.started_run:
                 await self._talk_opening(outcome.talking_to, turn, outcome.opening)
         elif (
@@ -1371,6 +1390,17 @@ class VoiceSession:
             self.offers.amendment_id = outcome.amendment_id
         if outcome.answered:
             self.offers.amendment_id = self.offers.queue_id = None
+
+    def _arriving(self, outcome: Any) -> list[str] | None:
+        """B1 (part 8 d): an agent joining the table with this reply ("Sure, I'll bring in People & Ops.", "The
+        Prioritiser isn't at the table yet. I'll bring them in."): the seats shown until that line is heard (the new
+        seat comes with it). None: nothing arrives."""
+        shown = self.manager.session(self.session_id).shown_seats
+        new = outcome.seats or []
+        agent = outcome.talking_to
+        if shown is None or not outcome.reply or not agent or agent == HOST or agent not in new or agent in shown:
+            return None
+        return [a for a in shown if a in new] or [a for a in new if a != agent]
 
     # --------------------------------------------------------------------------------- MEETING_SPEC §11 helpers
     def _bias_stt(self) -> None:
@@ -2135,6 +2165,7 @@ class VoiceSession:
         gives: str | None = None,
         card: dict[str, Any] | None = None,
         kind: str = "",
+        seats: list[str] | None = None,
     ) -> None:
         if self.config.spec11:
             # §11.31 (F106): speech, never read-out text: no lists, headings, markdown, source tags or internal notes.
@@ -2186,6 +2217,7 @@ class VoiceSession:
             gives,
             card,
             kind,
+            seats=seats,
         )
         new = [item]
         if self.config.spec11 and not self._model_noticed and lane == "conversation" and speaker == HOST and not intro:
@@ -2402,6 +2434,8 @@ class VoiceSession:
                 "about": item.about or (item.speaker if item.intro and item.speaker != HOST else None),
                 # §11.18: the presenter card, shown beside the speaker's face while this line is heard
                 **({"card": item.card} if item.card else {}),
+                # B1 (part 8 d): the seat of an agent joining the table shows as its announcement is heard
+                **({"seats": item.seats} if item.seats is not None else {}),
             }
         )
 

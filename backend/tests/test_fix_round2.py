@@ -381,7 +381,7 @@ async def test_f122_the_recovery_line_comes_with_an_error_and_its_traceback(fina
     async def broken(*_: Any, **__: Any) -> Any:
         raise KeyError("label")
 
-    manager._owner_turn = broken  # type: ignore[method-assign]
+    manager.owner_turn = broken  # type: ignore[method-assign]  # B1: the turn step's model path (was _owner_turn)
     try:
         outcome = await manager.turn(None, "How is it going?")
     finally:

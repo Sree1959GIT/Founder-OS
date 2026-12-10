@@ -228,6 +228,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         if (text.startsWith("As I was saying")) restoreMode(); // Join in with nothing said: she carries on
         setSpeaker({ id: line?.speaker ?? "advisor", name: line?.name ?? "Advisor" });
         setPresenting(line?.card ?? null); // §11.18: in step with the voice; the next line replaces or clears it
+        if (line?.seats) dispatch({ type: "seats", seats: line.seats }); // B1 (part 8 d): the seat comes with its line
         const raised = line?.hand;
         const given = line?.gives;
         if (raised || given) setHands((h) => [...h.filter((a) => a !== given), ...(raised && !h.includes(raised) ? [raised] : [])]);
@@ -273,7 +274,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       client.current = null;
       setError(micProblem(err instanceof Error ? err.message : String(err)));
     }
-  }, [restoreMode]);
+  }, [restoreMode, dispatch]);
 
   const disconnect = useCallback(() => {
     client.current?.stop();

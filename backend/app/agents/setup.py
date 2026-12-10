@@ -84,6 +84,8 @@ def build_conversation(
     )
     # MEETING_SPEC §11.24: each meeting's transcript and record go to data/<workspace>/meetings/
     manager.meetings_dir = settings.workspace_data_dir() / "meetings"
+    # B1 (design part 1): data/<workspace>/situation.json, and one line per change in situation.log
+    manager.turn_step.log.directory = settings.workspace_data_dir()
     return manager
 
 

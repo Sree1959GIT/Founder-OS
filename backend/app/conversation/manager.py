@@ -56,8 +56,10 @@ from app.conversation.floor import KEEP_GOING, TIME_OFFER, TO_OPTIONS, Floor, Fl
 from app.conversation.handoff import explain_request, named_agents, offered_agent, without_switch_talk
 from app.conversation.intent import LIMITED, IntentRouter, TurnState, Understood, check, safety
 from app.conversation.record import MeetingRecord
+from app.conversation.situation import Situation, Waiting
 from app.conversation.speech import Speech, numbers
 from app.conversation.topic import is_decision_question
+from app.conversation.turn_step import TurnStep, count_advisor_call
 from app.knowledge.layers import AdvisorBrain
 from app.llm.base import LLMError, LLMProvider, LLMUnavailable, Message, Usage
 from app.llm.model_list import OWNER_TURN
@@ -565,6 +567,10 @@ def bring_in(agent: str) -> str:
     return f"Sure, I'll bring in {meet.the(meet.name_of(agent))}."
 
 
+# Founder decision 3: "Thank you" ends a one-to-one inside a meeting; the agenda goes on.
+THANKS_BACK = "You're welcome. Let's carry on."
+
+
 def arrival(agent: str) -> str:
     """§11.36: the one line a member says as it sits down (no full introduction): "Prioritiser here." """
     return f"{meet.name_of(agent)} here."
@@ -584,12 +590,9 @@ class QueuedQuestion(BaseModel):
     status: str = "queued"
 
 
-class Asked(BaseModel):
-    """The one yes/no question the lane has open. The next turn answers it, or it lapses."""
-
-    kind: str  # stop | amendment | queue | number | said
-    ref: str = ""  # the run to stop, the amendment or the queued question on offer
-    text: str = ""  # number: the founder's turn as it will be read if they say yes
+# B1 (design part 1): her one open question or offer lives in the situation record (`Situation.waiting`); `Asked` is
+# its old name, kept for the handlers that open one.
+Asked = Waiting
 
 
 class TurnOutcome(BaseModel):
@@ -626,6 +629,9 @@ class TurnOutcome(BaseModel):
         description="§11.15: the meeting's roster (agent types) seated at the table, from the floor; null outside a "
         "meeting (the boardroom shows the full roster)",
     )
+    situation: dict[str, Any] | None = Field(
+        default=None, description="B1: a brief of the situation record once the turn step has taken the turn"
+    )
 
 
 class Session:
@@ -645,7 +651,10 @@ class Session:
         self.options_given: str | None = None  # F168: the meeting run whose options and recommendation were given
         # F179 (fix round 11): the most recent meeting's record, kept after it closes: a one-to-one after it reads it
         self.last_record: MeetingRecord | None = None
-        self.asked: Asked | None = None
+        # B1 (design part 1): the situation record; only the turn step writes it
+        self.situation = Situation(session_id=session_id)
+        self.begun: tuple[str, Any, Waiting | None] | None = None  # B1: the owner turn the turn step has begun
+        self.shown_seats: list[str] | None = None  # B1: the seats the voice has shown (None: no voice, the record's)
         self.more: tuple[str, str, list[str]] | None = None  # founder W3: (run, the offer, what yes says)
         self.chose_asked: str | None = None  # founder Y2: the run whose either/or question a yes was asked about
         # M7g-2a (brief items 2, 3)
@@ -681,6 +690,17 @@ class Session:
     def talking_to(self) -> str | None:
         """AGENT(x): x. Read-only: only the floor's transitions change it."""
         return self.floor.talking_to
+
+    @property
+    def asked(self) -> Waiting | None:
+        """B1: her one open question or offer, held in the situation record."""
+        return self.situation.waiting
+
+    @asked.setter
+    def asked(self, value: Waiting | None) -> None:
+        if value is not None and value is not self.situation.waiting:
+            value.opened_turn = self.situation.turn
+        self.situation.waiting = value
 
 
 _LEFT_IN_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
@@ -765,6 +785,7 @@ class _UnderstandingModel(LLMProvider):
         very same messages (the Advisor's brain, the agents' brains, the thread, the meeting state) and goes first
         on it, ahead of the agents. The rules (keywords) are used only when no model at all answers."""
         router = self.manager.orchestrator.router
+        count_advisor_call()  # B1: at most one Advisor call per owner turn (design part 2)
         token = OWNER_TURN.set(True)
         try:
             if self.manager._cloud_for_understanding():
@@ -866,6 +887,8 @@ class ConversationManager:
         self.global_context = global_context
         self.default_quiet = quiet
         self.sessions: dict[str, Session] = {}
+        # B1 (design part 2): ONE turn step takes every owner turn and app event, and writes the situation record
+        self.turn_step = TurnStep(self)
         # §11.24: data/<workspace>/meetings, where each meeting's record and transcript are written (None: memory only)
         self.meetings_dir: Path | None = None
         self.dropped: set[str] = set()  # §11.46: decision runs the owner dropped (never offered again)
@@ -922,13 +945,14 @@ class ConversationManager:
 
     def _emit(self, session: Session, type_: EventType, **data: Any) -> None:
         # §11.15: every lane event carries who is seated, from the floor's roster (never from the run speaking).
-        data.setdefault("seats", session.floor.seats())
+        # B1: the record's seats; with the voice on, the seats it has shown (a new seat shows with its announcement)
+        shown = session.shown_seats if session.voiced else None
+        data.setdefault("seats", shown if shown is not None else self.turn_step.seats(session))
         self.bus.emit(type_, session.run_id or session.id, session_id=session.id, **data)
 
-    @staticmethod
-    def _seated(session: Session, outcome: TurnOutcome) -> TurnOutcome:
-        """§11.15: the outcome says who is seated, from the floor's roster."""
-        return outcome.model_copy(update={"seats": session.floor.seats()})
+    def _seated(self, session: Session, outcome: TurnOutcome) -> TurnOutcome:
+        """§11.15, B1: the outcome says who is seated, from the situation record."""
+        return outcome.model_copy(update={"seats": self.turn_step.seats(session)})
 
     def _say(self, session: Session, text: str, type_: EventType = "narration", **extra: Any) -> None:
         """Narration, unless the founder asked for quiet. `extra` says what kind of line it is (the voice speaks a
@@ -1425,14 +1449,18 @@ class ConversationManager:
         leaves the room silent. The error is logged with its trace."""
         session = self.session(session_id)
         try:
-            return await self._owner_turn(session, text, spoken)
+            return await self.turn_step.turn(session, text, spoken)
         except Exception as exc:
             logger.opt(exception=exc).error("Owner turn failed ({}): the Advisor says the recovery line", exc)
             session.local.add("lane", self.RECOVERY)
             return TurnOutcome(session_id=session.id, kind="answerable_now", classified_by="rules",
                                reply=self.RECOVERY, run_id=session.run_id)  # fmt: skip
 
-    async def _owner_turn(self, session: Session, text: str, spoken: bool) -> TurnOutcome:
+    async def owner_turn(
+        self, session: Session, text: str, spoken: bool, rule: str = "", agent: str = ""
+    ) -> TurnOutcome:
+        """Called by the turn step only: the handler of the rule it named (`rule`, `agent`), or, with no rule, the
+        chain whose one model call understands the turn."""
         if self.dev_fault:
             self.dev_fault = False
             raise RuntimeError("simulated fault (dev_fail_turn)")
@@ -1446,15 +1474,23 @@ class ConversationManager:
                 text = mended  # §11.28 (F101): "speed to Prioritiser" is "speak to the Prioritiser"
         session.local.add("founder", text)
         session.kept_quietly = False
-        prior = session.asked  # F150: her open question or offer is answered (or lapses) with this turn
         if session.record is not None and session.floor.state is FloorState.CLOSED:
             self._shelve_record(session)  # the meeting is over: what the owner says next is not its talk
         if not session.voiced:  # F149: with the voice on, the voice notes every owner turn as it is heard
             self.note_owner(session.id, heard, via="voice" if spoken else "typed")
         addressed = boardroom.to_advisor(text) if session.talking_to else None
-        if addressed == "":
+        taken = (
+            self.end_one_to_one(session)
+            if rule == "thanks"
+            else self.add_anywhere(session, agent)
+            if rule == "add"
+            else None
+        )
+        if taken is not None:
+            outcome = taken
+        elif addressed == "":
             return self.talk_to(session.id, "advisor")  # "Back to the Advisor", or her name alone
-        if addressed:
+        elif addressed:
             # F56 (c): "Advisor, …" while talking to one agent: back to her, and she takes the rest of the turn.
             session.floor.back()
             outcome = await self._turn(session, addressed, spoken)
@@ -1468,8 +1504,6 @@ class ConversationManager:
                 or self._define(session, text)
                 or await self._turn(session, text, spoken)
             )
-        if prior is not None and prior.kind in ("open", "offer") and session.asked is prior:
-            session.asked = None  # one turn: never left open to swallow a later "I agree" meant for the agenda
         if session.kept_quietly and outcome.meeting is None:
             outcome = outcome.model_copy(update={"meeting": "kept"})  # §11.19: kept open on the way out
         outcome = await self._spoken_naturally(session, outcome, text)
@@ -1533,7 +1567,7 @@ class ConversationManager:
         if command is not None:
             # F57: close, memo and "keep it open" are the Advisor's, whoever the founder is talking to.
             return self._command(session, command)
-        held = self._held_by(session, text) if command is None and not self._closing(session) else None
+        held = self.turn_step.held(session, text) if command is None and not self._closing(session) else None
         if held is not None and not self._pending_agreement(running):
             # F178 (fix round 11): the one-to-one is open: the agent answers in substance, never the Advisor in its
             # place, never a hand-over line or a re-introduction. Its own record rules come first: "repeat what you
@@ -1726,7 +1760,7 @@ class ConversationManager:
             return None  # F150 (b): "Can somebody explain X?" goes to X's agent by rule, never to a model's guess
         if self._continue_target(session, text) is not None:
             return None  # F163 (fix round 9): "continue" goes to the agent being talked to (or named), by rule
-        if self._held_by(session, text) is not None and (
+        if self.turn_step.held(session, text) is not None and (
             session.asked is None or session.asked.kind in ("open", "offer")
         ):
             return None  # F178 (fix round 11): a turn of the open one-to-one goes to that agent, by rule
@@ -2502,19 +2536,10 @@ class ConversationManager:
         session.asked = None  # whatever was being asked is over: the owner chose who speaks
         return self.talk_to(session.id, agent, question=question)
 
-    def _add_member(self, session: Session, text: str) -> TurnOutcome | None:
-        """§11.40: "Can I get the Prioritiser for this meeting?" during the discussion: the current speaker stops at the
-        end of the sentence, the member joins the table with one line, and has the floor. Outside a meeting it is not
-        this (before the meeting, "Add the Prioritiser" answers "Anyone else, or fewer?")."""
-        if not self.spec11:
-            return None
-        agent = self.add_request(text)
-        if agent is None:
-            return None
+    def _add_member_now(self, session: Session, agent: str) -> TurnOutcome:
+        """§11.40 in an open meeting: the member joins the table with one line, and has the floor."""
         floor = session.floor
-        seats = floor.seats()
-        if not floor.in_meeting or seats is None or floor.state is FloorState.CLOSING:
-            return None
+        seats = floor.seats() or []
         running = self._running(session)
         self._drop_previous(session, running, agent)
         session.asked = None
@@ -2529,6 +2554,17 @@ class ConversationManager:
         outcome = self._reply(session, rules, bring_in(agent), session.run_id)
         self._say(session, arrival(agent), kind="talk", speaker=agent)
         return outcome.model_copy(update={"talking_to": agent, "opening": arrival(agent)})
+
+    def _add_member(self, session: Session, text: str) -> TurnOutcome | None:
+        """§11.40: "Can I get the Prioritiser for this meeting?" during the discussion: the current speaker stops at the
+        end of the sentence, the member joins the table with one line, and has the floor. Outside a meeting it is not
+        this (before the meeting, "Add the Prioritiser" answers "Anyone else, or fewer?")."""
+        if not self.spec11:
+            return None
+        agent = self.add_request(text)
+        if agent is None:
+            return None
+        return self.add_anywhere(session, agent)
 
     def _talk_to(self, session: Session, text: str) -> TurnOutcome | None:
         """ "I just want to speak to the Financial Analyst" (brief item 3): only that agent comes, says hello in its
@@ -2579,7 +2615,11 @@ class ConversationManager:
     def talk_to(self, session_id: str, agent: str, *, question: str = "") -> TurnOutcome:
         """Talk to one agent (a face tapped, or its name said). "advisor": back to the Advisor and the whole team."""
         session = self.session(session_id)
-        return self._topic(session, self._seated(session, self._talk_to_agent(session, agent, question)))
+        outcome = self._topic(session, self._seated(session, self._talk_to_agent(session, agent, question)))
+        if session.begun is not None:
+            return outcome  # inside an owner turn: the turn step writes the record when the turn is taken
+        sit = self.turn_step.write(session, f"tap:{agent}")  # B1: a face tapped is a talk-to rule of the turn step
+        return outcome.model_copy(update={"seats": list(sit.seats), "situation": self.turn_step.brief(sit)})
 
     def _topic(self, session: Session, outcome: TurnOutcome) -> TurnOutcome:
         """F179: a one-to-one outcome names the decision it carries, so the table's topic is that decision (never
@@ -2699,33 +2739,101 @@ class ConversationManager:
             session.beside[agent] = outcome.run_id
         return outcome
 
-    def _held_by(self, session: Session, text: str) -> str | None:
-        """F178 (fix round 11): the agent of the open one-to-one, when this turn is for it: every owner turn goes to
-        that agent until the owner names someone else, asks the Advisor, ends the one-to-one, or gives a command of
-        hers (close, memo, a stop). None: not such a turn."""
-        if not self.spec11:
-            return None
-        agent = session.floor.talking_to
-        if not agent or agent == "advisor" or agent not in REGISTRY:
-            return None
-        said = text.strip().replace("\u2019", "'")
+    def not_for_the_agent(self, session: Session, said: str) -> bool:
+        """F178, B1: a turn in a one-to-one that a rule gives to someone else: the Advisor (her name, a command of hers,
+        a safety word, leaving, "bring the others back", an unnamed talk-to, a plain yes or "go on"), another agent
+        named, or an explanation whose topic another agent owns (F150)."""
         words = plain(said)
-        if not words or is_noise(said) or is_filler(said) or by_rules(said) in ("backchannel", "stop"):
-            return None
         if boardroom.to_advisor(said) is not None or boardroom.meeting_command(said) is not None:
-            return None
+            return True
         if safety(said) is not None or is_leave(said) or boardroom.BRING_BACK.search(said) or unnamed_talk(said):
-            return None
+            return True
         if _YES.match(words) or BARE_YES.match(words) or RESUME.match(words):
-            return None  # a plain yes or "go on" has its own rules (her question, F163's continue)
+            return True  # a plain yes or "go on" has its own rules (her question, F163's continue)
+        agent = session.floor.talking_to
         named = [a for a in named_agents(said) if a in REGISTRY and REGISTRY[a].spawnable]
         if any(a != agent for a in named):
-            return None  # the owner names someone else
-        if self._explain_owner(session, said) is not None and not named:
-            found = self._explain_owner(session, said)
-            if found is not None and found[0] != agent:
-                return None  # F150: "Explain the runway" goes to the agent who owns it
-        return agent
+            return True  # the owner names someone else
+        found = self._explain_owner(session, said) if not named else None
+        return found is not None and found[0] != agent  # F150: "Explain the runway" goes to the agent who owns it
+
+    def begin_turn(self, session_id: str, text: str) -> None:
+        """B1: the voice begins every spoken turn in the turn step (its rule, the record's turn count)."""
+        self.turn_step.begin(self.session(session_id), text)
+
+    def end_turn(self, session_id: str) -> dict[str, Any]:
+        """B1: the voice's turn is over: the record is written; a brief of it for the screen and the simulator."""
+        session = self.session(session_id)
+        return self.turn_step.brief(self.turn_step.end(session) if session.begun else self.turn_step.write(session, ""))
+
+    # --- B1: the turn step's rules (design part 2.1) ---------------------------------------------------------------
+    def continue_target(self, session: Session, text: str) -> str | None:
+        return self._continue_target(session, text)
+
+    def next_steps_rule(self, session: Session, text: str) -> bool:
+        return bool(self.spec11 and session.floor.in_meeting and NEXT_STEPS.search(plain(text).replace("\u2019", "'")))
+
+    def local_rule(self, session: Session, text: str) -> bool:
+        return bool(self.spec11 and LOCAL_ASK.search(plain(text)))
+
+    def repeat_rule(self, session: Session, text: str) -> bool:
+        record = self.meeting_record(session.id)
+        return bool(
+            self.spec11
+            and record is not None
+            and record.recall(text, session.floor.talking_to, self.agent_named) is not None
+        )
+
+    def yes_no_rule(self, session: Session, text: str) -> bool:
+        asked = session.asked
+        return asked is not None and (self._yes_no(asked, text) is not None or meet.agrees(text))
+
+    def proposed_team(self, session: Session) -> list[str]:
+        """B1: the team proposed and waiting for the owner's yes (the record seats it; the screen draws it)."""
+        running = self._running(session)
+        if running is None or running.plan is None or not self._pending_agreement(running):
+            return []
+        team = [i.type for i in running.plan.team if i.type != "planner"]
+        return team if len(team) >= 2 else []
+
+    def end_one_to_one(self, session: Session) -> TurnOutcome:
+        """Founder decision 3 (part 8 a): "Thank you" / "that's all" ends the one-to-one; the floor goes back to the
+        Advisor. In a meeting the agenda goes on where it was."""
+        meeting = session.floor.in_meeting
+        outcome = self._talk_to_agent(session, "advisor", "")
+        if meeting:
+            outcome = outcome.model_copy(update={"reply": THANKS_BACK, "resume": True})
+            session.local.add("lane", THANKS_BACK)
+        return self._topic(session, self._seated(session, outcome))
+
+    def add_anywhere(self, session: Session, agent: str) -> TurnOutcome | None:
+        """Part 8 c: "Can I get People & Ops in the boardroom?" works everywhere, not only in an open meeting. In a
+        meeting the member joins its table (§11.40); outside one (Home, a one-to-one, after a close) it sits down at
+        the one-to-one's table, says its one line and has the floor. None: a team proposal is waiting (adding to it
+        is a team edit, "Anyone else, or fewer?"), or the meeting is closing."""
+        if not self.spec11:
+            return None
+        floor = session.floor
+        if floor.state is FloorState.CLOSING:
+            return None
+        if floor.in_meeting and floor.seats() is not None:
+            return self._add_member_now(session, agent)
+        running = self._running(session)
+        if self._pending_agreement(running) or (floor.pending is not None and not floor.pending.paused):
+            return None
+        rules = Classified(kind="answerable_now", by="rules")
+        if floor.talking_to == agent:
+            return self._reply(session, rules, "", session.run_id).model_copy(update={"talking_to": agent})
+        self._drop_previous(session, running, agent)
+        session.asked = None
+        floor.talk_to(agent)
+        there = session.in_boardroom
+        opening = arrival(agent)
+        outcome = self._reply(session, rules, bring_in(agent), session.run_id)
+        self._say(session, opening, kind="talk", speaker=agent)
+        return outcome.model_copy(
+            update={"talking_to": agent, "opening": opening, "go_to": None if there else "boardroom"}
+        )
 
     def _held_answer(self, session: Session, text: str) -> TurnOutcome:
         """F178: the agent who has the floor answers the turn in substance (its own earlier answer still going is

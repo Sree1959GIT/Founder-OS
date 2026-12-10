@@ -39,12 +39,6 @@ export interface IntroState {
   introducing: boolean;
 }
 
-/** §11.36 (F111): an agent who is speaking but has no seat yet (brought into the meeting) sits down at once. */
-function withSpeaker(seats: Seat[], speaker: string): Seat[] {
-  if (!speaker || speaker === "advisor" || seats.some((s) => s.type === speaker)) return seats;
-  return [...seats, { id: speaker, type: speaker, name: memberOf(speaker).name, status: { text: "speaking", tone: "working" } }];
-}
-
 function seatsOf(
   run: RunView | null,
   decision: RunView | null,
@@ -74,16 +68,17 @@ function seatsAll(
     status: speaking === "advisor" ? { text: "speaking", tone: "working" } : { text: "host", tone: "idle" },
   };
   const inMeeting = Array.isArray(roster);
-  // Before the team is agreed (planning, or waiting for the member's OK): the proposed team takes its seats.
-  // (A one-to-one's single agent is not a team: the full roster stays seated around it.)
+  // B1 (design part 1): the seats are the situation record's, drawn exactly (a proposed team, a one-to-one, a meeting's
+  // roster, the memo table, or the room at rest); the screen has no seat logic of its own. Older backends only: the
+  // proposed team before it is agreed.
   const team = teamSeats(run?.proposedTeam ?? []);
-  const proposed = !inMeeting && !agents.length && team.length >= 2 ? team : [];
+  const proposed = roster === undefined && !agents.length && team.length >= 2 ? team : [];
   if (proposed.length) {
     const status = run?.awaitingApproval ? { text: "needs your OK", tone: "next" as SeatTone } : { text: "next", tone: "next" as SeatTone };
     return { speaking, seats: [host, ...proposed.map((a) => ({ id: a.type, type: a.type, name: a.name, status }))] };
   }
   // M7g-1: nothing open and "Meet the team": the advisors being introduced sit at the table.
-  if (!inMeeting && intro?.introTeam.length && (intro.introducing || !run)) {
+  if (intro?.introTeam.length && intro.introducing) {
     const meeting = intro.introTeam.map((type) => ({ id: type, type, name: memberOf(type).name, status: { text: "joined", tone: "idle" as SeatTone } }));
     return { speaking, seats: [host, ...meeting] };
   }
@@ -586,13 +581,12 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
   const { run, decision } = useBoardroomRun();
   const intro: IntroState = { introTeam: voice.introTeam, joined: voice.joined, introducing: voice.introducing };
   const voiceSpeaking = voice.voice === "speaking";
-  // §11.15 (F79): seats come from the floor's roster; after close (no roster) the full roster shows again. F169 (fix
-  // round 11): while the memo is written after the close, the backend's table (the agreed team and the Memo Writer)
-  // stays; before, the closed flag threw it away and every agent in the catalogue was seated (data-seats="11").
+  // B1 (design part 1, part 8 b): the seats are exactly the situation record's, sent with every outcome, lane event and
+  // (for an agent joining) the line that announces it. No seat logic here: no "full roster after close", no speaker
+  // seated because it speaks. (An older backend that sends none: the full roster.)
   const closed = Boolean(state.meetingClosed);
-  const memoTable = Array.isArray(state.seats) && state.seats.includes("memo_writer");
-  const all = seatsOf(run, decision, closed && !memoTable ? null : state.seats, voiceSpeaking, intro);
-  const seats = withSpeaker(all.seats, voiceSpeaking && !intro.introducing ? voice.speaker.id : "");
+  const all = seatsOf(run, decision, state.seats, voiceSpeaking, intro);
+  const seats = all.seats;
   // M7g-1: the voice speaks as whoever says the line: its "Speaking" tag and stop sit under that face. MEETING_SPEC
   // §11.36 (F111): an agent who speaks always has its own seat; the Advisor's face is never lit for another agent's line.
   const speakerSeat = seats.find((s) => s.type === voice.speaker.id)?.id ?? (voice.speaker.id === "advisor" ? "advisor" : null);
