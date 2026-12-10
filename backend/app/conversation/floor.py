@@ -55,7 +55,12 @@ PRIORITY = [Command.STOP, Command.CLOSE, Command.JOIN, Command.MEMO, Command.KEE
 TIME_BOX_S = {"quick": 5 * 60.0, "thorough": 15 * 60.0}
 NEAR_END = 0.8  # "near the end": 80% of the box
 TIME_OFFER = "We're near our time. Shall we move to options, or keep deliberating?"
-KEEP_GOING = re.compile(r"\b(keep (?:going|deliberating|talking|discussing)|carry on|go on|more time|continue)\b", re.I)
+# F175 (fix round 11): "I want to deliberate bit more", "let's discuss a bit more", "not yet" keep it going too.
+KEEP_GOING = re.compile(
+    r"\b(keep (?:going|deliberating|talking|discussing)|carry on|go on|more time|continue|deliberat(?:e|ing)\b|"
+    r"(?:discuss|talk|debate)(?:\s+(?:it|this|that))?\s+(?:a\s+)?(?:(?:little|bit)\s+)?(?:bit\s+)?more|not yet)\b",
+    re.I,
+)
 TO_OPTIONS = re.compile(r"\b(options?|move on|let's move)\b", re.I)
 
 # §5 close: "Shall I let <speaker> finish the point, or stop now?"
@@ -132,6 +137,8 @@ class Floor:
     roster: list[str] = field(default_factory=list)
     # F169 (fix round 10): the table while the memo is written after the close: the agreed team and the Memo Writer
     memo_table: list[str] | None = None
+    # F169 (fix round 11): the roster of the last meeting at the table (the agreed team and members the owner added)
+    last_roster: list[str] = field(default_factory=list)
 
     # ------------------------------------------------------------------------------------------------ transitions
     def talk_to(self, agent: str, *, handed: bool = False) -> None:
@@ -191,6 +198,8 @@ class Floor:
         self.meeting, self.pending, self.closing_asked = None, None, None
         self.approved = False
         self.hands, self.waiting, self.agent_since = [], None, None
+        if self.roster:
+            self.last_roster = list(self.roster)  # F169: who was at the table, for a memo asked for after the close
         self.team, self.roster = [], []  # §11.15: on close the team leaves the table
 
     # ------------------------------------------------------------------------------------------- §11.15 roster

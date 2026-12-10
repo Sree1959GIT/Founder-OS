@@ -38,8 +38,10 @@ NOTHING_TO_CLOSE = "There's no discussion open to close."
 STILL_RESEARCHING = "The team is still finishing its research quietly; its findings will be on screen."
 FINISH_OR_MOVE_ON = "Shall I finish the summary, or move on?"
 _LEAD = (
-    r"(?:(?:ok(?:ay)?|right|so|alright|good|great|thanks|thank you)[,.!\s]+)*"
-    r"(?:(?:let's|let us|can we|could we|i'd like to|i want to|please|shall we)\s+)?"
+    r"(?:(?:ok(?:ay)?|right|so|alright|good|great|thanks|thank you|yeah|yes)[,.!\s]+)*"
+    # F169 (fix round 11): "That's it for now. We can close the meeting."
+    r"(?:(?:that's|that is)\s+(?:it|all|enough)(?:\s+for\s+(?:now|today))?[,.!\s]+)?"
+    r"(?:(?:let's|let us|can we|could we|we can|we could|you can|i'd like to|i want to|please|shall we)\s+)?"
 )
 CLOSE_MEETING = re.compile(
     rf"^{_LEAD}(?:"

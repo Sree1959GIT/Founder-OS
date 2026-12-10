@@ -150,6 +150,26 @@ BOARDROOM_GO = re.compile(
     re.I,
 )  # F168: never once the meeting is open there
 NEXT_STEP_TURN = re.compile(r"\bnext\s+steps?\b|\bmov(?:e|ing)\s+on\b|\boptions\b", re.I)
+# Fix round 11 (founder test 10 Dec ~11:00-11:15 IST on 18cd4bb)
+HAND_OVER = re.compile(r"^Sure, I'll hand over to (?:the )?(?P<who>[\w&' ]+?)\.")  # F173, F178
+BACK_TURN = re.compile(r"\b(?:back to (?:the )?advisor|advisor\b|bring (?:the others|everyone) back)", re.I)
+COMMAND_TURN = re.compile(
+    r"\b(?:close|memo|keep it open|park it|next steps?|move on|options|local|continue|go on|carry on|"
+    r"deliberat\w*)\b",
+    re.I,
+)  # the Advisor's to answer, whoever has the floor (F57, F168, F176, F163)
+LOCAL_TURN = re.compile(r"\blocal\s+(?:model|mode)\b|\b(?:switch|change|move|go)\s+(?:over\s+)?to\s+(?:the\s+)?local\b",
+                        re.I)  # fmt: skip
+KEEP_WITH_TASK = "I want to deliberate bit more. I want regulatory and tax to counter Devil's Advocate's inputs."
+LICENCES = "What are the specific licenses that we need to apply for?"
+LOCAL_ASK = "Continue. You can change over to the local model."
+HOME_TURNS = [
+    "So we are discussing about opening an office in Dubai. What are your inputs on that?",
+    "Now I want Devil's Advocate to give me an input on that.",
+    "What's your take on the licensing costs?",
+    "I don't see Devil's Advocate giving input. I only see you talking to me.",
+    "Which risk worries you the most?",
+]
 WORKSPACE = "meeting_sim"  # the simulator's own workspace: never the founder's vault
 
 
@@ -410,6 +430,45 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
         Step("Yeah. Prepare the memo.", "advisor", until=THANKS, timeout=300, linger=3),
     ],
+    # --- fix round 11 (founder test 10 Dec ~11:00-11:15 IST on 18cd4bb, voice, Groq). F173: two questions to the
+    # agent who already has the floor (the understanding step reads each as a talk-to, as Groq did): no hand-over line
+    # again. F175: "keep deliberating" with a task for another agent at the time-box question: that agent answers.
+    # F176: "Continue. You can change over to the local model." at the cost check: the switch line, then local.
+    # F178: five turns to Devil's Advocate from Home: always Devil's Advocate, never a hand-over again.
+    "f173_same_agent": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("I want to speak to Regulatory & Tax", "regulatory_tax"),
+        Step(LICENCES, "regulatory_tax"),
+        Step("Which of those licences costs the most?", "regulatory_tax"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300),
+    ],
+    "f175_keep_deliberating": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("I want to speak to Devil's Advocate", "devils_advocate"),
+        Step("Continue", "devils_advocate", until=TIME_ASK, timeout=120),
+        Step(KEEP_WITH_TASK, "regulatory_tax"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300),
+    ],
+    "f176_local_on_request": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step(LOCAL_ASK, "advisor", until=LIMIT_SWITCH, before={"type": "dev_cost_check"}),
+        Step("I want to speak to the Financial Analyst", "financial_analyst"),
+        Step("Can we afford it?", "financial_analyst"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Write the memo", "advisor", until=THANKS, timeout=300),
+    ],
+    "f178_one_to_one_home": [
+        Step("I want to speak to Devil's Advocate", "devils_advocate"),
+        *[Step(said, "devils_advocate") for said in HOME_TURNS],
+    ],
     "f141_home_decision": [
         Step("Can I start a Dubai office?", "advisor", until="Is that right?", timeout=30),
         Step(
@@ -451,6 +510,33 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
     },  # the team is still working when the meeting is closed
     "f120_caveat": {"LLM_FAKE_TEXT": "Costs only; no new revenue is assumed."},
     "f168_next_steps": {"VOICE_TIME_BOX_S": "5"},  # the time-box question comes after the next one-to-one answer
+    # Fix round 11: the understanding step reads these turns as Groq did on 10 Dec (a talk-to the agent who already
+    # has the floor; the licensing question as a chat of the Advisor's own)
+    "f173_same_agent": {
+        "LLM_FAKE_INTENT": json.dumps(
+            {
+                "by_turn": {
+                    said: {"action": "talk_to", "agent": "regulatory_tax", "reply": "", "confidence": 0.9}
+                    for said in (LICENCES, "Which of those licences costs the most?")
+                }
+            }
+        )
+    },
+    "f175_keep_deliberating": {"VOICE_TIME_BOX_S": "5"},
+    "f178_one_to_one_home": {
+        "LLM_FAKE_INTENT": json.dumps(
+            {
+                "by_turn": {
+                    said: (
+                        {"action": "chat", "reply": "Licences in Dubai depend on the free zone.", "confidence": 0.9}
+                        if "licensing" in said
+                        else {"action": "talk_to", "agent": "devils_advocate", "reply": "", "confidence": 0.9}
+                    )
+                    for said in ["I want to speak to Devil's Advocate", *HOME_TURNS]
+                }
+            }
+        )
+    },
 }
 DEFAULT_SCRIPTS = [
     "dubai_5dec",
@@ -874,6 +960,61 @@ class Meeting:
                 out.append(f"{words!r}: no reply")
         return out
 
+    def _holders(self) -> list[str | None]:
+        """Fix round 11: who had the floor (an agent handed the floor, or None: the Advisor) when each owner turn was
+        said, from the hand-over lines heard."""
+        out: list[str | None] = []
+        holder: str | None = None
+        heard = self.said()
+        for n, (t, words) in enumerate(self.turns):
+            for h in (h for h in heard if h.got < t and (n == 0 or h.got >= self.turns[n - 1][0])):
+                found = HAND_OVER.match(h.text)
+                if found is not None:
+                    holder = _agent_of(found["who"])
+                elif h.speaker == "advisor" and (THANKS in h.text or CLOSING in h.text or "I'm back" in h.text):
+                    holder = None
+            if BACK_TURN.search(words):
+                holder = None
+            out.append(holder)
+        return out
+
+    def repeated_hand_over(self) -> list[str]:
+        """F173, F178 (fix round 11): no hand-over line to the agent who already has the floor."""
+        out: list[str] = []
+        holders = self._holders()
+        for n, (_t, words) in enumerate(self.turns):
+            for h in self._replies(n):
+                found = HAND_OVER.match(h.text)
+                if found is not None and holders[n] is not None and _agent_of(found["who"]) == holders[n]:
+                    out.append(f"{words!r}: {h.text!r} while {holders[n]} had the floor")
+        return out
+
+    def advisor_answered(self) -> list[str]:
+        """F178 (fix round 11): in a one-to-one, an owner turn for that agent is answered by that agent, never by the
+        Advisor in its place (a command of hers, another agent named or "back to the Advisor" excepted)."""
+        out: list[str] = []
+        holders = self._holders()
+        for n, (_t, words) in enumerate(self.turns):
+            agent = holders[n]
+            if agent is None or COMMAND_TURN.search(words) or BACK_TURN.search(words):
+                continue
+            named = {a for a, names in AGENT_NAMES.items() if any(x in words.lower() for x in names)}
+            if named - {agent}:
+                continue
+            replies = [h for h in self._replies(n) if not h.text.startswith(NOTICES) and not ARRIVAL.search(h.text)]
+            replies = [h for h in replies if h.text != TIME_ASK and not h.text.startswith("We've used about")]
+            if replies and replies[0].speaker == "advisor":
+                out.append(f"{words!r}: answered by the Advisor ({replies[0].text[:60]!r}), not {agent}")
+        return out
+
+    def local_not_switched(self) -> list[str]:
+        """F176 (fix round 11): a spoken request for the local model gets the switch (her line names it)."""
+        out = []
+        for n, (_t, words) in enumerate(self.turns):
+            if LOCAL_TURN.search(words) and not any("local" in h.text.lower() for h in self._replies(n)):
+                out.append(f"{words!r}: no switch to local")
+        return out
+
     def continue_wrong(self) -> list[str]:
         """F163 (fix round 9): "continue" or "go on" while talking to an agent (or with the agent named) is answered by
         that agent, never by the Advisor's agenda ("Right, let's keep going.")."""
@@ -1075,6 +1216,12 @@ class Meeting:
                 if extra:
                     out.append(f"{when:.1f} s: seated beyond the agreed team: {sorted(extra)}")
         return out
+
+
+def _agent_of(name: str) -> str | None:
+    """ "Devil's Advocate" -> "devils_advocate" (the names the hand-over line uses)."""
+    low = name.lower()
+    return next((a for a, names in AGENT_NAMES.items() if any(x in low for x in names)), None)
 
 
 AGENT_NAMES = {
@@ -1290,7 +1437,13 @@ ROUND10 = {
     "boardroom move in an open meeting": "boardroom_move",
     "next-step turn with no reply": "no_reply",
 }
-ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10}
+# Fix round 11 (founder test 10 Dec ~11:00-11:15 IST on 18cd4bb): each fails --strict
+ROUND11 = {
+    "repeated hand-over line": "repeated_hand_over",
+    "agent turn answered by the Advisor": "advisor_answered",
+    "local request not switched": "local_not_switched",
+}
+ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10, **ROUND11}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------

@@ -408,6 +408,7 @@ class VoiceSession:
         # §11.25 (F98, F100): where the owner's screen is. No agent ever speaks on Home: before an introduction or any
         # agent's line the app is told to go to the boardroom.
         self.place = "home"
+        self._go_ok = ""  # F174: the one reply that may still say "Let's go to the boardroom" (G36)
         self._closing_choice: str | None = None  # §5: "finish the point, or stop now?" asked about this speaker
         self._close_held: list[_Say] = []  # the lines paused while she asks it
         self._finish_or_move: list[_Say] | None = None  # F49: the cut summary, while she asks "finish, or move on?"
@@ -479,6 +480,10 @@ class VoiceSession:
             return
         turn = isinstance(message, dict) and message.get("type") == "turn"
         if turn and (message.get("outcome") or {}).get("go_to") == "boardroom":  # type: ignore[union-attr]
+            outcome = message.get("outcome") or {}  # type: ignore[union-attr]
+            if outcome.get("talking_to") in (None, "advisor") and self.config.spec11 and not self._in_the_room():
+                # F174 / G36: an agreed (or restarted) meeting's own "Let's go to the boardroom." is said once
+                self._go_ok = str(outcome.get("reply") or "")
             self.place = "boardroom"  # §11.25: the app moves there with this outcome
         if turn:
             message = self._with_seats(message)  # type: ignore[arg-type]
@@ -535,6 +540,10 @@ class VoiceSession:
             self.utterance = []
             self._update_floor()
             await self._set_state("listening" if self.config.mode == "duplex" else "idle")
+        elif kind == "dev_cost_check":
+            # Fix round 11 (simulator only, fake models): the meeting's cost check-in comes now ("We've used about …
+            # so far. Shall I continue?"), so F176's "Change over to the local model" can be answered.
+            self.manager.dev_cost_check(self.session_id)
         elif kind == "dev_fail_turn":
             self.manager.dev_fail_turn()  # fix round 3 (simulator only, fake models): the next owner turn fails inside
         elif kind == "dev_usage_limit":
@@ -574,13 +583,17 @@ class VoiceSession:
             await self._continue_intros(None)  # M7g-2b (F47)
         elif kind == "talk_to" and isinstance(message.get("agent"), str):
             # M7g-2a (brief item 3): a face tapped. Only that agent comes; the Advisor's face brings her back.
-            if self.config.spec11:
-                await self._hold_agenda(str(message["agent"]))
-                await self._drop_others(str(message["agent"]))  # §11.16: never the previous agent
-            outcome = self.manager.talk_to(self.session_id, str(message["agent"]))
+            agent = str(message["agent"])
+            held = self.config.spec11 and self.manager.session(self.session_id).floor.talking_to == agent
+            if self.config.spec11 and not held:
+                await self._hold_agenda(agent)
+                await self._drop_others(agent)  # §11.16: never the previous agent
+            outcome = self.manager.talk_to(self.session_id, agent)
             await self._emit({"type": "turn", "text": "", "outcome": outcome.model_dump(mode="json")})
             if self.config.spec11 and outcome.talking_to == "advisor":
                 self._resume_agenda()
+            if held:
+                return  # F173, F178: its face tapped again: it already has the floor (no hand-over, no hello again)
             await self._say("conversation", outcome.reply, None, None, keep=True, first=True)
             await self._talk_opening(outcome.talking_to, None, outcome.opening)
         elif kind == "left_boardroom":
@@ -1671,11 +1684,12 @@ class VoiceSession:
         return closing and item.speaker != HOST and not item.intro and item.turn is not self.current_turn
 
     def _meeting_open_here(self) -> bool:
-        """F168: the meeting is open and under way in the boardroom, with the owner's screen there (a restarted
-        meeting whose agenda has not begun still says "Let's go to the boardroom.")."""
+        """F168, F174: the owner's screen is in the boardroom and the meeting is open there: under way, or its team
+        seated before the agenda begins (a restarted meeting's own agreement line is still said once: `_go_ok`)."""
         if not self.config.spec11 or self.place != "boardroom":
             return False
-        return self._in_the_room()
+        floor = self.manager.session(self.session_id).floor
+        return self._in_the_room() or bool(floor.seats())
 
     def _in_the_room(self) -> bool:
         """§11.42: the owner is in the boardroom with the meeting under way (its agenda has begun to be heard)."""
@@ -2228,7 +2242,12 @@ class VoiceSession:
                 if words != item.text:
                     item = dataclasses.replace(item, words=words)
                     spoken = for_speech(words)
-            if item.speaker == HOST and self._meeting_open_here():
+            agreed_go = item.speaker == HOST and bool(self._go_ok) and item.text == self._go_ok
+            if agreed_go:
+                self._go_ok = ""  # G36: said once
+            elif self._meeting_open_here() and BOARDROOM_GO.search(item.words or item.text):
+                # F168, F174 (fix round 11): in the boardroom with the meeting open (its team seated, whether or not
+                # the agenda has begun), no line of any speaker says to go to the boardroom.
                 said = item.words or item.text
                 kept = " ".join(x for x in re.split(r"(?<=[.!?])\s+", said) if x and not BOARDROOM_GO.search(x))
                 if kept != said.strip():

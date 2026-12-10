@@ -267,6 +267,8 @@ export interface TurnOutcome {
   meeting?: string | null;
   /** MEETING_SPEC §11.15: the meeting's roster seated at the table (from the floor); null outside a meeting. */
   seats?: string[] | null;
+  /** F179 (fix round 11): the decision a one-to-one carries (the table's topic). */
+  topic?: string | null;
   /** §11.46: the run of a decision the owner just dropped. */
   dropped?: string | null;
 }

@@ -189,6 +189,12 @@ def with_local_agents(in_use: dict[str, Any] | None, router: Any) -> dict[str, A
     """F166 (fix round 9): the header, the badge and the spoken line agree. While the Advisor is on the cloud model
     and some agents fell to the local model, the header says so: "Groq · openai/gpt-oss-120b · Market Scout on
     local"."""
+    if in_use and router is not None and getattr(router, "stay_local", False) is True:
+        # F176 (fix round 11): the meeting runs on the local model (the owner asked, or a limit with no list): the
+        # header says Local, never the cloud row.
+        model = getattr(getattr(router, "local", None), "model", "") or "Qwen"
+        return {"preset": "qwen_local", "label": "Local", "model": model, "text": f"Local · {model}",
+                "cooling": True, "local": True}  # fmt: skip
     if not in_use or in_use.get("cooling") or router is None:
         return in_use
     import time

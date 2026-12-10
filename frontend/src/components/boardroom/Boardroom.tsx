@@ -586,9 +586,12 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
   const { run, decision } = useBoardroomRun();
   const intro: IntroState = { introTeam: voice.introTeam, joined: voice.joined, introducing: voice.introducing };
   const voiceSpeaking = voice.voice === "speaking";
-  // §11.15 (F79): seats come from the floor's roster; after close (no roster) the full roster shows again.
+  // §11.15 (F79): seats come from the floor's roster; after close (no roster) the full roster shows again. F169 (fix
+  // round 11): while the memo is written after the close, the backend's table (the agreed team and the Memo Writer)
+  // stays; before, the closed flag threw it away and every agent in the catalogue was seated (data-seats="11").
   const closed = Boolean(state.meetingClosed);
-  const all = seatsOf(run, decision, closed ? null : state.seats, voiceSpeaking, intro);
+  const memoTable = Array.isArray(state.seats) && state.seats.includes("memo_writer");
+  const all = seatsOf(run, decision, closed && !memoTable ? null : state.seats, voiceSpeaking, intro);
   const seats = withSpeaker(all.seats, voiceSpeaking && !intro.introducing ? voice.speaker.id : "");
   // M7g-1: the voice speaks as whoever says the line: its "Speaking" tag and stop sit under that face. MEETING_SPEC
   // §11.36 (F111): an agent who speaks always has its own seat; the Advisor's face is never lit for another agent's line.
@@ -605,8 +608,13 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
   }, [run, voiceOn, greet]);
   const shown = decision ?? run;
   // Founder F24, F28: the topic of the newest decision question ("Dubai office"); small talk never changes it.
+  // F179 (fix round 11): with no decision run on screen, the decision a one-to-one carries (from the backend).
   const question = tableTopic(
-    decision ? { message: decisionQuestion(Object.values(state.runs)) ?? decision.message, subject: decision.frame?.subject } : null,
+    decision
+      ? { message: decisionQuestion(Object.values(state.runs)) ?? decision.message, subject: decision.frame?.subject }
+      : state.topic
+        ? { message: state.topic }
+        : null,
     run ? { message: run.message, isDecision: run === decision } : null,
   );
   const said = caption(state.turns, voice.saying, voice.heard) ?? (!run && opening ? { who: "advisor" as const, text: opening } : null);

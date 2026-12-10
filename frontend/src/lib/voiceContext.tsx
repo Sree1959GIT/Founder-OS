@@ -163,6 +163,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     (outcome: TurnOutcome) => {
       const seats = seatsIn(outcome as unknown as Record<string, unknown>);
       if (seats !== undefined) dispatch({ type: "seats", seats });
+      if (outcome.topic) dispatch({ type: "topic", topic: outcome.topic }); // F179 (fix round 11)
       if (outcome.meeting === "kept" || outcome.meeting === "closed") dispatch({ type: "meeting", closed: true });
     },
     [dispatch],

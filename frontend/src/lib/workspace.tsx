@@ -153,6 +153,9 @@ export interface WorkspaceState {
    * outside a meeting (the boardroom shows the full roster). Never derived from the run that is speaking.
    */
   seats?: string[] | null;
+  /** F179 (fix round 11): the decision a one-to-one carries, from the backend: the table's topic when no decision run
+   * is open on screen (never "Your next decision" right after the meeting on it). */
+  topic?: string | null;
   /** MEETING_SPEC §11.46: decision runs the owner dropped: kept, never offered again. */
   dropped?: string[];
   /**
@@ -181,7 +184,8 @@ type Action =
   | { type: "slow"; id: string; status: "local" | "waiting" }
   | { type: "talking"; agent: string | null }
   | { type: "meeting"; closed: boolean }
-  | { type: "seats"; seats: string[] | null };
+  | { type: "seats"; seats: string[] | null }
+  | { type: "topic"; topic: string };
 
 export const initialState: WorkspaceState = {
   sessionId: null,
@@ -501,6 +505,8 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       return { ...state, meetingClosed: action.closed };
     case "seats":
       return sameSeats(state.seats, action.seats) ? state : { ...state, seats: action.seats };
+    case "topic":
+      return state.topic === action.topic ? state : { ...state, topic: action.topic };
     case "session": {
       let next: WorkspaceState = { ...state, sessionId: action.id };
       for (const event of state.held) {
@@ -746,6 +752,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         // §11.15: who sits at the table comes from the floor's roster, with every outcome.
         const seats = seatsIn(outcome as unknown as Record<string, unknown>);
         if (seats !== undefined) dispatch({ type: "seats", seats });
+        if (outcome.topic) dispatch({ type: "topic", topic: outcome.topic }); // F179
         // M7g-2a (brief item 1): an agreed discussion moves from Home to the boardroom, with the Advisor seated.
         if (outcome.go_to === "boardroom" && onHome()) window.location.hash = "#/boardroom";
         if (outcome.dropped) dispatch({ type: "drop", runId: outcome.dropped }); // §11.46: dropped by voice
