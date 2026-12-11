@@ -20,6 +20,7 @@ from app.conversation import turn_step
 from app.conversation.manager import PARK_IT
 from app.voice import boardroom
 from app.voice.cast import HOST
+from app.voice.session import MODEL_LOCAL
 from tests.test_b1_turn_step import PATHS
 from tests.test_b1c import SlowModel, with_model
 from tests.test_fix_round11 import at_the_table, settled, spoken
@@ -243,5 +244,104 @@ async def test_in_an_open_meeting_the_agent_answers_at_the_table(finance: Any, p
         lines, _o = await turn(path, session, wire, manager, "Financial Analyst, can we spend that kind of money?")
         assert boardroom.PAUSED not in texts(lines)
         assert state.floor.in_meeting and state.floor.seats() == seats and state.floor.talking_to == FA
+    finally:
+        await session.close()
+
+
+# --- 6. close phrasings go to the close flow by rule ------------------------------------------------------------------
+def chat(line: str) -> Any:
+    return lambda _prompt: json.dumps({"action": "chat", "reply": line, "confidence": 0.9})
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Let's close this meeting.",
+        "I think we can close this meeting now.",
+        "Let's close this meeting then.",
+        "Advisor, let's close this meeting.",
+        "Okay, let's close this meeting, Advisor.",
+    ],
+)
+def test_close_phrasings_are_the_close_rule(said: str) -> None:
+    assert boardroom.meeting_command(said) == "close"
+
+
+@pytest.mark.parametrize("path", PATHS)
+async def test_lets_close_this_meeting_closes_with_her_question_open(finance: Any, path: str) -> None:
+    """11 Dec: "Let's close this meeting." got "Fair enough. What's making you decide now?" (her open question took
+    it). Now the close flow, by rule, whatever she had asked."""
+    session, wire, manager, _voices = await at_the_table(finance)
+    try:
+        with_model(manager, SlowModel(0.0, chat("Fair enough. What's making you decide now?")), hold=3, limit=8)
+        state = manager.session(session.session_id)
+        await turn(path, session, wire, manager, "I'm thinking about the timing.")
+        assert state.asked is not None and state.asked.kind == "open"
+        lines, _o = await turn(path, session, wire, manager, "Okay, let's close this meeting, Advisor.")
+        assert "What's making you decide now?" not in texts(lines), lines
+        assert state.situation.last_rule == "close"
+        assert any(boardroom.CLOSE_OPEN in t or "Shall I write the memo" in t for _w, t in lines), lines
+    finally:
+        await session.close()
+
+
+# --- 7. "talk to you later" -------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("path", PATHS)
+async def test_talk_to_you_later_pauses(finance: Any, path: str) -> None:
+    """11 Dec: "I want to talk to you later. Not now." got "Sorry, I lost that.". Now: "Of course. I'll be here when
+    you're ready." and a pause (no prompt, no agenda) until the owner speaks again."""
+    session, wire, manager, _voices = await at_the_table(finance)
+    try:
+        with_model(manager, SlowModel(60), hold=3, limit=8)  # a model that never answers: the rule needs none
+        state = manager.session(session.session_id)
+        lines, _o = await turn(path, session, wire, manager, "I want to talk to you later. Not now.")
+        assert [t for _w, t in lines] == ["Of course. I'll be here when you're ready."], lines
+        assert state.paused and state.situation.last_rule == "later" and state.situation.advisor_calls == 0
+        assert state.floor.in_meeting  # the meeting is kept as it is
+    finally:
+        await session.close()
+
+
+# --- 8. a correction about how the app behaves ------------------------------------------------------------------------
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize(
+    "said", ["Next time, make sure I get an answer directly.", "From now on, answer me directly. Don't confirm."]
+)
+async def test_a_correction_is_acknowledged_never_reconfirmed(finance: Any, path: str, said: str) -> None:
+    """11 Dec: "Next time, make sure I get an answer directly…" got "Is that right?", then "Sorry, I'm not quite with
+    you" twice. Now "Understood." and carry on."""
+    from tests.test_b1_turn_step import home
+
+    session, wire, manager = await home(finance)
+    try:
+        confirm = json.dumps({"action": "confirm_intent", "reply": "So the question is that. Is that right?",
+                              "decision": said, "confidence": 0.9})  # fmt: skip
+        with_model(manager, SlowModel(0.0, confirm), hold=3, limit=8)
+        lines, _o = await turn(path, session, wire, manager, said)
+        assert [t for _w, t in lines if t != MODEL_LOCAL] == ["Understood."], lines
+        state = manager.session(session.session_id)
+        assert state.asked is None and state.situation.advisor_calls == 0
+    finally:
+        await session.close()
+
+
+# --- 9. yes + a status question ---------------------------------------------------------------------------------------
+@pytest.mark.parametrize("path", PATHS)
+async def test_yes_and_a_status_question(finance: Any, path: str) -> None:
+    """11 Dec: "Yeah. Are we on the local model now?" got her confirmation question again. Now the yes is taken and
+    the status is answered from the record."""
+    from tests.test_b1_turn_step import home
+
+    session, wire, manager = await home(finance)
+    try:
+        with_model(manager, SlowModel(0.0, chat("Do you want the team to look at Dubai?")), hold=3, limit=8)
+        state = manager.session(session.session_id)
+        await turn(path, session, wire, manager, "I'm thinking about Dubai.")
+        assert state.asked is not None
+        lines, _o = await turn(path, session, wire, manager, "Yeah. Are we on the local model now?")
+        said = texts(lines)
+        assert "We're on" in said or "We're still on" in said or "Yes, it's" in said, lines
+        assert "Do you want the team to look at Dubai?" not in said, lines
+        assert state.situation.last_rule == "status"
     finally:
         await session.close()

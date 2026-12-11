@@ -1084,7 +1084,8 @@ class VoiceSession:
             # B1: the record as this turn left it (the screen and the simulator read who is seated and has the floor)
             with contextlib.suppress(Exception):
                 await self._emit({"type": "situation", "situation": self.manager.end_turn(self.session_id)})
-            if self.config.spec11 and self._agenda_held and self.current_turn is not None:
+            paused = self.manager.session(self.session_id).paused  # B1d item 7: "talk to you later": no agenda
+            if self.config.spec11 and self._agenda_held and self.current_turn is not None and not paused:
                 self._spawn(self._resume_after(self.current_turn))
             if self._joined is not None and self._last_outcome is not None and self._last_outcome.meeting:
                 # The meeting just closed: the cut summary is over too (no resume, no "finish or move on?").
@@ -1244,7 +1245,8 @@ class VoiceSession:
             repeat_close = command == "close" and floor.state.value in ("closing", "closed")
             if not repeat_close and not is_noise(text) and lane_rules(text) != "backchannel":
                 floor.wake()  # §11.11: the owner starts something new: the silence after the meeting ends
-            if self._moderating is not None and await self._moderation_answer(text, turn):
+            commanding = named in ("stop", "close")  # B1d item 6: her command goes to its rule, never an answer here
+            if self._moderating is not None and not commanding and await self._moderation_answer(text, turn):
                 return
             # B1b: the step names the rule; the voice says its options (F168)
             moved = self.manager.next_steps_run(self.session_id, text) if named == "next_steps" else None
@@ -1269,7 +1271,7 @@ class VoiceSession:
             if unheard and GO_ON.match(plain(text).replace("\u2019", "'")):
                 waiting = None  # F135: "Go on" before the question was heard is not its answer: the agenda goes on
                 floor.waiting = None
-            if waiting is not None:
+            if waiting is not None and not commanding:
                 answered = self.manager.owner_answers_agenda(self.session_id, text)
                 if answered is not None:
                     # §11.6 / §11.13: the owner agrees (or picks up): now the options and the recommendation.
@@ -1893,6 +1895,8 @@ class VoiceSession:
             return
         if session.asked is not None or self._moderating is not None or self._closing_choice is not None:
             return
+        if session.paused:
+            return  # B1d item 7: she waits until the owner is ready
         self.manager.turn_step.event(session, "silence")  # B1: an app event goes through the turn step
         await self._say("conversation", SILENCE_ASK, None, None, keep=True)
         self._silence = None

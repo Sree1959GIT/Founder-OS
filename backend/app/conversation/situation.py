@@ -111,6 +111,7 @@ class Thread:
     # B1d item 3: the owner's last question (and the turn it was asked in): an agent given the floor answers it
     owner_question: str = ""
     owner_question_turn: int = 0
+    paused: bool = False  # B1d item 7: "talk to you later": no agenda and no prompt until the owner speaks
     no_decision: bool = False  # B1d item 2: this turn is a complaint's: the model call may not make it a decision
 
 

@@ -142,12 +142,56 @@ def complaint(text: str) -> bool:
     return any(_COMPLAINT.search(x) and not _BUSINESS_ASK.match(x) for x in _SENTENCES.split(said) if x.strip())
 
 
+# B1d item 7: "I want to talk to you later. Not now.": she says she'll be there, and pauses (no agenda, no prompt).
+_LATER = re.compile(
+    r"\b(?:talk|speak|chat|continue|carry\s+on|come\s+back\s+to\s+(?:this|it)|pick\s+(?:this|it)\s+up|do\s+this|"
+    r"get\s+back\s+to\s+(?:you|this|it))\b[^.?!]{0,25}\blater\b|^\W*(?:let'?s\s+)?pause(?:\s+(?:here|for\s+now|the\s+"
+    r"meeting|this|for\s+a\s+(?:bit|moment|minute)))?[\s.!]*$",
+    re.I,
+)
+_LATER_BARE = re.compile(
+    r"^\W*(?:(?:okay|ok|sorry|no)[,.\s]+)*(?:not\s+now|later|maybe\s+later|give\s+me\s+(?:a\s+)?(?:minute|moment|second|few"
+    r"\s+minutes)|hold\s+on(?:\s+a\s+(?:minute|second|moment))?)[\s.!]*$",
+    re.I,
+)
+# B1d item 8: a correction about how the app behaves ("Next time, make sure I get an answer directly…"): "Understood."
+_CORRECTION = re.compile(
+    r"^\W*(?:(?:and|also|okay|ok|so|please)[,\s]+)*(?:next\s+time|from\s+now\s+on|in\s+(?:the\s+)?future|going\s+forward|"
+    r"(?:please\s+)?always|(?:please\s+)?make\s+sure|never\s+(?:again\s+)?|you\s+(?:should(?:n'?t)?|need\s+to|have\s+to|must)|"
+    r"i\s+(?:want|need|expect)\s+you\s+to)\b.*\b(?:answer|answers|reply|respond|ask|asking|say|repeat|confirm|interrupt|"
+    r"speak|talk|wait|directly|straight\s+away|quickly|first)\b",
+    re.I,
+)
+
+
+def later(text: str, asked: Any = None) -> bool:
+    said = text.strip().replace("\u2019", "'")
+    if _LATER.search(said):
+        return True
+    sentences = [x for x in _SENTENCES.split(said) if x.strip()]
+    return asked is None and bool(sentences) and all(_LATER_BARE.match(x) for x in sentences)
+
+
+def correction(text: str) -> bool:
+    said = text.strip().replace("\u2019", "'")
+    return any(_CORRECTION.search(x) for x in _SENTENCES.split(said) if x.strip())
+
+
+def status_in(text: str, asked: Any = None) -> bool:
+    """B1d item 9: a status question in any sentence of the turn ("Yeah. Are we on the local model now?")."""
+    said = text.strip().replace("\u2019", "'")
+    sentences = [x for x in _SENTENCES.split(said) if x.strip()] or [said]
+    return any(status_question(x) for x in [said, *sentences]) or status_follow_up(asked, said)
+
+
 def complaint_rest(text: str) -> str:
     """What the owner still asks for in a complaint turn ("Don't ask me that question again… tell me whether we have
     money or not." -> "Tell me whether we have money or not."); "" when it is only the complaint."""
     said = text.strip().replace("\u2019", "'")
     kept: list[str] = []
     for sentence in [x for x in _SENTENCES.split(said) if x.strip()]:
+        if _CORRECTION.search(sentence):
+            continue  # B1d item 8: how the app should behave: acknowledged, not a question
         if not _COMPLAINT.search(sentence) or _BUSINESS_ASK.match(sentence):
             kept.append(sentence.strip())
             continue
@@ -238,6 +282,8 @@ RULES = (
     "local",  # switch to local, in any words, anywhere (B1b item 2)
     "app",  # a request about the app itself: never a decision (B1b item 4)
     "complaint",  # a complaint, correction or instruction: never a new decision, never a park (B1d item 2)
+    "ack",  # a correction about how the app behaves: "Understood." and carry on (B1d item 8)
+    "later",  # "talk to you later, not now": "Of course. I'll be here when you're ready." and pause (B1d item 7)
     "add",
     "talk_to",
     "continue",
@@ -381,7 +427,7 @@ class TurnStep:
             return Rule("meet_team", "rest")
         if MEET_TEAM.match(words):
             return Rule("meet_team")
-        if m.spec11 and (status_question(said) or status_follow_up(session.asked, said)):
+        if m.spec11 and status_in(said, session.asked):
             return Rule("status")
         if m.spec11 and local_request(said):
             return Rule("local")
@@ -389,6 +435,10 @@ class TurnStep:
             return Rule("app")
         if m.spec11 and complaint(said):
             return Rule("complaint")
+        if m.spec11 and correction(said):
+            return Rule("ack")
+        if m.spec11 and later(said, session.asked):
+            return Rule("later")
         # add X / talk to X in any sentence of the turn ("I'm sorry. Can I get Prioritiser? I want to speak to
         # Prioritiser.": B1b item 5)
         sentences = [x for x in _SENTENCES.split(said) if x.strip()] or [said]
@@ -466,6 +516,7 @@ class TurnStep:
         sit.turn += 1
         sit.last_rule = rule.name if rule is not None else ""
         sit.advisor_calls = 0
+        session.paused = False  # B1d item 7: any owner turn ends a pause ("later" sets it again)
         CURRENT.set(sit)
         session.begun = (text, rule, session.asked)
         self._decide_before[session.id] = session.decide_ask

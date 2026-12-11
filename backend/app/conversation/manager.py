@@ -59,7 +59,15 @@ from app.conversation.record import MeetingRecord
 from app.conversation.situation import THREAD_FIELDS, Situation, Waiting
 from app.conversation.speech import Speech, numbers
 from app.conversation.topic import is_decision_question
-from app.conversation.turn_step import Rule, TurnStep, complaint_rest, count_advisor_call, separate, without_separate
+from app.conversation.turn_step import (
+    Rule,
+    TurnStep,
+    complaint_rest,
+    count_advisor_call,
+    separate,
+    status_follow_up,
+    without_separate,
+)
 from app.knowledge.layers import AdvisorBrain
 from app.llm.base import LLMError, LLMProvider, LLMUnavailable, Message, Usage
 from app.llm.model_list import OWNER_TURN
@@ -184,6 +192,7 @@ PARK_IT = re.compile(r"\b(?:park|shelve|start\s+(?:this|the\s+new|that)(?:\s+one
                      r"(?:the\s+new|this\s+new)\s+one)\b", re.I)  # fmt: skip
 SORRY_NO_MORE = "Sorry about that. I won't ask again."
 UNDERSTOOD = "Understood."
+LATER_LINE = "Of course. I'll be here when you're ready."
 FINISH_FIRST = re.compile(r"\b(finish|first|stay|carry on|keep going|continue)\b", re.I)
 HOST_AGENT = "advisor"
 
@@ -1582,13 +1591,17 @@ class ConversationManager:
         if name == "thanks":
             return self.end_one_to_one(session)
         if name == "status":
-            return self._status_rule(session)
+            return await self._status_turn(session, text, spoken)
         if name == "local":
             return await self._local_rule_turn(session, text, spoken)
         if name == "app":
             return self._app_rule(session, text)
         if name == "complaint":
             return await self._complaint_rule(session, text, spoken)
+        if name == "ack":
+            return await self._complaint_rule(session, text, spoken, bare=UNDERSTOOD)
+        if name == "later":
+            return self._later_rule(session)
         if name == "add":
             return self.add_anywhere(session, agent)
         if name == "talk_to":
@@ -1641,15 +1654,35 @@ class ConversationManager:
         closed = session.floor.state is FloorState.CLOSED and not self.spec11
         if command == "close" and (session.floor.state is FloorState.CLOSING or waiting_close or closed):
             return self._reply(session, Classified(kind="backchannel", by="rules"), "", session.run_id)
-        if session.asked is not None:
+        if session.asked is not None and (command != "close" or session.asked.kind in ("close_next", "new_question")):
             # her question takes its answer first ("Park it and start this one", "Keep it open")
             answered = await self._answer_asked(session, text, spoken)
             if answered is not None:
                 return answered
+        elif session.asked is not None:
+            # B1d item 6: "Let's close this meeting." is the close, never an answer to "Want a deeper look?" or to her
+            # intent question ("Fair enough. What's making you decide now?")
+            session.asked = None
         if self.spec11 and command == "close" and not session.floor.in_meeting:
             outcome = self._reply(session, rules, NO_MEETING_OPEN, session.run_id)
             return outcome.model_copy(update={"talking_to": "advisor"}) if session.floor.talking_to else outcome
         return self._command(session, command)
+
+    async def _status_turn(self, session: Session, text: str, spoken: bool) -> TurnOutcome:
+        """B1d item 9: "Yeah. Are we on the local model now?": the yes answers her open question (never asked again),
+        and the status is said from the record."""
+        said = text.strip().replace("\u2019", "'")
+        first = re.split(r"(?<=[.!?])\s+", said, maxsplit=1)
+        asked = session.asked
+        if asked is not None and len(first) > 1 and _YES.match(plain(first[0])) and not status_follow_up(asked, said):
+            answered = await self._answer_asked(session, first[0], spoken)
+            if session.asked is asked:
+                session.asked = None
+            status = self._status_rule(session)
+            if answered is not None and answered.reply.strip():
+                return status.model_copy(update={"reply": f"{answered.reply.strip()} {status.reply}"})
+            return status
+        return self._status_rule(session)
 
     def _status_rule(self, session: Session) -> TurnOutcome:
         """B1b item 3: "Are you on local model now?" is answered from the record's model status (what the header
@@ -1692,7 +1725,14 @@ class ConversationManager:
         rules = Classified(kind="answerable_now", by="rules")
         return self._reply(session, rules, app_line(text), session.run_id)
 
-    async def _complaint_rule(self, session: Session, text: str, spoken: bool) -> TurnOutcome:
+    def _later_rule(self, session: Session) -> TurnOutcome:
+        """B1d item 7: "I want to talk to you later. Not now.": one line, then a pause: her open question is dropped,
+        the agenda waits and no prompt is said until the owner speaks again (the meeting stays as it is)."""
+        session.asked = None
+        session.paused = True
+        return self._reply(session, Classified(kind="answerable_now", by="rules"), LATER_LINE, session.run_id)
+
+    async def _complaint_rule(self, session: Session, text: str, spoken: bool, bare: str = "") -> TurnOutcome:
         """B1d item 2: a complaint, correction or instruction ("Don't ask me that question again… tell me whether we
         have money or not.") is never a new decision and never parks anything. Her open question is dropped (never
         asked again); what the owner still asks for is answered by whoever has the floor (the agent, or in a meeting
@@ -1703,7 +1743,7 @@ class ConversationManager:
             session.counsel.confirming = False
         rules = Classified(kind="answerable_now", by="rules")
         if not rest:
-            return self._reply(session, rules, SORRY_NO_MORE, session.run_id)
+            return self._reply(session, rules, bare or SORRY_NO_MORE, session.run_id)
         sub = self.turn_step.rule(session, rest)
         if sub is not None and sub.name != "complaint":
             taken = await self.rule_turn(session, sub, rest, spoken)
