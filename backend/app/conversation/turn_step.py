@@ -48,16 +48,78 @@ _MORE_THAN_THANKS = re.compile(
     r"\b(close|memo|what|why|how|who|when|where|can|could|tell|and|but|next|we|let'?s|should|would|is|are)\b", re.I
 )
 
+# B1b (founder test 11 Dec): asking for the local model in any words, at any time, switches by rule: "Advisor, can we
+# switch over to the local model?", "Now I want you to change over to the local LLM, that is AI model.", "Use Ollama",
+# "Can we save on API cost?". Never "the local model is slow" (no request) or "local suppliers" (not the model).
+_LOCAL_NOUN = (
+    r"(?:local\s+(?:llm|ai|model|mode|one|qwen|version)\b|ollama\b|qwen\b|offline\s+model\b|local\b(?=\s*(?:[.,!?;]|$|now|"
+    r"please|instead|for\s+now|mode)))"
+)
+LOCAL_REQUEST = re.compile(
+    r"\b(?:switch|change|chang|move|go|swap|shift|turn|put|run|use|using|try|stay|stick|fall\s+back|drop)\w*\b"
+    r"(?:\s+\w+){0,4}?\s+(?:to\s+|on\s?to\s+|over\s+to\s+|back\s+to\s+|on\s+|with\s+)?(?:the\s+|a\s+|our\s+|your\s+)?"
+    + _LOCAL_NOUN
+    + r"|\bsave\b(?:\s+\w+){0,3}?\s+(?:on\s+)?(?:the\s+|our\s+)?(?:api|cloud|groq|gemini|token)\s*(?:costs?|money|"
+    r"spend|spending|credits?|bills?|tokens?)\b|\b(?:stop|no\s+more)\s+(?:using|paying\s+for)\s+(?:the\s+)?"
+    r"(?:cloud|groq|gemini|api)\b",
+    re.I,
+)
+_NOT_ASKED = re.compile(r"\b(?:don'?t|do\s+not|never|not|no\s+need\s+to|shouldn'?t|why\s+did\s+you)\b", re.I)
+# "Are you on local model now?", "Is it on local or Groq?", "Which model are you using?": answered from the record.
+STATUS_QUESTION = re.compile(
+    r"^(?:(?:so|and|okay|ok|now|advisor|meera|tell\s+me)[,\s]+)*(?:are|is|am|which|what(?:'s|\s+is)?)\b[^.!]*?(?:"
+    r"\b(?:on|using|running|with)\s+(?:the\s+)?(?:local|cloud|groq|gemini|ollama|qwen|openai)\b|"
+    r"\b(?:local|cloud)\s+(?:model|llm|mode|ai)\b|\b(?:which|what)\s+(?:ai\s+|language\s+)?model\b|\bllm\b)",
+    re.I,
+)
+_STATUS_NOT = re.compile(r"\b(?:business|pricing|revenue|operating|financial|hiring|staffing)\s+model\b", re.I)
+# Requests about the app itself (keys, the mic, the voice, settings, its status): never a decision, a team or a topic.
+APP_REQUEST = re.compile(
+    r"\b(?:api\s+keys?|(?:groq|gemini|openai|cloud)\s+keys?|microphone|mic\b|mute|unmute|volume|settings?\b|the\s+app\b|"
+    r"this\s+app\b|(?:turn|switch)\s+(?:the\s+)?voice\s+(?:on|off)|voice\s+(?:settings?|mode)|speak\s+(?:slower|faster|"
+    r"louder|softer)|dark\s+mode|theme)\b",
+    re.I,
+)
+
+
+_SENTENCES = re.compile(r"(?<=[.!?])\s+")
+_GET_BARE = re.compile(
+    r"^(?:\W*(?:i'?m\s+sorry|sorry|ok(?:ay)?|so|and|right|now)[,.!\s]+)*(?:can|could|may)\s+(?:i|we)\s+(?:please\s+)?"
+    r"(?:get|have)\s+(?:the\s+|our\s+)?(?P<who>[^.!?,]+?)(?:\s+please)?[\s.!?]*$",
+    re.I,
+)
+
+
+def local_request(text: str) -> bool:
+    said = text.strip().replace("\u2019", "'")
+    return bool(LOCAL_REQUEST.search(said)) and not _NOT_ASKED.search(said) and not status_question(said)
+
+
+def status_question(text: str) -> bool:
+    said = text.strip().replace("\u2019", "'")
+    which = re.match(r"^\W*(?:which|what)\s+(?:ai\s+|language\s+)?model\s+(?:are|is|am|do)\b", said, re.I)
+    return (bool(which) or bool(STATUS_QUESTION.search(said))) and not _STATUS_NOT.search(said) and (
+        "?" in said or bool(re.match(r"^\W*(?:are|is|am|which)\b", said, re.I))
+    )
+
+
+def app_request(text: str) -> bool:
+    said = text.strip().replace("\u2019", "'")
+    return bool(APP_REQUEST.search(said)) or local_request(said) or status_question(said)
+
+
 # The rules, in the order they are checked (design part 2.1). Each name is logged as the record's `last_rule`.
 RULES = (
     "stop",
     "close",  # close, memo or keep open
     "thanks",
+    "status",  # "are you on the local model?": the record's model status (B1b item 3)
+    "local",  # switch to local, in any words, anywhere (B1b item 2)
+    "app",  # a request about the app itself: never a decision (B1b item 4)
     "add",
     "talk_to",
     "continue",
     "next_steps",
-    "local",
     "repeat",
     "answer",  # a yes or no to her open question
     "held",  # the one-to-one keeps its agent (part 2.3)
@@ -99,6 +161,7 @@ class TurnStep:
         self.log = SituationLog()
         # outside a meeting: who sits at the one-to-one's table (the agent talked to, and members the owner added)
         self.tables: dict[str, list[str]] = {}
+        self._decide_before: dict[str, str | None] = {}  # the "decide, ask more, or park it?" open as a turn began
 
     # --- the record ------------------------------------------------------------------------------------------------
     def record(self, session: Session) -> Situation:
@@ -184,21 +247,35 @@ class TurnStep:
             return Rule("close")
         if (sit.place == "one_to_one" or session.floor.talking_to) and thanks_end(said):
             return Rule("thanks", session.floor.talking_to or "")
-        added = m.add_request(said)
-        if added is not None:
-            return Rule("add", added)
+        if m.spec11 and status_question(said):
+            return Rule("status")
+        if m.spec11 and local_request(said):
+            return Rule("local")
+        if m.spec11 and APP_REQUEST.search(said) and m.add_request(said) is None and m.talk_request(said) is None:
+            return Rule("app")
+        # add X / talk to X in any sentence of the turn ("I'm sorry. Can I get Prioritiser? I want to speak to
+        # Prioritiser.": B1b item 5)
+        sentences = [x for x in _SENTENCES.split(said) if x.strip()] or [said]
+        for sentence in [said, *sentences] if len(sentences) > 1 else [said]:
+            added = m.add_request(sentence) or self._get_bare(sentence)
+            if added is not None:
+                return Rule("add", added)
         named = self.first_name(said)
         if named is not None:
             return Rule("talk_to", named)
-        request = m.talk_request(said)
-        if request is not None:
-            return Rule("talk_to", request[0])
+        for sentence in [said, *sentences] if len(sentences) > 1 else [said]:
+            request = m.talk_request(sentence)
+            if request is not None:
+                return Rule("talk_to", request[0])
+        responded = m.respond_request(said) if m.spec11 else None
+        if responded is not None:
+            return Rule("talk_to", responded[0])
+        if m.continue_meeting_rule(said):
+            return Rule("continue", "meeting")
         if m.continue_target(session, said) is not None:
             return Rule("continue")
         if m.next_steps_rule(session, said):
             return Rule("next_steps")
-        if m.local_rule(session, said):
-            return Rule("local")
         if m.repeat_rule(session, said):
             return Rule("repeat")
         if session.asked is not None and m.yes_no_rule(session, said):
@@ -207,6 +284,14 @@ class TurnStep:
         if held is not None:
             return Rule("held", held)  # last: the one-to-one's own record rules (repeat, continue) come first
         return None
+
+    def _get_bare(self, text: str) -> str | None:
+        """ "Can I get Prioritiser?": a member asked for by name alone is an add (it sits down and has the floor)."""
+        found = _GET_BARE.match(text.strip())
+        if found is None:
+            return None
+        agent = self.manager.agent_named(found["who"].strip(" ,"))
+        return agent if agent not in (None, "advisor") and agent in REGISTRY and REGISTRY[agent].spawnable else None
 
     def first_name(self, text: str) -> str | None:
         """B2 hook (design part 6): "George, …" or "talk to George" by an agent's first name."""
@@ -247,6 +332,7 @@ class TurnStep:
         sit.advisor_calls = 0
         CURRENT.set(sit)
         session.begun = (text, rule, session.asked)
+        self._decide_before[session.id] = session.decide_ask
         return rule
 
     def end(self, session: Session, why: str = "") -> Situation:
@@ -255,6 +341,9 @@ class TurnStep:
         prior = begun[2] if begun is not None else None
         if prior is not None and prior.kind in ("open", "offer") and session.asked is prior:
             session.asked = None  # never left open to swallow a later "I agree" meant for the agenda (F150)
+        decide = self._decide_before.pop(session.id, None)
+        if decide is not None and session.decide_ask == decide:
+            session.decide_ask = None  # "decide, ask more, or park it?" is answered by the next turn, or lapses
         sit = session.situation
         return self.write(session, why or f"owner:{sit.last_rule or 'model'}")
 
@@ -272,10 +361,13 @@ class TurnStep:
         return outcome.model_copy(update={"seats": list(sit.seats), "situation": self.brief(sit)})
 
     async def _take(self, session: Session, rule: Rule | None, text: str, spoken: bool) -> TurnOutcome:
+        """B1b: the step dispatches every rule itself (`ConversationManager.rule_turn`, no model); a rule that does not
+        fit the record after all (an add while a team proposal waits is a team edit) leaves the turn to the one model
+        call."""
         m = self.manager
         name, agent = (rule.name, rule.agent) if rule is not None else ("", "")
         before = list(self.tables.get(session.id) or ([session.floor.agent] if session.floor.talking_to else []))
-        outcome = await m.owner_turn(session, text, spoken, rule=name if name in ("thanks", "add") else "", agent=agent)
+        outcome = await m.owner_turn(session, text, spoken, rule=rule)
         if name == "add" and outcome.talking_to == agent and not session.floor.in_meeting:
             # outside a meeting the added member joins whoever is at the one-to-one's table
             self.tables[session.id] = [*[a for a in before if a and a != agent], agent]

@@ -1590,17 +1590,15 @@ class VoiceSession:
                 self._says.put_nowait(dataclasses.replace(s, epoch=self.epoch))
 
     def _with_seats(self, message: dict[str, Any]) -> dict[str, Any]:
-        """F134 (8 Dec): every outcome sent to the screen says who is seated. One that says nothing (a face tapped, an
-        offer answered, a recovery) would show the full roster of 11; in a meeting it carries the floor's roster."""
+        """F134, B1b item 5: every outcome sent to the screen says who is seated, and it is the record's seats (the
+        ones the voice has shown, while a new seat waits for its line). One that said nothing (a face tapped, an offer
+        answered, a recovery) made the screen draw every agent for a moment."""
         outcome = message.get("outcome")
         if not isinstance(outcome, dict) or outcome.get("seats") is not None:
             return message
-        if outcome.get("meeting") in ("closed", "kept"):
-            return message  # the team has left the table
-        seats = self.manager.session(self.session_id).floor.seats()
-        if seats is None:
-            return message
-        return {**message, "outcome": {**outcome, "seats": seats}}
+        state = self.manager.session(self.session_id)
+        seats = state.shown_seats if state.shown_seats is not None else self.manager.turn_step.seats(state)
+        return {**message, "outcome": {**outcome, "seats": list(seats)}}
 
     async def _after_owner_turns(self, limit_s: float = 15.0) -> None:
         """F132: waits until the owner's current turn has its reply under way (its first line heard), or has nothing
