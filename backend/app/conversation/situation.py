@@ -111,6 +111,13 @@ class Thread:
     # B1d item 3: the owner's last question (and the turn it was asked in): an agent given the floor answers it
     owner_question: str = ""
     owner_question_turn: int = 0
+    # B1d item 10: the four presentation rules' state, which the voice kept for itself (B1c "still in the voice")
+    closing_choice: str | None = None  # §5: "Shall I let <speaker> finish the point, or stop now?" asked about them
+    close_held: list[Any] = field(default_factory=list)  # the lines paused while she asks it
+    finish_or_move: Any = None  # F49: the cut summary, while she asks "Shall I finish the summary, or move on?"
+    concur_unheard: str | None = None  # F131: "Do you agree…?" held before it was heard (its run)
+    agenda_held: list[Any] = field(default_factory=list)  # §11.5: the agenda paused for the owner, resumed after
+    moderating: str | None = None  # §11.10: "Shall we come back to <agent> after?" asked about this agent
     paused: bool = False  # B1d item 7: "talk to you later": no agenda and no prompt until the owner speaks
     no_decision: bool = False  # B1d item 2: this turn is a complaint's: the model call may not make it a decision
 

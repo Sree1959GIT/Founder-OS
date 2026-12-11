@@ -29,7 +29,7 @@ from app.agents.registry import REGISTRY
 from app.conversation.classifier import by_rules, is_filler, is_noise, plain
 from app.conversation.situation import Situation, SituationLog, Waiting
 from app.voice import boardroom
-from app.voice.meeting import INTRO_REST, MEET_TEAM, STOP_WORK
+from app.voice.meeting import FINISH, INTRO_REST, MEET_TEAM, STOP_WORK
 
 if TYPE_CHECKING:
     from app.conversation.manager import ConversationManager, Session, TurnOutcome
@@ -330,6 +330,18 @@ def thanks_end(text: str) -> bool:
 class Rule:
     name: str
     agent: str = ""
+    then: Rule | None = None  # a presentation rule's fallback: the step's own rule for the turn (B1d item 10)
+
+
+# B1d item 10: the four presentation rules the voice kept (B1c "still in the voice"), named by the step from the record:
+# the voice says their lines; a typed turn never has their state (except the agenda's question, which it answers by
+# its own rule).
+VOICE_RULES = ("close_choice", "moderation", "agenda", "finish_or_move")
+# §11.10: "Shall we come back to <agent> after?"
+CARRY_ON = re.compile(
+    r"\b(carry on|keep going|go on|continue|let (?:him|her|them|me) (?:go on|continue|finish))\b", re.I
+)
+COME_BACK = re.compile(r"^(?:yes|yeah|yep|ok(?:ay)?|sure|fine|please|let's|come back|go ahead)\b", re.I)
 
 
 class TurnStep:
@@ -484,6 +496,32 @@ class TurnStep:
             return Rule("held", held)  # last: the one-to-one's own record rules (repeat, continue) come first
         return None
 
+    def voice_rule(self, session: Session, text: str, base: Rule | None) -> Rule | None:
+        """B1d item 10: the presentation rule this spoken turn answers, from the record's state: her "finish the point,
+        or stop now?" (`closing_choice`), "Shall we come back to <agent> after?" (`moderating`), the agenda's waiting
+        question (concur / pick it up: `floor.waiting`), "Shall I finish the summary, or move on?" (`finish_or_move`).
+        `then`: the step's own rule, taken when the voice has nothing of the presentation to say."""
+        from app.conversation.floor import finish_answer
+
+        thread = session.situation.thread
+        said = text.strip().replace("\u2019", "'")
+        words = plain(said)
+        name = base.name if base is not None else ""
+        if thread.closing_choice is not None:
+            again = boardroom.meeting_command(said) == "close"
+            return Rule("close_choice", "again" if again else (finish_answer(words) or ""), then=base)
+        if name in ("stop", "close"):
+            return None  # her commands go to their rules (B1d item 6)
+        if thread.moderating is not None:
+            kind = "carry_on" if CARRY_ON.search(words) else "come_back" if COME_BACK.match(words) else ""
+            if kind:
+                return Rule("moderation", kind, then=base)
+        if session.voiced and session.floor.waiting is not None and name != "next_steps":
+            return Rule("agenda", session.floor.waiting[1], then=base)
+        if thread.finish_or_move is not None:
+            return Rule("finish_or_move", "finish" if FINISH.match(words) else "move", then=base)
+        return None
+
     def _get_bare(self, text: str) -> str | None:
         """ "Can I get Prioritiser?": a member asked for by name alone is an add (it sits down and has the floor)."""
         found = _GET_BARE.match(text.strip())
@@ -525,6 +563,7 @@ class TurnStep:
         begins its turns here before its own presentation rules (the close choice, the agenda's question), so every
         spoken turn is the step's too."""
         rule = self.rule(session, text)
+        rule = self.voice_rule(session, text, rule) or rule
         sit = session.situation
         sit.turn += 1
         sit.last_rule = rule.name if rule is not None else ""
@@ -533,10 +572,11 @@ class TurnStep:
         CURRENT.set(sit)
         session.begun = (text, rule, session.asked)
         self._decide_before[session.id] = session.decide_ask
-        asked = complaint_rest(text) if rule is not None and rule.name == "complaint" else text
+        base = rule.then if rule is not None and rule.name in VOICE_RULES else rule
+        asked = complaint_rest(text) if base is not None and base.name == "complaint" else text
         # a question put to the table (a meeting, a one-to-one, or an agent named): never one she took as a decision
-        table = sit.place in ("meeting", "one_to_one") or (rule is not None and rule.name in ("held", "talk_to"))
-        if table and (rule is None or rule.name in ("held", "talk_to", "complaint")) and owner_question(asked):
+        table = sit.place in ("meeting", "one_to_one") or (base is not None and base.name in ("held", "talk_to"))
+        if table and (base is None or base.name in ("held", "talk_to", "complaint")) and owner_question(asked):
             session.owner_question, session.owner_question_turn = asked.strip(), sit.turn
         return rule
 
@@ -567,6 +607,8 @@ class TurnStep:
         rule = begun[1] if begun is not None and begun[0] == text else self.begin(session, text)
         if begun is not None and begun[0] != text:
             session.begun = (text, rule, begun[2])
+        if rule is not None and rule.name in VOICE_RULES:
+            rule = rule.then  # the voice had nothing of the presentation to say: the step's own rule takes the turn
         outcome = await self._watched(session, rule, text, spoken)
         if rule is None and self.silent(session, text, outcome):
             # B1c item 1: every owner turn gets an answer ("Yes." after the switch line got nothing on --local)

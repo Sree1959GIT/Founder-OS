@@ -47,6 +47,7 @@ from app.conversation.classifier import intent_of, is_filler, is_noise, plain
 from app.conversation.floor import finish_answer, finish_or_stop
 from app.conversation.manager import RESUME as GO_ON
 from app.conversation.manager import ConversationManager, change_reminder
+from app.conversation.turn_step import CARRY_ON, COME_BACK, VOICE_RULES
 from app.profile import Profile
 from app.voice import boardroom
 from app.voice.audio import FRAME_MS, IN_RATE, OUT_RATE, FrameBuffer, float_to_pcm16, pcm16_to_float, rms
@@ -105,10 +106,6 @@ def _first_sentence(text: str) -> tuple[str, str]:
 
 
 KEPT_FOR_LATER = "Okay, it stays open for later."
-CARRY_ON = re.compile(
-    r"\b(carry on|keep going|go on|continue|let (?:him|her|them|me) (?:go on|continue|finish))\b", re.I
-)
-COME_BACK = re.compile(r"^(?:yes|yeah|yep|ok(?:ay)?|sure|fine|please|let's|come back|go ahead)\b", re.I)
 PROVIDER_LABELS = {
     "anthropic": "Claude",
     "gemini": "Gemini",
@@ -317,7 +314,31 @@ class _Offers:
     more: list[Segment] = field(default_factory=list)  # what the last summary left on offer, in order
 
 
+class _RecordField:
+    """A voice attribute kept in the session's situation record (B1d item 10)."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __get__(self, obj: Any, owner: Any = None) -> Any:
+        if obj is None:
+            return self
+        return getattr(obj.manager.session(obj.session_id).situation.thread, self.name)
+
+    def __set__(self, obj: Any, value: Any) -> None:
+        setattr(obj.manager.session(obj.session_id).situation.thread, self.name, value)
+
+
 class VoiceSession:
+    # B1d item 10: the state of the four presentation rules lives in the situation record (`Situation.thread`); the
+    # voice reads and writes it there, and the turn step names the rule from it (`TurnStep.voice_rule`).
+    _closing_choice = _RecordField("closing_choice")
+    _close_held = _RecordField("close_held")
+    _finish_or_move = _RecordField("finish_or_move")
+    _concur_unheard = _RecordField("concur_unheard")
+    _agenda_held = _RecordField("agenda_held")
+    _moderating = _RecordField("moderating")
+
     def __init__(
         self,
         manager: ConversationManager,
@@ -416,21 +437,16 @@ class VoiceSession:
         self._place = ""
         self.place = "home"  # (the manager is told: F174)
         self._go_ok = ""  # F174: the one reply that may still say "Let's go to the boardroom" (G36)
-        self._closing_choice: str | None = None  # §5: "finish the point, or stop now?" asked about this speaker
-        self._close_held: list[_Say] = []  # the lines paused while she asks it
-        self._finish_or_move: list[_Say] | None = None  # F49: the cut summary, while she asks "finish, or move on?"
         self._last_outcome: Any = None  # the lane's outcome of the turn being taken
         # MEETING_SPEC §11
+        self._named = ""  # B1d item 10: the rule the turn step named for the turn being taken
         self._model_noticed = False  # §11.1: the Advisor says which model is in use, once per session
         self._turn_said: set[str] = set()  # turns that have had a line queued for them (§11.1 acknowledgement)
-        self._concur_unheard: str | None = None  # this turn held "Do you agree…?" before it was heard (run)
         self._concur_heard_at: dict[str, float] = {}  # run -> when "Do you agree with the findings…?" is heard
-        self._agenda_held: list[_Say] = []  # §11.5: the agenda paused by the owner's tap, resumed back with her
         self._released: TurnMetric | None = None  # §11.42: the turn whose reply has let the agenda go on
         self._release: asyncio.Task[Any] | None = None
         self._release_turn: TurnMetric | None = None
         self._turns_running = 0  # owner turns still being worked out (their reply may not be queued yet)
-        self._moderating: str | None = None  # §11.10: "Shall we come back to <agent> after?" asked about this agent
         self._silence: asyncio.Task[Any] | None = None  # §11.8: the one "Anything else …?" after an answer
         self._heard_at: list[asyncio.TimerHandle] = []  # §11.4: floor changes due when a line's audio is heard
         # F147 (9 Dec): hands raised by a line that was actually said (not dropped), and the agent whose "add" is not
@@ -1225,8 +1241,9 @@ class VoiceSession:
         if not noted:
             self.manager.note_owner(self.session_id, text, via="typed" if stt_ms is None else "voice")
         rule = self.manager.begin_turn(self.session_id, text)  # B1: every spoken turn is the turn step's
-        named = rule.name if rule is not None else ""
-        if rule is not None:
+        named = rule.name if rule is not None else ""  # B1d item 10: the presentation rules are named here too
+        self._named = named
+        if rule is not None and (rule.name not in VOICE_RULES or rule.then is not None):
             # B1b item 7 (design part 2): a turn a rule takes makes no model call, its lines included: they are said
             # as written (on the local model a reworded "I'm back" was a 240 s wait and a second Advisor call)
             self._rule_turns[turn.id] = None
@@ -1235,7 +1252,7 @@ class VoiceSession:
         if self._naming is not None and await self._name_turn(text):
             turn.kind = "name"
             return
-        if await self._close_choice_turn(text, end_t, stt_ms, speech_ms, turn):
+        if named in ("close_choice", "close") and await self._close_choice_turn(text, end_t, stt_ms, speech_ms, turn):
             return
         if self.config.spec11:
             await self._hold_for_owner()  # §11.42: the owner's turn comes first
@@ -1247,7 +1264,9 @@ class VoiceSession:
             if not repeat_close and not is_noise(text) and lane_rules(text) != "backchannel":
                 floor.wake()  # §11.11: the owner starts something new: the silence after the meeting ends
             commanding = named in ("stop", "close")  # B1d item 6: her command goes to its rule, never an answer here
-            if self._moderating is not None and not commanding and await self._moderation_answer(text, turn):
+            if self._moderating is not None and named != "moderation":
+                self._moderating = None  # not an answer to "Shall we come back to <agent> after?": it lapses
+            if named == "moderation" and await self._moderation_answer(text, turn):
                 return
             # B1b: the step names the rule; the voice says its options (F168)
             moved = self.manager.next_steps_run(self.session_id, text) if named == "next_steps" else None
@@ -1272,7 +1291,7 @@ class VoiceSession:
             if unheard and GO_ON.match(plain(text).replace("\u2019", "'")):
                 waiting = None  # F135: "Go on" before the question was heard is not its answer: the agenda goes on
                 floor.waiting = None
-            if waiting is not None and not commanding:
+            if waiting is not None and named == "agenda" and not commanding:
                 answered = self.manager.owner_answers_agenda(self.session_id, text)
                 if answered is not None:
                     # §11.6 / §11.13: the owner agrees (or picks up): now the options and the recommendation.
@@ -1300,7 +1319,7 @@ class VoiceSession:
             # M7g-2b (F49): the answer to "Shall I finish the summary, or move on?". Anything else moves on.
             items, self._finish_or_move = self._finish_or_move, None
             words = plain(text)
-            if FINISH.match(words):
+            if self._named == "finish_or_move" and FINISH.match(words):
                 turn.kind = "finish_summary"
                 self._joined = items
                 await self._resume_joined()
@@ -1311,6 +1330,8 @@ class VoiceSession:
                 return
         begun = self.manager.session(self.session_id).begun
         rule = begun[1] if begun is not None else None
+        if rule is not None and rule.then is not None:
+            rule = rule.then  # a presentation rule that said nothing: the step's own rule (B1d item 10)
         if rule is not None and rule.name == "meet_team":
             # B1b: the turn step names it ("introduce the rest", "meet the team"); the voice introduces them
             turn.kind = "meet_team"

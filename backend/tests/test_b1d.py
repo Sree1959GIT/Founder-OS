@@ -491,3 +491,77 @@ async def test_rerun_the_agent(finance: Any, path: str) -> None:
         assert any("Financial Analyst" in t for _w, t in lines), lines  # a visible, spoken reply
     finally:
         await session.close()
+
+
+# --- 10. the four voice rules are the turn step's ---------------------------------------------------------------------
+async def test_moderation_is_a_rule_of_the_step_with_its_state_in_the_record(finance: Any) -> None:
+    session, wire, manager, _voices = await at_the_table(finance)
+    try:
+        state = manager.session(session.session_id)
+        session._moderating = DA  # she asked "Shall we come back to Devil's Advocate after?"
+        assert state.situation.thread.moderating == DA  # the record holds it
+        await turn("voice", session, wire, manager, "Carry on.")
+        assert state.situation.last_rule == "moderation" and state.situation.thread.moderating is None
+    finally:
+        await session.close()
+
+
+async def test_finish_or_stop_at_the_close_is_a_rule_of_the_step(finance: Any) -> None:
+    session, wire, manager, _voices = await at_the_table(finance)
+    try:
+        state = manager.session(session.session_id)
+        session._closing_choice = FA  # "Shall I let the Financial Analyst finish the point, or stop now?"
+        assert state.situation.thread.closing_choice == FA
+        named: list[str] = []
+        begin = manager.turn_step.begin
+
+        def spy(sess: Any, text: str) -> Any:
+            rule = begin(sess, text)
+            named.append(rule.name if rule is not None else "")
+            return rule
+
+        manager.turn_step.begin = spy
+        await turn("voice", session, wire, manager, "Stop now.")
+        assert named[0] == "close_choice", named  # then her close, as the button does
+        assert state.situation.thread.closing_choice is None
+        assert state.floor.state.value in ("closing", "closed")
+    finally:
+        await session.close()
+
+
+async def test_the_agendas_waiting_question_is_a_rule_of_the_step(finance: Any) -> None:
+    session, wire, manager, _voices = await at_the_table(finance)
+    try:
+        state = manager.session(session.session_id)
+        run = state.floor.meeting
+        state.floor.wait_for_owner(run, "concur")  # "Do you agree with the findings …?"
+        await turn("voice", session, wire, manager, "I agree.")
+        assert state.situation.last_rule == "agenda"
+        assert state.floor.waiting is None
+    finally:
+        await session.close()
+
+
+async def test_finish_or_move_is_a_rule_of_the_step(finance: Any) -> None:
+    session, wire, manager, _voices = await at_the_table(finance)
+    try:
+        state = manager.session(session.session_id)
+        session._finish_or_move = []  # "Shall I finish the summary, or move on?"
+        assert state.situation.thread.finish_or_move == []
+        await turn("voice", session, wire, manager, "Move on.")
+        assert state.situation.last_rule == "finish_or_move" and state.situation.thread.finish_or_move is None
+    finally:
+        await session.close()
+
+
+async def test_a_typed_turn_never_takes_a_voice_rule(finance: Any) -> None:
+    """Guard: typed, the agenda's question is answered by the step's own rule (the typed path has no voice state)."""
+    session, _wire, manager, _voices = await at_the_table(finance)
+    try:
+        state = manager.session(session.session_id)
+        state.voiced = False
+        state.floor.wait_for_owner(state.floor.meeting, "concur")
+        await manager.turn(session.session_id, "I agree.")
+        assert state.situation.last_rule not in ("agenda", "moderation", "close_choice", "finish_or_move")
+    finally:
+        await session.close()
