@@ -372,6 +372,7 @@ class VoiceSession:
         self._answering = 0
         self._answers_idle = asyncio.Event()
         self._answers_idle.set()
+        self._rule_turns: dict[str, None] = {}  # B1b: the turns a rule took (their lines are never reworded)
         self._owner_spoke = False  # F155: an acknowledgement only once the owner has spoken or tapped
         self._unsure: str | None = None  # words read back to the founder ("Did you say ...?"), awaiting yes or no
         # §12.8: where cloud transcription would come from (None: never offered), and the one offer's state
@@ -1213,6 +1214,12 @@ class VoiceSession:
             self.manager.note_owner(self.session_id, text, via="typed" if stt_ms is None else "voice")
         rule = self.manager.begin_turn(self.session_id, text)  # B1: every spoken turn is the turn step's
         named = rule.name if rule is not None else ""
+        if rule is not None:
+            # B1b item 7 (design part 2): a turn a rule takes makes no model call, its lines included: they are said
+            # as written (on the local model a reworded "I'm back" was a 240 s wait and a second Advisor call)
+            self._rule_turns[turn.id] = None
+            if len(self._rule_turns) > 200:
+                self._rule_turns.pop(next(iter(self._rule_turns)))
         if self._naming is not None and await self._name_turn(text):
             turn.kind = "name"
             return
@@ -2283,7 +2290,8 @@ class VoiceSession:
             if self.config.spec11 and not self._hand_check(item):
                 continue
             speech = self.manager.speech
-            if speech is not None and item.lane != "answer" and not item.spoken:
+            by_rule = item.turn is not None and getattr(item.turn, "id", item.turn) in self._rule_turns
+            if speech is not None and item.lane != "answer" and not item.spoken and not by_rule:
                 # §12.12: said in the moment, from the style guide (fixed lines and agents' own findings as they are)
                 who = "the Advisor" if item.speaker == HOST else self.meeting.cast.get(item.speaker).name
                 words = await speech.render(item.text, speaker=who)

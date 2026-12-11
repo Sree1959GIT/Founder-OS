@@ -375,3 +375,53 @@ def test_an_old_asked_kind_still_lives_in_the_record(finance: Any) -> None:
     state.asked = Asked(kind="close_next", ref="r1")
     assert state.situation.waiting is state.asked
     assert situations is not None
+
+
+# --- 7. a rule turn's lines are said as written (no model call) ------------------------------------------------------
+def _rewording(manager: Any) -> list[str]:
+    """Her speech step with a model that rewords every line at once, as Qwen did on the founder's PC (the simulator
+    then never heard "I'm back": a 240 s timeout), each one counted as an Advisor call."""
+    from app.conversation.speech import Speech
+    from app.conversation.turn_step import count_advisor_call
+
+    asked: list[str] = []
+
+    async def reword(line: str, situation: str, speaker: str) -> str:
+        count_advisor_call()
+        asked.append(line)
+        return "Right then, onwards."
+
+    if manager.speech is None:
+        manager.speech = Speech(lambda: None)
+    manager.speech._generate = reword  # type: ignore[method-assign]
+    return asked
+
+
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize(
+    ("setup", "said", "rule", "words"),
+    [
+        ("one_to_one", "Thank you.", "thanks", "I'm back"),
+        ("home", ADD, "add", "People & Ops"),
+        ("home", "Are you on local model now?", "status", "We're on"),
+        ("home", "Close the meeting.", "close", "no meeting open"),
+    ],
+    ids=["thanks", "add", "status", "close_no_meeting"],
+)
+async def test_a_rule_turns_lines_are_said_as_written(
+    finance: Any, path: str, setup: str, said: str, rule: str, words: str
+) -> None:
+    """Item 7: on the local model "Thank you." was answered in other words (no "I'm back" in 240 s), and the close made
+    two Advisor calls: her speech step reworded the rule's lines. A rule turn makes no model call at all."""
+    session, wire, manager = await home(finance)
+    try:
+        if setup == "one_to_one":  # b1_thank_you: a one-to-one from Home
+            await owner(path, session, wire, manager, "I want to speak to Devil's Advocate.")
+        _rewording(manager)
+        brief, reply = await turn_text(path, session, wire, manager, said)
+        assert brief["rule"] == rule, brief
+        assert words in reply and "Right then" not in reply, reply
+        sit = manager.turn_step.record(manager.session(session.session_id))
+        assert sit.advisor_calls == 0, sit.advisor_calls
+    finally:
+        await session.close()
