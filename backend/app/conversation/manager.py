@@ -59,7 +59,7 @@ from app.conversation.record import MeetingRecord
 from app.conversation.situation import THREAD_FIELDS, Situation, Waiting
 from app.conversation.speech import Speech, numbers
 from app.conversation.topic import is_decision_question
-from app.conversation.turn_step import Rule, TurnStep, count_advisor_call
+from app.conversation.turn_step import Rule, TurnStep, complaint_rest, count_advisor_call, separate, without_separate
 from app.knowledge.layers import AdvisorBrain
 from app.llm.base import LLMError, LLMProvider, LLMUnavailable, Message, Usage
 from app.llm.model_list import OWNER_TURN
@@ -179,7 +179,11 @@ CONCUR_YES = re.compile(
 # §11.21: a variation said as "… instead" stays on the decision at the table
 _INSTEAD = re.compile(r"\binstead\b|\brather than\b", re.I)
 _REFERS_BACK = re.compile(r"\b(it|that|this|them|those|these|there)\b", re.I)
-PARK_IT = re.compile(r"\b(park|start (?:this|the new|that)|new one|this one|switch)\b", re.I)
+# B1d item 2: parked only when the owner asks to park ("switch", "this one" or "new one" alone parked Dubai)
+PARK_IT = re.compile(r"\b(?:park|shelve|start\s+(?:this|the\s+new|that)(?:\s+one)?|(?:go|move|switch)\s+(?:on\s+)?to\s+"
+                     r"(?:the\s+new|this\s+new)\s+one)\b", re.I)  # fmt: skip
+SORRY_NO_MORE = "Sorry about that. I won't ask again."
+UNDERSTOOD = "Understood."
 FINISH_FIRST = re.compile(r"\b(finish|first|stay|carry on|keep going|continue)\b", re.I)
 HOST_AGENT = "advisor"
 
@@ -1583,6 +1587,8 @@ class ConversationManager:
             return await self._local_rule_turn(session, text, spoken)
         if name == "app":
             return self._app_rule(session, text)
+        if name == "complaint":
+            return await self._complaint_rule(session, text, spoken)
         if name == "add":
             return self.add_anywhere(session, agent)
         if name == "talk_to":
@@ -1685,6 +1691,35 @@ class ConversationManager:
         team or the table's topic: one plain line, by rule."""
         rules = Classified(kind="answerable_now", by="rules")
         return self._reply(session, rules, app_line(text), session.run_id)
+
+    async def _complaint_rule(self, session: Session, text: str, spoken: bool) -> TurnOutcome:
+        """B1d item 2: a complaint, correction or instruction ("Don't ask me that question again… tell me whether we
+        have money or not.") is never a new decision and never parks anything. Her open question is dropped (never
+        asked again); what the owner still asks for is answered by whoever has the floor (the agent, or in a meeting
+        the agent whose part it is, at the table); with nothing else asked, one short line."""
+        rest = complaint_rest(text)
+        session.asked = None
+        if session.counsel is not None:
+            session.counsel.confirming = False
+        rules = Classified(kind="answerable_now", by="rules")
+        if not rest:
+            return self._reply(session, rules, SORRY_NO_MORE, session.run_id)
+        sub = self.turn_step.rule(session, rest)
+        if sub is not None and sub.name != "complaint":
+            taken = await self.rule_turn(session, sub, rest, spoken)
+            if taken is not None:
+                return taken
+        floor = session.floor
+        agent = floor.talking_to if floor.talking_to not in (None, "advisor") else None
+        if floor.in_meeting and self.meeting_record(session.id) is not None:
+            return self._scenario_turn(session, rest, agent)  # answered at the table
+        if agent is not None and agent in REGISTRY:
+            return self._held_answer(session, rest)  # the agent with the floor answers it
+        session.no_decision = True
+        try:
+            return await self._model_turn(session, rest, spoken)
+        finally:
+            session.no_decision = False
 
     async def _held_turn(self, session: Session, text: str, spoken: bool) -> TurnOutcome | None:
         """F178 (part 2.3): the one-to-one keeps its agent: it answers in substance, never the Advisor in its place,
@@ -2036,6 +2071,10 @@ class ConversationManager:
                 return outcome
             case "clarify":
                 return self._clarify(session, u)
+            case "confirm_intent" | "new_decision" if session.no_decision:
+                # B1d item 2: a complaint's turn is never a decision (nor "So the question is: Don't ask me…")
+                line = u.reply if u.reply.strip() and not u.reply.strip().endswith("Is that right?") else ""
+                return self._reply(session, rules, self._generated(line) if line else UNDERSTOOD, session.run_id)
             case "confirm_intent" | "new_decision" if not session.floor.in_meeting:
                 return self._confirm_intent(session, u, text)
             case "new_decision":
@@ -2710,8 +2749,9 @@ class ConversationManager:
             return None
         agent, ref, comment = request
         question = self._referred(session, ref, comment)
-        session.asked = None  # whatever was being asked is over: the owner chose who speaks
-        return self.talk_to(session.id, agent, question=question)
+        if not (self._pending_agreement(self._running(session)) and not separate(text)):
+            session.asked = None  # whatever was being asked is over: the owner chose who speaks
+        return self.talk_to(session.id, agent, question=question, apart=separate(text))
 
     def _add_member_now(self, session: Session, agent: str) -> TurnOutcome:
         """§11.40 in an open meeting: the member joins the table with one line, and has the floor."""
@@ -2747,7 +2787,7 @@ class ConversationManager:
         """ "I just want to speak to the Financial Analyst" (brief item 3): only that agent comes, says hello in its
         own role, and answers what the founder asks next, as itself. A talk request is never a decision. §11.16: any
         phrasing, from any state (a one-to-one included); a question in the same breath is answered by that agent."""
-        request = self.talk_request(text) if self.spec11 else None
+        request = self.talk_request(without_separate(text)) if self.spec11 else None
         if request is None and named and named in REGISTRY:
             request = (named, "")  # a first name (B2) or a tap: the step named the agent
         if request is None:
@@ -2757,6 +2797,7 @@ class ConversationManager:
         if request is None:
             return None
         agent, question = request
+        apart = separate(text)
         bare = BARE_TALK.match(text.strip().replace("\u2019", "'"))
         same = bare is not None and self.agent_named(bare["who"]) == agent
         if self.spec11 and agent == session.floor.talking_to and not question and same:
@@ -2766,7 +2807,7 @@ class ConversationManager:
         if self.spec11 and agent == session.floor.talking_to and not question:
             # F178: "Now I want Devil's Advocate to give me an input on that." while talking to it: it answers the turn
             question = text if not talk_target(text) else CONTINUE_ASK
-        return self.talk_to(session.id, agent, question=question)
+        return self.talk_to(session.id, agent, question=question, apart=apart)
 
     def _listening(self, session: Session, agent: str) -> TurnOutcome:
         """B1c item 3: the owner asks for the agent who already has the floor: one short line, the floor stays with it
@@ -2807,10 +2848,11 @@ class ConversationManager:
             reply = f"Okay, {name} leaves the table."
         return self._reply(session, rules, reply[0:1].upper() + reply[1:], session.run_id)
 
-    def talk_to(self, session_id: str, agent: str, *, question: str = "") -> TurnOutcome:
-        """Talk to one agent (a face tapped, or its name said). "advisor": back to the Advisor and the whole team."""
+    def talk_to(self, session_id: str, agent: str, *, question: str = "", apart: bool = False) -> TurnOutcome:
+        """Talk to one agent (a face tapped, or its name said). "advisor": back to the Advisor and the whole team.
+        `apart`: the owner asked for a separate one-to-one ("separately", "privately", "in another room")."""
         session = self.session(session_id)
-        outcome = self._topic(session, self._seated(session, self._talk_to_agent(session, agent, question)))
+        outcome = self._topic(session, self._seated(session, self._talk_to_agent(session, agent, question, apart)))
         if session.begun is not None:
             return outcome  # inside an owner turn: the turn step writes the record when the turn is taken
         sit = self.turn_step.write(session, f"tap:{agent}")  # B1: a face tapped is a talk-to rule of the turn step
@@ -2824,7 +2866,7 @@ class ConversationManager:
         topic = self.decision_topic(session.id)
         return outcome.model_copy(update={"topic": topic}) if topic else outcome
 
-    def _talk_to_agent(self, session: Session, agent: str, question: str) -> TurnOutcome:
+    def _talk_to_agent(self, session: Session, agent: str, question: str, apart: bool = False) -> TurnOutcome:
         rules = Classified(kind="answerable_now", by="rules")
         if agent == "advisor" or agent not in REGISTRY or not REGISTRY[agent].spawnable:
             session.floor.back()
@@ -2840,6 +2882,14 @@ class ConversationManager:
             return outcome.model_copy(update={"talking_to": "advisor"})
         running = self._running(session)
         paused = self._pending_agreement(running)
+        if self.spec11 and not question and session.begun is not None:
+            # B1d item 3: given the floor with the owner's question pending, the agent answers it (never "<Agent> here.
+            # Which numbers shall we look at?")
+            question = self.turn_step.pending_question(session)
+        if self.spec11 and paused and not apart and (session.floor.in_meeting or session.in_boardroom):
+            # B1d item 1: naming an agent at the table gives it the floor THERE: it answers at the table, the team
+            # proposed stays proposed (never "I'll hold the decision until you're back with me", never a one-to-one)
+            return self._at_the_table(session, agent, question, running)
         if self.spec11 and not paused and session.floor.talking_to == agent:
             # F173, F178 (fix round 11): the agent already has the floor: no hand-over line, no re-introduction, no
             # "Let's go to the boardroom"; the agent answers (a face tapped again with no question: nothing to say).
@@ -2890,6 +2940,19 @@ class ConversationManager:
         session.floor.talk_to(agent)  # AGENT(x); a pending proposal is paused by the floor itself
         reply = f"{meet.talk_reply(agent)} {boardroom.PAUSED}" if paused else meet.talk_reply(agent)
         outcome = self._reply(session, rules, reply, session.run_id)
+        self._say(session, meet.talk_opening(agent), kind="talk", speaker=agent)
+        return outcome.model_copy(update={"talking_to": agent})
+
+    def _at_the_table(self, session: Session, agent: str, question: str, running: RunContext | None) -> TurnOutcome:
+        """B1d item 1: the agent named answers at the table while a team proposed waits for the owner's yes: the
+        proposal is kept (its question still open), the floor is the agent's, and its answer runs beside it."""
+        rules = Classified(kind="answerable_now", by="rules")
+        session.floor.talk_to(agent, handed=True)  # handed: the proposal waiting is not paused
+        reply = "" if session.floor.in_meeting else boardroom.hand_over_to(agent)
+        if question and running is not None:
+            outcome = self._beside_team(session, running, question)
+            return outcome.model_copy(update={"reply": reply, "talking_to": agent, "kind": "answerable_now"})
+        outcome = self._reply(session, rules, reply or boardroom.hand_over_to(agent), session.run_id)
         self._say(session, meet.talk_opening(agent), kind="talk", speaker=agent)
         return outcome.model_copy(update={"talking_to": agent})
 

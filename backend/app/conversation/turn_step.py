@@ -104,7 +104,92 @@ APP_REQUEST = re.compile(
 )
 
 
-_SENTENCES = re.compile(r"(?<=[.!?])\s+")
+_SENTENCES = re.compile(r"(?<=[.!?…])\s+")
+
+# B1d item 2 (founder test 11 Dec, local qwen3:8b): complaints, corrections and instructions to an agent are never a
+# new decision. "Don't ask me that question again… tell me whether we have money or not." became "That's a new
+# question… park it?", Dubai was parked, and "So the question is: Don't ask me that question again…".
+_COMPLAINT_CORE = (
+    r"\b(?:don'?t|do\s+not|stop|quit|no\s+need\s+to)\s+(?:keep\s+)?(?:ask(?:ing)?|repeat(?:ing)?)\b(?:\s+me)?"
+    r"(?:\s+(?:that|this|the\s+same|it))?(?:\s+(?:question|thing))?(?:\s+(?:again|anymore|any\s+more|every\s+time))?"
+    r"|\bi(?:'ve|\s+have)?\s+already\s+(?:told|said|answered|asked)\b(?:\s+(?:you|that|this|it))*"
+    r"|\bi\s+(?:just\s+)?told\s+you\b(?:\s+(?:that|this|already))*"
+    r"|\byou(?:'re|\s+are)\s+not\s+(?:listening|answering(?:\s+(?:me|my\s+question))?)\b"
+    r"|\bthat'?s\s+not\s+what\s+i\s+(?:asked|said|meant)\b"
+    r"|\bwhy\s+(?:do|did|are)\s+you\s+(?:keep|still)\s+\w+ing\b(?:\s+(?:me|that|this|it))*"
+    r"|\bi\s+(?:didn'?t|did\s+not)\s+ask\s+(?:for\s+)?(?:that|this|a\s+new\s+(?:question|decision))\b"
+)
+_COMPLAINT = re.compile(
+    _COMPLAINT_CORE + r"|\b(?:just|simply)\s+(?:tell|answer|give)\s+me\b|\banswer\s+(?:my|the)\s+question\b", re.I
+)
+_COMPLAINT_SUB = re.compile(_COMPLAINT_CORE, re.I)
+_JUST = re.compile(r"\b(?:just|simply)\s+(?=(?:tell|answer|give)\s+me\b)", re.I)
+# "Should we stop asking customers for deposits?" is a decision of the owner's business, not a complaint
+_BUSINESS_ASK = re.compile(r"^\W*(?:should|shall|can|could|would|do|does|is|are)\s+(?:we|i|you|they)\b.*\?\s*$", re.I)
+
+# B1d item 1: naming an agent gives it the floor AT THE TABLE; a separate one-to-one only when the owner asks for one.
+SEPARATE = re.compile(
+    r"\b(?:separately|one[\s-]+(?:to|on)[\s-]+one|1[\s:-]*(?:to|on)[\s:-]*1|privately|in\s+private|in\s+(?:another|a\s+"
+    r"separate|a\s+different|the\s+other)\s+room|outside\s+(?:the|this)\s+meeting|on\s+the\s+side)\b",
+    re.I,
+)
+
+
+def complaint(text: str) -> bool:
+    """B1d item 2: "Don't ask me that question again.", "I already told you.", "Just tell me whether we have money.",
+    "That's not what I asked." Never a business question that happens to say "stop asking"."""
+    said = text.strip().replace("\u2019", "'")
+    return any(_COMPLAINT.search(x) and not _BUSINESS_ASK.match(x) for x in _SENTENCES.split(said) if x.strip())
+
+
+def complaint_rest(text: str) -> str:
+    """What the owner still asks for in a complaint turn ("Don't ask me that question again… tell me whether we have
+    money or not." -> "Tell me whether we have money or not."); "" when it is only the complaint."""
+    said = text.strip().replace("\u2019", "'")
+    kept: list[str] = []
+    for sentence in [x for x in _SENTENCES.split(said) if x.strip()]:
+        if not _COMPLAINT.search(sentence) or _BUSINESS_ASK.match(sentence):
+            kept.append(sentence.strip())
+            continue
+        rest = _JUST.sub("", _COMPLAINT_SUB.sub(" ", sentence))
+        rest = re.sub(r"^[\s,.;:!?…-]*(?:(?:so|and|but|please|okay|ok|now)\b[\s,]*)*", "", rest).strip()
+        if len(plain(rest).split()) > 2:
+            kept.append(rest[0].upper() + rest[1:])
+    return " ".join(kept).strip()
+
+
+_QUESTION = re.compile(
+    r"\?\s*$|^\W*(?:(?:so|and|but|okay|ok|now)[,\s]+)*(?:what|why|how|who|when|where|which|can|could|should|shall|"
+    r"would|will|do|does|did|is|are|tell\s+me)\b",
+    re.I,
+)
+
+
+def owner_question(text: str) -> bool:
+    """A question of the owner's for the table ("Who would run the office?", "Do you think we can spend that?"). Not a
+    talk-to or respond request alone ("I want Financial Analyst to respond." asks nothing new)."""
+    said = text.strip().replace("\u2019", "'")
+    words = plain(said).split()
+    return len(words) >= 3 and bool(_QUESTION.search(said)) and not _BARE_ASK.match(said)
+
+
+_BARE_ASK = re.compile(
+    r"^\W*(?:(?:i\s+want|i'd\s+like|can\s+i\s+(?:have|get)|let)\s+(?:the\s+)?[\w'&\s]{2,30}?\s+to\s+(?:respond|answer|"
+    r"comment|reply)|(?:can|could|may)\s+i\s+(?:talk|speak)\s+(?:to|with)\s+[\w'&\s]{2,30}?)[\s.!?]*$",
+    re.I,
+)
+
+
+def without_separate(text: str) -> str:
+    """ "I want to speak to the Financial Analyst privately." -> "I want to speak to the Financial Analyst." """
+    out = re.sub(r"\s*,?\s*" + SEPARATE.pattern, "", text, flags=re.I)
+    return re.sub(r"\s+([.!?])", r"\1", out).strip()
+
+
+def separate(text: str) -> bool:
+    return bool(SEPARATE.search(text.strip().replace("\u2019", "'")))
+
+
 _GET_BARE = re.compile(
     r"^(?:\W*(?:i'?m\s+sorry|sorry|ok(?:ay)?|so|and|right|now)[,.!\s]+)*(?:can|could|may)\s+(?:i|we)\s+(?:please\s+)?"
     r"(?:get|have)\s+(?:the\s+|our\s+)?(?P<who>[^.!?,]+?)(?:\s+please)?[\s.!?]*$",
@@ -152,6 +237,7 @@ RULES = (
     "status",  # "are you on the local model?": the record's model status (B1b item 3)
     "local",  # switch to local, in any words, anywhere (B1b item 2)
     "app",  # a request about the app itself: never a decision (B1b item 4)
+    "complaint",  # a complaint, correction or instruction: never a new decision, never a park (B1d item 2)
     "add",
     "talk_to",
     "continue",
@@ -301,6 +387,8 @@ class TurnStep:
             return Rule("local")
         if m.spec11 and APP_REQUEST.search(said) and m.add_request(said) is None and m.talk_request(said) is None:
             return Rule("app")
+        if m.spec11 and complaint(said):
+            return Rule("complaint")
         # add X / talk to X in any sentence of the turn ("I'm sorry. Can I get Prioritiser? I want to speak to
         # Prioritiser.": B1b item 5)
         sentences = [x for x in _SENTENCES.split(said) if x.strip()] or [said]
@@ -312,7 +400,7 @@ class TurnStep:
         if named is not None:
             return Rule("talk_to", named)
         for sentence in [said, *sentences] if len(sentences) > 1 else [said]:
-            request = m.talk_request(sentence)
+            request = m.talk_request(without_separate(sentence))
             if request is not None:
                 return Rule("talk_to", request[0])
         responded = m.respond_request(said) if m.spec11 else None
@@ -381,7 +469,20 @@ class TurnStep:
         CURRENT.set(sit)
         session.begun = (text, rule, session.asked)
         self._decide_before[session.id] = session.decide_ask
+        asked = complaint_rest(text) if rule is not None and rule.name == "complaint" else text
+        # a question put to the table (a meeting, a one-to-one, or an agent named): never one she took as a decision
+        table = sit.place in ("meeting", "one_to_one") or (rule is not None and rule.name in ("held", "talk_to"))
+        if table and (rule is None or rule.name in ("held", "talk_to", "complaint")) and owner_question(asked):
+            session.owner_question, session.owner_question_turn = asked.strip(), sit.turn
         return rule
+
+    def pending_question(self, session: Session) -> str:
+        """B1d item 3: the owner's question still waiting for an agent (asked this turn or the one before): an agent
+        given the floor answers it, never "<Agent> here. Which … shall we look at?"."""
+        sit = session.situation
+        if session.owner_question and sit.turn - session.owner_question_turn <= 1:
+            return str(session.owner_question)
+        return ""
 
     def end(self, session: Session, why: str = "") -> Situation:
         """The owner turn is taken: her open question or offer lapses after one turn, and the record is written."""

@@ -108,6 +108,10 @@ class Thread:
     last_team: list[str] = field(default_factory=list)  # §11.27: the team of the last meeting agreed
     preset: dict[str, list[str]] = field(default_factory=dict)  # run -> the team from last time
     team_ran: bool = False  # §11.23: a team has met in this session
+    # B1d item 3: the owner's last question (and the turn it was asked in): an agent given the floor answers it
+    owner_question: str = ""
+    owner_question_turn: int = 0
+    no_decision: bool = False  # B1d item 2: this turn is a complaint's: the model call may not make it a decision
 
 
 THREAD_FIELDS = frozenset(Thread.__dataclass_fields__)
