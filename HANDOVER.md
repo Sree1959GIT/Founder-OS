@@ -26,6 +26,8 @@ Design: [docs/design/CONTEXT_DELIBERATION.md](docs/design/CONTEXT_DELIBERATION.m
    - "Owner not answered first" at "memo, or keep this open for later?": the answer is the close rule's (no model), said as written.
    - "Card missing" 8: the count looked at every agent line after any agenda prompt; a follow-up answer, a point given ("..., you had a point?"), the challenge and the owner's reply carry no card by design (F165 is the findings round). The count now looks at the findings round's calls only (`ROUND_CALL`). **Not proven on a real model here:** the founder's report was not available in this container; if the count stays above 0 on `--local`, the report's lines will show which.
 
+8. **A race CI found on Windows (G23, also on cc98561):** on a slow machine a hand-over that cut the team's introduction re-sent the intro lines already sent (the team was introduced again), and an intro line sent after the meeting's roster was in the record carried the faces as they stood when it was queued (one seat). Now an intro line already sent is never sent again, and a late intro line carries the record's seats. Reproduced here under CPU load: 5 failures in 15 runs on cc98561, 0 in 15 now.
+
 ### B1b: still in the voice (honest list; not a second turn path)
 The step names the rule for every spoken turn first. What the voice still decides itself is presentation within a rule's turn, not who speaks: the close choice ("finish or stop?" while the team works), the agenda's waiting question (concur / pick it up), finish-or-move, and the moderation answer. They keep a little state of their own in the voice (`_finish_or_move`, `_moderating`, `_concur_unheard`, `_agenda_held`), not in the record. **Left:** move them into the step as rules that return lines for the voice to say, with that state in the record (start of B2, before its gate work).
 
@@ -36,7 +38,12 @@ The step names the rule for every spoken turn first. What the voice still decide
 - Simulator: new scripts `b1_local_natural` (the founder's two switch wordings, then "Yes.", then the status question), `b1_status` ("Are you on local model now?", "Is it on local or Groq?", "Can you check my API keys?"), `b1_second_add`, `b1_close_no_meeting` (with the "I'm sorry. Can I get Prioritiser? ..." turn and "Thank you."); `--script b1` runs all 8 b1 scripts. New strict counts: "app request taken as a decision", "status not as in the record".
 
 ### B1b: checks (this container)
-CHECKS_PLACEHOLDER
+- Backend `pytest -q -n 4`: **2518 passed, 1 skipped** on 209c33b (2463 before B1b; +54 B1b tests, +1 simulator-count test). `ruff check` and `ruff format --check` on the whole repo: clean.
+- `meeting_sim --fake --strict --script all` on 2b47b8b: **29 meetings, all 38 counts 0**, exit 0 (the four new scripts and the two new counts included). After the race fix (209c33b, voice only): `--script b1`: **8 meetings, every count 0**, exit 0.
+- `intent_eval --fake-qwen`: **84/84** with the mends (55/84 without, as before).
+- Frontend: lint, `tsc --noEmit`, vitest (214 tests), build: all pass. Playwright smoke: green in CI.
+- On a cc98561 worktree: 36 of the 54 B1b tests fail, 18 pass (the guards listed under Tests).
+- Not run here: `meeting_sim --local` (needs Ollama; Windows step 6).
 
 ### B1b: Windows checklist (on this PR's head; PowerShell in the repo, `run.bat` as usual, voice hands-free, Groq as on 11 Dec)
 1. **Item 2, switch to local:** on Home say "Advisor, can we switch over to the local model?". **Expected:** the switch badge, "I'm switching to local mode for now." (or her local line), the header reads Local; no "Is that right?", no "Want a deeper look?", no table topic. Say "Yes.": no team offer. In a meeting say "Now I want you to change over to the local LLM, that is AI model.": the same, and the line is said once in that meeting.
