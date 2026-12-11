@@ -26,7 +26,7 @@ from tests.test_voice_round2 import wait_for
 
 finance = finance_fixture
 
-HAND_OVER = "Sure, I'll hand over to"
+HAND_OVER = ("Sure, I'll hand over to", "Sure, I'll bring in")  # B2a: the first time, "bring in George, our …"
 INTRO = "here. What would you like"  # "Devil's Advocate here. What would you like me to challenge?"
 
 
@@ -195,7 +195,7 @@ async def test_f173_a_question_to_the_agent_who_has_the_floor_gets_no_hand_over(
                 assert not any(w == HOST for w, _ in after), after
             else:
                 outcome = await manager.turn(sid, ask)
-                assert HAND_OVER not in outcome.reply and outcome.talking_to == "regulatory_tax", outcome
+                assert not outcome.reply.startswith(HAND_OVER) and outcome.talking_to == "regulatory_tax", outcome
                 assert outcome.started_run and manager.orchestrator.runs[outcome.run_id].solo == "regulatory_tax"
     finally:
         await session.close()
@@ -434,7 +434,7 @@ async def test_f178_typed_turns_stay_with_the_agent_until_the_owner_names_someon
         manager.router = eager_router("devils_advocate", chat_on=("licensing",))
         for said in HOME_TURNS:
             outcome = await manager.turn(sid, said)
-            assert outcome.talking_to == "devils_advocate" and HAND_OVER not in outcome.reply, (said, outcome)
+            assert outcome.talking_to == "devils_advocate" and not outcome.reply.startswith(HAND_OVER), (said, outcome)
             assert outcome.started_run and manager.orchestrator.runs[outcome.run_id].solo == "devils_advocate"
         manager.router = None
         other = await manager.turn(sid, "I want to speak to the Financial Analyst.")
