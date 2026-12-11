@@ -347,22 +347,27 @@ async def test_memo_or_keep_open_is_answered_first_by_rule(finance: Any, path: s
     try:
         if manager.router is not None:
             manager.router.understand = _hang  # type: ignore[method-assign]
+        _rewording(manager)  # her speech step rewords every line, as the local model did
         await turn_text(path, session, wire, manager, "Close the meeting.")
         state = manager.session(session.session_id)
         await wait_for(lambda: state.asked is not None and state.asked.kind == "close_next", 20)
         brief, reply = await asyncio.wait_for(turn_text(path, session, wire, manager, "Yes, write the memo."), 5)
         assert brief["rule"] in ("close", "answer") and brief["advisor_calls"] == 0, brief
-        assert reply.strip(), reply
+        assert reply.strip() and "Right then" not in reply, reply  # the answer itself, as written
     finally:
         await session.close()
 
 
 @pytest.mark.parametrize("path", PATHS)
 async def test_the_close_makes_no_advisor_call(finance: Any, path: str) -> None:
+    """--local, 11 Dec: "more than one Advisor call in a turn": 2 calls at the close (her lines reworded)."""
     session, wire, manager, _voices = await at_the_table(finance)
     try:
+        _rewording(manager)
         brief, _reply = await turn_text(path, session, wire, manager, "Close the meeting.")
-        assert brief["rule"] == "close" and brief["advisor_calls"] == 0, brief
+        await asyncio.sleep(0.3)  # the close's lines are said
+        sit = manager.turn_step.record(manager.session(session.session_id))
+        assert brief["rule"] == "close" and sit.advisor_calls == 0, (brief, sit.advisor_calls)
     finally:
         await session.close()
 
