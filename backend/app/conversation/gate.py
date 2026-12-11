@@ -97,7 +97,7 @@ ACK_LEAD = re.compile(
 )
 
 # Lines app code says only when the owner has acted without words (a tapped face, a button): they keep their "Sure,".
-_ANSWERS_AN_ACT = re.compile(r"^Sure, I'll hand over to\b")
+_ANSWERS_AN_ACT = re.compile(r"^Sure, I'll (?:hand over to|bring in)\b")  # B2a: either hand-over form
 # F162 (fix round 9, founder preference): no line opens with "Got it", whoever wrote it and whether or not it replies.
 GOT_IT_LEAD = re.compile(r"^\W*got\s+it(?:\s+then)?\s*[,.!\u2014\u2013-]*\s*", re.I)
 

@@ -90,7 +90,13 @@ FILLER = (
 )
 NEW_RUN = ("Team:", DEEPER, PROPOSAL)
 # Lines the founder's own request brings again (a second hand-over to the same agent): not a loop
-ASKED_AGAIN = ("Sure, I'll hand over to", "Let me look at that", "Okay, let's finish", "Let's go to the boardroom")
+ASKED_AGAIN = (
+    "Sure, I'll hand over to",
+    "Sure, I'll bring in",
+    "Let me look at that",
+    "Okay, let's finish",
+    "Let's go to the boardroom",
+)
 # B1c item 1: her holding line while the model works (no line out after 3 s): not the answer, never a loop
 HOLD = ("One moment.", "Just a moment.", "Bear with me a second.")
 # Lines that acknowledge a turn but are not its answer: the next scripted turn waits for the answer itself (6 Dec).
@@ -159,7 +165,8 @@ BOARDROOM_GO = re.compile(
 )  # F168: never once the meeting is open there
 NEXT_STEP_TURN = re.compile(r"\bnext\s+steps?\b|\bmov(?:e|ing)\s+on\b|\boptions\b", re.I)
 # Fix round 11 (founder test 10 Dec ~11:00-11:15 IST on 18cd4bb)
-HAND_OVER = re.compile(r"^Sure, I'll hand over to (?:the )?(?P<who>[\w&' ]+?)\.")  # F173, F178
+# F173, F178; B2a: also the first time, "Sure, I'll bring in George, our Financial Analyst."
+HAND_OVER = re.compile(r"^Sure, I'll (?:hand over to|bring in) (?:the )?(?P<who>[\w&' ]+?)[.,]")
 BACK_TURN = re.compile(
     r"\b(?:back to (?:the )?advisor|advisor\b|bring (?:the others|everyone) back)"
     r"|^\W*(?:(?:ok(?:ay)?|great)[\s,]+)?(?:thank you|thanks|that'?s all)\b",  # B1 (founder decision 3)
@@ -1512,7 +1519,7 @@ class Meeting:
             if any(h.at <= t and h.at >= opened[-1].at and (CLOSING in h.text or CLOSE_ASK in h.text) for h in heard):
                 continue  # the closing has started: the agenda is over, never resumed (§11.43)
             replies = self._replies(n)
-            if any(h.text.startswith("Sure, I'll hand over to") for h in replies):
+            if any(h.text.startswith(("Sure, I'll hand over to", "Sure, I'll bring in")) for h in replies):
                 continue  # the owner chose to talk with one agent: the agenda waits for "back to the Advisor"
             before = {" ".join(h.text.lower().split()) for h in heard if h.got < t}
             answers = [h for h in replies if self._answer(h, before)]
@@ -1596,16 +1603,16 @@ def _agent_of(name: str) -> str | None:
 
 
 AGENT_NAMES = {
-    "librarian": ("librarian",),
-    "financial_analyst": ("financial analyst", "finance"),
-    "market_scout": ("market scout",),
-    "people_ops": ("people", "hr"),
-    "revenue_customer": ("revenue", "customer"),
-    "regulatory_tax": ("regulatory", "tax"),
-    "prioritiser": ("prioritiser", "prioritizer"),
-    "perspective_lens": ("perspective",),
-    "devils_advocate": ("devil",),
-    "memo_writer": ("memo writer",),
+    "librarian": ("librarian", "emma"),
+    "financial_analyst": ("financial analyst", "finance", "george"),
+    "market_scout": ("market scout", "leo"),
+    "people_ops": ("people", "hr", "priya"),
+    "revenue_customer": ("revenue", "customer", "ravi"),
+    "regulatory_tax": ("regulatory", "tax", "arjun"),
+    "prioritiser": ("prioritiser", "prioritizer", "sarah"),
+    "perspective_lens": ("perspective", "isabel"),
+    "devils_advocate": ("devil", "victor"),
+    "memo_writer": ("memo writer", "alice"),
 }
 
 _STOP = {

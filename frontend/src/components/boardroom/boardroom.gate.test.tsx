@@ -100,7 +100,8 @@ describe("F25 the table adapts to the team", () => {
     const table = screen.getByTestId("boardroom-table");
     expect(table).toHaveAttribute("data-seats", String(1 + TYPES.length)); // no empty seats, no duplicate
     const tags = within(table).getAllByTestId("seat-name");
-    expect(tags.map((t) => t.textContent)).toEqual(["Advisor", ...TYPES.map((t) => memberOf(t).name)]);
+    // B2a: "George · Financial Analyst"; the Advisor's seat still reads "Advisor"
+    expect(tags.map((t) => t.textContent)).toEqual(["Advisor", ...TYPES.map((t) => `${memberOf(t).first} · ${memberOf(t).name}`)]);
     tags.forEach((tag, i) => {
       const type = i === 0 ? "advisor" : (TYPES[i - 1] ?? "");
       expect(tag.style.backgroundColor).not.toBe("");
@@ -113,9 +114,9 @@ describe("F27 voice lives on the faces", () => {
   it("a tap on a face talks to that agent, and the LIVE bar says who", () => {
     render(<BoardroomStage>{null}</BoardroomStage>);
     const table = screen.getByTestId("boardroom-table");
-    fireEvent.click(within(table).getByRole("button", { name: "Talk to Librarian" }));
+    fireEvent.click(within(table).getByRole("button", { name: "Talk to Emma · Librarian" })); // B2a: the seat names first name and role
     expect(voice.talkTo).toHaveBeenCalledWith("librarian", "Librarian");
-    expect(within(table).getByRole("button", { name: "Stop talking to Market Scout" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(table).getByRole("button", { name: "Stop talking to Leo · Market Scout" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("talking-to")).toHaveTextContent("Talking to Market Scout");
     expect(screen.queryByText("Start voice")).not.toBeInTheDocument();
   });

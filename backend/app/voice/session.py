@@ -51,7 +51,7 @@ from app.conversation.turn_step import CARRY_ON, COME_BACK, VOICE_RULES
 from app.profile import Profile
 from app.voice import boardroom
 from app.voice.audio import FRAME_MS, IN_RATE, OUT_RATE, FrameBuffer, float_to_pcm16, pcm16_to_float, rms
-from app.voice.cast import HOST
+from app.voice.cast import HOST, named_as
 from app.voice.domain import corrected, meeting_terms
 from app.voice.meeting import (
     ASK_NAME,
@@ -2505,7 +2505,6 @@ class VoiceSession:
             if item.lane == "answer" and turn.first_answer_audio_ms is None:
                 turn.first_answer_audio_ms = (now - end_t) * 1000
             await self._emit({"type": "metrics", "turn": turn.as_dict()})
-        voice = self.meeting.cast.get(item.speaker)
         starts_in = max(0.0, self.speaking_until - now)
         if self.config.spec11 and item.lane == "answer" and item.run_id and item.text == boardroom.CONCUR_ASK:
             # §11.6: the agenda stops at "Do you agree with the findings…?" and waits for the owner's answer, from
@@ -2544,7 +2543,7 @@ class VoiceSession:
                 "run_id": item.run_id,
                 # M7g-1: the caption names the speaker; an introduction lights up the face it is about.
                 "speaker": item.speaker,
-                "name": voice.name,
+                "name": named_as(item.speaker),  # B2a: "George \u00b7 Financial Analyst"; the Advisor's stays "Advisor"
                 "intro": item.intro,
                 "kind": item.kind,
                 "about": item.about or (item.speaker if item.intro and item.speaker != HOST else None),

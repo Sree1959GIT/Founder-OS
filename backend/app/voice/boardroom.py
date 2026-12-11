@@ -21,7 +21,7 @@ from app.agents import role_cards
 from app.agents.decision_frame import cost_phrase
 from app.agents.verifier import extract_figures, format_money, split_sentences, verify_numbers
 from app.conversation import gate
-from app.voice.cast import HOST, name_of
+from app.voice.cast import HOST, first_name_of, name_of
 from app.voice.spoken import field_points, field_sentences, spoken_text, summarise
 
 # Who reports at the table: everyone the founder met, except the ones whose work is not a finding of their own.
@@ -790,11 +790,26 @@ def you_had_a_point(agent: str) -> str:
     return f"{name_of(agent)}, you had a point?"
 
 
-def hand_over_to(agent: str) -> str:
-    """§11.16 (F80): every talk-to request, in any phrasing and from any state: "Sure, I'll hand over to <agent>." """
+def hand_over_to(agent: str, met: bool = False) -> str:
+    """§11.16 (F80): every talk-to request, in any phrasing and from any state. B2a (design part 6): the first time
+    an agent is handed the floor, its first name and role: "Sure, I'll bring in George, our Financial Analyst."; after
+    that (`met`) the first name only: "Sure, I'll hand over to George.". An agent with no first name: "Sure, I'll hand
+    over to the Planner." """
     from app.conversation.agree import the
 
-    return f"Sure, I'll hand over to {the(name_of(agent))}."
+    first = first_name_of(agent)
+    if not first:
+        return f"Sure, I'll hand over to {the(name_of(agent))}."
+    return f"Sure, I'll hand over to {first}." if met else f"Sure, I'll bring in {first}, our {name_of(agent)}."
+
+
+HAND_OVER_LINE = re.compile(r"^Sure, I'll (?:hand over to|bring in)\b")  # B2a: either form of the hand-over
+
+
+def is_hand_over(text: str, agent: str, prefix: bool = False) -> bool:
+    """B2a: `text` is the hand-over to `agent`, in its first-time or later form (with `prefix`: begins with it)."""
+    forms = (hand_over_to(agent), hand_over_to(agent, met=True))
+    return any(text.startswith(f) if prefix else text == f for f in forms)
 
 
 BACK_AT_TABLE = "Everyone's back at the table."  # §11.15: "bring the others back", no re-introductions

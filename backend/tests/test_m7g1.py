@@ -26,7 +26,7 @@ from app.engine.scenario import ScenarioEngine
 from app.main import create_app
 from app.profile import Profile, ProfileStore
 from app.voice import meeting as meeting_lines
-from app.voice.cast import FILE, HOST_VOICE, load_cast
+from app.voice.cast import FILE, HOST_VOICE, load_cast, named_as
 from app.voice.meeting import (
     ASK_NAME,
     ASK_SAY_AS,
@@ -237,7 +237,7 @@ async def test_the_team_joins_one_by_one_each_in_its_own_voice(finance: Any) -> 
         intro = next(s for s in says if s["about"] == agent and s["speaker"] == "advisor")
         hello = next(s for s in says if s["speaker"] == agent)
         assert intro["text"] == cast.get(agent).intro and hello["text"] == cast.get(agent).hello
-        assert hello["name"] == REGISTRY[agent].title  # the caption names the speaker
+        assert hello["name"] == named_as(agent)  # the caption names the speaker (B2a: "George · Financial Analyst")
         assert says.index(intro) < says.index(hello)
         # Every spoken line in its speaker's voice.
         assert tts.voices[tts.spoken.index(cast.get(agent).hello)] == cast.voice(agent)

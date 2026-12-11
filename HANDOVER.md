@@ -5,6 +5,28 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
+## B2a: agent first names (branch `claude/stoic-darwin-fj72jo`, draft PR into `claude/nifty-gauss-ne9dnn`)
+Design part 6 (founder decision 10 Dec): George (Financial Analyst), Leo (Market Scout), Emma (Librarian), Priya (People & Ops), Ravi (Revenue & Customer), Arjun (Regulatory & Tax), Sarah (Prioritiser), Isabel (Perspective Lens), Victor (Devil's Advocate), Alice (Memo Writer); the Advisor is Meera, her seat still reads "Advisor". Started after B1d was green: **CI 5/5 green on 65ddfa6** (PR #24 head).
+
+**Status: core done, tested; a few lines still say the role only (listed below).**
+- **Data:** `first_name` per agent in `backend/app/voice/voices.json` (Meera for the Advisor). `cast.first_name_of`, `cast.first_names`, `cast.named_as` ("George · Financial Analyst"; the Advisor "Advisor"; an agent with no first name, such as the Planner, its title).
+- **Hand-over lines:** the first time an agent is handed the floor in a conversation, "Sure, I'll bring in George, our Financial Analyst."; after that "Sure, I'll hand over to George." (`boardroom.hand_over_to(agent, met=)`, `manager._handed`; who has been named is in the record, `Thread.named`). `boardroom.is_hand_over` reads either form; the gate (`_ANSWERS_AN_ACT`), the speech step (`FIXED_START`, never reworded) and the simulator (`HAND_OVER`, `ASKED_AGAIN`, `ACKS`/`ACTED`) take both.
+- **Called by first name:** "George, what do you think?", "I want to speak to Victor", "Can I talk to Sarah?", "What does Leo think?" (`turn_step.FIRST_NAMES` filled from the cast; the first names are aliases in `manager.AGENT_ALIASES` and `handoff._NAMES`). The speech recogniser hears them (`domain.HOTWORDS`).
+- **Seats, cards, captions:** the seat name tag and the presenter card read "George · Financial Analyst" (`faces.tsx` `first` and `labelOf`); the caption names the speaker the same way (the say message's `name` is `named_as`). The Advisor's seat is unchanged. "Talking to Market Scout" on the LIVE bar keeps the role name (the tap passes it).
+- **Tests:** `backend/tests/test_b2a.py` (11: the names in voices.json, the seat label, the recogniser, both hand-over forms, called by first name, the hand-over in a meeting typed and voice, the simulator reading both forms); `frontend/src/components/b2a.test.tsx` (4). Changed for the new wording (no behaviour lost): the hand-over waits in 7 golden/round test files now use `boardroom.is_hand_over` (either form); `test_m7g1` caption name; three screen tests (`m7g1`, `boardroom.gate` x2) for the new seat label.
+
+### B2a: left for the next session
+- **Speech lines still in role names** (kept to leave the B1d simulator scripts and golden waits as they are): the team introduction ("First, our Financial Analyst, who checks…"), the agenda calls ("Financial Analyst, what do we know?", "Market Scout?"), the agents' opening lines ("Financial Analyst here. Which numbers…?"), the add line ("Sure, I'll bring in the Prioritiser."), "People & Ops is here. Go ahead.". Each needs the simulator's `until=` waits and the golden tests moved with it.
+- The LIVE bar's "Talking to …" and the Welcome screen still use the role name only.
+- Run `meeting_sim --fake --strict --script all` on this branch (not run here for B2a; B1d's run was all 0 on 65ddfa6) and `--local --script b1` on Windows.
+
+### B2a: Windows checklist (on this PR's head)
+1. Say "I want to speak to the Financial Analyst". **Expected:** "Sure, I'll bring in George, our Financial Analyst.", and his seat reads "George · Financial Analyst".
+2. "Back to the Advisor", then "I want to speak to George". **Expected:** "Sure, I'll hand over to George." (no role this time), and George answers.
+3. "Victor, what worries you most?" in a meeting. **Expected:** Devil's Advocate answers at the table.
+4. The caption under a speaking agent reads "Leo · Market Scout: …"; the Advisor's reads "Advisor: …".
+5. `.venv\Scripts\python.exe scripts\meeting_sim.py --fake --strict --script all` (every count 0).
+
 ## B1d: the founder's local voice test (11 Dec, qwen3:8b on 383734f), same branch and PR #24
 **Status: items 1-11 built and tested (checks below).** Order (founder): 2, 1, 6, 7, 8, 9, 4, 3, 5, 10, 11. Tests: `backend/tests/test_b1d.py` (voice and typed per item).
 - [x] **2. Complaints are never a new decision; parked only when asked.** A new rule `complaint` (`turn_step.complaint`, before add/talk-to): "Don't ask me that question again… tell me whether we have money or not.", "I already told you.", "That's not what I asked.", "Just tell me …". Her open question is dropped; what is still asked (`complaint_rest`) goes to whoever has the floor (in a meeting the agent whose part it is, at the table); a bare complaint gets "Sorry about that. I won't ask again.". If it reaches the model (Home), a `new_decision`/`confirm_intent` is never taken (`Session.no_decision`). `PARK_IT` matches only "park"/"shelve"/"start this one" (was also "switch", "this one", "new one").

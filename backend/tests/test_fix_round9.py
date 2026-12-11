@@ -344,12 +344,12 @@ async def test_f163_the_hand_over_is_followed_by_the_agents_whole_answer(finance
     try:
         mark = len(texts(wire))
         await say(session, "I want Devil's Advocate to continue")
-        await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("devils_advocate"), 15)
+        await said_after(wire, mark, lambda t: boardroom.is_hand_over(t, "devils_advocate"), 15)
         await wait_for(
             lambda: any(s == "devils_advocate" for s, _ in [(m.get("speaker"), m) for m in wire.of("say")[mark:]]), 30
         )
         after = [(m.get("speaker") or HOST, m["text"]) for m in wire.of("say")[mark:]]
-        i = next(i for i, (_, t) in enumerate(after) if t == boardroom.hand_over_to("devils_advocate"))
+        i = next(i for i, (_, t) in enumerate(after) if boardroom.is_hand_over(t, "devils_advocate"))
         assert after[i + 1][0] == "devils_advocate", [(s, t[:50]) for s, t in after]
         assert after[i + 1][1].rstrip().endswith((".", "!", "?")), after[i + 1]
     finally:

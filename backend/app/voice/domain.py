@@ -15,8 +15,11 @@ import re
 
 from app.agents.registry import REGISTRY
 from app.engine.metrics import METRICS
+from app.voice.cast import first_names
 
 AGENT_NAMES = [spec.title for spec in REGISTRY.values()]
+# B2a: the first names (George, Leo, …, Meera), so "George, what do you think?" is heard as a name
+AGENT_NAMES += [name for name in first_names().values() if name not in AGENT_NAMES]
 METRIC_NAMES = [m.label for m in METRICS.values()]
 TERMS = [
     "FounderOS",

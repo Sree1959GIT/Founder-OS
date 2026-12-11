@@ -170,7 +170,7 @@ async def test_g35_talk_to_during_the_run_is_answered_at_once(finance: Any, poli
         assert meeting_run is not None
         mark = len(texts(wire))
         await say(session, words)  # the team is still working: the Financial Analyst waits on the gate
-        await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("prioritiser"), 15)
+        await said_after(wire, mark, lambda t: boardroom.is_hand_over(t, "prioritiser"), 15)
         assert not manager.orchestrator.runs[meeting_run].task.done()  # answered at once, during the run
         mark = len(texts(wire))
         await say(session, "What should we do first?")
@@ -285,7 +285,7 @@ async def test_g37_a_misheard_talk_to_is_a_talk_to_never_a_decision(finance: Any
         await asyncio.sleep(0.05)
         agent = "librarian" if "Librarian" in words else "prioritiser"
         await say(session, words)
-        await said_after(wire, 0, lambda t: t.startswith(boardroom.hand_over_to(agent)), 15)
+        await said_after(wire, 0, lambda t: boardroom.is_hand_over(t, agent, prefix=True), 15)
         assert not any(DEEPER in t or "Anyone else" in t for t in texts(wire))
         assert not any(r.agree for r in manager.orchestrator.runs.values())
     finally:

@@ -90,7 +90,7 @@ describe("the LIVE bar", () => {
     const bar = screen.getByTestId("caption-bar");
     const strip = within(bar).getByTestId("face-strip");
     expect(within(strip).getAllByRole("listitem")).toHaveLength(3); // the Advisor and the team
-    expect(strip.querySelector("[data-speaking=true]")).toHaveAttribute("title", "Market Scout is speaking");
+    expect(strip.querySelector("[data-speaking=true]")).toHaveAttribute("title", "Leo · Market Scout is speaking"); // B2a: first name and role
     expect(within(bar).getByTestId("caption-speaker")).toHaveTextContent("Market Scout:");
     // The Speaking tag sits under the speaker's own face.
     const tag = within(screen.getByTestId("boardroom-table")).getByTestId("speaking-tag");

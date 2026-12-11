@@ -93,20 +93,20 @@ async def test_g38_the_named_agent_answers_the_earlier_question(finance: Any, po
         await asyncio.sleep(0.05)
         await meeting(session, wire)
         await say(session, "I want to speak to the Market Scout")
-        await said_after(wire, 0, lambda t: t == boardroom.hand_over_to("market_scout"), 15)
+        await said_after(wire, 0, lambda t: boardroom.is_hand_over(t, "market_scout"), 15)
         mark = len(texts(wire))
         await say(session, "What would three support hires cost us?")
         await wait_for(lambda: lines_of(wire, "market_scout", mark), 20)
         mark = len(texts(wire))
         await say(session, words)
-        await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("financial_analyst"), 15)
+        await said_after(wire, mark, lambda t: boardroom.is_hand_over(t, "financial_analyst"), 15)
         await wait_for(lambda: lines_of(wire, "financial_analyst", mark), 20)
         # The Financial Analyst answers the question referred to, from the meeting record; never a new decision.
         assert asked_of(manager, "financial_analyst")[-1] == "What would three support hires cost us?"
         said = texts(wire)[mark:]
         assert not any(new_question("Dubai") in t or "That's a new question" in t for t in said)
         after = says(wire)[mark:]
-        hand = next(i for i, (_, t) in enumerate(after) if t == boardroom.hand_over_to("financial_analyst"))
+        hand = next(i for i, (_, t) in enumerate(after) if boardroom.is_hand_over(t, "financial_analyst"))
         assert all(who != "market_scout" for who, _ in after[hand:])  # never the previous agent continuing
         assert manager.session(session.session_id).floor.talking_to == "financial_analyst"
         no_legacy(wire)
@@ -123,14 +123,14 @@ async def test_g38_comment_on_that_goes_to_the_devils_advocate_mid_answer(financ
         await asyncio.sleep(0.05)
         await meeting(session, wire)
         await say(session, "I want to speak to the Financial Analyst")
-        await said_after(wire, 0, lambda t: t == boardroom.hand_over_to("financial_analyst"), 15)
+        await said_after(wire, 0, lambda t: boardroom.is_hand_over(t, "financial_analyst"), 15)
         mark = len(texts(wire))
         await say(session, "Can we afford it?")
         await say(session, "Can I have Devil's Advocate comment on that?")  # while his answer is still coming
-        await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("devils_advocate"), 15)
+        await said_after(wire, mark, lambda t: boardroom.is_hand_over(t, "devils_advocate"), 15)
         await wait_for(lambda: lines_of(wire, "devils_advocate", mark), 20)
         after = says(wire)[mark:]
-        hand = next(i for i, (_, t) in enumerate(after) if t == boardroom.hand_over_to("devils_advocate"))
+        hand = next(i for i, (_, t) in enumerate(after) if boardroom.is_hand_over(t, "devils_advocate"))
         assert all(who != "financial_analyst" for who, _ in after[hand:])
         assert "Can we afford it?" in asked_of(manager, "devils_advocate")[-1]
         no_loops(wire, voices)
@@ -147,7 +147,7 @@ async def test_g38_respond_to_a_named_question(finance: Any, policy: str) -> Non
         await meeting(session, wire)
         mark = len(texts(wire))
         await say(session, "Can I have the Market Scout respond to hiring 3 people")
-        await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("market_scout"), 15)
+        await said_after(wire, mark, lambda t: boardroom.is_hand_over(t, "market_scout"), 15)
         await wait_for(lambda: asked_of(manager, "market_scout"), 10)
         assert asked_of(manager, "market_scout")[-1] == "Hiring 3 people?"
     finally:
@@ -204,7 +204,7 @@ async def test_g40_add_a_member_stops_the_speaker_and_gives_her_the_floor(
         await asyncio.sleep(0.05)
         await meeting(session, wire)
         await say(session, "I want to speak to the Financial Analyst")
-        await said_after(wire, 0, lambda t: t == boardroom.hand_over_to("financial_analyst"), 15)
+        await said_after(wire, 0, lambda t: boardroom.is_hand_over(t, "financial_analyst"), 15)
         mark = len(texts(wire))
         await say(session, "Can we afford it?")
         await say(session, words)  # during the Financial Analyst's answer
