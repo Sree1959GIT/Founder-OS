@@ -50,5 +50,6 @@ test("11.25 and 11.28: asking for an agent (even misheard) moves to the boardroo
   await expect(page).toHaveURL(/#\/boardroom$/, { timeout: 15_000 });
   await expect(page.getByTestId("boardroom")).toBeVisible();
   await expect(page.getByText(/Want a deeper look\?/)).toHaveCount(0);
-  await expect(page.getByText(/hand over to the Prioritiser/).first()).toBeVisible({ timeout: 15_000 });
+  // B2a: the first hand-over names her and her role
+  await expect(page.getByText(/bring in Sarah, our Prioritiser/).first()).toBeVisible({ timeout: 15_000 });
 });

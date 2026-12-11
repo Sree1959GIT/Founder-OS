@@ -119,6 +119,7 @@ class Thread:
     agenda_held: list[Any] = field(default_factory=list)  # §11.5: the agenda paused for the owner, resumed after
     moderating: str | None = None  # §11.10: "Shall we come back to <agent> after?" asked about this agent
     paused: bool = False  # B1d item 7: "talk to you later": no agenda and no prompt until the owner speaks
+    named: list[str] = field(default_factory=list)  # B2a: agents introduced by first name and role
     no_decision: bool = False  # B1d item 2: this turn is a complaint's: the model call may not make it a decision
 
 

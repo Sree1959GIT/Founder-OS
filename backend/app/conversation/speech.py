@@ -54,7 +54,9 @@ FIXED_EXACT = {
     "memo, or keep it open for later?",  # B1c item 5: the close reminder is never a slow reworded question
 }
 FIXED_START = re.compile(
-    r"^(?:This should cost about|We've used about|We're hitting the .* usage limit|Sure, I'll hand over to)\b", re.I
+    r"^(?:This should cost about|We've used about|We're hitting the .* usage limit|Sure, I'll hand over to|"
+    r"Sure, I'll bring in)\b",
+    re.I,
 )
 _NUMBER = re.compile(r"(?:[₹$€£]\s?)?\d[\d,]*(?:\.\d+)?\s?(?:%|k|K|m|M|lakh|crore)?")
 _LISTY = re.compile(r"(?m)^\s*(?:[-*•]|\d+[.)])\s+|\*\*|^#+\s")

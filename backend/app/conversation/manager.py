@@ -74,6 +74,7 @@ from app.llm.model_list import OWNER_TURN
 from app.llm.router import fallback_reason
 from app.llm.spend import symbol
 from app.voice import boardroom
+from app.voice.cast import first_names
 from app.voice.domain import count_reading
 from app.voice.spoken import summarise
 
@@ -393,6 +394,10 @@ AGENT_ALIASES: dict[str, tuple[str, ...]] = {
     "perspective_lens": ("perspective lens", "lens"),
     "devils_advocate": ("devil's advocate", "devils advocate", "advocate"),
     "memo_writer": ("memo writer", "memo"),
+}
+# B2a: each agent is also called by its first name ("George, …", "I want to speak to Victor")
+AGENT_ALIASES = {
+    a: (*names, *([first_names()[a].lower()] if a in first_names() else [])) for a, names in AGENT_ALIASES.items()
 }
 # F116: single words that also mean other things ("the memo", "our finance"): a name only as part of a longer alias.
 _PLAIN_WORDS = {"finance", "financials", "tax", "memo", "people", "revenue", "lens", "analyst", "advocate", "market"}
@@ -2849,7 +2854,7 @@ class ConversationManager:
         rules = Classified(kind="answerable_now", by="rules")
         if agent in seats:
             floor.tap(agent)
-            outcome = self._reply(session, rules, boardroom.hand_over_to(agent), session.run_id)
+            outcome = self._reply(session, rules, self._handed(session, agent), session.run_id)
             self._say(session, meet.talk_opening(agent), kind="talk", speaker=agent)
             return outcome.model_copy(update={"talking_to": agent})
         floor.add_member(agent)
@@ -3001,9 +3006,9 @@ class ConversationManager:
             if absent:
                 reply = not_at_table(agent)
             elif meeting or seated:
-                reply = boardroom.hand_over_to(agent)
+                reply = self._handed(session, agent)
             else:
-                reply = f"{boardroom.hand_over_to(agent)} {meet.to_boardroom(agent)}"
+                reply = f"{self._handed(session, agent)} {meet.to_boardroom(agent)}"
             reply = f"{reply} {boardroom.PAUSED}" if paused else reply
             opening = arrival(agent) if absent else ""
             update: dict[str, Any] = {
@@ -3029,16 +3034,26 @@ class ConversationManager:
         self._say(session, meet.talk_opening(agent), kind="talk", speaker=agent)
         return outcome.model_copy(update={"talking_to": agent})
 
+    @staticmethod
+    def _handed(session: Session, agent: str) -> str:
+        """B2a (design part 6): the hand-over line, with the agent's first name and role the first time in this
+        conversation ("Sure, I'll bring in George, our Financial Analyst."), its first name after that ("Sure, I'll
+        hand over to George."). Who has been named is in the record (`Thread.named`)."""
+        met = agent in session.named
+        if not met:
+            session.named = [*session.named, agent]
+        return boardroom.hand_over_to(agent, met=met)
+
     def _at_the_table(self, session: Session, agent: str, question: str, running: RunContext | None) -> TurnOutcome:
         """B1d item 1: the agent named answers at the table while a team proposed waits for the owner's yes: the
         proposal is kept (its question still open), the floor is the agent's, and its answer runs beside it."""
         rules = Classified(kind="answerable_now", by="rules")
         session.floor.talk_to(agent, handed=True)  # handed: the proposal waiting is not paused
-        reply = "" if session.floor.in_meeting else boardroom.hand_over_to(agent)
+        reply = "" if session.floor.in_meeting else self._handed(session, agent)
         if question and running is not None:
             outcome = self._beside_team(session, running, question)
             return outcome.model_copy(update={"reply": reply, "talking_to": agent, "kind": "answerable_now"})
-        outcome = self._reply(session, rules, reply or boardroom.hand_over_to(agent), session.run_id)
+        outcome = self._reply(session, rules, reply or self._handed(session, agent), session.run_id)
         self._say(session, meet.talk_opening(agent), kind="talk", speaker=agent)
         return outcome.model_copy(update={"talking_to": agent})
 

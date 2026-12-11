@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import re
 
+from app.voice.cast import first_names
+
 _LEAD = r"^\W*(?:(?:so|ok|okay|and|but|hey|right|sorry|actually|well|now|then|also)[,\s]+)*"
 _WHO = (
     r"(?:some(?:body|one)|any(?:body|one)|one of you|some of you|the team|someone here|"
@@ -79,6 +81,8 @@ _NAMES: dict[str, tuple[str, ...]] = {
     "perspective_lens": ("perspective lens",),
     "devils_advocate": ("devil's advocate", "devils advocate"),
 }
+# B2a: and its first name ("George", "Victor")
+_NAMES = {a: (*names, *([first_names()[a].lower()] if a in first_names() else [])) for a, names in _NAMES.items()}
 
 
 def named_agents(text: str) -> list[str]:

@@ -8,6 +8,9 @@ import { cn } from "@/lib/utils";
 type Shape = "circle" | "square" | "hex" | "tall" | "squircle" | "pill" | "shield" | "diamond" | "drop";
 
 interface Member {
+  /** B2a (design part 6): the agent's fixed first name, as in backend/app/voice/voices.json. The Advisor (Meera) has
+   * none here: her seat still reads "Advisor". */
+  first?: string;
   name: string;
   /** One plain line on what this advisor does. */
   role: string;
@@ -18,16 +21,16 @@ interface Member {
 
 export const TEAM: Record<string, Member> = {
   advisor: { name: "Advisor", role: "Your host. Runs the meeting and gives you the answer.", color: "#F4EFE6", shape: "circle" },
-  financial_analyst: { name: "Financial Analyst", role: "Checks every number against your own books.", color: "#6EE0B0", shape: "square" },
-  market_scout: { name: "Market Scout", role: "Looks at the market, prices and competitors.", color: "#8FB4FF", shape: "hex" },
-  librarian: { name: "Librarian", role: "Finds what you wrote and decided before.", color: "#C9A7FF", shape: "tall" },
-  people_ops: { name: "People & Ops", role: "Hiring, the team and what people cost.", color: "#FFC857", shape: "squircle" },
-  revenue_customer: { name: "Revenue & Customer", role: "Customers, pricing and where revenue comes from.", color: "#5ED6E0", shape: "pill" },
-  regulatory_tax: { name: "Regulatory & Tax", role: "Rules, licences and tax, in plain words.", color: "#B9C2DD", shape: "shield" },
-  prioritiser: { name: "Prioritiser", role: "Weighs the options against your goals.", color: "#FF9DBB", shape: "diamond" },
-  perspective_lens: { name: "Perspective Lens", role: "Looks at it from another angle.", color: "#B5E655", shape: "drop" },
-  devils_advocate: { name: "Devil's Advocate", role: "Argues against it, to find the risks.", color: "#FF7A6B", shape: "circle", horns: true },
-  memo_writer: { name: "Memo Writer", role: "Writes it up as a clear decision memo.", color: "#F2D3A2", shape: "square" },
+  financial_analyst: { first: "George", name: "Financial Analyst", role: "Checks every number against your own books.", color: "#6EE0B0", shape: "square" },
+  market_scout: { first: "Leo", name: "Market Scout", role: "Looks at the market, prices and competitors.", color: "#8FB4FF", shape: "hex" },
+  librarian: { first: "Emma", name: "Librarian", role: "Finds what you wrote and decided before.", color: "#C9A7FF", shape: "tall" },
+  people_ops: { first: "Priya", name: "People & Ops", role: "Hiring, the team and what people cost.", color: "#FFC857", shape: "squircle" },
+  revenue_customer: { first: "Ravi", name: "Revenue & Customer", role: "Customers, pricing and where revenue comes from.", color: "#5ED6E0", shape: "pill" },
+  regulatory_tax: { first: "Arjun", name: "Regulatory & Tax", role: "Rules, licences and tax, in plain words.", color: "#B9C2DD", shape: "shield" },
+  prioritiser: { first: "Sarah", name: "Prioritiser", role: "Weighs the options against your goals.", color: "#FF9DBB", shape: "diamond" },
+  perspective_lens: { first: "Isabel", name: "Perspective Lens", role: "Looks at it from another angle.", color: "#B5E655", shape: "drop" },
+  devils_advocate: { first: "Victor", name: "Devil's Advocate", role: "Argues against it, to find the risks.", color: "#FF7A6B", shape: "circle", horns: true },
+  memo_writer: { first: "Alice", name: "Memo Writer", role: "Writes it up as a clear decision memo.", color: "#F2D3A2", shape: "square" },
   planner: { name: "Planner", role: "Picks who joins the meeting.", color: "#A9B0D0", shape: "pill" },
   verifier: { name: "Verifier", role: "Checks each claim against a source.", color: "#7FDCB8", shape: "shield" },
 };
@@ -37,6 +40,14 @@ export const WELCOME_TEAM = ["financial_analyst", "market_scout", "librarian", "
 
 export const memberOf = (type: string): Member =>
   TEAM[type] ?? { name: type.replace(/_/g, " "), role: "", color: "#A9B0D0", shape: "circle" };
+
+/** B2a: how a seat, a card or a caption names an agent: "George · Financial Analyst" (the role name given, else the
+ * roster's); the Advisor and an agent with no first name: the name alone. */
+export const labelOf = (type: string, name?: string): string => {
+  const member = memberOf(type);
+  const role = name || member.name;
+  return member.first && !role.startsWith(member.first) ? `${member.first} · ${role}` : role;
+};
 
 function Body({ shape, color }: { shape: Shape; color: string }) {
   // Founder F30: a faint ink outline keeps a light face (the cream Advisor) visible on the Light theme's cream.

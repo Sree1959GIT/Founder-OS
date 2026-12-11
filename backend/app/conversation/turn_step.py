@@ -29,13 +29,14 @@ from app.agents.registry import REGISTRY
 from app.conversation.classifier import addressed, by_rules, is_filler, is_noise, plain
 from app.conversation.situation import Situation, SituationLog, Waiting
 from app.voice import boardroom
+from app.voice.cast import first_names
 from app.voice.meeting import FINISH, INTRO_REST, MEET_TEAM, STOP_WORK
 
 if TYPE_CHECKING:
     from app.conversation.manager import ConversationManager, Session, TurnOutcome
 
 # B2 adds the agents' first names (design part 6); the hook is here so talk-to already reads them.
-FIRST_NAMES: dict[str, str] = {}
+FIRST_NAMES: dict[str, str] = {a: n for a, n in first_names().items() if a != "advisor"}  # B2a
 
 # Founder decision 3 (10 Dec): "Thank you" / "that's all" ends a one-to-one and hands the floor back to the Advisor.
 _ENDS = re.compile(

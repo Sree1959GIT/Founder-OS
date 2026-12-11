@@ -1,6 +1,7 @@
 {
-  "_note": "M7g-1: one Kokoro voice per agent (founder brief, item 4). Data, not agent logic: change a voice here. Kokoro v1.0 voices: a = US, b = UK; f = female, m = male. 'intro' is the Advisor's one line; 'hello' is the agent's own line, in its own voice. M7g-2a: 'role' is the few words in the team proposal; 'open' is the agent's opening line when the founder asks for it alone.",
+  "_note": "M7g-1: one Kokoro voice per agent (founder brief, item 4). Data, not agent logic: change a voice here. Kokoro v1.0 voices: a = US, b = UK; f = female, m = male. 'intro' is the Advisor's one line; 'hello' is the agent's own line, in its own voice. M7g-2a: 'role' is the few words in the team proposal; 'open' is the agent's opening line when the founder asks for it alone. B2a: 'first_name' is the agent's fixed first name (design part 6); the Advisor is Meera, her seat still reads 'Advisor'.",
   "advisor": {
+    "first_name": "Meera",
     "voice": "af_heart",
     "accent": "US, female",
     "intro": "",
@@ -17,6 +18,7 @@
     "open": "Planner here. Which question shall I staff?"
   },
   "financial_analyst": {
+    "first_name": "George",
     "voice": "bm_george",
     "accent": "UK, male",
     "intro": "First, our Financial Analyst, who checks every number against your own books.",
@@ -25,6 +27,7 @@
     "open": "Financial Analyst here. Which numbers shall we look at?"
   },
   "market_scout": {
+    "first_name": "Leo",
     "voice": "am_fenrir",
     "accent": "US, male",
     "intro": "Market Scout looks at the market, prices and competitors.",
@@ -33,6 +36,7 @@
     "open": "Market Scout here. Which market shall I look at?"
   },
   "librarian": {
+    "first_name": "Emma",
     "voice": "bf_emma",
     "accent": "UK, female",
     "intro": "The Librarian finds what you wrote and decided before.",
@@ -41,6 +45,7 @@
     "open": "Librarian here. What shall I look up in your notes?"
   },
   "people_ops": {
+    "first_name": "Priya",
     "voice": "af_bella",
     "accent": "US, female",
     "intro": "People and Ops looks at hiring, the team and what people cost.",
@@ -49,6 +54,7 @@
     "open": "People & Ops here. What's on your mind about the team?"
   },
   "revenue_customer": {
+    "first_name": "Ravi",
     "voice": "am_puck",
     "accent": "US, male",
     "intro": "Revenue and Customer looks at customers, pricing and where revenue comes from.",
@@ -57,6 +63,7 @@
     "open": "Revenue and Customer here. Which customers or prices shall we look at?"
   },
   "regulatory_tax": {
+    "first_name": "Arjun",
     "voice": "bm_lewis",
     "accent": "UK, male",
     "intro": "Regulatory and Tax explains the rules, licences and tax in plain words.",
@@ -65,6 +72,7 @@
     "open": "Regulatory and Tax here. Which rules or taxes shall I check?"
   },
   "prioritiser": {
+    "first_name": "Sarah",
     "voice": "af_sarah",
     "accent": "US, female (clear; af_nicole was too soft, F104)",
     "intro": "The Prioritiser weighs the options against your goals.",
@@ -73,6 +81,7 @@
     "open": "Prioritiser here. What shall I help you rank?"
   },
   "perspective_lens": {
+    "first_name": "Isabel",
     "voice": "bf_isabella",
     "accent": "UK, female",
     "intro": "Perspective Lens looks at it from another angle.",
@@ -81,6 +90,7 @@
     "open": "Perspective Lens here. Whose point of view shall I take?"
   },
   "devils_advocate": {
+    "first_name": "Victor",
     "voice": "am_onyx",
     "accent": "US, male",
     "intro": "And our Devil's Advocate argues against it, to find the risks.",
@@ -89,6 +99,7 @@
     "open": "Devil's Advocate here. What would you like me to challenge?"
   },
   "memo_writer": {
+    "first_name": "Alice",
     "voice": "bf_alice",
     "accent": "UK, female",
     "intro": "The Memo Writer writes it up as a clear decision memo.",

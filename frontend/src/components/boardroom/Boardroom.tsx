@@ -1,7 +1,7 @@
 import { ArrowUpRight, Check, DoorOpen, FastForward, Focus, Hand, Mic, MicOff, PanelRightClose, PanelRightOpen, PanelsLeftRight, Radio, RotateCcw, Square, Undo2, Users, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
-import { Face, memberOf } from "@/components/boardroom/faces";
+import { Face, labelOf, memberOf } from "@/components/boardroom/faces";
 import { MicButton } from "@/components/chat/VoiceControls";
 import { Pill } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -74,7 +74,7 @@ function seatsAll(
   const proposed = roster === undefined && !agents.length && team.length >= 2 ? team : [];
   if (proposed.length) {
     const status = run?.awaitingApproval ? { text: "needs your OK", tone: "next" as SeatTone } : { text: "next", tone: "next" as SeatTone };
-    return { speaking, seats: [host, ...proposed.map((a) => ({ id: a.type, type: a.type, name: a.name, status }))] };
+    return { speaking, seats: [host, ...proposed.map((a) => ({ id: a.type, type: a.type, name: labelOf(a.type, a.name), status }))] };
   }
   // MEETING_SPEC §11.15 (F79): the seats are the floor's roster (in a meeting) or the full roster (outside one), never
   // the run that is speaking; the runs only give each seat its status.
@@ -84,7 +84,7 @@ function seatsAll(
     return {
       id: type,
       type,
-      name: card?.name ?? memberOf(type).name,
+      name: labelOf(type, card?.name), // B2a: "George · Financial Analyst"
       status: card ? seatStatus(card) : { text: "", tone: "idle" },
       title: card ? card.fallback || (card.slowReason ? `Slow: ${card.slowReason}` : undefined) : undefined,
     };
@@ -143,7 +143,7 @@ function SeatView({ seat, speaking, voiceSpeaking, size = 56, order = 0 }: { sea
         type="button"
         aria-label={talking ? `Stop talking to ${seat.name}` : `Talk to ${seat.name}`}
         aria-pressed={talking}
-        onClick={() => void voice.talkTo(seat.type, seat.name)}
+        onClick={() => void voice.talkTo(seat.type, memberOf(seat.type).name)}
         className={cn(
           "rounded-full p-1 transition-shadow",
           talking ? "shadow-[0_0_0_3px_var(--seat)]" : "shadow-[0_0_0_2px_var(--seat-soft)] hover:shadow-[0_0_0_3px_var(--seat)]",
@@ -210,7 +210,7 @@ export function PresenterCardView({ card, shown, className, style }: { card: Pre
   const key = card.figures[0];
   return (
     <aside
-      aria-label={`${card.title || memberOf(card.speaker).name} is presenting`}
+      aria-label={`${labelOf(card.speaker, card.title)} is presenting`}
       aria-hidden={!shown}
       className={cn(
         "w-[248px] rounded-2xl border border-border-strong bg-card p-3 text-left shadow-[0_18px_40px_-18px_rgba(0,0,0,0.6)] transition-opacity duration-300",
@@ -222,7 +222,7 @@ export function PresenterCardView({ card, shown, className, style }: { card: Pre
       data-shown={shown ? "true" : "false"}
       data-speaker={card.speaker}
     >
-      <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{card.title || memberOf(card.speaker).name}</p>
+      <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{labelOf(card.speaker, card.title)}</p>
       {card.headline ? (
         // §11.34 (F109), §11.41: a small slide: the headline, the key figure (exact, from the engine), 3–5 short points.
         <p className="mt-1 line-clamp-2 text-[14px] font-semibold leading-snug text-foreground" data-testid="presenter-headline">

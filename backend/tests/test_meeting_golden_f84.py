@@ -64,7 +64,7 @@ async def test_g28_devils_advocate_repeats_his_challenge_from_the_record(finance
         assert record.challenge[0][0] == "devils_advocate" and (record.challenge[0][0], challenge) in says(wire)
         mark = len(texts(wire))
         await say(session, "I want to speak to Devil's Advocate")
-        await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("devils_advocate"), 15)
+        await said_after(wire, mark, lambda t: boardroom.is_hand_over(t, "devils_advocate"), 15)
         before = runs_started(manager)
         mark = len(texts(wire))
         await say(session, "Repeat what you said")
@@ -145,7 +145,7 @@ async def test_g29_hire_five_people_in_dubai_stays_in_the_dubai_meeting(finance:
         await say(session, "Repeat what you said")
         mark = len(texts(wire))
         await say(session, "I want to speak to the Financial Analyst")
-        await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("financial_analyst"), 15)
+        await said_after(wire, mark, lambda t: boardroom.is_hand_over(t, "financial_analyst"), 15)
         mark, asked = len(texts(wire)), len(seen)
         await say(session, "I want to hire five people in Dubai")
         await wait_for(lambda: any(w == "financial_analyst" for w, _ in says(wire)[mark:]), 20)
@@ -166,7 +166,7 @@ async def test_g29_hire_five_people_in_dubai_stays_in_the_dubai_meeting(finance:
         mark, asked = len(texts(wire)), len(seen)
         await say(session, "Devil's Advocate, your take?")
         await wait_for(lambda: sum(w == "devils_advocate" for w, _ in says(wire)[mark:]) >= 1, 20)
-        assert texts(wire)[mark] == boardroom.hand_over_to("devils_advocate")
+        assert boardroom.is_hand_over(texts(wire)[mark], "devils_advocate")
         await wait_for(lambda: any("Devil's Advocate" in s for s, _ in seen[asked:]), 20)
         take_prompt = next(u for s, u in seen[asked:] if "Devil's Advocate" in s)
         assert "I want to hire five people in Dubai" in take_prompt and scenario[2][:30] in take_prompt
@@ -274,7 +274,7 @@ async def test_g31_speak_to_a_financial_analyst_is_a_talk_to(finance: Any, polic
         floor = manager.session(session.session_id).floor
         team, mark = floor.seats(), len(texts(wire))
         await say(session, said)
-        await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("financial_analyst"), 15)
+        await said_after(wire, mark, lambda t: boardroom.is_hand_over(t, "financial_analyst"), 15)
         assert floor.talking_to == "financial_analyst" and floor.seats() == team
         assert not any(DEEPER in t or "Anyone else, or fewer?" in t for t in texts(wire)[mark:])
         no_loops(wire, voices)
@@ -289,7 +289,7 @@ async def test_g31_from_home_too(finance: Any, policy: str) -> None:
     try:
         await asyncio.sleep(0.05)
         await say(session, "I want to speak to a Financial Analyst")
-        await said_after(wire, 0, lambda t: t.startswith(boardroom.hand_over_to("financial_analyst")), 15)
+        await said_after(wire, 0, lambda t: boardroom.is_hand_over(t, "financial_analyst", prefix=True), 15)
         assert manager.session(session.session_id).floor.talking_to == "financial_analyst"
         assert not any(DEEPER in t for t in texts(wire))
         no_loops(wire, voices)
