@@ -1381,6 +1381,8 @@ class Meeting:
             # her floor lines are not answers in the agent's place: a hand-over ("Sure, I'll hand over to …") or the
             # floor given ("…, you have your hand up. Go ahead.")
             replies = [h for h in replies if not HAND_OVER.match(h.text) and "Go ahead." not in h.text]
+            # B1c item 3: "Go ahead, Prioritiser's listening." gives the floor to the agent already seated (hers)
+            replies = [h for h in replies if not re.match(r"^Go ahead, .+ listening\.$", h.text)]
             if replies and replies[0].speaker == "advisor":
                 out.append(f"{words!r}: answered by the Advisor ({replies[0].text[:60]!r}), not {agent}")
         return out

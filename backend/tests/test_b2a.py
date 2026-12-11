@@ -114,3 +114,24 @@ def test_the_simulator_reads_both_hand_over_forms() -> None:
     assert later is not None and sim._agent_of(later["who"]) == "devils_advocate"
     old = sim.HAND_OVER.match("Sure, I'll hand over to the Financial Analyst.")
     assert old is not None and sim._agent_of(old["who"]) == "financial_analyst"
+
+
+def test_the_floor_given_to_the_agent_just_added_is_hers() -> None:
+    """CI's fake run on B2a: "Sure, I'll bring in the Prioritiser." (the add) now reads as a hand-over in the
+    simulator, so "Go ahead, Prioritiser's listening." after "I want to speak to Prioritiser." is her floor line, never
+    an answer in the agent's place."""
+    root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location("meeting_sim", root / "scripts" / "meeting_sim.py")
+    assert spec is not None and spec.loader is not None
+    sim = importlib.util.module_from_spec(spec)
+    sys.modules["meeting_sim"] = sim
+    spec.loader.exec_module(sim)
+    meeting = sim.Meeting("b1_seated_agent", 1)
+    meeting.turns = [(1.0, "Can I get Prioritiser?"), (5.0, "I want to speak to Prioritiser.")]
+    for got, who, text in [
+        (1.2, "advisor", "Sure, I'll bring in the Prioritiser."),
+        (1.5, "prioritiser", "Prioritiser here."),
+        (5.2, "advisor", "Go ahead, Prioritiser's listening."),
+    ]:
+        meeting.heard.append(sim.Heard(got, who, text, got + 1.0, got))
+    assert meeting.advisor_answered() == []
