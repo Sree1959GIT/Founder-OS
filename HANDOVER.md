@@ -29,10 +29,12 @@ Not moved (did not fit after 1-5): the four presentation rules in `VoiceSession`
 - Simulator: `HOLD` lines are acknowledgements (never the answer, never a loop); on a real model (`--local`) a reworded template question counts as the line the step waits for (`REWORDED`); a timeout says what was heard instead; `--local` times lines at the fake-voice pace. New scripts in the founder's words (in `--script b1`): `b1_dubai_speak_up`, `b1_status_more`, `b1_seated_agent`, `b1_new_question`.
 
 ### B1c: checks (this container)
-- Backend `pytest -q -n 6`: see the latest line below. `ruff check` / `ruff format --check`: clean.
+- Backend `pytest -q -n 4`: **2561 passed, 1 skipped** on bac15a7 (2518 before B1c; the 3 tests added after it pass on their own). `ruff check` / `ruff format --check` on the whole repo: clean.
 - `intent_eval --fake-qwen`: **84/84** with the mends (55/84 without, as before).
-- `meeting_sim --fake --strict`: see below.
+- `meeting_sim --fake --strict --script all` on 07c6ecd: **33 meetings, all 38 counts 0**, exit 0 (the four new b1 scripts included). The run before the guard fix found 1 loop in `floor_6dec_pm` (see item 4).
+- On a 7d2d230 worktree: 33 of the 46 B1c tests fail, 13 pass (the guards above).
 - Frontend: not touched.
+- Not run here: `meeting_sim --local` (needs Ollama; Windows step 6).
 
 ### B1c: Windows checklist (on this PR's head; PowerShell in the repo, `run.bat`, voice hands-free; switch to local first)
 1. **Item 1:** say "Advisor, can we switch over to the local model?", then "I want to start the Dubai office.". **Expected:** within about 3 s "One moment." if her answer is not out yet, then her answer; if the model gives none in 25 s, "Sorry, I lost that. Could you say it once more?". Never silence. Then "Please speak up.": "Sorry, I'm here. If I'm too quiet, ...". Say "Yes." with nothing open: "Okay. What would you like to look at next?".
