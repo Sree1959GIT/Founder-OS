@@ -1772,6 +1772,8 @@ class VoiceSession:
         if any(other(s) for s in playing):
             cut = await self._interrupt("hand-over")
             for s in cut:
+                if s.intro and any(s is p for p in playing):
+                    continue  # B1b: an introduction line already sent is never said (or sent) a second time
                 if not other(dataclasses.replace(s, epoch=self.epoch)):
                     self._says.put_nowait(dataclasses.replace(s, epoch=self.epoch))
             return
@@ -2425,6 +2427,15 @@ class VoiceSession:
         if item.hand or item.gives:
             # §11.4, §11.5: the hand goes up (or is given the floor) when the line is heard, not when it is made.
             self._heard_at.append(asyncio.get_running_loop().call_later(starts_in, self._hands_heard, item))
+        seats = item.seats
+        if item.intro and seats is not None:
+            # B1b (item 5): an introduction line sent once its introduction is over (the meeting's roster is in the
+            # record; on a slow machine the line goes out after it) carries the record's seats, never the faces as
+            # they stood when the line was queued
+            step, state = self.manager.turn_step, self.manager.session(self.session_id)
+            now_seated = step.seats(state)  # a meeting's roster in the record ends the introduction's own table
+            if self.session_id not in step.intros:
+                seats = now_seated
         await self._emit(
             {
                 "type": "say",
@@ -2444,7 +2455,7 @@ class VoiceSession:
                 # §11.18: the presenter card, shown beside the speaker's face while this line is heard
                 **({"card": item.card} if item.card else {}),
                 # B1 (part 8 d): the seat of an agent joining the table shows as its announcement is heard
-                **({"seats": item.seats} if item.seats is not None else {}),
+                **({"seats": seats} if seats is not None else {}),
             }
         )
 
