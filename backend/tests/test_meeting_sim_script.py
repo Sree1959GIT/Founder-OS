@@ -244,3 +244,26 @@ def test_b1d_counts() -> None:
     assert meeting.silent_turns() == ["'Who would run the office?': nothing heard"]
     assert {"separate one-to-one not asked for", "parked without asking", "agent re-introduced with a question pending",
             "owner turn with no reply"} <= set(m.ROUND2)  # fmt: skip
+
+
+def test_b1d_counts_spare_a_real_new_question_a_tap_and_a_correction() -> None:
+    """The fake run of all scripts: her offer for a real new question ("Should we open a shop in London?") is no
+    parking; "Market Scout here." after a tap, before the question, is no re-introduction; "Understood." to a
+    correction is hers to say."""
+    m = sim()
+    meeting = m.Meeting("b1d_room", 1)
+    meeting.turns = [(1.0, "Should we open a shop in London?"), (5.0, "What about the rival firms?"),
+                     (9.0, "Next time, make sure I get an answer directly.")]  # fmt: skip
+    meeting.tapped = {1}
+    for got, who, text in [
+        (1.5, "advisor", "That's a new question. Shall we finish Dubai first, or park it and start this one?"),
+        (5.1, "advisor", "Sure, I'll hand over to Market Scout."),
+        (5.2, "market_scout", "Market Scout here. Which market shall I look at?"),
+        (9.2, "advisor", "Understood."),
+    ]:
+        meeting.heard.append(m.Heard(got, who, text, got + 1.0, got))
+    assert meeting.parked_unasked() == []
+    assert meeting.reintroduced() == []
+    assert meeting.advisor_answered() == []
+    meeting.turns[0] = (1.0, "Don't ask me that question again. Tell me whether we have money.")
+    assert len(meeting.parked_unasked()) == 1  # the same offer for a complaint is counted

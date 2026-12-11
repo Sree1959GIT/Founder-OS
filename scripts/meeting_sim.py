@@ -180,7 +180,13 @@ SEPARATE_TURN = re.compile(
     re.I,
 )  # item 1: the only words that ask for a separate room
 PARK_TURN = re.compile(r"\b(?:park|shelve|start\s+(?:this|the\s+new|that)(?:\s+one)?)\b", re.I)  # item 2
-PARKED = re.compile(r"\bI'll park\b|\bparked\b|\bpark it and start this one\b")  # her line parking (or offering to)
+PARKED = re.compile(r"\bI'll park\b|\bparked\b")  # her line parking the decision
+NEW_QUESTION_OFFER = "park it and start this one"  # her offer: counted only for a turn that is no new question
+NOT_A_QUESTION = re.compile(
+    r"\b(?:don'?t|do not|stop)\s+(?:keep\s+)?ask(?:ing)?\b|\balready\s+(?:told|said|answered)\b|\btold you\b|"
+    r"\bthat'?s not what i\b|\bnext time\b|\bfrom now on\b|\bmake sure (?:i|you)\b|\bjust (?:tell|answer)\b",
+    re.I,
+)  # a complaint, a correction or an instruction to an agent (B1d items 2 and 8): never a new decision
 PAUSED_LINE = "I'll hold the decision until you're back with me"  # a pending proposal left for a one-to-one
 INTRO = re.compile(r"^(?P<who>[A-Z][\w&' ]{2,30}) here\.")  # item 3: "Financial Analyst here. Which numbers ...?"
 FLOOR_ASK = re.compile(
@@ -188,6 +194,7 @@ FLOOR_ASK = re.compile(
     r"\bis\s+that\s+(?:it|right)\b",
     re.I,
 )  # a question that asks for someone (or confirms), not one the agent answers
+CORRECTION_TURN = re.compile(r"\b(?:next time|from now on|in future|make sure (?:i|you))\b", re.I)
 RESPOND_TURN = re.compile(r"\brespond\b|\b(?:speak|talk)\s+to\b|\byour\s+(?:take|view|answer)\b|\bgo\s+ahead\b", re.I)
 LOCAL_TURN = re.compile(r"\blocal\s+(?:model|mode)\b|\b(?:switch|change|move|go)\s+(?:over\s+)?to\s+(?:the\s+)?local\b",
                         re.I)  # fmt: skip
@@ -910,6 +917,7 @@ class Meeting:
     meeting_open: list[tuple[int, int]] = field(default_factory=list)  # heard-index ranges while a meeting is open
     asked_agents: list[tuple[float, str]] = field(default_factory=list)  # (when, agent) a turn asked one agent
     faults: int = 0  # owner turns the script made fail inside (dev_fail_turn): their recovery line is expected
+    tapped: set[int] = field(default_factory=set)  # owner turns said right after a face was tapped (B1d)
     seats: list[tuple[float, list[str] | None, str]] = field(default_factory=list)  # (when, outcome seats, go_to)
     # B1: the situation record as each turn left it (when, brief), and every seats change the screen was sent
     records: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
@@ -1286,7 +1294,12 @@ class Meeting:
         for n, (_t, words) in enumerate(self.turns):
             if PARK_TURN.search(words):
                 continue
-            out += [f"{words!r}: {h.text[:70]!r}" for h in self._replies(n) if PARKED.search(h.text)]
+            offer = bool(NOT_A_QUESTION.search(words))
+            out += [
+                f"{words!r}: {h.text[:70]!r}"
+                for h in self._replies(n)
+                if PARKED.search(h.text) or (offer and NEW_QUESTION_OFFER in h.text)
+            ]
         return out
 
     def _pending_question(self, n: int) -> str:
@@ -1314,6 +1327,8 @@ class Meeting:
             if not question:
                 continue
             for h in self._replies(n):
+                if n in self.tapped and h.speaker != "advisor":
+                    continue  # the face tapped before the question: its "<Agent> here." came first, nothing pending
                 if h.speaker != "advisor" and INTRO.match(h.text):
                     out.append(f"{words!r} ({question!r} pending): {h.text[:60]!r}")
         return out
@@ -1349,6 +1364,8 @@ class Meeting:
             agent = holders[n]
             if agent is None or COMMAND_TURN.search(words) or BACK_TURN.search(words):
                 continue
+            if CORRECTION_TURN.search(words):
+                continue  # B1d item 8: how the app should behave is hers to acknowledge ("Understood.")
             named = {a for a, names in AGENT_NAMES.items() if any(x in words.lower() for x in names)}
             if named - {agent}:
                 continue
@@ -1695,6 +1712,8 @@ async def run_meeting(
                 m.asked_agents.append((m.now(), str(step.expect)))
             if step.before is not None:
                 m.faults += step.before.get("type") == "dev_fail_turn"
+                if step.before.get("type") == "talk_to":
+                    m.tapped.add(len(m.turns) - 1)
                 await ws.send(json.dumps(step.before))
                 await asyncio.sleep(0.3)
             sent = time.perf_counter()

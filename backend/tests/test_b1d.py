@@ -600,3 +600,20 @@ def test_another_agents_answer_said_again_is_agreement_never_covered_earlier() -
 )
 def test_handing_the_answer_to_an_agent_is_no_complaint(said: str, expected: bool) -> None:
     assert turn_step.complaint(said) is expected
+
+
+@pytest.mark.parametrize("path", PATHS)
+async def test_respond_after_a_question_answers_that_question(finance: Any, path: str) -> None:
+    """b1d_room: "I want Financial Analyst to respond" right after "Financial Analyst, do you think we can spend that
+    kind of money?" is put the same question (never "What do you make of <his own last line>?"), so his answer is
+    never said again word for word."""
+    session, wire, manager, _voices = await at_the_table(finance)
+    try:
+        await turn(path, session, wire, manager, "Financial Analyst, do you think we can spend that kind of money?")
+        mark = len(says(wire))
+        await turn(path, session, wire, manager, "I want Financial Analyst to respond")
+        runs = [r for r in manager.orchestrator.runs.values() if r.solo == "financial_analyst"]
+        assert runs and runs[-1].message == "do you think we can spend that kind of money?", runs[-1].message
+        await wait_for(lambda: any(w == "financial_analyst" for w, _ in says(wire)[mark:]), 15)
+    finally:
+        await session.close()

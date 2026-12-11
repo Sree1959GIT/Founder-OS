@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from app.agents.registry import REGISTRY
-from app.conversation.classifier import by_rules, is_filler, is_noise, plain
+from app.conversation.classifier import addressed, by_rules, is_filler, is_noise, plain
 from app.conversation.situation import Situation, SituationLog, Waiting
 from app.voice import boardroom
 from app.voice.meeting import FINISH, INTRO_REST, MEET_TEAM, STOP_WORK
@@ -230,7 +230,14 @@ def owner_question(text: str) -> bool:
     talk-to or respond request alone ("I want Financial Analyst to respond." asks nothing new)."""
     said = text.strip().replace("\u2019", "'")
     words = plain(said).split()
+    if _RESPOND_ASK.search(said):
+        return False  # "Can I get response from …?", "… respond to my previous question": it refers to an earlier one
     return len(words) >= 3 and bool(_QUESTION.search(said)) and not _BARE_ASK.match(said)
+
+
+_RESPOND_ASK = re.compile(
+    r"\b(?:respon(?:d|se)|comment|reply)\s+(?:from|to|on)\b|\b(?:respond|comment|reply)\s*[.!?]*$", re.I
+)
 
 
 _BARE_ASK = re.compile(
@@ -585,7 +592,9 @@ class TurnStep:
         # a question put to the table (a meeting, a one-to-one, or an agent named): never one she took as a decision
         table = sit.place in ("meeting", "one_to_one") or (base is not None and base.name in ("held", "talk_to"))
         if table and (base is None or base.name in ("held", "talk_to", "complaint")) and owner_question(asked):
-            session.owner_question, session.owner_question_turn = asked.strip(), sit.turn
+            to = addressed(asked)  # "Financial Analyst, do you think …?": the question as the agent is asked it
+            question = to[1] if to is not None and to[1].strip() else asked
+            session.owner_question, session.owner_question_turn = question.strip(), sit.turn
         return rule
 
     def pending_question(self, session: Session) -> str:

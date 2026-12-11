@@ -2697,7 +2697,8 @@ class ConversationManager:
     def _referred(self, session: Session, ref: str, comment: bool) -> str:
         """§11.32: the question a respond request refers to, for the new agent to answer from the meeting record."""
         ref = re.sub(r"^(?:to|on|about|regarding|for)\s+", "", ref.strip(" ,.?!"), flags=re.I).strip()
-        earlier = self._earlier_question(session)
+        # B1d item 3: the owner's question still pending (this turn or the one before) is the one to answer
+        earlier = self.turn_step.pending_question(session) or self._earlier_question(session)
         points = self._points_of(session, ref)
         if points:
             return points  # F175: "counter Devil's Advocate's inputs": that agent's points, to answer in substance
