@@ -382,6 +382,17 @@ def test_covered_earlier_only_when_the_same_question_is_asked_again() -> None:
     assert guard.asked_again(line, "Who leads Dubai?").startswith("I covered that earlier")
 
 
+def test_another_agent_never_repeats_a_line_for_a_new_question() -> None:
+    """The new-question exemption is the same agent's: another agent saying the same words again is still caught
+    (floor_6dec_pm: the Financial Analyst repeated Devil's Advocate's "Nothing new from me ..." word for word)."""
+    guard = floor_mod.Floor()
+    line = floor_mod.NOTHING_MORE
+    assert guard.guard("devils_advocate", line, answer=True, question="Comment on that?") == line
+    assert guard.guard("advisor", "Sure, I'll hand over to the Financial Analyst.") is not None
+    again = guard.guard("financial_analyst", line, answer=True, question="Answer my question.")
+    assert again != line, again
+
+
 def test_a_recap_never_ends_mid_list() -> None:
     line = "Key person: The future Dubai Office Lead (needs to be identified) First steps: 1. Find a lead. 2. Lease."
     assert floor_mod.recap(line) == "Key person: The future Dubai Office Lead (needs to be identified)."

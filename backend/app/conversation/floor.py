@@ -381,7 +381,8 @@ class Floor:
             self.hush_pending, self.hushed = False, True  # this line is the last until the owner starts again
         key = _key(line)
         earlier = self.answers.get(key) if answer and len(key) > 30 else None
-        new_question = earlier is not None and self._new_question(earlier, question)
+        # B1c item 4: the same agent answering a new question in the same words (never another agent's line again)
+        new_question = earlier is not None and earlier[0] == speaker and self._new_question(earlier, question)
         if self.said and _key(self.said[-1][1]) == key and not new_question:
             return None
         if answer and len(key) > 30:
@@ -411,7 +412,7 @@ class Floor:
         if not (self.said and _key(self.said[-1][1]) == key) or len(key) <= 30:
             return line
         earlier = self.answers.get(key)
-        if earlier is not None and self._new_question(earlier, question):
+        if earlier is not None and earlier[0] == self.said[-1][0] and self._new_question(earlier, question):
             return line
         return COVERED.format(recap=earlier[1]) if earlier is not None else NOTHING_MORE
 
