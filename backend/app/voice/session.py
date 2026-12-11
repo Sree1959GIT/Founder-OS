@@ -2631,14 +2631,21 @@ class VoiceSession:
         known = set(profile.introduced)
         lead = lead or (f"Let me bring in the team on {topic}." if topic else "Let me bring in the team.")
         self._intro_left = []
-        await self._say("conversation", lead, run_id, turn, intro=True)
-        for agent in seats:
+        # B1b (part 3): the faces are the record's seats: the team being introduced is the record's table, and each
+        # face takes its seat with the first line of its own introduction (the screen has no intro seating of its own)
+        state = self.manager.session(self.session_id)
+        table = self.manager.turn_step.introducing(state, seats)
+        await self._say("conversation", lead, run_id, turn, intro=True, seats=[a for a in table if a not in seats])
+        for i, agent in enumerate(seats):
             voice = cast.get(agent)
+            joined = [a for a in table if a not in seats] + seats[: i + 1]
+            self.manager.turn_step.event(state, "introduced", agent=agent)
             if full or agent not in known:
-                await self._say("conversation", voice.intro, run_id, turn, intro=True, about=agent)
+                await self._say("conversation", voice.intro, run_id, turn, intro=True, about=agent, seats=joined)
                 await self._say("conversation", voice.hello, run_id, turn, intro=True, speaker=agent)
             else:
-                await self._say("conversation", f"{voice.name} here.", run_id, turn, intro=True, speaker=agent)
+                name = f"{voice.name} here."
+                await self._say("conversation", name, run_id, turn, intro=True, speaker=agent, seats=joined)
         if any(a not in known for a in seats):
             self.meeting.profiles.update(introduced=sorted(known | set(seats)))
         await self._emit({"type": "meet", "team": seats, "run_id": run_id})

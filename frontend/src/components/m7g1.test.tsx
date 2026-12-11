@@ -37,6 +37,7 @@ const agents = {
 };
 const run = { id: "r1", message: "Should we open a Dubai office?", status: "running", order: ["a0", "a1"], agents, proposedTeam: [], answer: "", turns: [] } as unknown as RunView;
 let current: RunView | null = run;
+let recordSeats: string[] | null = null; // B1b: the situation record's seats, when a test sets them
 
 const voice = {
   voice: "speaking",
@@ -74,7 +75,7 @@ vi.mock("@/lib/voiceContext", async (orig) => ({ ...(await orig<typeof import("@
 vi.mock("@/lib/workspace", async (orig) => ({
   ...(await orig<typeof import("@/lib/workspace")>()),
   // §11.15: in a meeting the seats are the floor's roster (the team at work here); none open: null.
-  useWorkspace: () => ({ state: { turns: [], runs: current ? { r1: current } : {}, sending: false, seats: ((r: { order: string[]; agents: Record<string, { type: string }> } | null) => (r ? r.order.map((id) => r.agents[id]?.type ?? id) : null))(current) }, send: vi.fn(), currentRun: current, decisionRun: null }),
+  useWorkspace: () => ({ state: { turns: [], runs: current ? { r1: current } : {}, sending: false, seats: recordSeats ?? ((r: { order: string[]; agents: Record<string, { type: string }> } | null) => (r ? r.order.map((id) => r.agents[id]?.type ?? id) : null))(current) }, send: vi.fn(), currentRun: current, decisionRun: null }),
 }));
 
 beforeEach(() => {
@@ -105,8 +106,11 @@ describe("the LIVE bar", () => {
   });
 
   it("while the team is introduced: only the faces that joined sit at the table, and Skip intro", () => {
+    // B1b (design part 3): the seats are the record's, carried by the first line of each introduction
     Object.assign(voice, { introducing: true, introTeam: ["market_scout", "devils_advocate"], joined: ["market_scout"] });
+    recordSeats = ["market_scout"];
     render(<BoardroomStage>{null}</BoardroomStage>);
+    recordSeats = null;
     const table = screen.getByTestId("boardroom-table");
     expect(within(table).getAllByTestId("seat").map((s) => s.getAttribute("data-type"))).toEqual(["advisor", "market_scout"]);
     fireEvent.click(screen.getByTestId("skip-intro"));

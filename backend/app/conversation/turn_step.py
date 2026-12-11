@@ -164,7 +164,9 @@ class TurnStep:
         self.log = SituationLog()
         # outside a meeting: who sits at the one-to-one's table (the agent talked to, and members the owner added)
         self.tables: dict[str, list[str]] = {}
-        self._decide_before: dict[str, str | None] = {}  # the "decide, ask more, or park it?" open as a turn began
+        self._decide_before: dict[str, str | None] = {}
+        # "Meet the team" outside a meeting: the team being (or just) introduced, seated until the floor moves
+        self.intros: dict[str, list[str]] = {}  # the "decide, ask more, or park it?" open as a turn began
 
     # --- the record ------------------------------------------------------------------------------------------------
     def record(self, session: Session) -> Situation:
@@ -182,11 +184,17 @@ class TurnStep:
         roster = floor.seats()
         if roster is not None:
             self.tables.pop(session.id, None)  # a meeting at the table: a one-to-one's table outside it is over
+            self.intros.pop(session.id, None)
             return list(roster)
         proposed = self.manager.proposed_team(session)
         if proposed:
             self.tables.pop(session.id, None)
+            self.intros.pop(session.id, None)
             return proposed
+        if floor.talking_to is None and session.id in self.intros:
+            return list(self.intros[session.id])  # "Meet the team": the team introduced sits at the table
+        if floor.talking_to:
+            self.intros.pop(session.id, None)
         table = self.tables.get(session.id) or []
         if floor.talking_to and floor.talking_to not in table:
             table = [floor.talking_to]
@@ -395,6 +403,14 @@ class TurnStep:
         if kind == "introduced" and data.get("agent") and data["agent"] not in sit.introduced:
             sit.introduced.append(str(data["agent"]))
         return self.write(session, f"event:{kind}")
+
+    def introducing(self, session: Session, team: list[str]) -> list[str]:
+        """The voice introduces `team` ("Meet the team", or the agreed team joining): the record's table while it does
+        (in a meeting, its roster; outside one, the team introduced). Returns the record's seats."""
+        if session.floor.seats() is None and self.manager.proposed_team(session) == []:
+            self.tables.pop(session.id, None)
+            self.intros[session.id] = list(team)
+        return list(self.write(session, "event:intro").seats)
 
     def waiting(self, session: Session) -> Waiting | None:
         return session.situation.waiting

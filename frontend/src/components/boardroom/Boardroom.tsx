@@ -46,10 +46,10 @@ function seatsOf(
   voiceSpeaking: boolean,
   intro?: IntroState,
 ): { seats: Seat[]; speaking: string | null } {
-  const all = seatsAll(run, decision, roster, voiceSpeaking, intro);
-  if (!intro?.introducing) return all;
-  // Only the faces whose introduction has begun; the host is always there.
-  return { ...all, seats: all.seats.filter((s) => s.type === "advisor" || intro.joined.includes(s.type)) };
+  // B1b (design part 3): "Meet the team" is seated by the record too: each face comes with the first line of its own
+  // introduction (the line carries the record's seats). The screen has no intro seating of its own.
+  void intro;
+  return seatsAll(run, decision, roster, voiceSpeaking);
 }
 
 function seatsAll(
@@ -57,7 +57,6 @@ function seatsAll(
   decision: RunView | null,
   roster: string[] | null | undefined,
   voiceSpeaking: boolean,
-  intro?: IntroState,
 ): { seats: Seat[]; speaking: string | null } {
   const agents: AgentView[] = teamOf(run);
   const speaking = speakingId(run, agents, voiceSpeaking);
@@ -76,11 +75,6 @@ function seatsAll(
   if (proposed.length) {
     const status = run?.awaitingApproval ? { text: "needs your OK", tone: "next" as SeatTone } : { text: "next", tone: "next" as SeatTone };
     return { speaking, seats: [host, ...proposed.map((a) => ({ id: a.type, type: a.type, name: a.name, status }))] };
-  }
-  // M7g-1: nothing open and "Meet the team": the advisors being introduced sit at the table.
-  if (intro?.introTeam.length && intro.introducing) {
-    const meeting = intro.introTeam.map((type) => ({ id: type, type, name: memberOf(type).name, status: { text: "joined", tone: "idle" as SeatTone } }));
-    return { speaking, seats: [host, ...meeting] };
   }
   // MEETING_SPEC §11.15 (F79): the seats are the floor's roster (in a meeting) or the full roster (outside one), never
   // the run that is speaking; the runs only give each seat its status.
