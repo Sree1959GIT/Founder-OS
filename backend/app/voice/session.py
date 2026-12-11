@@ -1376,7 +1376,7 @@ class VoiceSession:
                 reply = WE_ARE_THERE
             seats = outcome.seats if arriving is not None else None
             await self._say("conversation", reply, outcome.run_id, turn, keep=True, first=True, seats=seats)
-            if not outcome.started_run:
+            if not outcome.started_run and not (outcome.seated_already and not outcome.opening):
                 await self._talk_opening(outcome.talking_to, turn, outcome.opening)
         elif (
             outcome.kind == "backchannel"

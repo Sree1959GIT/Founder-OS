@@ -570,16 +570,18 @@ def bring_in(agent: str) -> str:
 # Founder decision 3: "Thank you" ends a one-to-one inside a meeting; the agenda goes on.
 THANKS_BACK = "You're welcome. Let's carry on."
 NO_MEETING_OPEN = "There's no meeting open. What shall we look at?"  # B1b item 6
+LISTENING = "Yes, I'm here. Go ahead."  # B1b: an agent already at the table takes the floor again (never re-introduced)
 # "Shall I write the memo, or keep this open for later?": the words that answer it (as `_close_next` reads them)
 CLOSE_NEXT_WORDS = re.compile(
     r"\b(?:memo|write|record|draft|yes|yeah|yep|please do|keep|later|open|no|nope|not now|leave it|hold)\b", re.I
 )
 
 
-def here_line(agent: str) -> str:
-    """B1b item 6: a member asked for who is already seated: "People & Ops is here." (and they have the floor)."""
+def here_line(agent: str, still: bool = False) -> str:
+    """B1b item 6: a member asked for who is already seated: "People & Ops is here." (and they have the floor); asked
+    again while they hold it: "People & Ops is still here." (never the same line twice, which the loop guard drops)."""
     name = meet.the(meet.name_of(agent))
-    return f"{name[:1].upper()}{name[1:]} is here."
+    return f"{name[:1].upper()}{name[1:]} is {'still ' if still else ''}here. Go ahead."
 
 
 def status_line(sit: Situation) -> str:
@@ -593,7 +595,12 @@ def status_line(sit: Situation) -> str:
 
 
 def app_line(text: str) -> str:
-    """B1b item 4: one plain line for a request about the app itself; never a decision."""
+    """B1b item 4: one plain line for a request about the app itself; never a decision (an app line: the gate lets it
+    through)."""
+    return gate.app_line(_app_line(text))
+
+
+def _app_line(text: str) -> str:
     words = text.lower()
     if re.search(r"\bkeys?\b", words):
         return "API keys are added in Settings, under AI model. I can't change them from here."
@@ -664,6 +671,9 @@ class TurnOutcome(BaseModel):
     )
     situation: dict[str, Any] | None = Field(
         default=None, description="B1: a brief of the situation record once the turn step has taken the turn"
+    )
+    seated_already: bool = Field(
+        default=False, description="B1b: the agent was already at the table: it says no opening line again"
     )
 
 
@@ -1616,7 +1626,10 @@ class ConversationManager:
         """B1b item 3: "Are you on local model now?" is answered from the record's model status (what the header
         shows), never from a model's guess."""
         sit = self.turn_step.refresh(session)
-        return self._reply(session, Classified(kind="answerable_now", by="rules"), status_line(sit), session.run_id)
+        line = status_line(sit)
+        if any(said.text == line for said in sit.lines[-6:]):
+            line = gate.app_line(line.replace("We're on", "We're still on", 1))  # asked again: not the same line
+        return self._reply(session, Classified(kind="answerable_now", by="rules"), line, session.run_id)
 
     async def _local_rule_turn(self, session: Session, text: str, spoken: bool) -> TurnOutcome:
         """B1b item 2 (F176 everywhere): the owner asks for the local model, in any words, at any time (Home, a
@@ -2788,6 +2801,7 @@ class ConversationManager:
             assert running is not None
             self._drop_proposal(session, running, keep=True)  # F55: the face tapped (or the name said) pauses it
         if self.spec11:
+            rejoin = not session.floor.in_meeting and agent in (self.turn_step.tables.get(session.id) or [])
             self._drop_previous(session, running, agent)
             meeting = session.floor.in_meeting
             # §11.36 (F111): an agent who is not at the table is brought in: its seat appears, it says one line, and it
@@ -2820,6 +2834,8 @@ class ConversationManager:
                     self._say(session, opening, kind="talk", speaker=agent)
                 return asked.model_copy(update={**update, "reply": reply, "kind": "answerable_now"})
             outcome = self._reply(session, rules, reply, session.run_id)
+            if rejoin:  # B1b: back to an agent already at the one-to-one's table: no re-introduction, one short line
+                return outcome.model_copy(update={**update, "seated_already": True, "opening": LISTENING})
             self._say(session, opening or meet.talk_opening(agent), kind="talk", speaker=agent)
             return outcome.model_copy(update=update)
         session.floor.talk_to(agent)  # AGENT(x); a pending proposal is paused by the floor itself
@@ -2989,11 +3005,12 @@ class ConversationManager:
         rules = Classified(kind="answerable_now", by="rules")
         if floor.talking_to == agent or agent in (self.turn_step.tables.get(session.id) or []):
             # B1b item 6: already at the table: "People & Ops is here.", and they have the floor (never silence)
-            if floor.talking_to != agent:
+            still = floor.talking_to == agent
+            if not still:
                 floor.talk_to(agent)
             session.asked = None
-            outcome = self._reply(session, rules, here_line(agent), session.run_id)
-            return outcome.model_copy(update={"talking_to": agent})
+            outcome = self._reply(session, rules, here_line(agent, still), session.run_id)
+            return outcome.model_copy(update={"talking_to": agent, "seated_already": True})
         self._drop_previous(session, running, agent)
         session.asked = None
         floor.talk_to(agent)

@@ -164,6 +164,10 @@ COMMAND_TURN = re.compile(
     r"deliberat\w*)\b",
     re.I,
 )  # the Advisor's to answer, whoever has the floor (F57, F168, F176, F163)
+APP_TURN = re.compile(
+    r"\b(?:local\s+(?:model|llm|mode)|ollama|api\s+keys?|settings?|microphone|mic)\b|\bon\s+local\b", re.I
+)
+STATUS_TURN = re.compile(r"^(?:are|is)\b.*\b(?:local|groq|cloud)\b.*\?$", re.I)
 LOCAL_TURN = re.compile(r"\blocal\s+(?:model|mode)\b|\b(?:switch|change|move|go)\s+(?:over\s+)?to\s+(?:the\s+)?local\b",
                         re.I)  # fmt: skip
 KEEP_WITH_TASK = "I want to deliberate bit more. I want regulatory and tax to counter Devil's Advocate's inputs."
@@ -524,6 +528,33 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
         Step("Write the memo", "advisor", until=THANKS, timeout=300),
     ],
+    # --- B1b (founder test 11 Dec on cc98561, his own words) ---------------------------------------------------------
+    # switch to local in natural words (by rule, no re-confirm, no offer, no topic); a status question answered from the
+    # record; a second "add" of a member already seated; "Close the meeting." with no meeting open
+    "b1_local_natural": [
+        Step("Advisor, can we switch over to the local model?", "advisor", until="local"),
+        Step("Now I want you to change over to the local LLM, that is AI model.", "advisor", until="local"),
+        Step("Yes.", "advisor", timeout=60),
+        Step("Are you on local model now?", "advisor", until="local model"),
+    ],
+    "b1_status": [
+        Step("Are you on local model now?", "advisor", until="We're on"),
+        Step("Is it on local or Groq?", "advisor", until="on the local model"),
+        Step("Can you check my API keys?", "advisor", until="Settings"),
+    ],
+    "b1_second_add": [
+        Step("I want to speak to Devil's Advocate", "devils_advocate"),
+        Step("Can I get People & Ops in the boardroom?", "people_ops", until="People & Ops here."),
+        Step("Can I get People & Ops in the boardroom?", "advisor", until="People & Ops is "),
+        Step("Who would run the office?", "people_ops"),
+    ],
+    "b1_close_no_meeting": [
+        Step("Close the meeting.", "advisor", until="no meeting open"),
+        Step("I'm sorry. Can I get Prioritiser? I want to speak to Prioritiser.", "prioritiser",
+             until="Prioritiser here."),  # fmt: skip
+        Step("What comes first?", "prioritiser"),
+        Step("Thank you.", "advisor", until="I'm back"),
+    ],
     "f141_home_decision": [
         Step("Can I start a Dubai office?", "advisor", until="Is that right?", timeout=30),
         Step(
@@ -541,7 +572,10 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
     # be said twice: a loop the founder never hears)
     **{
         name: {"LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS})}
-        for name in ("b1_thank_you", "b1_seats_after_close", "b1_add_from_boardroom", "b1_absent_agent")
+        for name in (
+            "b1_thank_you", "b1_seats_after_close", "b1_add_from_boardroom", "b1_absent_agent", "b1_local_natural",
+            "b1_status", "b1_second_add", "b1_close_no_meeting",
+        )  # fmt: skip
     },
     "f141_home_decision": {
         "LLM_FAKE_INTENT": '{"action": "confirm_intent", "decision": "", "reply": "", "confidence": 0.9}',
@@ -1075,6 +1109,34 @@ class Meeting:
                 out.append(f"{h.speaker} spoke with no seat shown: {h.text[:60]!r}")
         return out
 
+    def app_as_decision(self) -> list[str]:
+        """B1b item 4: a request about the app itself (the model, keys, the mic, settings) is never taken as a decision:
+        no "Is that right?", no "Want a deeper look?", no team proposal."""
+        out: list[str] = []
+        for n, (_t, words) in enumerate(self.turns):
+            if not APP_TURN.search(words):
+                continue
+            for h in self._replies(n):
+                if re.search(r"Is that right\?|deeper look|bring in the team|propose", h.text, re.I):
+                    out.append(f"{words!r}: {h.text[:70]!r}")
+        return out
+
+    def status_off_record(self) -> list[str]:
+        """B1b item 3: her answer to "Are you on local model now?" is the record's model status (the header's)."""
+        out: list[str] = []
+        for n, (t, words) in enumerate(self.turns):
+            if not STATUS_TURN.search(words):
+                continue
+            rec = self._record_for(t + 0.01) or {}
+            mode = str(rec.get("model") or "").split(":", 1)[0]
+            first = next(iter(self._replies(n)), None)
+            if first is None or not mode:
+                continue
+            says_local = "local model" in first.text.lower()
+            if (mode == "local") != says_local:
+                out.append(f"{words!r}: said {first.text[:60]!r}, record {rec.get('model')}")
+        return out
+
     def _record_for(self, t: float) -> dict[str, Any] | None:
         """The record that the owner turn a line belongs to left (the line may be heard before that turn's record
         arrives); before any turn, the latest record."""
@@ -1586,6 +1648,8 @@ ROUND11 = {
 # B1 of Context & deliberation (design part 9): each fails --strict
 ROUNDB1 = {
     "seats not as in the record": "seats_off_record",
+    "app request taken as a decision": "app_as_decision",
+    "status not as in the record": "status_off_record",
     "speaker without the floor": "speaker_off_floor",
     "more than one Advisor call in a turn": "advisor_calls",
 }

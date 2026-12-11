@@ -319,10 +319,10 @@ async def test_a_second_add_of_a_seated_member_is_answered(finance: Any, path: s
         await turn_text(path, session, wire, manager, ADD)
         await turn_text(path, session, wire, manager, "I want to speak to Devil's Advocate.")
         brief, reply = await turn_text(path, session, wire, manager, ADD)
-        assert reply == "People & Ops is here.", reply
+        assert reply.startswith("People & Ops is here."), reply
         assert brief["floor"] == "people_ops" and brief["rule"] == "add", brief
         brief, reply = await turn_text(path, session, wire, manager, ADD)  # asked again with the floor: answered
-        assert reply == "People & Ops is here." and brief["floor"] == "people_ops", (brief, reply)
+        assert reply.startswith("People & Ops is still here.") and brief["floor"] == "people_ops", (brief, reply)
     finally:
         await session.close()
 
