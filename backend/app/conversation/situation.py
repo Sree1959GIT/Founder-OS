@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import json
 import threading
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 from loguru import logger
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 Place = Literal["home", "meeting", "one_to_one"]
 MeetingState = Literal["none", "open", "closing", "closed", "kept"]
@@ -72,7 +73,49 @@ class Said(BaseModel):
     text: str
 
 
+@dataclass
+class Thread:
+    """B1b (part 3): what were the ~30 flags on the manager's session, folded into the record. The handlers read and
+    write them as `session.<name>` (the session hands them to the record); nothing else holds "where we are". Kept
+    out of `situation.json` (runs, records and the exploring conversation are saved on their own)."""
+
+    run_id: str | None = None  # the run this session's turns are about
+    decision_run_id: str | None = None  # the last decision answered: what "that option" refers to
+    decide_ask: str | None = None  # the run whose "decide, ask more, or park it?" was the last question
+    options_given: str | None = None  # F168: the meeting run whose options and recommendation were given
+    last_record: Any = None  # F179: the most recent meeting's record, kept after it closes
+    more: tuple[str, str, list[str]] | None = None  # founder W3: (run, the offer, what yes says)
+    chose_asked: str | None = None  # founder Y2: the run whose either/or question a yes was asked about
+    explored: str = ""  # the place or subject the founder explored last ("Dubai")
+    exploring: dict[str, str] = field(default_factory=dict)  # run -> the place it explored
+    superseded: set[str] = field(default_factory=set)  # F53: lookups a decision took over from
+    staying: dict[str, str] = field(default_factory=dict)  # run -> the agent kept in its proposed team
+    agreeing: dict[str, str] = field(default_factory=dict)  # run -> the restated decision, while its team waits
+    depth: str = "quick"  # §2: Quick or Thorough
+    focus_after: dict[str, str] = field(default_factory=dict)  # run -> "Let's stay focused on …" after its answer
+    offering: dict[str, str] = field(default_factory=dict)  # run -> "offer" | "resume" before proposing its team
+    deeper: dict[str, Any] = field(default_factory=dict)  # run -> its planned team, proposed once the owner says yes
+    return_after: dict[str, str] = field(default_factory=dict)  # run -> the paused decision to come back to
+    beside: dict[str, str] = field(default_factory=dict)  # agent -> its one-to-one answer beside the team's work
+    kept_quietly: bool = False  # §11.19: this turn left the closing question; the meeting was kept open quietly
+    in_boardroom: bool = False  # F174: the owner's screen is in the boardroom
+    record: Any = None  # §11.20: the meeting record every agent turn in the meeting reads
+    scenario_runs: dict[str, str] = field(default_factory=dict)  # run -> the follow-up it answers as a scenario
+    counsel: Any = None  # §11.31: the exploring conversation on Home, before any team
+    limited_said: bool = False  # §12.3: "my understanding is limited" is said once per session
+    limited_now: bool = False  # …and this turn's reply carries it
+    confirmed: set[str] = field(default_factory=set)  # decision runs whose intent was confirmed
+    last_team: list[str] = field(default_factory=list)  # §11.27: the team of the last meeting agreed
+    preset: dict[str, list[str]] = field(default_factory=dict)  # run -> the team from last time
+    team_ran: bool = False  # §11.23: a team has met in this session
+
+
+THREAD_FIELDS = frozenset(Thread.__dataclass_fields__)
+
+
 class Situation(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
     session_id: str
     workspace: str = "default"
     turn: int = 0  # owner turns taken
@@ -92,6 +135,10 @@ class Situation(BaseModel):
     cost_usd: float = 0.0
     last_rule: str = ""  # the rule that took the last owner turn ("" = the one model call)
     advisor_calls: int = 0  # her model calls in the last owner turn (design: at most one)
+    # B1b (part 3): the team proposed and waiting for the owner's yes (was the floor's own `pending`), and the rest of
+    # "where we are" (was the manager session's flags). Not saved to situation.json.
+    pending: Any = Field(default=None, exclude=True)
+    thread: Thread = Field(default_factory=Thread, exclude=True)
 
     # --- the parts the log compares --------------------------------------------------------------------------------
     def brief(self) -> dict[str, Any]:
@@ -106,6 +153,7 @@ class Situation(BaseModel):
             "decision": self.decision,
             "introduced": list(self.introduced),
             "waiting": f"{self.waiting.kind}:{self.waiting.ref}" if self.waiting is not None else "",
+            "pending": str(getattr(self.pending, "question", "") or "") if self.pending is not None else "",
             "model": f"{self.model.mode}:{self.model.provider}:{self.model.model}".rstrip(":"),
             "cost_usd": round(self.cost_usd, 4),
         }

@@ -60,10 +60,8 @@ from app.voice.meeting import (
     HAND_UP,
     HUSH,
     HUSHED_NOTE,
-    INTRO_REST,
     JOIN_IN,
     JOIN_WAIT_S,
-    MEET_TEAM,
     MOVE_ON,
     RESUME,
     STOP_WORK,
@@ -1213,7 +1211,8 @@ class VoiceSession:
         # turn was noted the moment it was heard; "Close" chosen at "finish or stop?" is not a turn of its own)
         if not noted:
             self.manager.note_owner(self.session_id, text, via="typed" if stt_ms is None else "voice")
-        self.manager.begin_turn(self.session_id, text)  # B1: every spoken turn is the turn step's
+        rule = self.manager.begin_turn(self.session_id, text)  # B1: every spoken turn is the turn step's
+        named = rule.name if rule is not None else ""
         if self._naming is not None and await self._name_turn(text):
             turn.kind = "name"
             return
@@ -1230,7 +1229,8 @@ class VoiceSession:
                 floor.wake()  # §11.11: the owner starts something new: the silence after the meeting ends
             if self._moderating is not None and await self._moderation_answer(text, turn):
                 return
-            moved = self.manager.next_steps_run(self.session_id, text) if command is None else None
+            # B1b: the step names the rule; the voice says its options (F168)
+            moved = self.manager.next_steps_run(self.session_id, text) if named == "next_steps" else None
             if moved is not None:
                 # F168 (fix round 10): "next steps", "move on", "let's look at the options", or a yes to "Shall we
                 # move to options, or keep deliberating?": the options and the recommendation now, from whoever had
@@ -1289,13 +1289,12 @@ class VoiceSession:
                 turn.kind = "move_on"
                 await self._say("conversation", "Okay, moving on.", None, turn, keep=True, first=True)
                 return
-        if INTRO_REST.match(plain(text)):
+        begun = self.manager.session(self.session_id).begun
+        rule = begun[1] if begun is not None else None
+        if rule is not None and rule.name == "meet_team":
+            # B1b: the turn step names it ("introduce the rest", "meet the team"); the voice introduces them
             turn.kind = "meet_team"
-            await self._continue_intros(turn)
-            return
-        if MEET_TEAM.match(plain(text)):
-            turn.kind = "meet_team"
-            await self._meet_team(turn)
+            await (self._continue_intros(turn) if rule.agent == "rest" else self._meet_team(turn))
             return
         if await self._voice_command(text, turn):
             return

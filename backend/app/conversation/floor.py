@@ -27,6 +27,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Any
 
 HOST = "advisor"
 
@@ -105,6 +106,8 @@ class Pending:
 
 @dataclass
 class Floor:
+    # B1b (part 3): the record that holds the team proposed and waiting (`pending`); None: kept here (tests, tools)
+    record: Any = field(default=None, repr=False, compare=False)
     clock: Callable[[], float] = time.monotonic
     state: FloorState = FloorState.ADVISOR
     agent: str | None = None  # AGENT(x): x
@@ -398,3 +401,20 @@ class Floor:
             "waiting": self.waiting[1] if self.waiting else None,
             "seats": self.seats(),
         }
+
+
+def _pending_get(self: Floor) -> Pending | None:
+    record = self.__dict__.get("record")
+    return record.pending if record is not None else self.__dict__.get("_pending")
+
+
+def _pending_set(self: Floor, value: Pending | None) -> None:
+    record = self.__dict__.get("record")
+    if record is not None:
+        record.pending = value
+    else:
+        self.__dict__["_pending"] = value
+
+
+# B1b (part 3): the team proposed and waiting for the owner's yes lives in the situation record (`Situation.pending`)
+Floor.pending = property(_pending_get, _pending_set)  # type: ignore[assignment,method-assign]

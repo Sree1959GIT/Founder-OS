@@ -56,7 +56,7 @@ from app.conversation.floor import KEEP_GOING, TIME_OFFER, TO_OPTIONS, Floor, Fl
 from app.conversation.handoff import explain_request, named_agents, offered_agent, without_switch_talk
 from app.conversation.intent import LIMITED, IntentRouter, TurnState, Understood, check, safety
 from app.conversation.record import MeetingRecord
-from app.conversation.situation import Situation, Waiting
+from app.conversation.situation import THREAD_FIELDS, Situation, Waiting
 from app.conversation.speech import Speech, numbers
 from app.conversation.topic import is_decision_question
 from app.conversation.turn_step import Rule, TurnStep, count_advisor_call
@@ -67,7 +67,6 @@ from app.llm.router import fallback_reason
 from app.llm.spend import symbol
 from app.voice import boardroom
 from app.voice.domain import count_reading
-from app.voice.meeting import STOP_WORK
 from app.voice.spoken import summarise
 
 MAX_SESSIONS = 100
@@ -669,56 +668,39 @@ class TurnOutcome(BaseModel):
 
 
 class Session:
+    """A conversation's plumbing (its local talk, the runs' narration, the offers on screen) and its situation record.
+    B1b (part 3): "where we are" is the record's: her one open question (`asked`), the team proposed and waiting
+    (`floor.pending`) and what were ~30 flags here (`decide_ask`, `options_given`, `staying`, `deeper`, …) live in
+    `situation.thread`; `session.<flag>` reads and writes them there."""
+
     def __init__(self, session_id: str, quiet: bool) -> None:
+        # B1 (design part 1): the situation record; only the turn step writes it (first: the flags below live in it)
+        object.__setattr__(self, "situation", Situation(session_id=session_id))
         self.id = session_id
         self.quiet = quiet
         self.local = LocalContext()
-        self.run_id: str | None = None
         self.queue: list[QueuedQuestion] = []
         self.amendments: dict[str, Amendment] = {}
         self.narration: list[str] = []
         self.narrators: set[asyncio.Task[None]] = set()
         self.finished: dict[str, list[tuple[str, bool]]] = {}
         self.last_wave: list[dict[str, Any]] = []  # the stage the last grouped line reported, for the voice
-        self.decision_run_id: str | None = None  # the last decision answered: what "that option" refers to
-        self.decide_ask: str | None = None  # the run whose "decide, ask more, or park it?" was the last question
-        self.options_given: str | None = None  # F168: the meeting run whose options and recommendation were given
-        # F179 (fix round 11): the most recent meeting's record, kept after it closes: a one-to-one after it reads it
-        self.last_record: MeetingRecord | None = None
-        # B1 (design part 1): the situation record; only the turn step writes it
-        self.situation = Situation(session_id=session_id)
         self.begun: tuple[str, Any, Waiting | None] | None = None  # B1: the owner turn the turn step has begun
         self.shown_seats: list[str] | None = None  # B1: the seats the voice has shown (None: no voice, the record's)
-        self.more: tuple[str, str, list[str]] | None = None  # founder W3: (run, the offer, what yes says)
-        self.chose_asked: str | None = None  # founder Y2: the run whose either/or question a yes was asked about
-        # M7g-2a (brief items 2, 3)
-        self.explored = ""  # the place or subject the founder explored last ("Dubai")
-        self.exploring: dict[str, str] = {}  # run -> the place it explored: its one question back comes after it
-        self.superseded: set[str] = set()  # F53: lookups a decision took over from; they end without a word
-        self.staying: dict[str, str] = {}  # run -> the agent the founder was talking to, kept in its proposed team
-        self.agreeing: dict[str, str] = {}  # run -> the restated decision, while its team waits to be agreed
-        # MEETING_SPEC §5: ONE state machine owns who holds the floor (talking to one agent, the proposal waiting
-        # for a yes or paused, the meeting at the table, closing, closed). No other flag decides who speaks.
-        self.floor = Floor()
-        self.depth = "quick"  # §2: Quick (~5 min of talk) or Thorough (~15 min, with the pre-mortem)
-        self.focus_after: dict[str, str] = {}  # run -> the Advisor's "Let's stay focused on …" after its answer
-        self.offering: dict[str, str] = {}  # run -> "offer" | "resume": ask before proposing its team (§1.2, §5)
-        self.deeper: dict[str, AgentEvent] = {}  # run -> its planned team, proposed once the owner says yes
-        self.return_after: dict[str, str] = {}  # run -> the paused decision: "Anyway, shall I bring in the team?"
-        self.beside: dict[str, str] = {}  # agent -> its one-to-one answer running beside the team's work (§5)
-        self.kept_quietly = False  # §11.19: this turn left the closing question; the meeting was kept open quietly
-        self.in_boardroom = False  # F174: the owner's screen is in the boardroom (the voice session tells us)
-        # §11.20: the meeting record, the single context every agent turn in the meeting reads (and the transcript)
-        self.record: MeetingRecord | None = None
+        # MEETING_SPEC §5: ONE state machine owns who holds the floor; its proposal waiting for a yes is the record's
+        self.floor = Floor(record=self.situation)
         self.voiced = False  # a voice session says this session's lines (and notes them in the record as said)
-        self.scenario_runs: dict[str, str] = {}  # §11.21: run -> the follow-up it answers as a scenario on the record
-        self.counsel: Counsel | None = None  # §11.31: the exploring conversation on Home, before any team
-        self.limited_said = False  # §12.3: "my understanding is limited" is said once per session
-        self.limited_now = False  # …and this turn's reply carries it
-        self.confirmed: set[str] = set()  # §11.31: decision runs whose intent was confirmed: just "Want a deeper look?"
-        self.last_team: list[str] = []  # §11.27: the team of the last meeting agreed in this session
-        self.preset: dict[str, list[str]] = {}  # §11.27: run -> the team from last time, proposed as it was
-        self.team_ran = False  # §11.23: a team has met in this session: "Anyway, shall I bring in the team?" is over
+
+    def __getattr__(self, name: str) -> Any:
+        if name in THREAD_FIELDS:  # B1b: a flag of "where we are": the record's
+            return getattr(self.situation.thread, name)
+        raise AttributeError(name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in THREAD_FIELDS:
+            setattr(self.situation.thread, name, value)
+        else:
+            object.__setattr__(self, name, value)
 
     @property
     def talking_to(self) -> str | None:
@@ -1582,6 +1564,8 @@ class ConversationManager:
             return await self._answer_rule(session, text, spoken)
         if name == "held":
             return await self._held_turn(session, text, spoken)
+        if name == "meet_team":
+            return None  # the voice introduces the team; typed, the one model call answers
         return None
 
     async def _answer_rule(self, session: Session, text: str, spoken: bool) -> TurnOutcome | None:
@@ -2908,9 +2892,10 @@ class ConversationManager:
         found = self._explain_owner(session, said) if not named else None
         return found is not None and found[0] != agent  # F150: "Explain the runway" goes to the agent who owns it
 
-    def begin_turn(self, session_id: str, text: str) -> None:
-        """B1: the voice begins every spoken turn in the turn step (its rule, the record's turn count)."""
-        self.turn_step.begin(self.session(session_id), text)
+    def begin_turn(self, session_id: str, text: str) -> Rule | None:
+        """B1: the voice begins every spoken turn in the turn step: the rule it names (the voice presents the ones that
+        are the voice's to say: next steps' options, meeting the team, the close choice) and the record's turn count."""
+        return self.turn_step.begin(self.session(session_id), text)
 
     def end_turn(self, session_id: str) -> dict[str, Any]:
         """B1: the voice's turn is over: the record is written; a brief of it for the screen and the simulator."""

@@ -246,9 +246,9 @@ async def test_app_requests_are_never_a_decision(finance: Any, path: str, words:
         assert brief["rule"] == "app" and brief["advisor_calls"] == 0, brief
         assert not brief["topic"] and not brief["decision"] and not brief["waiting"], brief
         assert "deeper look" not in reply.lower() and "Is that right" not in reply, reply
-        assert manager.orchestrator.runs == {} or not any(
-            r.agree for r in manager.orchestrator.runs.values()
-        ), "no team proposal"
+        assert manager.orchestrator.runs == {} or not any(r.agree for r in manager.orchestrator.runs.values()), (
+            "no team proposal"
+        )
     finally:
         await session.close()
 
@@ -283,8 +283,6 @@ async def test_seats_never_flash_every_agent_mid_hand_over(finance: Any, path: s
                                          "Prioritiser.")  # fmt: skip
             assert outcome.seats is not None and len(outcome.seats) < EVERY_AGENT, outcome.seats
             assert "prioritiser" in outcome.seats
-            events = [e for e in manager.session(session.session_id).narration]  # noqa: C416 - the lane's lines
-            assert events is not None
             return
         await spoken(session, "I'm sorry. Can I get Prioritiser? I want to speak to Prioritiser.")
         await wait_for(lambda: any(w == "prioritiser" for w, _ in says(wire)), 30)

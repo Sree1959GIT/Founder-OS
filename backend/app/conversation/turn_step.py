@@ -26,7 +26,7 @@ from app.agents.registry import REGISTRY
 from app.conversation.classifier import by_rules, is_filler, is_noise, plain
 from app.conversation.situation import Situation, SituationLog, Waiting
 from app.voice import boardroom
-from app.voice.meeting import STOP_WORK
+from app.voice.meeting import INTRO_REST, MEET_TEAM, STOP_WORK
 
 if TYPE_CHECKING:
     from app.conversation.manager import ConversationManager, Session, TurnOutcome
@@ -98,8 +98,10 @@ def local_request(text: str) -> bool:
 def status_question(text: str) -> bool:
     said = text.strip().replace("\u2019", "'")
     which = re.match(r"^\W*(?:which|what)\s+(?:ai\s+|language\s+)?model\s+(?:are|is|am|do)\b", said, re.I)
-    return (bool(which) or bool(STATUS_QUESTION.search(said))) and not _STATUS_NOT.search(said) and (
-        "?" in said or bool(re.match(r"^\W*(?:are|is|am|which)\b", said, re.I))
+    return (
+        (bool(which) or bool(STATUS_QUESTION.search(said)))
+        and not _STATUS_NOT.search(said)
+        and ("?" in said or bool(re.match(r"^\W*(?:are|is|am|which)\b", said, re.I)))
     )
 
 
@@ -113,6 +115,7 @@ RULES = (
     "stop",
     "close",  # close, memo or keep open
     "thanks",
+    "meet_team",  # "meet the team" / "introduce the rest": the voice introduces them (its presentation)
     "status",  # "are you on the local model?": the record's model status (B1b item 3)
     "local",  # switch to local, in any words, anywhere (B1b item 2)
     "app",  # a request about the app itself: never a decision (B1b item 4)
@@ -247,6 +250,10 @@ class TurnStep:
             return Rule("close")
         if (sit.place == "one_to_one" or session.floor.talking_to) and thanks_end(said):
             return Rule("thanks", session.floor.talking_to or "")
+        if INTRO_REST.match(words):
+            return Rule("meet_team", "rest")
+        if MEET_TEAM.match(words):
+            return Rule("meet_team")
         if m.spec11 and status_question(said):
             return Rule("status")
         if m.spec11 and local_request(said):
