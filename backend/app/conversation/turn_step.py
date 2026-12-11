@@ -164,6 +164,14 @@ _CORRECTION = re.compile(
 )
 
 
+# B1d item 5: "Re-run the Financial Analyst.": that agent answers again (its last question, or the owner's pending one)
+RERUN = re.compile(
+    r"^\W*(?:(?:okay|ok|so|please|can\s+you|could\s+you)[,\s]+)*(?:re-?run|run\s+again|redo|retry|ask\s+again)\s+"
+    r"(?:the\s+)?(?P<who>[\w'&\s]+?)(?:\s+(?:again|please|now))*[\s.!?]*$",
+    re.I,
+)
+
+
 def later(text: str, asked: Any = None) -> bool:
     said = text.strip().replace("\u2019", "'")
     if _LATER.search(said):
@@ -285,6 +293,7 @@ RULES = (
     "ack",  # a correction about how the app behaves: "Understood." and carry on (B1d item 8)
     "later",  # "talk to you later, not now": "Of course. I'll be here when you're ready." and pause (B1d item 7)
     "add",
+    "rerun",  # "Re-run the Financial Analyst.": it answers again (B1d item 5)
     "talk_to",
     "continue",
     "next_steps",
@@ -446,6 +455,10 @@ class TurnStep:
             added = m.add_request(sentence) or self._get_bare(sentence)
             if added is not None:
                 return Rule("add", added)
+        rerun = RERUN.match(said) if m.spec11 else None
+        again = m.agent_named(rerun["who"]) if rerun is not None else None
+        if again not in (None, "advisor") and again in REGISTRY:
+            return Rule("rerun", again)
         named = self.first_name(said)
         if named is not None:
             return Rule("talk_to", named)

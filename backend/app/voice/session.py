@@ -93,6 +93,7 @@ FLOOR_WAIT_S = 12  # a room that never goes quiet (a television) must not silenc
 ON_SCREEN = "I've put that on screen."  # before §11.8 only
 SCRIPTED = ("open", "call", "note", "phase", "decide", "options", "follow_up", "give", "concur")
 SILENCE_ASK = "Anything else you'd like to discuss on this?"  # §11.8
+AGENT_STILL = "I'm still working that out. I'll give you my answer as soon as it's ready."  # B1d item 5
 MODEL_LOCAL = gate.app_line("Everything runs locally on our server.")  # §11.1
 GREETING_START = re.compile(r"^(?:good (?:morning|afternoon|evening|day)|welcome|hello|hi)\b", re.I)  # §11.14
 
@@ -1901,6 +1902,40 @@ class VoiceSession:
         await self._say("conversation", SILENCE_ASK, None, None, keep=True)
         self._silence = None
 
+    def _owner_still_waits(self, run: Any) -> bool:
+        session = self.manager.session(self.session_id)
+        return (
+            run.run_id not in session.superseded
+            and run.run_id not in self._stopped
+            and not getattr(run, "cancel_requested", False)
+            and session.floor.state.value not in ("closing", "closed")
+            and session.floor.talking_to == run.solo
+        )
+
+    def _same_question(self, run: Any) -> bool:
+        """The owner asked this agent the same thing again: the floor's recap ("I covered that earlier") answers it."""
+        from app.conversation.floor import _key
+
+        floor = self.manager.session(self.session_id).floor
+        key = _key(str(run.message or ""))
+        return bool(key) and any(sp == run.solo and q == key for sp, _r, q in floor.answers.values())
+
+    async def _agent_watch(self, run: Any, turn: TurnMetric | None) -> None:
+        """B1d item 5 (design part 7): an agent asked directly that has not answered after `hold_s` (3 s): one short
+        holding line; at the limit (25 s local, 10 s cloud) it says it is still working on it, and its answer follows
+        when ready. Cancelled as soon as the answer (or an early figure) is out."""
+        m = self.manager
+        session = m.session(self.session_id)
+        await asyncio.sleep(m.hold_s)
+        if run.task.done() or not self._owner_still_waits(run):
+            return
+        await self._say("conversation", m.hold_text(session), None, turn, keep=True, first=True, script=True,
+                        hold=True)  # fmt: skip
+        await asyncio.sleep(max(0.0, m.agent_limit_s(session) - m.hold_s))
+        if run.task.done() or not self._owner_still_waits(run):
+            return
+        await self._say("answer", AGENT_STILL, run.run_id, turn, speaker=run.solo, script=True, hold=True)
+
     def _more_asked(self) -> list[Any]:
         """The lane's own record of the offer of more (founder W3) is not a question that blocks the voice's offer."""
         asked = self.manager.session(self.session_id).asked
@@ -2052,6 +2087,8 @@ class VoiceSession:
             return
         self.offers.voiced_runs.add(run_id)
         said_early = ""
+        solo = bool(self.config.spec11 and run.solo)
+        watch = asyncio.ensure_future(self._agent_watch(run, turn)) if solo else None
         first = asyncio.ensure_future(run.deltas.tap().get())  # the canvas reads the queue itself; this is a copy
         try:
             await asyncio.wait({first, run.task}, return_when=asyncio.FIRST_COMPLETED)
@@ -2060,10 +2097,20 @@ class VoiceSession:
         if not run.task.done():
             said_early = self._early_metric(run_id)
             if said_early:
+                if watch is not None:
+                    watch.cancel()
                 await self._say("answer", said_early, run_id, turn, speaker=run.solo or HOST)
-        await asyncio.wait({run.task})
+        try:
+            await asyncio.wait({run.task})
+        finally:
+            if watch is not None:
+                watch.cancel()
         result = run.result
         if run.task.cancelled() or run.task.exception() is not None or result is None or result.status != "done":
+            if solo and self._owner_still_waits(run):
+                # B1d item 5: an agent asked directly whose answer failed still answers (never silence)
+                line = self.manager.own_answer(self.session_id, run.solo, str(run.message or ""))
+                await self._say("answer", line, run_id, turn, speaker=run.solo)
             return  # the lane says it was cancelled, failed or held back
         if run_id in self._stopped or run.cancel_requested:
             return  # founder re-test S1: a run the founder stopped is never summarised
@@ -2105,6 +2152,9 @@ class VoiceSession:
                 kind=item.kind,
             )
         lead = [] if table else list(spoken.lead)
+        if self.config.spec11 and run.solo and not table and lead and not self._same_question(run):
+            # B1d item 5: a new question gets a new answer, never the agent's findings said again
+            lead = self.manager.new_answer(self.session_id, run.solo, str(run.message or ""), lead)
         body = [x for x in lead if x.strip() != REGULATORY_NOTE]  # fix round 11: "OK." and the note is no answer
         if self.config.spec11 and run.solo and not table and len(" ".join(body).split()) < SHORT_ANSWER_WORDS:
             # F128: an agent asked directly never answers just "OK.": it answers from its findings and brain, or

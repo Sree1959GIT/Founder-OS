@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from app.conversation import turn_step
-from app.conversation.manager import PARK_IT
+from app.conversation.manager import HOLD_LINES, PARK_IT
 from app.voice import boardroom
 from app.voice.cast import HOST
 from app.voice.session import MODEL_LOCAL
@@ -343,5 +343,151 @@ async def test_yes_and_a_status_question(finance: Any, path: str) -> None:
         assert "We're on" in said or "We're still on" in said or "Yes, it's" in said, lines
         assert "Do you want the team to look at Dubai?" not in said, lines
         assert state.situation.last_rule == "status"
+    finally:
+        await session.close()
+
+
+# --- 4. the floor holder answers --------------------------------------------------------------------------------------
+DA = "devils_advocate"
+
+
+@pytest.mark.parametrize("path", PATHS)
+async def test_a_name_mentioned_keeps_the_floor_holder(finance: Any, path: str) -> None:
+    """11 Dec: "Are you okay with our priorities as set by Prioritiser?" while Devil's Advocate held the floor was
+    answered by the Advisor. The floor holder answers; only a name addressed moves the floor."""
+    session, wire, manager, _voices = await at_the_table(finance)
+    try:
+        with_model(manager, SlowModel(0.0, chat("As your Advisor, I think the priorities are fine.")), hold=3, limit=8)
+        state = manager.session(session.session_id)
+        await turn(path, session, wire, manager, "I want to speak to Devil's Advocate.")
+        assert state.floor.talking_to == DA
+        lines, outcome = await turn(
+            path, session, wire, manager, "Are you okay with our priorities as set by Prioritiser?"
+        )
+        assert "As your Advisor" not in texts(lines), lines
+        assert state.situation.last_rule == "held" and state.floor.talking_to == DA
+        if path == "typed":
+            assert outcome.talking_to == DA and outcome.started_run
+    finally:
+        await session.close()
+
+
+def test_addressed_or_only_mentioned() -> None:
+    from app.conversation.manager import addressed_to
+
+    assert not addressed_to("Are you okay with our priorities as set by Prioritiser?", "prioritiser")
+    assert addressed_to("Prioritiser, what do you think?", "prioritiser")
+    assert addressed_to("What does the Prioritiser think?", "prioritiser")
+
+
+# --- 3. an agent given the floor answers the pending question ---------------------------------------------------------
+@pytest.mark.parametrize("path", PATHS)
+async def test_an_agent_given_the_floor_answers_the_pending_question(finance: Any, path: str) -> None:
+    """11 Dec: the Financial Analyst, given the floor after a question, said "Financial Analyst here. Which numbers
+    shall we look at?". With the owner's question pending, the agent answers it."""
+    from app.conversation import agree as meet
+
+    session, wire, manager, _voices = await at_the_table(finance)
+    try:
+        with_model(manager, SlowModel(0.0, chat("Good question.")), hold=3, limit=8)
+        state = manager.session(session.session_id)
+        state.owner_question, state.owner_question_turn = "Can we spend that kind of money?", state.situation.turn + 1
+        lines, _outcome = await turn(path, session, wire, manager, "I want to speak to Devil's Advocate.")
+        assert meet.talk_opening(DA) not in texts(lines), lines
+        solo = [r for r in manager.orchestrator.runs.values() if getattr(r, "solo", None) == DA or r.message ==
+                "Can we spend that kind of money?"]  # fmt: skip
+        assert any("spend that kind of money" in str(r.message) for r in solo), [r.message for r in solo]
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize("path", PATHS)
+async def test_the_question_asked_at_the_table_is_pending(finance: Any, path: str) -> None:
+    """The record keeps the owner's question put to the table (never one she took as a decision on Home)."""
+    session, wire, manager, _voices = await at_the_table(finance)
+    try:
+        with_model(manager, SlowModel(0.0, chat("Good question.")), hold=3, limit=8)
+        state = manager.session(session.session_id)
+        await turn(path, session, wire, manager, "Who would run the office?")
+        assert manager.turn_step.pending_question(state) == "Who would run the office?"
+    finally:
+        await session.close()
+
+
+# --- 5. every owner turn to an agent gets a visible, spoken reply -----------------------------------------------------
+def _agent_hangs(manager: Any, *, fail: bool = False) -> None:
+    orch = manager.orchestrator
+    original = orch._execute
+
+    async def execute(run: Any) -> Any:
+        if getattr(run, "solo", None):
+            if fail:
+                raise RuntimeError("local model gave nothing")
+            await asyncio.sleep(60)
+        return await original(run)
+
+    orch._execute = execute
+
+
+async def test_a_slow_agent_gets_a_holding_line_then_says_it_is_still_working(finance: Any) -> None:
+    """11 Dec (local): "Prioritiser, please respond.", "What are the first steps?" … got no visible reply. Now the
+    watchdog lines, then the answer when ready."""
+    from app.voice.session import AGENT_STILL
+
+    session, wire, manager, _voices = await at_the_table(finance)
+    try:
+        with_model(manager, SlowModel(0.0, chat("Okay.")), hold=0.3, limit=1.5)
+        _agent_hangs(manager)
+        await turn("voice", session, wire, manager, "Financial Analyst, can we spend that kind of money?")
+        await wait_for(lambda: AGENT_STILL in [t for _w, t in says(wire)], 10)
+        said = says(wire)
+        assert any(t in HOLD_LINES for _w, t in said[-4:]), said[-4:]
+        assert (FA, AGENT_STILL) in said
+    finally:
+        await session.close()
+
+
+async def test_a_failed_agent_answer_is_still_answered(finance: Any) -> None:
+    session, wire, manager, _voices = await at_the_table(finance)
+    try:
+        with_model(manager, SlowModel(0.0, chat("Okay.")), hold=0.3, limit=1.5)
+        _agent_hangs(manager, fail=True)
+        mark = len(says(wire))
+        await turn("voice", session, wire, manager, "Financial Analyst, can we spend that kind of money?")
+        await wait_for(lambda: any(w == FA for w, _t in says(wire)[mark:]), 10)
+    finally:
+        await session.close()
+
+
+async def test_a_new_question_never_gets_the_findings_again(finance: Any) -> None:
+    """--local b1_new_question: People & Ops said its raw findings ("Owner: You Trade-off…") twice. A new question
+    gets a new answer: sentences already said and table residue are left out."""
+    session, _wire, manager, _voices = await at_the_table(finance)
+    try:
+        state = manager.session(session.session_id)
+        state.situation.say("people_ops", "Hiring a local lead takes about three months.")
+        kept = manager.new_answer(
+            session.session_id,
+            "people_ops",
+            "What are the first steps?",
+            ["Hiring a local lead takes about three months. Owner: You Trade-off: speed against cost."],
+        )
+        assert all("three months" not in x and "Owner:" not in x for x in kept), kept
+        assert kept and kept[0].strip()
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize("path", PATHS)
+async def test_rerun_the_agent(finance: Any, path: str) -> None:
+    """11 Dec: "Re-run the Financial Analyst." got no reply. It answers again (its last question)."""
+    session, wire, manager, _voices = await at_the_table(finance)
+    try:
+        with_model(manager, SlowModel(0.0, chat("Okay.")), hold=3, limit=8)
+        await turn(path, session, wire, manager, "Financial Analyst, can we spend that kind of money?")
+        lines, _outcome = await turn(path, session, wire, manager, "Re-run the Financial Analyst.")
+        state = manager.session(session.session_id)
+        assert state.situation.last_rule == "rerun" and state.situation.advisor_calls == 0
+        assert any("Financial Analyst" in t for _w, t in lines), lines  # a visible, spoken reply
     finally:
         await session.close()

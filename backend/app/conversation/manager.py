@@ -706,6 +706,36 @@ class TurnOutcome(BaseModel):
     )
 
 
+_DUMP = re.compile(
+    r"^\W*(?:owner|you|trade-?off|options?|risk|cost|key person|first steps|source|figure|status)\s*:\s", re.I
+)
+
+
+def _norm(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def _already(sentence: str, said: set[str]) -> bool:
+    """The sentence was said before: as a line, or inside a longer line (a sentence of five words or more)."""
+    return bool(sentence) and (sentence in said or (len(sentence.split()) >= 5 and any(sentence in y for y in said)))
+
+
+def addressed_to(said: str, agent: str) -> bool:
+    """B1d item 4: the turn is put to `agent` ("Prioritiser, …", "What does the Prioritiser think?", "Ask Prioritiser",
+    "the Prioritiser's view"), not only mentions it ("Are you okay with our priorities as set by Prioritiser?")."""
+    words = said.lower().replace("\u2019", "'")
+    for alias in sorted({*AGENT_ALIASES.get(agent, ()), meet.name_of(agent).lower()}, key=len, reverse=True):
+        name = rf"(?:the\s+)?{re.escape(alias)}"
+        if re.search(
+            rf"^\W*(?:(?:okay|ok|so|now|and|right)[,\s]+)*{name}\b|\b(?:what\s+(?:does|do|did|would|will)|ask|hear\s+from|"
+            rf"get|bring\s+in|over\s+to|let|have|want|need|over\s+to)\s+{name}\b|\b{name}'?s?\s+(?:view|take|opinion|"
+            rf"thoughts|answer|response|input|comment)\b|\b{name}\s*,\s*(?:what|do|can|could|would|how|why|is|are)\b",
+            words,
+        ):
+            return True
+    return False
+
+
 class Session:
     """A conversation's plumbing (its local talk, the runs' narration, the offers on screen) and its situation record.
     B1b (part 3): "where we are" is the record's: her one open question (`asked`), the team proposed and waiting
@@ -1604,6 +1634,9 @@ class ConversationManager:
             return self._later_rule(session)
         if name == "add":
             return self.add_anywhere(session, agent)
+        if name == "rerun":
+            # the meeting's own re-run of one member (its findings again), else that agent answers again
+            return self._rerun(session, text) or self._rerun_agent(session, agent)
         if name == "talk_to":
             return self._respond(session, text) or self._talk_to(session, text, agent)
         if name == "continue":
@@ -1724,6 +1757,17 @@ class ConversationManager:
         team or the table's topic: one plain line, by rule."""
         rules = Classified(kind="answerable_now", by="rules")
         return self._reply(session, rules, app_line(text), session.run_id)
+
+    def _rerun_agent(self, session: Session, agent: str) -> TurnOutcome:
+        """B1d item 5: "Re-run the Financial Analyst.": the agent answers again, at the table: the owner's pending
+        question, else the last question it was asked."""
+        question = self.turn_step.pending_question(session)
+        if not question:
+            asked = [r for r in self.orchestrator.runs.values() if getattr(r, "solo", None) == agent and r.message]
+            question = str(asked[-1].message) if asked else ""
+        if session.floor.talking_to == agent:
+            return self._held_answer(session, question or CONTINUE_ASK)
+        return self.talk_to(session.id, agent, question=question)
 
     def _later_rule(self, session: Session) -> TurnOutcome:
         """B1d item 7: "I want to talk to you later. Not now.": one line, then a pause: her open question is dropped,
@@ -3055,8 +3099,8 @@ class ConversationManager:
             return True  # a plain yes or "go on" has its own rules (her question, F163's continue)
         agent = session.floor.talking_to
         named = [a for a in named_agents(said) if a in REGISTRY and REGISTRY[a].spawnable]
-        if any(a != agent for a in named):
-            return True  # the owner names someone else
+        if any(a != agent and addressed_to(said, a) for a in named):
+            return True  # the owner turns to someone else (B1d item 4: a name only mentioned keeps the floor)
         found = self._explain_owner(session, said) if not named else None
         return found is not None and found[0] != agent  # F150: "Explain the runway" goes to the agent who owns it
 
@@ -3064,12 +3108,41 @@ class ConversationManager:
     def hold_line(self, session: Session) -> str:
         """No answer out after 3 s: one short holding line, said at once (a lane event; the voice says it in front of
         anything waiting). Never the same one as just said."""
-        recent = {said.text for said in session.situation.lines[-6:]}
-        line = next((x for x in HOLD_LINES if x not in recent), HOLD_LINES[0])
+        line = self.hold_text(session)
         if not session.quiet:
             self._emit(session, "narration", text=line, kind="hold")
             session.situation.say("advisor", line)
         return line
+
+    @staticmethod
+    def hold_text(session: Session) -> str:
+        recent = {said.text for said in session.situation.lines[-6:]}
+        return next((x for x in HOLD_LINES if x not in recent), HOLD_LINES[0])
+
+    def agent_limit_s(self, session: Session) -> float:
+        """B1d item 5: how long an agent's own answer may take before it says it is still working on it."""
+        local = session.situation.model.mode == "local" or not self._cloud_for_understanding()
+        return self.turn_limit_local_s if local else self.turn_limit_cloud_s
+
+    def new_answer(self, session_id: str, agent: str, question: str, lines: list[str]) -> list[str]:
+        """B1d item 5: a new question gets a new answer, never a findings dump: sentences the agent already said in
+        this conversation, and table residue ("Owner: You Trade-off …"), are left out; with nothing new left, its own
+        short answer (`own_answer`: a finding not yet said, or what it would need)."""
+        session = self.session(session_id)
+        said: set[str] = {_norm(x.text) for x in session.situation.lines if x.speaker == agent}
+        record = self.meeting_record(session_id) or session.record or session.last_record
+        for t in getattr(record, "talk", []) or []:
+            if getattr(t, "speaker", "") == agent:
+                said.add(_norm(t.text))
+        kept: list[str] = []
+        for line in lines:
+            parts = [x for x in re.split(r"(?<=[.!?])\s+", line.strip()) if x.strip()]
+            fresh = [x for x in parts if not _DUMP.match(x) and not _already(_norm(x), said)]
+            if fresh:
+                kept.append(" ".join(fresh))
+        if kept:
+            return kept
+        return [self.own_answer(session_id, agent, question)]
 
     def lost_turn(self, session: Session) -> TurnOutcome:
         """The model gave no answer within the hard limit: a short plain line that keeps the thread (by rule; the
