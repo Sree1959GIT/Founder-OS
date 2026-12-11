@@ -174,6 +174,21 @@ APP_TURN = re.compile(
     r"\b(?:local\s+(?:model|llm|mode)|ollama|api\s+keys?|settings?|microphone|mic)\b|\bon\s+local\b", re.I
 )
 STATUS_TURN = re.compile(r"^(?:are|is)\b.*\b(?:local|groq|cloud)\b.*\?$", re.I)
+# B1d (founder voice test 11 Dec on 383734f, qwen3:8b)
+SEPARATE_TURN = re.compile(
+    r"\b(?:separately|one[\s-]to[\s-]one|one[\s-]on[\s-]one|privately|in (?:another|a separate|a different) room)\b",
+    re.I,
+)  # item 1: the only words that ask for a separate room
+PARK_TURN = re.compile(r"\b(?:park|shelve|start\s+(?:this|the\s+new|that)(?:\s+one)?)\b", re.I)  # item 2
+PARKED = re.compile(r"\bI'll park\b|\bparked\b|\bpark it and start this one\b")  # her line parking (or offering to)
+PAUSED_LINE = "I'll hold the decision until you're back with me"  # a pending proposal left for a one-to-one
+INTRO = re.compile(r"^(?P<who>[A-Z][\w&' ]{2,30}) here\.")  # item 3: "Financial Analyst here. Which numbers ...?"
+FLOOR_ASK = re.compile(
+    r"\b(?:can|could|may)\s+(?:i|we)\s+(?:get|have|speak|talk)\b|\b(?:speak|talk)\s+to\b|\bbring\s+in\b|"
+    r"\bis\s+that\s+(?:it|right)\b",
+    re.I,
+)  # a question that asks for someone (or confirms), not one the agent answers
+RESPOND_TURN = re.compile(r"\brespond\b|\b(?:speak|talk)\s+to\b|\byour\s+(?:take|view|answer)\b|\bgo\s+ahead\b", re.I)
 LOCAL_TURN = re.compile(r"\blocal\s+(?:model|mode)\b|\b(?:switch|change|move|go)\s+(?:over\s+)?to\s+(?:the\s+)?local\b",
                         re.I)  # fmt: skip
 KEEP_WITH_TASK = "I want to deliberate bit more. I want regulatory and tax to counter Devil's Advocate's inputs."
@@ -224,6 +239,10 @@ B1_ANSWERS = {  # B1 (Context & deliberation): the agent's answer to each one-to
     "Who would run the office?": "You would own it at first; a local operations lead would follow in month three.",
     "What comes first?": "First the customer support need, then the office; support can start remote this quarter.",
     "What are the first steps?": "Name an office lead, then pick the free zone; the visas follow the lease.",
+    # B1d (b1d_room): the founder's questions at the table
+    "spend that kind of money": "We can, but only just: the office takes about a third of the cash we hold for it.",
+    "whether we have money": "Yes, we have the money for the first year; a second year needs revenue from Dubai.",
+    "priorities as set by": "I'm not: the office is first on that list, but the demand behind it is still unproven.",
 }
 
 
@@ -595,6 +614,27 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("What are the first steps?", "people_ops"),
         Step("Thank you.", "advisor", until="I'm back"),
     ],
+    # --- B1d (founder voice test 11 Dec on 383734f, Local qwen3:8b; his own words) ---------------------------------
+    # in an open meeting a question to a named agent is answered at the table (never a separate one-to-one), the agent
+    # answers the question (never "Financial Analyst here. Which numbers ...?"), a complaint is never a new question
+    # (nothing parked), a name only mentioned keeps the floor holder, a correction is acknowledged, the close by rule,
+    # "talk to you later" pauses
+    "b1d_room": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("Financial Analyst, do you think we can spend that kind of money?", "financial_analyst"),
+        Step("I want Financial Analyst to respond", "financial_analyst"),
+        Step(
+            "Don't ask me that question again\u2026 tell me whether we have money or not.",
+            "financial_analyst",
+        ),
+        Step("I want Devil's Advocate to respond.", "devils_advocate"),
+        Step("Are you okay with our priorities as set by Prioritiser?", "devils_advocate"),
+        Step("Next time, make sure I get an answer directly.", "advisor", until="Understood."),
+        Step("Let's close this meeting.", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("I want to talk to you later. Not now.", "advisor", until="I'll be here when you're ready", linger=3.0),
+    ],
     "f141_home_decision": [
         Step("Can I start a Dubai office?", "advisor", until="Is that right?", timeout=30),
         Step(
@@ -625,6 +665,7 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
             "b1_status_more",
             "b1_seated_agent",
             "b1_new_question",
+            "b1d_room",
         )
     },
     "f141_home_decision": {
@@ -692,7 +733,7 @@ DEFAULT_SCRIPTS = [
     "messy_6dec",
     "floor_6dec_pm",
     *[k for k in SCRIPTS if re.match(r"f1\d\d_", k)],
-    *[k for k in SCRIPTS if k.startswith("b1_")],
+    *[k for k in SCRIPTS if k.startswith(("b1_", "b1d_"))],
 ]
 
 
@@ -1220,6 +1261,74 @@ class Meeting:
             if int(r.get("advisor_calls") or 0) > 1
         ]
 
+    # --- B1d (founder voice test 11 Dec on 383734f) -------------------------------------------------------------------
+    def separate_unasked(self) -> list[str]:
+        """Item 1: naming an agent in an open meeting (or with a team proposed) gives it the floor at the table. A
+        separate one-to-one only when the owner asks for one ("separately", "one-to-one", "privately", ...)."""
+        out: list[str] = []
+        for n, (t, words) in enumerate(self.turns):
+            if SEPARATE_TURN.search(words):
+                continue
+            before = self._record_for(t - 0.01) or {}
+            stop = self.turns[n + 1][0] if n + 1 < len(self.turns) else float("inf")
+            after = [r for at, r in self.records if t <= at < stop]
+            at_table = before.get("place") == "meeting" or bool(before.get("pending"))
+            moved = at_table and any(r.get("place") == "one_to_one" for r in after)
+            paused = [h for h in self._replies(n) if PAUSED_LINE in h.text]
+            if moved or paused:
+                out.append(f"{words!r}: " + (repr(paused[0].text[:60]) if paused else "a one-to-one opened"))
+        return out
+
+    def parked_unasked(self) -> list[str]:
+        """Item 2: a decision is parked (or the owner is offered to park it for a "new question") only when the owner
+        asks to park; a complaint, a correction or an instruction to an agent is never a new decision."""
+        out: list[str] = []
+        for n, (_t, words) in enumerate(self.turns):
+            if PARK_TURN.search(words):
+                continue
+            out += [f"{words!r}: {h.text[:70]!r}" for h in self._replies(n) if PARKED.search(h.text)]
+        return out
+
+    def _pending_question(self, n: int) -> str:
+        """The owner's question an agent given the floor answers: this turn's, or the turn before's when this one only
+        gives the floor ("I want Financial Analyst to respond")."""
+
+        def asked(words: str) -> str:
+            questions = [s for s in re.split(r"(?<=[.!?…])\s+", words) if s.rstrip().endswith("?")]
+            questions = [q for q in questions if not FLOOR_ASK.search(q)]
+            return questions[-1] if questions else ""
+
+        words = self.turns[n][1]
+        if asked(words):
+            return asked(words)
+        if n > 0 and RESPOND_TURN.search(words):
+            return asked(self.turns[n - 1][1])
+        return ""
+
+    def reintroduced(self) -> list[str]:
+        """Item 3: an agent given the floor with the owner's question pending answers it; "<Agent> here. Which ...?"
+        only when nothing is pending."""
+        out: list[str] = []
+        for n, (_t, words) in enumerate(self.turns):
+            question = self._pending_question(n)
+            if not question:
+                continue
+            for h in self._replies(n):
+                if h.speaker != "advisor" and INTRO.match(h.text):
+                    out.append(f"{words!r} ({question!r} pending): {h.text[:60]!r}")
+        return out
+
+    def silent_turns(self) -> list[str]:
+        """Item 5: every owner turn gets a reply heard (on a slow model the holding line, then the answer). A turn the
+        owner followed within a second (said over the agenda) may be answered after the next one."""
+        out: list[str] = []
+        for n, (t, words) in enumerate(self.turns):
+            stop = self.turns[n + 1][0] if n + 1 < len(self.turns) else float("inf")
+            if stop - t < 1.0 or self._replies(n):
+                continue
+            out.append(f"{words!r}: nothing heard")
+        return out
+
     def repeated_hand_over(self) -> list[str]:
         """F173, F178 (fix round 11): no hand-over line to the agent who already has the floor."""
         out: list[str] = []
@@ -1641,6 +1750,28 @@ CLOSE_CHOICE = "finish the point, or stop now?"  # §5: "Close the meeting" said
 REWORDED = ("Is that it?", "Is that right?", DEEPER, PROPOSAL)
 
 
+_FILLER_WORDS = {"you", "we", "i", "so", "do", "would", "shall", "should", "can", "could", "okay", "ok", "right", "now"}
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9&']+", text.lower().replace("\u2019", "'"))
+
+
+def means(until: str, text: str) -> bool:
+    """B1d item 11: the step waits on meaning, not exact wording. A line means `until` when it contains it, or when
+    every content word of `until` (two at least) is in the line, in any order and with filler around it ("You want a
+    deeper look?" for "Want a deeper look?"). A question waited for is only met by a question."""
+    if until in text:
+        return True
+    wanted = [w for w in _words(until) if w not in _STOP and w not in _FILLER_WORDS]
+    if len(wanted) < 2:
+        return False
+    if until.rstrip().endswith("?") and "?" not in text:
+        return False
+    said = set(_words(text))
+    return all(w in said for w in wanted)
+
+
 async def wait_step(m: Meeting, step: Step, mark: int, settle: float, answer: Any = None, loose: bool = False) -> bool:
     """Until the expected line (or the expected speaker, then `settle` s of quiet), within the step's timeout. Asked
     "Shall I let <agent> finish the point, or stop now?" on the way, the owner says "Stop now" (`answer`)."""
@@ -1661,10 +1792,10 @@ async def wait_step(m: Meeting, step: Step, mark: int, settle: float, answer: An
                     for h in after
                 )
             )
-            if reworded or any(step.until in h.text for h in after):
+            if reworded or any(means(step.until, h.text) for h in after):
                 if step.at_once:
                     if step.heard_first:  # fix round 3: the owner speaks once the line is heard, mid-findings
-                        line = next((h for h in after if step.until in h.text), after[-1])
+                        line = next((h for h in after if means(step.until, h.text)), after[-1])
                         await asyncio.sleep(max(0.0, line.ends - m.now()))
                     await asyncio.sleep(0.2)  # §11.42: the owner speaks while the agenda goes on
                     return True
@@ -1725,7 +1856,14 @@ ROUNDB1 = {
     "speaker without the floor": "speaker_off_floor",
     "more than one Advisor call in a turn": "advisor_calls",
 }
-ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10, **ROUND11, **ROUNDB1}
+# B1d (founder voice test 11 Dec on 383734f, qwen3:8b): each fails --strict
+ROUNDB1D = {
+    "separate one-to-one not asked for": "separate_unasked",
+    "parked without asking": "parked_unasked",
+    "agent re-introduced with a question pending": "reintroduced",
+    "owner turn with no reply": "silent_turns",
+}
+ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10, **ROUND11, **ROUNDB1, **ROUNDB1D}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------
@@ -1826,7 +1964,7 @@ def main(argv: list[str] | None = None) -> int:
         args.script = DEFAULT_SCRIPTS
     if args.script == ["b1"]:
         # B1 of Context & deliberation: the short set the founder runs with --local on his PC (no keys)
-        args.script = [k for k in SCRIPTS if k.startswith("b1_")]
+        args.script = [k for k in SCRIPTS if k.startswith(("b1_", "b1d_"))]
     unknown = [s for s in args.script if s not in SCRIPTS]
     if unknown:
         parser.error(f"unknown script(s): {', '.join(unknown)}")

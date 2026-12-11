@@ -461,19 +461,23 @@ async def test_a_failed_agent_answer_is_still_answered(finance: Any) -> None:
 
 async def test_a_new_question_never_gets_the_findings_again(finance: Any) -> None:
     """--local b1_new_question: People & Ops said its raw findings ("Owner: You Trade-off…") twice. A new question
-    gets a new answer: sentences already said and table residue are left out."""
+    gets a new answer: table residue is never said, and a finding already presented is left out when there is
+    something new besides it."""
     session, _wire, manager, _voices = await at_the_table(finance)
     try:
-        state = manager.session(session.session_id)
-        state.situation.say("people_ops", "Hiring a local lead takes about three months.")
-        kept = manager.new_answer(
-            session.session_id,
-            "people_ops",
-            "What are the first steps?",
-            ["Hiring a local lead takes about three months. Owner: You Trade-off: speed against cost."],
-        )
-        assert all("three months" not in x and "Owner:" not in x for x in kept), kept
-        assert kept and kept[0].strip()
+        sid = session.session_id
+        state = manager.session(sid)
+        decision = manager.orchestrator.runs.get(state.floor.meeting or "")
+        mine = next(a for a in decision.result.agents if a.type == "financial_analyst" and a.status == "done")
+        finding = boardroom.statements(mine)[0]
+        fresh = "A local lead would be hired in month three."
+        kept = manager.new_answer(sid, "financial_analyst", "Who would run it?",
+                                  [f"{finding} {fresh} Owner: You Trade-off: speed against cost."])  # fmt: skip
+        assert kept == [fresh], kept
+        only = manager.new_answer(sid, "financial_analyst", "Who would run it?", [finding])
+        assert only == [finding]  # never emptied: a finding alone is still the answer
+        residue = manager.new_answer(sid, "people_ops", "What are the first steps?", ["Owner: You Trade-off: cost."])
+        assert residue and residue[0].strip() and "Owner:" not in residue[0]
     finally:
         await session.close()
 
@@ -565,3 +569,34 @@ async def test_a_typed_turn_never_takes_a_voice_rule(finance: Any) -> None:
         assert state.situation.last_rule not in ("agenda", "moderation", "close_choice", "finish_or_move")
     finally:
         await session.close()
+
+
+# --- found by b1d_room (item 11) --------------------------------------------------------------------------------------
+def test_another_agents_answer_said_again_is_agreement_never_covered_earlier() -> None:
+    """b1d_room: "I want Devil's Advocate to respond." got "I covered that earlier: <the Financial Analyst's answer>"
+    from Devil's Advocate, who never said it. Another agent's answer in the same words is agreement, naming whose."""
+    from app.conversation import floor as floor_mod
+
+    guard = floor_mod.Floor()
+    line = "Yes, we have the money for the first year; a second year needs revenue from Dubai."
+    assert guard.guard("financial_analyst", line, answer=True, question="Do we have money?") == line
+    assert guard.guard("advisor", "Sure, I'll hand over to Devil's Advocate.") is not None
+    again = guard.guard("devils_advocate", line, answer=True, question="Do we have money?")
+    assert again is not None and not again.startswith("I covered that earlier"), again
+    assert again.startswith("I agree with the Financial Analyst"), again
+    # the same agent asked the same again is still "covered earlier"
+    assert guard.guard("advisor", "Sure, I'll hand over to the Financial Analyst.") is not None
+    assert guard.guard("financial_analyst", line, answer=True, question="Do we have money?").startswith("I covered")
+
+
+@pytest.mark.parametrize(
+    ("said", "expected"),
+    [
+        ("I want Financial Analyst to answer my question", False),  # the floor given (G38), never a complaint
+        ("I want Devil's Advocate to answer that.", False),
+        ("Answer my question.", True),
+        ("Don't ask me that question again… tell me whether we have money or not.", True),
+    ],
+)
+def test_handing_the_answer_to_an_agent_is_no_complaint(said: str, expected: bool) -> None:
+    assert turn_step.complaint(said) is expected

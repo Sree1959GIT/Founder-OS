@@ -139,7 +139,15 @@ def complaint(text: str) -> bool:
     """B1d item 2: "Don't ask me that question again.", "I already told you.", "Just tell me whether we have money.",
     "That's not what I asked." Never a business question that happens to say "stop asking"."""
     said = text.strip().replace("\u2019", "'")
-    return any(_COMPLAINT.search(x) and not _BUSINESS_ASK.match(x) for x in _SENTENCES.split(said) if x.strip())
+    return any(
+        _COMPLAINT.search(x) and not _BUSINESS_ASK.match(x) and not _HAND_TO.search(x)
+        for x in _SENTENCES.split(said)
+        if x.strip()
+    )
+
+
+# "I want Financial Analyst to answer my question" gives the floor (the respond rule), it is no complaint
+_HAND_TO = re.compile(r"\b(?:want|get|have|let|ask|need)\s+(?:the\s+)?[\w&' ]{3,30}?\s+to\s+answer\b", re.I)
 
 
 # B1d item 7: "I want to talk to you later. Not now.": she says she'll be there, and pauses (no agenda, no prompt).

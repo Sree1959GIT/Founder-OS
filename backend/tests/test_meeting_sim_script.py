@@ -190,3 +190,57 @@ def test_b1b_card_missing_counts_only_the_findings_round() -> None:
         meeting.heard.append(m.Heard(float(n), who, text, float(n), float(n), card=card))
     found = meeting.card_missing()
     assert len(found) == 1 and "market_scout" in found[0] and "Rents" in found[0], found
+
+
+def test_b1d_waits_on_meaning_not_wording() -> None:
+    """B1d item 11: "You want a deeper look?" is the line "Want a deeper look?" waits for."""
+    m = sim()
+    assert m.means("Want a deeper look?", "You want a deeper look? I can have the team work on it.")
+    assert m.means(
+        "Shall I write the memo, or keep this open for later?", "Should I write the memo or keep it open for later?"
+    )
+    assert m.means("Prioritiser here.", "Prioritiser here. Which part shall we look at?")
+    assert not m.means("Want a deeper look?", "We could look deeper later.")  # a question waited for is a question
+    assert not m.means("Want a deeper look?", "Want me to go on?")
+
+
+def test_b1d_counts() -> None:
+    """B1d item 11: the four counts of the founder's voice test on 383734f, each from his transcript."""
+    m = sim()
+    meeting = m.Meeting("b1d_room", 1)
+    meeting.turns = [
+        (1.0, "Financial Analyst, do you think we can spend that kind of money?"),
+        (5.0, "I want Financial Analyst to respond"),
+        (9.0, "Don't ask me that question again… tell me whether we have money or not."),
+        (13.0, "Who would run the office?"),
+        (17.0, "Can I talk to Devil's Advocate separately?"),
+        (21.0, "Thanks."),
+    ]
+    lines = [
+        (
+            1.5,
+            "advisor",
+            "Sure, I'll hand over to the Financial Analyst. I'll hold the decision until you're back with me.",
+        ),
+        (5.5, "financial_analyst", "Financial Analyst here. Which numbers shall we look at?"),
+        (9.5, "advisor", "That's a new question. Shall we finish Dubai first, or park it and start this one?"),
+        (17.5, "devils_advocate", "Devil's Advocate here. What shall we look at?"),
+        (21.5, "advisor", "You're welcome."),
+    ]
+    for got, who, text in lines:
+        meeting.heard.append(m.Heard(got, who, text, got + 1.0, got))
+    meeting.records = [
+        (0.5, {"place": "meeting", "pending": ""}),
+        (1.6, {"place": "one_to_one", "pending": ""}),
+        (16.0, {"place": "meeting", "pending": ""}),
+        (17.6, {"place": "one_to_one", "pending": ""}),  # asked for "separately": not counted
+    ]
+    assert len(meeting.separate_unasked()) == 1 and "spend that kind of money" in meeting.separate_unasked()[0]
+    assert len(meeting.parked_unasked()) == 1 and "Don't ask me" in meeting.parked_unasked()[0]
+    found = meeting.reintroduced()
+    # "I want Financial Analyst to respond" and "Can I talk to Devil's Advocate separately?" each give the floor with
+    # the owner's question before still pending ("Can I talk to ...?" asks for someone: it is no question itself)
+    assert len(found) == 2 and "respond" in found[0] and "'Who would run the office?' pending" in found[1], found
+    assert meeting.silent_turns() == ["'Who would run the office?': nothing heard"]
+    assert {"separate one-to-one not asked for", "parked without asking", "agent re-introduced with a question pending",
+            "owner turn with no reply"} <= set(m.ROUND2)  # fmt: skip

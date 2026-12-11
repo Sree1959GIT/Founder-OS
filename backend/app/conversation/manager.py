@@ -728,7 +728,8 @@ def addressed_to(said: str, agent: str) -> bool:
         name = rf"(?:the\s+)?{re.escape(alias)}"
         if re.search(
             rf"^\W*(?:(?:okay|ok|so|now|and|right)[,\s]+)*{name}\b|\b(?:what\s+(?:does|do|did|would|will)|ask|hear\s+from|"
-            rf"get|bring\s+in|over\s+to|let|have|want|need|over\s+to)\s+{name}\b|\b{name}'?s?\s+(?:view|take|opinion|"
+            rf"get|bring\s+in|over\s+to|let|have|want|need|drop|remove|excuse|dismiss|add|seat|invite|swap|"
+            rf"replace)\s+{name}\b|\b{name}'?s?\s+(?:view|take|opinion|"
             rf"thoughts|answer|response|input|comment)\b|\b{name}\s*,\s*(?:what|do|can|could|would|how|why|is|are)\b",
             words,
         ):
@@ -3125,24 +3126,28 @@ class ConversationManager:
         return self.turn_limit_local_s if local else self.turn_limit_cloud_s
 
     def new_answer(self, session_id: str, agent: str, question: str, lines: list[str]) -> list[str]:
-        """B1d item 5: a new question gets a new answer, never a findings dump: sentences the agent already said in
-        this conversation, and table residue ("Owner: You Trade-off …"), are left out; with nothing new left, its own
-        short answer (`own_answer`: a finding not yet said, or what it would need)."""
+        """B1d item 5: a new question gets a new answer, never a findings dump: table residue ("Owner: You Trade-off
+        …") is never said, and the agent's findings already presented are left out when the answer has something new
+        besides them. An answer that is only residue gets its own short answer (`own_answer`)."""
         session = self.session(session_id)
-        said: set[str] = {_norm(x.text) for x in session.situation.lines if x.speaker == agent}
-        record = self.meeting_record(session_id) or session.record or session.last_record
-        for t in getattr(record, "talk", []) or []:
-            if getattr(t, "speaker", "") == agent:
-                said.add(_norm(t.text))
+        decision = self.orchestrator.runs.get(session.floor.meeting or "") or self._open_decision(session)
+        result = decision.result if decision is not None else None
+        mine = next((a for a in getattr(result, "agents", []) or [] if a.type == agent and a.status == "done"), None)
+        # its findings (what the findings round presented), never its own earlier answers to the owner: the same words
+        # for a new question are its answer (B1c item 4)
+        said: set[str] = {_norm(x) for x in (boardroom.statements(mine) if mine is not None else [])}
         kept: list[str] = []
+        plain: list[str] = []
         for line in lines:
-            parts = [x for x in re.split(r"(?<=[.!?])\s+", line.strip()) if x.strip()]
-            fresh = [x for x in parts if not _DUMP.match(x) and not _already(_norm(x), said)]
+            parts = [x for x in re.split(r"(?<=[.!?])\s+", line.strip()) if x.strip() and not _DUMP.match(x)]
+            fresh = [x for x in parts if not _already(_norm(x), said)]
             if fresh:
                 kept.append(" ".join(fresh))
-        if kept:
-            return kept
-        return [self.own_answer(session_id, agent, question)]
+            if parts:
+                plain.append(" ".join(parts))
+        # the findings already said are left out when there is something new; an answer that is only a finding is
+        # still the answer (never emptied); only table residue gets its own short answer
+        return kept or plain or [self.own_answer(session_id, agent, question)]
 
     def lost_turn(self, session: Session) -> TurnOutcome:
         """The model gave no answer within the hard limit: a short plain line that keeps the thread (by rule; the

@@ -72,6 +72,16 @@ STOP_NOW = re.compile(
 )
 COVERED = "I covered that earlier: {recap}"
 NOTHING_MORE = "Nothing new from me beyond what I said earlier."  # = boardroom.NOTHING_NEW
+AGREE = "I agree with the {name}: {recap}"  # B1d: another agent's answer said again by this one
+
+
+def _title(agent: str) -> str:
+    from app.agents.registry import REGISTRY  # here: the registry is not needed to import the floor
+
+    spec = REGISTRY.get(agent)
+    return spec.title if spec is not None else agent.replace("_", " ").title()
+
+
 DRIFT_TURNS = 4  # §6: after about four one-to-one turns off the charter
 ONE_TO_ONE_S = 120.0  # §11.10: a one-to-one of about two minutes while others still have findings to give
 THANKS = "Thank you, everyone."  # §11.11: after this line, total silence until the owner starts something new
@@ -386,7 +396,13 @@ class Floor:
         if self.said and _key(self.said[-1][1]) == key and not new_question:
             return None
         if answer and len(key) > 30:
-            if earlier is not None and not new_question:
+            if earlier is not None and earlier[0] not in (speaker, "advisor") and earlier[1] != NOTHING_MORE:
+                # B1d: another agent's answer in the same words is never "I covered that earlier" (this agent never
+                # said it): it agrees, naming whose answer it was
+                line = AGREE.format(name=_title(earlier[0]), recap=earlier[1])
+                if self.said and _key(self.said[-1][1]) == _key(line):
+                    return None
+            elif earlier is not None and not new_question:
                 line = COVERED.format(recap=earlier[1])
                 if self.said and _key(self.said[-1][1]) == _key(line):
                     line = NOTHING_MORE  # asked again straight after: still an answer, never the same line twice
