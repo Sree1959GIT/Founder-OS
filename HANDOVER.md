@@ -34,6 +34,7 @@ Not moved (did not fit after 1-5): the four presentation rules in `VoiceSession`
 - `meeting_sim --fake --strict --script all` on 07c6ecd: **33 meetings, all 38 counts 0**, exit 0 (the four new b1 scripts included). The run before the guard fix found 1 loop in `floor_6dec_pm` (see item 4).
 - On a 7d2d230 worktree: 33 of the 46 B1c tests fail, 13 pass (the guards above).
 - Frontend: not touched.
+- **CI: all 5 jobs green on e4d871d** (Backend ubuntu with the full fake simulator, Backend windows, Backend arm64, Frontend, Smoke).
 - Not run here: `meeting_sim --local` (needs Ollama; Windows step 6).
 
 ### B1c: Windows checklist (on this PR's head; PowerShell in the repo, `run.bat`, voice hands-free; switch to local first)
