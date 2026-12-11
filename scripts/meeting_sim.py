@@ -577,9 +577,9 @@ SCRIPTS: dict[str, list[Step]] = {
     "b1_status_more": [
         Step("Advisor, can we switch over to the local model?", "advisor", until="local"),
         Step("Are you on local model now?", "advisor", until="local model"),
-        Step("I asked you, are you on local model now?", "advisor", until="We're on"),
-        Step("Did you switch?", "advisor", until="We're on"),
-        Step("Which model now?", "advisor", until="We're on"),
+        Step("I asked you, are you on local model now?", "advisor", until="local model"),
+        Step("Did you switch?", "advisor", until="local model"),
+        Step("Which model now?", "advisor", until="local model"),
         Step("Yeah, you could answer that.", "advisor", timeout=60),
     ],
     "b1_seated_agent": [

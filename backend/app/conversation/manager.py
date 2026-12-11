@@ -1650,8 +1650,17 @@ class ConversationManager:
         shows), never from a model's guess."""
         sit = self.turn_step.refresh(session)
         line = status_line(sit)
-        if any(said.text == line for said in sit.lines[-6:]):
-            line = gate.app_line(line.replace("We're on", "We're still on", 1))  # asked again: not the same line
+        rest = line.removeprefix("We're on ")
+        # asked again (B1c: "I asked you, are you on ...?", "Did you switch?", "Which model now?"): the same status in
+        # other words, never the same line twice
+        last = {x.text: i for i, x in enumerate(sit.lines)}  # when each line was last said
+        variants = [
+            line,
+            f"We're still on {rest}",
+            f"Yes, it's {rest}",
+            f"It's {rest.rstrip('.')}, as the header shows.",
+        ]
+        line = gate.app_line(min(variants, key=lambda v: last.get(v, -1)))  # never said, else said longest ago
         return self._reply(session, Classified(kind="answerable_now", by="rules"), line, session.run_id)
 
     async def _local_rule_turn(self, session: Session, text: str, spoken: bool) -> TurnOutcome:

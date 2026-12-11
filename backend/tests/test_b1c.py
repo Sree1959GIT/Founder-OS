@@ -16,6 +16,7 @@ recogniser hears the words) and the typed path (`ConversationManager.turn`); eac
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 from typing import Any
 
@@ -256,6 +257,25 @@ async def test_i_asked_you_is_answered_from_the_record(finance: Any, path: str) 
         )
         assert brief["rule"] == "status" and brief["advisor_calls"] == 0, brief
         assert reply.startswith("We're on the local model"), reply
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize("path", PATHS)
+async def test_the_status_asked_again_is_never_the_same_line(finance: Any, path: str) -> None:
+    """The founder asks again ("I asked you, ...", "Did you switch?", "Which model now?"): the same status in other
+    words, never a line said again (the simulator counts that a loop)."""
+    session, wire, manager = await home(finance)
+    try:
+        replies = []
+        for said in ["Are you on local model now?", "I asked you, are you on local model now?", "Did you switch?",
+                     "Which model now?", "Which model now?"]:  # fmt: skip
+            brief, reply = await asyncio.wait_for(turn_text(path, session, wire, manager, said), 5)
+            assert brief["rule"] == "status", brief
+            assert "local model" in reply, reply
+            replies.append(reply)
+        assert len(set(replies[:4])) == 4, replies
+        assert all(a != b for a, b in itertools.pairwise(replies)), replies
     finally:
         await session.close()
 
