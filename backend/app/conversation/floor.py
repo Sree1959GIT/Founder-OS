@@ -94,6 +94,23 @@ def _key(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
 
 
+def recap(line: str) -> str:
+    """The one-line recap of an answer: its first sentence. B1c item 4: a list's number is no sentence end, so a
+    recap never stops mid-list ("Key person: …. First steps: 1." is "Key person: …."), and a heading left dangling
+    ("First steps:") goes with it."""
+    text = re.sub(r"^\(?\d{1,2}[.)]\s+", "", " ".join(line.split()))
+    found = re.match(r"(.+?[.!?])(?=\s|$)", text)
+    first = found.group(1) if found else text
+    while True:
+        cut = re.sub(r"(?:\s+[A-Z][\w '&-]{0,40}:)?\s*(?:^|\s)\(?\d{1,2}[.)]$", "", first).rstrip(" :;,-")
+        if cut == first or not cut:
+            break
+        first = cut
+    if not first.strip():
+        first = text
+    return first.rstrip(".!?:;, ") + "."
+
+
 @dataclass
 class Pending:
     """A decision whose team is proposed and not yet agreed (only a clear yes agrees it)."""
@@ -123,7 +140,8 @@ class Floor:
     approved: bool = False  # §9: the one approval of this meeting has been given
     closing_asked: str | None = None  # "finish or stop now?" asked about this speaker
     said: list[tuple[str, str]] = field(default_factory=list)  # (speaker, line) said aloud, newest last
-    answers: dict[str, tuple[str, str]] = field(default_factory=dict)  # answer key -> (speaker, one-line recap)
+    # answer key -> (speaker, one-line recap, the question it answered)
+    answers: dict[str, tuple[str, str, str]] = field(default_factory=dict)
     # §11.5: agents with a raised hand, in the order they raised it; the Advisor gives each the floor in turn
     hands: list[str] = field(default_factory=list)
     # §11.6, §11.13: the agenda waits for the owner's answer before the options ("concur" | "continue"), for this run
@@ -350,40 +368,51 @@ class Floor:
         return None
 
     # ------------------------------------------------------------------------------------------------ no loops
-    def guard(self, speaker: str, line: str, *, answer: bool = False) -> str | None:
+    def guard(self, speaker: str, line: str, *, answer: bool = False, question: str = "") -> str | None:
         """§5 "nothing ever loops": the line to say, or None to say nothing.
 
-        The same line is never spoken twice in a row. An answer that would repeat an earlier answer word-for-word is
-        replaced by "I covered that earlier: <one-line recap>". CLOSED: agents say nothing."""
+        The same line is never spoken twice in a row. An answer that would repeat an earlier answer word-for-word, to
+        the same question asked again, is replaced by "I covered that earlier: <one-line recap>". B1c item 4: an
+        answer to a NEW question (`question`, the owner's words it answers) is never "covered earlier": it is said as
+        the answer. CLOSED: agents say nothing."""
         if not line.strip() or not self.may_speak(speaker) or self.hushed:
             return None
         if self.hush_pending and THANKS in line:
             self.hush_pending, self.hushed = False, True  # this line is the last until the owner starts again
         key = _key(line)
-        if self.said and _key(self.said[-1][1]) == key:
+        earlier = self.answers.get(key) if answer and len(key) > 30 else None
+        new_question = earlier is not None and self._new_question(earlier, question)
+        if self.said and _key(self.said[-1][1]) == key and not new_question:
             return None
         if answer and len(key) > 30:
-            earlier = self.answers.get(key)
-            if earlier is not None:
+            if earlier is not None and not new_question:
                 line = COVERED.format(recap=earlier[1])
                 if self.said and _key(self.said[-1][1]) == _key(line):
                     line = NOTHING_MORE  # asked again straight after: still an answer, never the same line twice
                     if _key(self.said[-1][1]) == _key(line):
                         return None
-            else:
-                recap = re.split(r"(?<=[.!?])\s", line.strip(), maxsplit=1)[0]
-                self.answers[key] = (speaker, recap.rstrip(".!?") + ".")
+            elif earlier is None:
+                self.answers[key] = (speaker, recap(line), _key(question))
         self.said.append((speaker, line))
         del self.said[:-50]
         return line
 
-    def asked_again(self, line: str) -> str:
-        """F178: a new question to the agent with the floor whose answer is, word for word, the line just said: it is
-        still answered ("I covered that earlier: …"), never silence. (A line delivered twice is not asked again.)"""
+    @staticmethod
+    def _new_question(earlier: tuple[str, str, str], question: str) -> bool:
+        """B1c item 4: is `question` another question than the one the earlier answer was given to?"""
+        return bool(question.strip()) and bool(earlier[2]) and _key(question) != earlier[2]
+
+    def asked_again(self, line: str, question: str = "") -> str:
+        """F178: the same question asked again of the agent with the floor, answered word for word as the line just
+        said: it is still answered ("I covered that earlier: …"), never silence. (A line delivered twice is not asked
+        again.) B1c item 4: a NEW question (`question`) whose answer happens to be the same words is answered with
+        them, never with "covered earlier"."""
         key = _key(line)
         if not (self.said and _key(self.said[-1][1]) == key) or len(key) <= 30:
             return line
         earlier = self.answers.get(key)
+        if earlier is not None and self._new_question(earlier, question):
+            return line
         return COVERED.format(recap=earlier[1]) if earlier is not None else NOTHING_MORE
 
     def snapshot(self) -> dict[str, object]:

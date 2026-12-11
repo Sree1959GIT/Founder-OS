@@ -158,14 +158,30 @@ class Situation(BaseModel):
             "cost_usd": round(self.cost_usd, 4),
         }
 
-    def summary(self) -> str:
-        """The record in a few lines, for the one model call's prompt."""
-        waiting = f"{self.waiting.kind} ({self.waiting.yes_does()})" if self.waiting is not None else "nothing"
-        return (
-            f"Place: {self.place}. Seated: {', '.join(self.seats) or 'nobody'}. Floor: {self.floor}. "
-            f"Meeting: {self.meeting}{f' ({self.agenda})' if self.agenda else ''}. Topic: {self.topic or '-'}. "
-            f"Waiting for: {waiting}."
+    def summary(self, lines: int = 6) -> str:
+        """B1c item 2: the record in a few lines, for the one model call's prompt (so a follow-up to her own question
+        stays on the thread): place, seats, floor, meeting and topic, her open question, the model in use, and the
+        last few lines said."""
+        if self.waiting is None:
+            waiting = "nothing"
+        else:
+            asked = f': "{self.waiting.text}"' if self.waiting.kind == "open" and self.waiting.text else ""
+            waiting = f"{self.waiting.kind}{asked} (a yes {self.waiting.yes_does()})"
+        model = (
+            f"local, {self.model.model or 'the local model'}"
+            if self.model.mode == "local"
+            else f"cloud, {self.model.provider or 'cloud'}{f' {self.model.model}' if self.model.model else ''}"
         )
+        out = [
+            f"Place: {self.place}. Seated: {', '.join(self.seats) or 'nobody'}. Floor: {self.floor}.",
+            f"Meeting: {self.meeting}{f' ({self.agenda})' if self.agenda else ''}. Topic: {self.topic or '-'}.",
+            f"Her open question: {waiting}.",
+            f"Model in use: {model} (what the screen's header shows; a question about it is answered with this).",
+        ]
+        recent = [f"{s.speaker}: {s.text}" for s in self.lines[-lines:]]
+        if recent:
+            out.append("Last lines (newest last):\n" + "\n".join(recent))
+        return "\n".join(out)
 
     def say(self, speaker: str, text: str) -> None:
         if text.strip():

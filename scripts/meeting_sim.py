@@ -91,8 +91,11 @@ FILLER = (
 NEW_RUN = ("Team:", DEEPER, PROPOSAL)
 # Lines the founder's own request brings again (a second hand-over to the same agent): not a loop
 ASKED_AGAIN = ("Sure, I'll hand over to", "Let me look at that", "Okay, let's finish", "Let's go to the boardroom")
+# B1c item 1: her holding line while the model works (no line out after 3 s): not the answer, never a loop
+HOLD = ("One moment.", "Just a moment.", "Bear with me a second.")
 # Lines that acknowledge a turn but are not its answer: the next scripted turn waits for the answer itself (6 Dec).
 ACKS = (
+    *HOLD,
     "Let me look at that",
     "Let me check",
     "Sure, I'll hand over to",
@@ -220,6 +223,7 @@ B1_ANSWERS = {  # B1 (Context & deliberation): the agent's answer to each one-to
     "What worries you most?": "The licence and a year's rent are committed before any revenue comes in.",
     "Who would run the office?": "You would own it at first; a local operations lead would follow in month three.",
     "What comes first?": "First the customer support need, then the office; support can start remote this quarter.",
+    "What are the first steps?": "Name an office lead, then pick the free zone; the visas follow the lease.",
 }
 
 
@@ -561,6 +565,36 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("What comes first?", "prioritiser"),
         Step("Thank you.", "advisor", until="I'm back"),
     ],
+    # --- B1c (founder test 11 Dec ~15:30-16:30 IST on 7d2d230, Local qwen3:8b; his own words) -----------------------
+    # every owner turn gets an answer (a holding line, then the answer or a plain fallback); "Please speak up."; status
+    # questions in more words and a yes to her own question about the model; talk to the agent just seated; a new
+    # question to an agent is answered, not "I covered that earlier"
+    "b1_dubai_speak_up": [
+        Step("Advisor, can we switch over to the local model?", "advisor", until="local"),
+        Step("I want to start the Dubai office.", "advisor", timeout=60),
+        Step("Please speak up.", "advisor", until="I'm here", timeout=30),
+    ],
+    "b1_status_more": [
+        Step("Advisor, can we switch over to the local model?", "advisor", until="local"),
+        Step("Are you on local model now?", "advisor", until="local model"),
+        Step("I asked you, are you on local model now?", "advisor", until="We're on"),
+        Step("Did you switch?", "advisor", until="We're on"),
+        Step("Which model now?", "advisor", until="We're on"),
+        Step("Yeah, you could answer that.", "advisor", timeout=60),
+    ],
+    "b1_seated_agent": [
+        Step("I want to speak to Devil's Advocate", "devils_advocate"),
+        Step("Can I get Prioritiser?", "prioritiser", until="Prioritiser here."),
+        Step("I want to speak to Prioritiser.", None, until="Prioritiser", timeout=60),
+        Step("What comes first?", "prioritiser"),
+        Step("Thank you.", "advisor", until="I'm back"),
+    ],
+    "b1_new_question": [
+        Step("I want to speak to People & Ops", "people_ops"),
+        Step("Who would run the office?", "people_ops"),
+        Step("What are the first steps?", "people_ops"),
+        Step("Thank you.", "advisor", until="I'm back"),
+    ],
     "f141_home_decision": [
         Step("Can I start a Dubai office?", "advisor", until="Is that right?", timeout=30),
         Step(
@@ -587,6 +621,10 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
             "b1_status",
             "b1_second_add",
             "b1_close_no_meeting",
+            "b1_dubai_speak_up",
+            "b1_status_more",
+            "b1_seated_agent",
+            "b1_new_question",
         )
     },
     "f141_home_decision": {
@@ -855,7 +893,7 @@ class Meeting:
             key = " ".join(h.text.lower().split())
             if i and key == " ".join(heard[i - 1].text.lower().split()):
                 out.append(f"twice in a row: {h.text}")
-            elif key in seen and len(key.split()) > 4 and not h.text.startswith(ASKED_AGAIN):
+            elif key in seen and len(key.split()) > 4 and not h.text.startswith((*ASKED_AGAIN, *HOLD)):
                 before = heard[seen[key]]
                 # §11.42: the owner spoke over it, so the line is said again from its start once the turn is answered
                 spoken_over = any(before.at <= t < before.ends for t, _ in self.turns)
@@ -1486,7 +1524,12 @@ def _similar(a: set[str], b: set[str]) -> bool:
     return len(a & b) / min(len(a), len(b)) >= 0.75
 
 
-async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake: bool = False) -> Meeting:
+async def run_meeting(
+    ws_url: str, script: str, number: int, settle: float, fake: bool = False, fake_voice: bool = False
+) -> Meeting:
+    """`fake`: fake models (template wording); `fake_voice`: the backend's fake TTS (60 ms a word, as `--fake` and
+    `--local` start it), so a line is heard at that pace, not at a person's (B1c: the 20 s close reminder fired
+    while the simulator was still "hearing" the close question at 0.35 s a word: owner not answered first)."""
     import websockets  # uvicorn[standard] installs it
 
     m = Meeting(script, number)
@@ -1523,7 +1566,7 @@ async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake
                             text = str(msg["text"])
                             got = m.now()
                             at = got + float(msg.get("starts_in_ms") or 0) / 1000
-                            ends = at + len(text.split()) * (0.06 if fake else SECONDS_PER_WORD)
+                            ends = at + len(text.split()) * (0.06 if fake or fake_voice else SECONDS_PER_WORD)
                             card = msg.get("card") if isinstance(msg.get("card"), dict) else None
                             m.heard.append(Heard(at, msg.get("speaker") or "advisor", text, ends, got, card))
                             if text.startswith("Our objective:") and opened_at is None:
@@ -1553,11 +1596,15 @@ async def run_meeting(ws_url: str, script: str, number: int, settle: float, fake
             async def say(text: str) -> None:
                 await ws.send(json.dumps({"type": "text", "text": text}))
 
-            ok = await wait_step(m, step, mark, settle, say)
+            ok = await wait_step(m, step, mark, settle, say, loose=not fake)
             if step.linger:
                 await asyncio.sleep(step.linger)
             if not ok:
-                m.timeouts.append(f"{step.say!r}: no answer in {step.timeout:.0f} s")
+                got = [h.text for h in m.heard[mark:]]
+                waited = f"no line with {step.until!r}" if step.until else "no answer"
+                m.timeouts.append(
+                    f"{step.say!r}: {waited} in {step.timeout:.0f} s" + (f" (heard {got[-1]!r})" if got else "")
+                )
             after = m.heard[mark:]
             if after:
                 gap = after[0].at - (sent - m.started)
@@ -1589,7 +1636,12 @@ def answers(h: Heard, expect: str) -> bool:
 CLOSE_CHOICE = "finish the point, or stop now?"  # §5: "Close the meeting" said while an agent speaks
 
 
-async def wait_step(m: Meeting, step: Step, mark: int, settle: float, answer: Any = None) -> bool:
+# B1c: a real model rewords these template lines (qwen3:8b: "So the goal is support before March, right?" for "Is
+# that it?"): on a real model any question of hers after the turn is the line the step waits for
+REWORDED = ("Is that it?", "Is that right?", DEEPER, PROPOSAL)
+
+
+async def wait_step(m: Meeting, step: Step, mark: int, settle: float, answer: Any = None, loose: bool = False) -> bool:
     """Until the expected line (or the expected speaker, then `settle` s of quiet), within the step's timeout. Asked
     "Shall I let <agent> finish the point, or stop now?" on the way, the owner says "Stop now" (`answer`)."""
     deadline = time.monotonic() + step.timeout
@@ -1601,10 +1653,18 @@ async def wait_step(m: Meeting, step: Step, mark: int, settle: float, answer: An
             m.turns.append((m.now(), "Stop now"))
             await answer("Stop now")
         if step.until is not None:
-            if any(step.until in h.text for h in after):
+            reworded = (
+                loose
+                and step.until in REWORDED
+                and any(
+                    h.speaker == "advisor" and h.text.rstrip().endswith("?") and not h.text.startswith(ACKS)
+                    for h in after
+                )
+            )
+            if reworded or any(step.until in h.text for h in after):
                 if step.at_once:
                     if step.heard_first:  # fix round 3: the owner speaks once the line is heard, mid-findings
-                        line = next(h for h in after if step.until in h.text)
+                        line = next((h for h in after if step.until in h.text), after[-1])
                         await asyncio.sleep(max(0.0, line.ends - m.now()))
                     await asyncio.sleep(0.2)  # §11.42: the owner speaks while the agenda goes on
                     return True
@@ -1814,7 +1874,9 @@ def main(argv: list[str] | None = None) -> int:
                 number += 1
                 print(f"meeting {number}: {script} …", flush=True)
                 url = f"{ws_url}&session_id=sim{stamp.replace('-', '')}{number}"
-                m = asyncio.run(run_meeting(url, script, number, settle, fake=args.fake))
+                m = asyncio.run(
+                    run_meeting(url, script, number, settle, fake=args.fake, fake_voice=args.fake or args.local)
+                )
                 (out / f"sim-{number}-{script}.md").write_text(transcript(m), encoding="utf-8")
                 meetings.append(m)
         errors: list[str] = []

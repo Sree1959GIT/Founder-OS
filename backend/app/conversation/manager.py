@@ -136,6 +136,12 @@ LOCAL_ASK = re.compile(
     re.I,
 )
 ON_LOCAL = "We're on the local model now."
+# B1c item 1 (design part 7): no owner turn is left in silence. A short holding line when no answer is out after
+# 3 s; a plain line that keeps the thread when the model gives none within the hard limit, or the turn was taken with
+# nothing to say.
+HOLD_LINES = ("One moment.", "Just a moment.", "Bear with me a second.")
+LOST_IT = "Sorry, I lost that. Could you say it once more?"
+NOTHING_OPEN = "Okay. What would you like to look at next?"
 COST_LOCAL = gate.app_line("Okay, I'll finish on the local model.")
 AGENT_TOKENS = (8000, 1200)  # §11.12: what one agent's part of a decision usually takes (input, output tokens)
 
@@ -491,6 +497,13 @@ CONTINUE_WORDS = re.compile(
     r"\b(?:continue|go on|carry on|keep going|finish(?: (?:your|the) (?:point|answer|thought))?)\b", re.I
 )
 CONTINUE_ASK = "Please go on with what you were saying."
+# B1c item 3: a bare request to speak to an agent ("I want to speak to Prioritiser.", "Can I talk to the Prioritiser?")
+BARE_TALK = re.compile(
+    r"^\W*(?:(?:i'?m\s+sorry|sorry|ok(?:ay)?|so|now|and|right|please)[,.!\s]+)*(?:i\s+(?:just\s+)?(?:want|would\s+like|'d\s+"
+    r"like|need)\s+to|can\s+i|could\s+i|may\s+i|let\s+me)\s+(?:talk|speak|have\s+a\s+word)\s+(?:to|with)\s+"
+    r"(?P<who>[^.!?,]+?)(?:\s+(?:please|now|again))?[\s.!?]*$",
+    re.I,
+)
 MEETING_WORDS = re.compile(r"\b(?:meeting|team|agenda|discussion|discussing|advisor|everyone|all of you)\b", re.I)
 NOTHING_YET = "We haven't started on anything yet. What's on your mind?"
 # F146 (9 Dec, §11.39 and M7h-lite item 7 as replaced): only a fall back to the local model is said, once per meeting.
@@ -601,7 +614,10 @@ def app_line(text: str) -> str:
 
 
 def _app_line(text: str) -> str:
-    words = text.lower()
+    words = text.lower().replace("\u2019", "'")
+    if re.search(r"\bspeak\s+up\b|\bcan'?t\s+hear\s+you\b|\bcannot\s+hear\s+you\b", words):
+        # B1c item 1: "Please speak up." after a turn that got no answer: she is there, and says where the sound is
+        return "Sorry, I'm here. If I'm too quiet, the volume is on the bar at the bottom of the screen."
     if re.search(r"\bkeys?\b", words):
         return "API keys are added in Settings, under AI model. I can't change them from here."
     if re.search(r"\b(?:mic|microphone|mute|unmute|volume)\b", words):
@@ -863,8 +879,15 @@ class ConversationManager:
         speech_timeout_s: float | None = None,
         brain: AdvisorBrain | None = None,
         local_understanding_s: float = 20.0,
+        hold_s: float = 3.0,
+        turn_limit_local_s: float = 25.0,
+        turn_limit_cloud_s: float = 10.0,
     ) -> None:
         self.orchestrator = orchestrator
+        # B1c item 1: the turn step's watchdog (a holding line after `hold_s`; the fallback line at the hard limit)
+        self.hold_s = hold_s
+        self.turn_limit_local_s = turn_limit_local_s
+        self.turn_limit_cloud_s = turn_limit_cloud_s
         # F138: how long the local model may take over an owner turn when no cloud model answered (it goes first on
         # the local model, ahead of the agents); the rules read the turn only when no model answers at all.
         self.local_understanding_s = local_understanding_s
@@ -1934,6 +1957,7 @@ class ConversationManager:
             talk=talk,
             layers=layers.prompt_block() if layers is not None else "",
             record=record.prompt_block() if record is not None else "",
+            situation=self.turn_step.refresh(session).summary(),
         )
         if understood is None:
             if not session.limited_said:
@@ -2724,10 +2748,26 @@ class ConversationManager:
         if request is None:
             return None
         agent, question = request
+        bare = BARE_TALK.match(text.strip().replace("\u2019", "'"))
+        same = bare is not None and self.agent_named(bare["who"]) == agent
+        if self.spec11 and agent == session.floor.talking_to and not question and same:
+            # B1c item 3: "I want to speak to Prioritiser." right after "Prioritiser here.": it already has the floor;
+            # one short line gives it to the owner (never silence, never a second hand-over)
+            return self._listening(session, agent)
         if self.spec11 and agent == session.floor.talking_to and not question:
             # F178: "Now I want Devil's Advocate to give me an input on that." while talking to it: it answers the turn
             question = text if not talk_target(text) else CONTINUE_ASK
         return self.talk_to(session.id, agent, question=question)
+
+    def _listening(self, session: Session, agent: str) -> TurnOutcome:
+        """B1c item 3: the owner asks for the agent who already has the floor: one short line, the floor stays with it
+        (never the same line twice in a row)."""
+        name = meet.name_of(agent)
+        line = f"Go ahead, {name}'s listening."
+        if any(said.text == line for said in session.situation.lines[-4:]):
+            line = f"{name} is still with you. Go ahead."
+        outcome = self._reply(session, Classified(kind="answerable_now", by="rules"), line, session.run_id)
+        return outcome.model_copy(update={"talking_to": agent, "seated_already": True})
 
     def _seat_turn(self, session: Session, text: str) -> TurnOutcome | None:
         """§11.15: "Bring the others back" (and its other phrasings) restores the members missing from the table, with
@@ -2907,6 +2947,41 @@ class ConversationManager:
             return True  # the owner names someone else
         found = self._explain_owner(session, said) if not named else None
         return found is not None and found[0] != agent  # F150: "Explain the runway" goes to the agent who owns it
+
+    # --- B1c item 1: no owner turn left in silence (the turn step's watchdog) ---------------------------------------
+    def hold_line(self, session: Session) -> str:
+        """No answer out after 3 s: one short holding line, said at once (a lane event; the voice says it in front of
+        anything waiting). Never the same one as just said."""
+        recent = {said.text for said in session.situation.lines[-6:]}
+        line = next((x for x in HOLD_LINES if x not in recent), HOLD_LINES[0])
+        if not session.quiet:
+            self._emit(session, "narration", text=line, kind="hold")
+            session.situation.say("advisor", line)
+        return line
+
+    def lost_turn(self, session: Session) -> TurnOutcome:
+        """The model gave no answer within the hard limit: a short plain line that keeps the thread (by rule; the
+        floor, her open question and the meeting are left as they were)."""
+        rules = Classified(kind="answerable_now", by="rules")
+        outcome = self._reply(session, rules, self._fallback_line(session, LOST_IT), session.run_id)
+        return self._seated(session, outcome)
+
+    def kept_thread(self, session: Session, text: str, outcome: TurnOutcome) -> TurnOutcome:
+        """The turn was taken with nothing to say (an empty model reply, a "none" action, a rule with no line): a plain
+        yes or okay with nothing open gets "Okay. What would you like to look at next?"; anything else her plain
+        line asking for it once more."""
+        line = NOTHING_OPEN if by_rules(text) == "backchannel" else LOST_IT
+        reply = self._reply(session, Classified(kind="answerable_now", by="rules"), self._fallback_line(session, line),
+                            session.run_id)  # fmt: skip
+        return outcome.model_copy(update={"reply": reply.reply, "kind": reply.kind, "classified_by": "rules"})
+
+    @staticmethod
+    def _fallback_line(session: Session, line: str) -> str:
+        said = {s.text for s in session.situation.lines[-4:]}
+        if line in said:
+            line = {LOST_IT: "Sorry, that got lost on my side. Once more?",
+                    NOTHING_OPEN: "Sure. What shall we look at?"}.get(line, line)  # fmt: skip
+        return line
 
     def begin_turn(self, session_id: str, text: str) -> Rule | None:
         """B1: the voice begins every spoken turn in the turn step: the rule it names (the voice presents the ones that

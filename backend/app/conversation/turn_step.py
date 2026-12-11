@@ -17,10 +17,13 @@ finished, the time box, a silence, a model switch). It is the only writer of the
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+
+from loguru import logger
 
 from app.agents.registry import REGISTRY
 from app.conversation.classifier import by_rules, is_filler, is_noise, plain
@@ -67,9 +70,28 @@ LOCAL_REQUEST = re.compile(
 _NOT_ASKED = re.compile(r"\b(?:don'?t|do\s+not|never|not|no\s+need\s+to|shouldn'?t|why\s+did\s+you)\b", re.I)
 # "Are you on local model now?", "Is it on local or Groq?", "Which model are you using?": answered from the record.
 STATUS_QUESTION = re.compile(
-    r"^(?:(?:so|and|okay|ok|now|advisor|meera|tell\s+me)[,\s]+)*(?:are|is|am|which|what(?:'s|\s+is)?)\b[^.!]*?(?:"
+    r"^(?:(?:so|and|okay|ok|now|advisor|meera|tell\s+me|yeah|yes|again|i\s+asked(?:\s+you)?|i'?m\s+asking(?:\s+you)?|"
+    r"i\s+said|my\s+question\s+(?:is|was))[,:\s]+)*(?:are|is|am|which|what(?:'s|\s+is)?)\b[^.!]*?(?:"
     r"\b(?:on|using|running|with)\s+(?:the\s+)?(?:local|cloud|groq|gemini|ollama|qwen|openai)\b|"
     r"\b(?:local|cloud)\s+(?:model|llm|mode|ai)\b|\b(?:which|what)\s+(?:ai\s+|language\s+)?model\b|\bllm\b)",
+    re.I,
+)
+# B1c item 2: "Did you switch?", "Have you changed over to the local model?", "Which model now?"
+_STATUS_MORE = re.compile(
+    r"^\W*(?:(?:so|and|okay|ok|now|advisor|meera|yeah|i\s+asked(?:\s+you)?|i'?m\s+asking(?:\s+you)?|i\s+said)[,:\s]+)*"
+    r"(?:did|have|has)\s+(?:you|we|it)\s+(?:already\s+|actually\s+)?(?:switch|switched|change|changed|move|moved|go|"
+    r"gone)\b(?:\s+(?:over|across|back))?(?:\s+(?:to|on\s?to)\s+(?:the\s+)?(?:local|cloud|ollama|qwen|groq|gemini)\b"
+    r"[^?.!]*)?\s*[?.!]?\s*$|^\W*(?:so\s+|and\s+)?(?:which|what)\s+(?:ai\s+|language\s+)?model(?:\s+(?:now|then|today|"
+    r"is\s+it|are\s+we\s+on|are\s+you\s+on|is\s+this))?\s*\?",
+    re.I,
+)
+# Her own question about the model in use ("Are you asking if we're on the local model?"): a yes to it is answered
+# from the record (B1c item 2)
+_MODEL_TOPIC = re.compile(r"\b(?:local|cloud)\s+(?:model|llm|mode|ai)\b|\bollama\b|\b(?:which|what)\s+model\b|\bgroq\b|"
+                          r"\bgemini\b|\bswitch(?:ed)?\b", re.I)  # fmt: skip
+_ANSWER_IT = re.compile(
+    r"^\W*(?:yes|yeah|yep|yup|sure|right|correct|exactly|of\s+course|that'?s\s+right|i\s+(?:did|am|was))\b|"
+    r"\banswer\s+(?:that|it|me|the\s+question)\b|\btell\s+me\b|\bthat'?s\s+what\s+i\s+(?:asked|meant|said)\b",
     re.I,
 )
 _STATUS_NOT = re.compile(r"\b(?:business|pricing|revenue|operating|financial|hiring|staffing)\s+model\b", re.I)
@@ -77,7 +99,7 @@ _STATUS_NOT = re.compile(r"\b(?:business|pricing|revenue|operating|financial|hir
 APP_REQUEST = re.compile(
     r"\b(?:api\s+keys?|(?:groq|gemini|openai|cloud)\s+keys?|microphone|mic\b|mute|unmute|volume|settings?\b|the\s+app\b|"
     r"this\s+app\b|(?:turn|switch)\s+(?:the\s+)?voice\s+(?:on|off)|voice\s+(?:settings?|mode)|speak\s+(?:slower|faster|"
-    r"louder|softer)|dark\s+mode|theme)\b",
+    r"louder|softer)|dark\s+mode|theme|speak\s+up|(?:can'?t|cannot)\s+hear\s+you)\b",
     re.I,
 )
 
@@ -98,11 +120,22 @@ def local_request(text: str) -> bool:
 def status_question(text: str) -> bool:
     said = text.strip().replace("\u2019", "'")
     which = re.match(r"^\W*(?:which|what)\s+(?:ai\s+|language\s+)?model\s+(?:are|is|am|do)\b", said, re.I)
+    if _STATUS_MORE.search(said) and not _STATUS_NOT.search(said):
+        return True
     return (
         (bool(which) or bool(STATUS_QUESTION.search(said)))
         and not _STATUS_NOT.search(said)
         and ("?" in said or bool(re.match(r"^\W*(?:are|is|am|which)\b", said, re.I)))
     )
+
+
+def status_follow_up(asked: Any, text: str) -> bool:
+    """B1c item 2: a yes to her own question about the model in use ("Are you asking if we're on the local model?"
+    -> "Yeah, you could answer that."): answered from the record, never with a new question."""
+    if asked is None or asked.kind != "open" or not _MODEL_TOPIC.search(asked.text or ""):
+        return False
+    said = text.strip().replace("\u2019", "'")
+    return bool(_ANSWER_IT.search(said)) and not _NOT_ASKED.search(said) and "?" not in said
 
 
 def app_request(text: str) -> bool:
@@ -262,7 +295,7 @@ class TurnStep:
             return Rule("meet_team", "rest")
         if MEET_TEAM.match(words):
             return Rule("meet_team")
-        if m.spec11 and status_question(said):
+        if m.spec11 and (status_question(said) or status_follow_up(session.asked, said)):
             return Rule("status")
         if m.spec11 and local_request(said):
             return Rule("local")
@@ -369,11 +402,76 @@ class TurnStep:
         rule = begun[1] if begun is not None and begun[0] == text else self.begin(session, text)
         if begun is not None and begun[0] != text:
             session.begun = (text, rule, begun[2])
-        outcome = await self._take(session, rule, text, spoken)
+        outcome = await self._watched(session, rule, text, spoken)
+        if rule is None and self.silent(session, text, outcome):
+            # B1c item 1: every owner turn gets an answer ("Yes." after the switch line got nothing on --local)
+            logger.info("Owner turn {!r} was taken with nothing to say: she keeps the thread", text)
+            outcome = self.manager.kept_thread(session, text, outcome)
         sit = self.end(session)
         if outcome.reply:
             sit.say(outcome.talking_to if outcome.talking_to not in (None, "advisor") else "advisor", outcome.reply)
         return outcome.model_copy(update={"seats": list(sit.seats), "situation": self.brief(sit)})
+
+    async def _watched(self, session: Session, rule: Rule | None, text: str, spoken: bool) -> TurnOutcome:
+        """B1c item 1 (design part 7): the turn's watchdog. No answer after `hold_s` (3 s): one short holding line
+        ("One moment."), sent as a lane event the voice says at once. No answer within the hard limit (25 s on the
+        local model, 10 s on a cloud one; read again as the turn goes, a turn that falls back to local gets local's):
+        the turn is given up and she says a short plain line that keeps the thread. Never silence.
+
+        The turn itself runs at once in the caller's task (turns keep their order: a second turn never begins before
+        the first has started); the watchdog runs beside it and cancels it at the hard limit."""
+        me = asyncio.current_task()
+        fired: list[bool] = []
+        watch = asyncio.ensure_future(self._watch(session, text, me, fired))
+        try:
+            return await self._take(session, rule, text, spoken)
+        except asyncio.CancelledError:
+            if not fired or me is None:
+                raise  # cancelled from outside (the session closing): not the watchdog's
+            me.uncancel()
+            session.situation.last_rule = "timeout"
+            return self.manager.lost_turn(session)
+        finally:
+            watch.cancel()
+
+    async def _watch(self, session: Session, text: str, turn: asyncio.Task[Any] | None, fired: list[bool]) -> None:
+        m = self.manager
+        loop = asyncio.get_running_loop()
+        start, held = loop.time(), False
+        while True:
+            limit = self.limit(session)
+            until = start + (limit if held or m.hold_s >= limit else m.hold_s)
+            await asyncio.sleep(max(0.0, min(until - loop.time(), 0.5)))
+            now = loop.time()
+            if not held and now - start >= m.hold_s:
+                held = True
+                m.hold_line(session)
+            if now - start >= self.limit(session) and turn is not None:
+                logger.warning("Owner turn {!r} gave no answer in {:.0f} s: the fallback line", text, now - start)
+                fired.append(True)
+                turn.cancel()
+                return
+
+    def limit(self, session: Session) -> float:
+        """The hard limit for an owner turn: the local model's when the record (or her understanding call) is on
+        local, else the cloud's."""
+        m = self.manager
+        local = session.situation.model.mode == "local" or not m._cloud_for_understanding()
+        return m.turn_limit_local_s if local else m.turn_limit_cloud_s
+
+    def silent(self, session: Session, text: str, outcome: TurnOutcome) -> bool:
+        """B1c item 1: a model turn was taken but nothing will be said for it: no reply, no run, no agent given the
+        floor, no meeting whose agenda speaks next. (A listening noise, "mm", is not a turn to answer; a rule's own
+        silence, such as Close pressed again while she waits, is the rule's.)"""
+        if outcome.reply.strip() or outcome.started_run or outcome.opening or outcome.go_to or outcome.meeting:
+            return False
+        if outcome.amendment_id or outcome.answered or outcome.kind == "stop" or outcome.spoken:
+            return False
+        if outcome.talking_to not in (None, "advisor") or is_noise(text) or not plain(text):
+            return False
+        floor = session.floor
+        # the agenda or the team speaks next
+        return not (floor.in_meeting or floor.state.value == "closing" or self.manager._running(session) is not None)
 
     async def _take(self, session: Session, rule: Rule | None, text: str, spoken: bool) -> TurnOutcome:
         """B1b: the step dispatches every rule itself (`ConversationManager.rule_turn`, no model); a rule that does not

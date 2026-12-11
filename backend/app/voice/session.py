@@ -304,6 +304,7 @@ class _Say:
     kind: str = ""  # the agenda line's kind (report, challenge, reply…), for the meeting record (§11.20)
     words: str = ""  # MEETING_SPEC §12.12: the line as said in the moment (`text` stays the gist the logic reads)
     seats: list[str] | None = None  # B1 (part 8 d): the record's seats, shown on the screen as this line is heard
+    hold: bool = False  # B1c item 1: the turn step's holding line ("One moment."): said while the turn is worked out
 
 
 @dataclass
@@ -511,6 +512,10 @@ class VoiceSession:
 
     def speaking(self) -> bool:
         return self.paused_at is not None or self.clock() < self.speaking_until
+
+    def _owner_speaking(self) -> bool:
+        """The owner is speaking right now (not just being understood)."""
+        return bool(self.endpointer.in_speech or self.ptt_active)
 
     def _update_floor(self) -> None:
         if self.endpointer.in_speech or self.ptt_active or self._hearing > 0:
@@ -1183,11 +1188,16 @@ class VoiceSession:
         """F58: "Memo, or keep it open for later?" once, after a silence; then she waits without a word."""
         await asyncio.sleep(0)
         await self._answers_idle.wait()  # the summary and its question are said first
+        # B1c item 5: the silence is counted from the question HEARD (its audio played out), not from its audio made
+        while self.speaking() or not self._says.empty() or self._current is not None:
+            await asyncio.sleep(0.05)
+        spoke = self._turns_taken
         await asyncio.sleep(self.config.close_remind_s)
         await self._answers_idle.wait()
         asked = self.manager.session(self.session_id).asked
-        if asked is not None and asked.kind == "close_next" and asked.ref == ref:
-            await self._say("conversation", boardroom.CLOSE_REMIND, None, None, keep=True)
+        quiet = spoke == self._turns_taken and not self._turns_running and not self._hearing
+        if quiet and asked is not None and asked.kind == "close_next" and asked.ref == ref:
+            await self._say("conversation", boardroom.CLOSE_REMIND, None, None, keep=True, script=True)
         self._close_remind = None
 
     async def _ask_finish_or_move(self) -> None:
@@ -1717,6 +1727,10 @@ class VoiceSession:
         floor = self.manager.session(self.session_id).floor
         if item.text.startswith(TO_BOARDROOM) and item.speaker == HOST:
             return self._in_the_room()
+        if item.text == boardroom.CLOSE_REMIND:
+            # B1c item 5: the owner answered "memo, or keep it open?" (or is answering it): never asked again
+            asked = self.manager.session(self.session_id).asked
+            return asked is None or asked.kind != "close_next" or bool(self._turns_running or self._hearing)
         closing = floor.state.value in ("closing", "closed")
         if closing and item.kind in AGENDA_KINDS:
             return True
@@ -2093,7 +2107,8 @@ class VoiceSession:
             # says what it would need.
             lead = [self.manager.own_answer(self.session_id, run.solo, run.message)]
         if self.config.spec11 and run.solo and not table and lead and turn is not None:
-            lead[0] = self.manager.session(self.session_id).floor.asked_again(lead[0])  # F178: never silence
+            # F178: never silence; B1c item 4: "covered earlier" only for the same question asked again
+            lead[0] = self.manager.session(self.session_id).floor.asked_again(lead[0], str(run.message or ""))
         for line in lead:
             if line != said_early:
                 await self._say("answer", line, run_id, turn, speaker=voice_of)
@@ -2176,6 +2191,7 @@ class VoiceSession:
         card: dict[str, Any] | None = None,
         kind: str = "",
         seats: list[str] | None = None,
+        hold: bool = False,
     ) -> None:
         if self.config.spec11:
             # §11.31 (F106): speech, never read-out text: no lists, headings, markdown, source tags or internal notes.
@@ -2228,6 +2244,7 @@ class VoiceSession:
             card,
             kind,
             seats=seats,
+            hold=hold,
         )
         new = [item]
         if self.config.spec11 and not self._model_noticed and lane == "conversation" and speaker == HOST and not intro:
@@ -2249,9 +2266,10 @@ class VoiceSession:
     async def _speaker(self) -> None:
         while not self._closed:
             item = await self._says.get()
-            if not self._floor.is_set():
-                # Never start a line while the founder is speaking or being understood. It goes back to the head of
-                # the queue, so the reply to what they are saying can still be put in front of it.
+            if not self._floor.is_set() and not (item.hold and not self._owner_speaking()):
+                # Never start a line while the founder is speaking or being understood (B1c: the holding line is
+                # said while the turn is being worked out, never while the owner is still speaking). It goes back to
+                # the head of the queue, so the reply to what they are saying can still be put in front of it.
                 for s in [item, *_drain(self._says)]:
                     self._says.put_nowait(s)
                 if await self._floor_free():
@@ -2283,7 +2301,10 @@ class VoiceSession:
             # re-run summary is said in full.
             run = self.manager.orchestrator.runs.get(item.run_id) if item.run_id else None
             answer = item.lane == "answer" and not item.script and not item.intro and bool(getattr(run, "solo", None))
-            allowed = self.manager.session(self.session_id).floor.guard(item.speaker, item.text, answer=answer)
+            question = str(getattr(run, "message", "") or "") if answer else ""  # B1c item 4: the question answered
+            allowed = self.manager.session(self.session_id).floor.guard(
+                item.speaker, item.text, answer=answer, question=question
+            )
             if allowed is None:
                 continue
             if allowed != item.text:
@@ -2832,6 +2853,13 @@ class VoiceSession:
                 # §11.12: the one cost check-in, said at once (the Continue button sits beside the cost line).
                 text = str(event.data.get("text", ""))
                 await self._say("conversation", text, event.run_id, None, keep=True, first=True, script=True)
+                continue
+            if kind == "hold":
+                # B1c item 1: the turn step has no answer yet after 3 s: one short holding line, at once
+                turn = self.current_turn
+                if turn is not None and turn.id not in self._turn_said and self._turns_running:
+                    await self._say("conversation", str(event.data.get("text", "")), None, turn, keep=True,
+                                    first=True, script=True, hold=True)  # fmt: skip
                 continue
             if kind == "limit":
                 # F132: a model notice follows her answer to the owner, never leads it (its own task: the lane's
