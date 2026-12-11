@@ -167,3 +167,26 @@ def test_a_reply_with_the_same_timestamp_as_the_owner_turn_is_the_reply() -> Non
     meeting.turns = [(0.5, "Good to go"), (10.0, "Back to the Advisor")]
     assert meeting.not_first() == []
     assert m.Meeting("x", 1).now() >= 0.0  # the simulator's own clock is the high-resolution one
+
+
+def test_b1b_card_missing_counts_only_the_findings_round() -> None:
+    """B1b item 7 (founder's --local run, 11 Dec: "card missing" 8): a follow-up answer, a point given and the
+    challenge carry no card by design (F165 is the findings round); only a report with no card is counted."""
+    m = sim()
+    meeting = m.Meeting("b1_status", 1)
+    lines = [
+        ("advisor", "Market Scout, what do we know?", None),
+        ("market_scout", "Rents in Dubai rose about a tenth this year.", None),  # a report with no card: counted
+        ("advisor", "Market Scout, what would change that?", None),
+        ("market_scout", "A cheaper free-zone office would change it.", None),
+        ("advisor", "Prioritiser, you had a point?", None),
+        ("prioritiser", "Hiring comes before the office lease.", None),
+        ("advisor", "Now the challenge. Devil's Advocate?", None),
+        ("devils_advocate", "The demand is not proven yet.", None),
+        ("advisor", "Finance Analyst?", None),
+        ("finance_analyst", "Runway is fourteen months.", {"headline": "Runway: 14 months"}),
+    ]
+    for n, (who, text, card) in enumerate(lines):
+        meeting.heard.append(m.Heard(float(n), who, text, float(n), float(n), card=card))
+    found = meeting.card_missing()
+    assert len(found) == 1 and "market_scout" in found[0] and "Rents" in found[0], found

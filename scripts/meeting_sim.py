@@ -132,6 +132,9 @@ SWITCH_SAID = re.compile(r"\bswitch\w*\b[^.?!]{0,30}\b(?:local|cloud)\s+(?:mode|
 HELD_RESUME_S = 10.0  # F131: a held agenda goes on within this long after the owner's turn was answered
 FULL_ROSTER = 10  # F134: an outcome with no seats shows every advisor at the table
 ARRIVAL = re.compile(r"^[\w&' ]{2,30} here\.$|^Hi\. I'll ")  # "Prioritiser here." (§11.36)
+# B1b item 7: the findings round's own calls ("Market Scout, what do we know?", "Prioritiser?"); a follow-up, a point
+# given ("…, you had a point?"), the challenge and the owner's reply are no presentation and carry no card (F165)
+ROUND_CALL = re.compile(r", what do we know\?$|^(?!Now the challenge)[A-Z][\w&' ]{2,30}\?$")
 SHORT_ANSWER_WORDS = 4  # F128: an agent asked directly answers in a real sentence
 CARD_RUN = 6  # §11.41: a run of 6+ words of a card line spoken word for word
 COSTS_ONLY = "Costs only: no new revenue from this decision is assumed."  # app.agents.decision_frame.COSTS_ONLY
@@ -550,8 +553,11 @@ SCRIPTS: dict[str, list[Step]] = {
     ],
     "b1_close_no_meeting": [
         Step("Close the meeting.", "advisor", until="no meeting open"),
-        Step("I'm sorry. Can I get Prioritiser? I want to speak to Prioritiser.", "prioritiser",
-             until="Prioritiser here."),  # fmt: skip
+        Step(
+            "I'm sorry. Can I get Prioritiser? I want to speak to Prioritiser.",
+            "prioritiser",
+            until="Prioritiser here.",
+        ),
         Step("What comes first?", "prioritiser"),
         Step("Thank you.", "advisor", until="I'm back"),
     ],
@@ -573,9 +579,15 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
     **{
         name: {"LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS})}
         for name in (
-            "b1_thank_you", "b1_seats_after_close", "b1_add_from_boardroom", "b1_absent_agent", "b1_local_natural",
-            "b1_status", "b1_second_add", "b1_close_no_meeting",
-        )  # fmt: skip
+            "b1_thank_you",
+            "b1_seats_after_close",
+            "b1_add_from_boardroom",
+            "b1_absent_agent",
+            "b1_local_natural",
+            "b1_status",
+            "b1_second_add",
+            "b1_close_no_meeting",
+        )
     },
     "f141_home_decision": {
         "LLM_FAKE_INTENT": '{"action": "confirm_intent", "decision": "", "reply": "", "confidence": 0.9}',
@@ -1014,7 +1026,7 @@ class Meeting:
         heard, out = self.said(), []
         for i, h in enumerate(heard):
             silent = NOTHING_LINE.search(h.text) or HELLO_LINE.match(h.text)
-            if self._called(heard, i) and not h.card and not silent:
+            if self._called(heard, i) and ROUND_CALL.search(heard[i - 1].text) and not h.card and not silent:
                 out.append(f"{h.at:.1f} s: {h.speaker} presented with no card: {h.text[:60]!r}")
         return out
 
