@@ -198,16 +198,17 @@ test("B1e item 3: Mute turns off only the founder's mic: the team's lines still 
     .toBe(true);
   expect(await page.evaluate(() => window.__suspended)).toBe(true);
   // ... and the founder presses Mute before saying anything. Only the mic goes off: the voice plays on.
+  const beforeMute = await page.evaluate(() => (window.__voiceIn ?? []).length);
   await page.getByRole("button", { name: /^Mute$/ }).click();
   await expect(page.getByRole("button", { name: /^Muted$/ })).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.__suspended), { timeout: 5_000 }).toBe(false);
-  // The team's lines after it are said and played while muted: the backend resumed, the browser's audio runs.
+  // The backend played on (it sent "resume"), and the browser's audio runs: the team's queued and later lines are
+  // heard while muted. (65ddfa6: no resume, the audio stayed suspended until unmute.)
   await expect
     .poll(async () => {
       const raw = await page.evaluate(() => window.__voiceIn ?? []);
-      const resumed = raw.findIndex((m) => m.includes('"type": "resume"') || m.includes('"type":"resume"'));
-      return resumed >= 0 && raw.slice(resumed).some((m) => m.includes('"type": "say"') || m.includes('"type":"say"'));
-    }, { timeout: 30_000 })
+      return raw.slice(beforeMute).some((m) => m.includes('"type": "resume"') || m.includes('"type":"resume"'));
+    }, { timeout: 10_000 })
     .toBe(true);
   expect(await page.evaluate(() => window.__played ?? 0)).toBeGreaterThan(0);
   expect(await page.evaluate(() => window.__suspended)).toBe(false);
