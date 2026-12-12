@@ -64,6 +64,7 @@ from app.conversation.turn_step import (
     TurnStep,
     complaint_rest,
     count_advisor_call,
+    owner_question,
     separate,
     status_follow_up,
     without_separate,
@@ -137,6 +138,11 @@ NEXT_STEPS = re.compile(
 )
 NOTHING_KEPT = "There's no meeting kept open to continue."  # §11.13
 COST_GO = "Okay, carrying on."  # §11.12
+# B1e item 2: "Continue, please." / "Carry on." / "Go ahead." / "Yes, continue." to "Shall I continue?"
+COST_CONTINUE = re.compile(
+    r"^(?:(?:yes|yeah|yep|ok(?:ay)?|sure|fine|right)[,.!\s]+)*(?:please\s+)?(?:you\s+(?:can|may)\s+)?"
+    r"(?:continue|carry on|go on|go ahead|keep going|proceed|resume)(?:\s+(?:please|then|with it|now))?\b"
+)
 # F176 (fix round 11): "You can change over to the local model", "switch to local", "use the local model".
 LOCAL_ASK = re.compile(
     r"\b(?:(?:change|switch|move|go|swap|shift)\s+(?:it\s+)?(?:over\s+|back\s+)?(?:to|on\s?to)\s+(?:the\s+|a\s+)?local"
@@ -170,6 +176,7 @@ class CostCheck:
         self.go = False  # the owner said continue: no more asking in this meeting
         self.local = False  # the owner said no: the rest runs on the local model
         self.event = asyncio.Event()
+        self.said_usd = 0.0  # B1e: the amount her check-in named
 
 
 CONTINUE_MEETING = re.compile(
@@ -968,6 +975,8 @@ class ConversationManager:
         self.kept_meeting: tuple[str, str, str] | None = None
         # §11.12: the meeting's cost check-in; every cloud call passes its gate first
         self.cost = CostCheck()
+        # B1e item 2: (session, agent, question) asked while the check-in waits
+        self.cost_held: tuple[str, str, str] | None = None
         orchestrator.router.cloud_gate = self._cost_gate
         self.agree_team = agree_team  # M7g-2a: a decision's team is agreed with the founder before it starts
         # MEETING_SPEC §1.2-1.3: "Want a deeper look?" comes first; only on a yes is the team proposed. (Suites that
@@ -1627,6 +1636,10 @@ class ConversationManager:
             return await self._local_rule_turn(session, text, spoken)
         if name == "app":
             return self._app_rule(session, text)
+        if name == "cost":
+            return self.cost_rule(session, text)
+        if name == "cost_wait":
+            return self.cost_wait(session, text)
         if name == "complaint":
             return await self._complaint_rule(session, text, spoken)
         if name == "ack":
@@ -1741,10 +1754,8 @@ class ConversationManager:
         meeting, a one-to-one): the switch is made by rule, with no model call, no re-confirm, no team offer and no
         table topic; the badge, and once per meeting "I'm switching to local mode for now.". The cost check's own
         answer stays its own (`_cost_answered`)."""
-        if session.asked is not None and session.asked.kind == "cost":
-            answered = await self._answer_asked(session, text, spoken)
-            if answered is not None:
-                return answered
+        if self.cost_waiting(session) or (session.asked is not None and session.asked.kind == "cost"):
+            return self.cost_rule(session, text)  # B1e item 2: the gate's waiting call goes on, on the local model
         session.asked = None
         rules = Classified(kind="answerable_now", by="rules")
         if not session.floor.in_meeting:
@@ -2982,6 +2993,15 @@ class ConversationManager:
             if question:
                 return self._held_answer(session, question)
             return self._reply(session, rules, "", session.run_id).model_copy(update={"talking_to": agent})
+        table = session.floor.seats() or []
+        if self.spec11 and question and not paused and not apart and session.floor.in_meeting and agent in table:
+            # B1e item 1: in an open meeting a seated agent named with a question (or with the owner's question
+            # pending) answers it AT THE TABLE: the Advisor chairs and gives the floor without a hand-over line, never
+            # a one-to-one; the meeting stays open around it
+            self._drop_previous(session, running, agent)
+            session.floor.talk_to(agent, handed=True)
+            answered = self._held_answer(session, question)
+            return answered.model_copy(update={"talking_to": agent, "reply": "", "kind": "answerable_now"})
         if paused:
             assert running is not None
             self._drop_proposal(session, running, keep=True)  # F55: the face tapped (or the name said) pauses it
@@ -3622,6 +3642,9 @@ class ConversationManager:
             return False
         self.cost = CostCheck(session.id, session.floor.meeting, 0.0, 0.0, self.orchestrator.router.spent_usd)
         self.cost.asked = True
+        # B1e item 2: the fake (local) model's calls wait at the gate as a cloud call does, until the owner answers
+        self.orchestrator.router.gate_local = True
+        self.cost.said_usd = 0.75
         sign, amount = self._money(0.75)
         session.asked = Asked(kind="cost", ref=session.floor.meeting)
         self._say(session, f"We've used about {sign}{amount} so far. Shall I continue?", kind="cost_check")
@@ -4440,6 +4463,7 @@ class ConversationManager:
         the local model if the owner said no)."""
         self.cost.event.set()
         self.cost = CostCheck()
+        self.orchestrator.router.gate_local = False  # B1e: the simulator's gate on the fake model ends with it
 
     async def _cost_gate(self) -> None:
         """Every cloud call passes here. Past the estimate she asks once ("We've used about ₹30 so far. Shall I
@@ -4457,13 +4481,84 @@ class ConversationManager:
             self._end_cost()  # nobody left to ask: the check-in belonged to a meeting that has ended
             return
         if not cost.asked:
-            cost.asked = True
+            cost.asked, cost.said_usd = True, spent
             sign, amount = self._money(spent)
             session.asked = Asked(kind="cost", ref=cost.run_id)
             self._say(session, f"We've used about {sign}{amount} so far. Shall I continue?", kind="cost_check")
         await cost.event.wait()
         if cost.local:
             raise LLMUnavailable("the owner chose to finish this meeting on the local model")
+
+    def cost_waiting(self, session: Session) -> bool:
+        """B1e item 2: the spend check-in has been asked in this session and a cloud call waits at the gate for the
+        answer (whatever `session.asked` says now: another rule may have replaced her question)."""
+        cost = self.cost
+        return bool(self.spec11 and cost.asked and not cost.event.is_set() and cost.session_id == session.id)
+
+    def cost_answer(self, text: str) -> bool | None:
+        """B1e item 2: the owner's answer to "Shall I continue?" (True: carry on; False: no / finish locally), or
+        None when the words are no answer to it. No side effects (the turn step reads it before any other rule)."""
+        words = plain(text).replace("\u2019", "'")
+        if not words:
+            return None
+        if LOCAL_ASK.search(words):
+            return True  # F176: carry on, on the local model (`_cost_answered` makes the switch)
+        if COST_CONTINUE.match(words):
+            return True
+        return self._yes_no(Asked(kind="cost"), text)
+
+    def cost_rule(self, session: Session, text: str) -> TurnOutcome:
+        """B1e item 2: the answer to the spend check-in, by rule and before any other (a "Continue, please." to an
+        agent holding the floor is this answer, never "continue, <agent>"): the cloud call waiting at the gate goes
+        on (or finishes on the local model)."""
+        asked = session.asked if session.asked is not None and session.asked.kind == "cost" else None
+        asked = asked or Asked(kind="cost", ref=self.cost.run_id or session.floor.meeting)
+        session.asked = None
+        said = text if self.cost_answer(text) is not None else "continue"
+        answered = self._cost_answered(session, asked, said)
+        if answered is None:  # (never: the step only names this rule for an answer)
+            session.asked = asked
+            return self.cost_wait(session)
+        held, self.cost_held = self.cost_held, None
+        if held is not None and held[0] == session.id and session.floor.in_meeting:
+            # the question asked while the check-in waited goes to its agent now, at the table
+            _sid, agent, question = held
+            asked_now = self._talk_to_agent(session, agent, question)
+            return asked_now.model_copy(update={"reply": answered.reply, "kind": "answerable_now"})
+        return answered
+
+    def cost_wait(self, session: Session, text: str = "") -> TurnOutcome:
+        """B1e item 2: any other turn while a cloud call waits at the gate: her question again, in other words when it
+        was the last thing said (never a call that waits for good in silence). A question for an agent is kept: that
+        agent answers it once the owner says to continue."""
+        held = self._cost_question(session, text) if text else None
+        if held is not None:
+            self.cost_held = (session.id, *held)
+        spent = max(self.orchestrator.router.spent_usd - self.cost.start, self.cost.said_usd)
+        sign, amount = self._money(spent)
+        lines = [
+            f"We've used about {sign}{amount} so far, and the team is waiting for your go-ahead. Shall I continue?",
+            f"We've used about {sign}{amount} so far. The team waits for your answer. Shall I continue?",
+        ]
+        recent = [x.text for x in session.situation.lines[-4:]]
+        line = next((x for x in lines if x not in recent), lines[0])
+        session.asked = Asked(kind="cost", ref=self.cost.run_id or session.floor.meeting)
+        return self._reply(session, Classified(kind="confirm", by="rules"), line, session.run_id)
+
+    def _cost_question(self, session: Session, text: str) -> tuple[str, str] | None:
+        """(agent, question) of a question asked while the check-in waits: the agent named ("Devil's Advocate, are you
+        okay …?"), else the one holding the floor. None: no question for an agent."""
+        said = text.strip().replace("\u2019", "'")
+        if not owner_question(said):
+            return None
+        to = addressed(said)
+        question = to[1].strip() if to is not None and to[1].strip() else said
+        request = self.talk_request(without_separate(said))
+        named = [a for a in named_agents(said) if a in REGISTRY and REGISTRY[a].spawnable and addressed_to(said, a)]
+        agent = request[0] if request is not None else named[0] if len(named) == 1 else session.floor.talking_to
+        if not agent or agent == "advisor" or agent not in REGISTRY:
+            return None
+        return agent, question
 
     def _cost_answered(self, session: Session, asked: Asked, text: str) -> TurnOutcome | None:
         words = plain(text)
@@ -4478,6 +4573,7 @@ class ConversationManager:
             return None
         self.cost.go, self.cost.local = yes, not yes or local
         self.cost.event.set()
+        self.orchestrator.router.gate_local = False  # B1e: the simulator's gate on the fake model is answered
         rules = Classified(kind="answerable_now", by="rules")
         if yes and local:
             # F176 (fix round 11): "Continue. You can change over to the local model.": the meeting goes on, on the
@@ -4514,11 +4610,9 @@ class ConversationManager:
         """The highlighted Continue button beside the cost line."""
         session = self.session(session_id)
         asked = session.asked
-        if asked is None or asked.kind != "cost":
+        if (asked is None or asked.kind != "cost") and not self.cost_waiting(session):
             return None
-        session.asked = None
-        answered = self._cost_answered(session, asked, "continue")
-        return self._seated(session, answered) if answered is not None else None
+        return self._seated(session, self.cost_rule(session, "continue"))
 
     # --- follow-ups in context (founder decision D) ----------------------------------------------------------------
     @staticmethod

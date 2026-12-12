@@ -304,6 +304,8 @@ RULES = (
     "status",  # "are you on the local model?": the record's model status (B1b item 3)
     "local",  # switch to local, in any words, anywhere (B1b item 2)
     "app",  # a request about the app itself: never a decision (B1b item 4)
+    "cost",  # the answer to "Shall I continue?" while a cloud call waits at the gate (B1e item 2)
+    "cost_wait",  # any other turn while it waits: her question again (B1e item 2)
     "complaint",  # a complaint, correction or instruction: never a new decision, never a park (B1d item 2)
     "ack",  # a correction about how the app behaves: "Understood." and carry on (B1d item 8)
     "later",  # "talk to you later, not now": "Of course. I'll be here when you're ready." and pause (B1d item 7)
@@ -469,6 +471,10 @@ class TurnStep:
             return Rule("local")
         if m.spec11 and APP_REQUEST.search(said) and m.add_request(said) is None and m.talk_request(said) is None:
             return Rule("app")
+        if m.spec11 and m.cost_waiting(session):
+            # B1e item 2: a cloud call waits at the gate for "Shall I continue?": its answer comes before any other rule
+            # ("Continue, please." to an agent holding the floor is this answer); anything else gets her question again
+            return Rule("cost") if m.cost_answer(said) is not None else Rule("cost_wait")
         if m.spec11 and complaint(said):
             return Rule("complaint")
         if m.spec11 and correction(said):
@@ -525,8 +531,8 @@ class TurnStep:
         if thread.closing_choice is not None:
             again = boardroom.meeting_command(said) == "close"
             return Rule("close_choice", "again" if again else (finish_answer(words) or ""), then=base)
-        if name in ("stop", "close"):
-            return None  # her commands go to their rules (B1d item 6)
+        if name in ("stop", "close", "cost", "cost_wait"):
+            return None  # her commands go to their rules (B1d item 6); so does the spend check-in's answer (B1e)
         if thread.moderating is not None:
             kind = "carry_on" if CARRY_ON.search(words) else "come_back" if COME_BACK.match(words) else ""
             if kind:

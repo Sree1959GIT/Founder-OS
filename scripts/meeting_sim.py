@@ -195,6 +195,12 @@ FLOOR_ASK = re.compile(
     re.I,
 )  # a question that asks for someone (or confirms), not one the agent answers
 CORRECTION_TURN = re.compile(r"\b(?:next time|from now on|in future|make sure (?:i|you))\b", re.I)
+# B1e item 2: a yes to "Shall I continue?" (the spend check-in)
+APPROVE_TURN = re.compile(
+    r"^\W*(?:(?:yes|yeah|yep|ok(?:ay)?|sure)\W+)*(?:please\s+)?(?:continue|carry on|go on|go ahead|keep going)\b"
+    r"|^\W*(?:yes|yeah|yep)\b",
+    re.I,
+)
 RESPOND_TURN = re.compile(r"\brespond\b|\b(?:speak|talk)\s+to\b|\byour\s+(?:take|view|answer)\b|\bgo\s+ahead\b", re.I)
 LOCAL_TURN = re.compile(r"\blocal\s+(?:model|mode)\b|\b(?:switch|change|move|go)\s+(?:over\s+)?to\s+(?:the\s+)?local\b",
                         re.I)  # fmt: skip
@@ -250,6 +256,9 @@ B1_ANSWERS = {  # B1 (Context & deliberation): the agent's answer to each one-to
     "spend that kind of money": "We can, but only just: the office takes about a third of the cash we hold for it.",
     "whether we have money": "Yes, we have the money for the first year; a second year needs revenue from Dubai.",
     "priorities as set by": "I'm not: the office is first on that list, but the demand behind it is still unproven.",
+    # B1e (b1e_room): the founder's turns of 12 Dec
+    "What should be our priority now?": "Prove the demand first: three signed clients before any lease.",
+    "Is the answer ready?": "Yes: I'm fine with the order, as long as the demand check comes before the lease.",
 }
 
 
@@ -642,6 +651,24 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Let's close this meeting.", "advisor", until=CLOSE_ASK, timeout=300),
         Step("I want to talk to you later. Not now.", "advisor", until="I'll be here when you're ready", linger=3.0),
     ],
+    # B1e (founder voice test 12 Dec on 65ddfa6): items 1 and 2 at the table, in the founder's words. The check-in
+    # comes with a call waiting at the gate (the fake model waits there as a cloud call does, `dev_cost_check`).
+    "b1e_room": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("Can I get Prioritiser?", "prioritiser", until="Prioritiser here"),
+        Step("What should be our priority now?", "prioritiser"),
+        Step("Financial Analyst, do you think we can spend that kind of money?", "financial_analyst"),
+        Step(
+            "Devil's Advocate, are you okay with our priorities?",
+            "advisor",
+            until="Shall I continue?",
+            before={"type": "dev_cost_check"},
+        ),
+        Step("Continue, please.", "advisor", until="carrying on"),
+        Step("Is the answer ready?", "devils_advocate"),
+    ],
     "f141_home_decision": [
         Step("Can I start a Dubai office?", "advisor", until="Is that right?", timeout=30),
         Step(
@@ -673,6 +700,7 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
             "b1_seated_agent",
             "b1_new_question",
             "b1d_room",
+            "b1e_room",
         )
     },
     "f141_home_decision": {
@@ -740,7 +768,7 @@ DEFAULT_SCRIPTS = [
     "messy_6dec",
     "floor_6dec_pm",
     *[k for k in SCRIPTS if re.match(r"f1\d\d_", k)],
-    *[k for k in SCRIPTS if k.startswith(("b1_", "b1d_"))],
+    *[k for k in SCRIPTS if k.startswith(("b1_", "b1d_", "b1e_"))],
 ]
 
 
@@ -1333,6 +1361,24 @@ class Meeting:
                     out.append(f"{words!r} ({question!r} pending): {h.text[:60]!r}")
         return out
 
+    def approval_unresumed(self) -> list[str]:
+        """B1e item 2: a yes to "Shall I continue?" lets the meeting go on: "Okay, carrying on." (or the switch to
+        local), and the owner's next turn is answered, never met with silence or the check-in again."""
+        out: list[str] = []
+        heard = self.said()
+        for n, (t, words) in enumerate(self.turns):
+            hers = [h for h in heard if h.got < t and h.speaker == "advisor" and not h.text.startswith(HOLD)]
+            if not hers or not hers[-1].text.endswith("Shall I continue?") or not APPROVE_TURN.search(words):
+                continue
+            if not any("carrying on" in h.text or "local" in h.text.lower() for h in self._replies(n)):
+                out.append(f"{words!r}: the meeting did not go on")
+                continue
+            if n + 1 < len(self.turns):
+                after = [h for h in self._replies(n + 1) if not h.text.startswith(HOLD)]
+                if not after or any(h.text.endswith("Shall I continue?") for h in after):
+                    out.append(f"{self.turns[n + 1][1]!r} after the approval: {'asked again' if after else 'nothing'}")
+        return out
+
     def silent_turns(self) -> list[str]:
         """Item 5: every owner turn gets a reply heard (on a slow model the holding line, then the answer). A turn the
         owner followed within a second (said over the agenda) may be answered after the next one."""
@@ -1882,7 +1928,9 @@ ROUNDB1D = {
     "agent re-introduced with a question pending": "reintroduced",
     "owner turn with no reply": "silent_turns",
 }
-ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10, **ROUND11, **ROUNDB1, **ROUNDB1D}
+# B1e (founder voice test 12 Dec on 65ddfa6, local and cloud): each fails --strict
+ROUNDB1E = {"approval not resumed": "approval_unresumed"}
+ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10, **ROUND11, **ROUNDB1, **ROUNDB1D, **ROUNDB1E}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------
@@ -1983,7 +2031,7 @@ def main(argv: list[str] | None = None) -> int:
         args.script = DEFAULT_SCRIPTS
     if args.script == ["b1"]:
         # B1 of Context & deliberation: the short set the founder runs with --local on his PC (no keys)
-        args.script = [k for k in SCRIPTS if k.startswith(("b1_", "b1d_"))]
+        args.script = [k for k in SCRIPTS if k.startswith(("b1_", "b1d_", "b1e_"))]
     unknown = [s for s in args.script if s not in SCRIPTS]
     if unknown:
         parser.error(f"unknown script(s): {', '.join(unknown)}")

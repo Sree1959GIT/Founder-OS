@@ -1571,8 +1571,8 @@ class VoiceSession:
         playing = [s for _, s in self._playing] + ([self._current] if self._current is not None else [])
         if not any(s.run_id == meeting and s.lane == "answer" for s in [*queued, *playing]):
             return
-        cut = await self._interrupt("tap")
         turn = self.current_turn
+        cut = [s for s in await self._interrupt("tap") if not self._answered_now(s, turn)]
         kept = [s for s in cut if (s.run_id == meeting and s.lane == "answer") or self._earlier(s, turn)]
         self._agenda_held = [*kept, *self._agenda_held]
         self._unask_held(kept)
@@ -1598,6 +1598,13 @@ class VoiceSession:
         return s.kind in AGENDA_KINDS and s.turn is not turn and s.lane == "answer"
 
     @staticmethod
+    def _answered_now(s: _Say, turn: TurnMetric | None) -> bool:
+        """B1e: her own question from an earlier turn ("Shall I continue?"), cut by the owner speaking now: the owner is
+        answering it, so it is never said again after the reply (the agenda's own questions keep their rules)."""
+        said = (s.words or s.text).rstrip()
+        return s.lane == "conversation" and s.speaker == HOST and said.endswith("?") and s.turn is not turn
+
+    @staticmethod
     def _earlier(s: _Say, turn: TurnMetric | None) -> bool:
         """F163 (fix round 9): a line still unheard from an earlier turn (the Advisor's framing, say). It waits with
         the held agenda, so it never comes between a hand-over and that agent's answer."""
@@ -1621,7 +1628,7 @@ class VoiceSession:
         if not any(self._agenda_line(s, turn) for s in unheard):
             return
         del playing
-        cut = await self._interrupt("owner")
+        cut = [s for s in await self._interrupt("owner") if not self._answered_now(s, turn)]
         kept = [s for s in cut if self._held_line(s, turn)]
         self._agenda_held = [*kept, *self._agenda_held]
         self._unask_held(kept)
@@ -1808,7 +1815,8 @@ class VoiceSession:
 
         playing = [s for _, s in self._playing] + ([self._current] if self._current is not None else [])
         if any(other(s) for s in playing):
-            cut = await self._interrupt("hand-over")
+            turn = self.current_turn
+            cut = [s for s in await self._interrupt("hand-over") if not self._answered_now(s, turn)]
             for s in cut:
                 if s.intro and any(s is p for p in playing):
                     continue  # B1b: an introduction line already sent is never said (or sent) a second time
