@@ -327,9 +327,13 @@ export class VoiceClient {
     this.control({ type: "talk_to", agent });
   }
 
+  /** B1e item 3: Mute only turns off the founder's mic. The backend drops the half-heard utterance and plays on, so
+   * the team is never silenced by it; a voice suspended for that utterance plays again here too. */
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (muted && this.holding) this.pttEnd();
+    this.control({ type: "mute", muted });
+    if (muted && this.playCtx?.state === "suspended") void this.playCtx.resume();
   }
 
   setQuiet(quiet: boolean): void {

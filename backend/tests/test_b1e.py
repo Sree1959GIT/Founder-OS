@@ -115,3 +115,40 @@ async def test_item1_the_prioritiser_just_seated_answers_the_next_question(finan
         assert not [t for s, t in says(wire)[mark:] if t.startswith("Prioritiser here")]
     finally:
         await session.close()
+
+
+# --- item 3: Mute only turns off the founder's mic ------------------------------------------------------------------
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["mute", "mode"])
+async def test_item3_mute_mid_utterance_never_leaves_the_voice_paused(finance: Any, how: str) -> None:
+    """12 Dec: muting during the findings silenced the team; unmuting brought her back. A sound had paused her (the
+    start of an utterance while she spoke); Mute stops the frames, so nothing ever ended that utterance and the pause
+    stayed. Now Mute (and a change of mode) drops the half-heard utterance and she plays on."""
+    import numpy as np
+
+    from app.voice.audio import IN_RATE, float_to_pcm16
+    from tests.test_voice import make, stream
+    from tests.test_voice_round2 import AnyVoice
+
+    session, wire, *_ = make(finance, ["What is our churn?"], mode="duplex")
+    session.vad = AnyVoice()
+    await session.start()
+    try:
+        session.speaking_until = session.clock() + 30  # the findings are being said
+        tone = (0.2 * np.sin(np.arange(int(0.3 * IN_RATE)) / 5)).astype(np.float32)  # 300 ms: under a barge-in
+        await stream(session, float_to_pcm16(tone))
+        assert wire.of("pause") and session.paused_at is not None
+        if how == "mute":
+            await session.control({"type": "mute", "muted": True})
+        else:
+            await session.control({"type": "mode", "mode": "ptt"})
+        assert session.paused_at is None and wire.of("resume")  # she plays on
+        assert not wire.of("interrupt")  # nothing she was saying is cut
+        if how == "mute":
+            await stream(session, float_to_pcm16(tone))  # a muted mic is heard by nothing
+            await asyncio.sleep(0.2)
+            assert len(wire.of("pause")) == 1 and not wire.of("transcript")
+            await session.control({"type": "mute", "muted": False})
+            assert not session.muted
+    finally:
+        await session.close()

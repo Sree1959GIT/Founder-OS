@@ -361,6 +361,7 @@ class VoiceSession:
         self.clock = clock
         self.session_id = manager.session(session_id).id
         self.endpointer = Endpointer(self.config.vad_threshold, silence_ms=self.config.end_silence_ms)
+        self.muted = False  # B1e item 3: the owner's mic is off; the voice speaks on
         self.frames = FrameBuffer()
         self.preroll: deque[np.ndarray] = deque(maxlen=max(1, round(PREROLL_MS / FRAME_MS)))
         self.arrivals: deque[float] = deque(maxlen=4096)  # arrival time per frame index (index - offset)
@@ -572,8 +573,12 @@ class VoiceSession:
             self._reset_endpointer()
             self.ptt_active = False
             self.utterance = []
+            if self.paused_at is not None:  # B1e item 3: the utterance that paused her is gone; never left paused
+                await self._resume()
             self._update_floor()
             await self._set_state("listening" if self.config.mode == "duplex" else "idle")
+        elif kind == "mute":
+            await self._mute(bool(message.get("muted")))
         elif kind == "dev_cost_check":
             # Fix round 11 (simulator only, fake models): the meeting's cost check-in comes now ("We've used about …
             # so far. Shall I continue?"), so F176's "Change over to the local model" can be answered.
@@ -657,7 +662,24 @@ class VoiceSession:
                 return
             self._spawn(self._turn(typed, self.clock(), None))
 
+    async def _mute(self, muted: bool) -> None:
+        """B1e item 3: Mute only turns off the owner's mic. The utterance being heard is dropped (no frames will come
+        to end it) and a voice paused for it plays on: the team's lines go on while the owner is muted."""
+        self.muted = muted
+        if not muted:
+            return
+        self._reset_endpointer()
+        self.utterance = []
+        self.preroll.clear()
+        self.ptt_active = False
+        self.interrupted_for_current = False
+        if self.paused_at is not None:
+            await self._resume()
+        self._update_floor()
+
     async def audio(self, data: bytes) -> None:
+        if self.muted:  # B1e item 3: a muted mic is heard by nothing, whatever the client still sends
+            return
         now = self.clock()
         if self.config.mode == "ptt":
             if self.ptt_active:
