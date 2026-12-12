@@ -86,6 +86,7 @@ DONE_CLAIM = re.compile(
     r"straight\s+away|immediately)\b|\bconsider\s+it\s+done\b|\b(?:that's|it's|all)\s+done\s+now\b",
     re.I,
 )
+_SETTING_WORD = re.compile(r"\b(?:keys?|tokens?|settings?|passwords?|mic(?:rophone)?|volume|notifications?)\b", re.I)
 CANT_SETUP = "I can't change that from here. Keys, models and the other settings are changed in Settings."
 CANT_EXTERNAL = "I can't send, book or pay for anything from here; that's done outside FounderOS."
 
@@ -112,6 +113,8 @@ def action_claim(sentence: str) -> str:
     if is_app_line(sentence):
         return ""
     if SETUP_CLAIM.search(sentence):
+        if MODEL_TALK.search(sentence) and not _SETTING_WORD.search(sentence):
+            return ""  # F146: a model's own switch talk goes quietly (the app announces a real switch itself)
         return "setup"
     if EXTERNAL_CLAIM.search(sentence):
         return "external"

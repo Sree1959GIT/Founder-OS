@@ -946,7 +946,7 @@ class ConversationManager:
         # B1c item 1: the turn step's watchdog (a holding line after `hold_s`; the fallback line at the hard limit)
         self.hold_s = hold_s
         # B1e item 4: the holding line is rare: the owner turn (situation.turn) that already had one, per session
-        self._held_turn: dict[str, int] = {}
+        self._hold_turns: dict[str, int] = {}
         self.turn_limit_local_s = turn_limit_local_s
         self.turn_limit_cloud_s = turn_limit_cloud_s
         # F138: how long the local model may take over an owner turn when no cloud model answered (it goes first on
@@ -3230,9 +3230,9 @@ class ConversationManager:
         """B1e item 4 (founder rule, 12 Dec): the holding line is rare: at most once per owner turn, whichever
         watchdog would say it ("One moment.", "Let me look at that…"). True takes this turn's one holding line."""
         turn = session.situation.turn
-        if self._held_turn.get(session.id) == turn:
+        if self._hold_turns.get(session.id) == turn:
             return False
-        self._held_turn[session.id] = turn
+        self._hold_turns[session.id] = turn
         return True
 
     @staticmethod

@@ -294,7 +294,8 @@ def test_item6_the_gate_strips_claims_and_says_where_it_is_done() -> None:
 
     said = gate.line("I'll use the Grok key… Let me do that right away.")
     assert said == gate.CANT_SETUP and "Settings" in said
-    assert gate.line("I've switched to the cloud model for you.") == gate.CANT_SETUP
+    assert gate.line("I've added your Groq key in the settings.") == gate.CANT_SETUP
+    assert gate.line("I've switched to the cloud model for you.") == ""  # F146: switch talk goes quietly
     assert gate.line("I'll email the landlord today.") == gate.CANT_EXTERNAL
     assert gate.line("Rent is high. Let me do that right away.") == "Rent is high."
     for kept in ["I'll look at the numbers. Rent is the biggest cost.", "Let me check the runway first.",
