@@ -1712,6 +1712,8 @@ class VoiceSession:
         model, a run that never answers, a hand-over the owner did not ask for) lets the agenda resume then."""
         await asyncio.sleep(0)
         started = self.clock()
+        given = self.manager.session(self.session_id).floor
+        floor_then = (given.talking_to, given.agent_since)  # B1e: whose floor it was when this turn began to wait
         replied = False
         while self.clock() - started < HELD_WAIT_S:
             if turn.first_audio_ms is not None or self._turn_says(turn):
@@ -1728,6 +1730,12 @@ class VoiceSession:
         floor = self.manager.session(self.session_id).floor
         outcome = self._last_outcome
         hers = outcome is None or outcome.talking_to in (None, "advisor")
+        given_since = floor.talking_to not in (None, "advisor") and (floor.talking_to, floor.agent_since) != floor_then
+        if given_since and hers and not floor.handed:
+            # B1e (Windows CI): another turn (typed, or a face tapped) gave an agent the floor while this one waited:
+            # the owner's choice, never taken back as "a hand-over that gave no answer"; the agenda waits for the quiet
+            self._spawn(self._resume_after_silence(turn))
+            return
         if floor.talking_to not in (None, "advisor") and not floor.handed and replied and not hers:
             # The owner chose to talk with one agent: the agenda waits for "back to the Advisor" (§11.5), or for
             # 8 s of silence after that agent's answer (F135).

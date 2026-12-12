@@ -378,7 +378,8 @@ async def test_item7_an_agent_never_starts_unasked_after_the_floor_went_back_to_
         await say(session, wire, "I want to speak to the Financial Analyst.")
         mark = len(says(wire))
         await spoken(session, "What would three support hires cost us?")
-        await asyncio.sleep(0.2)
+        # his answer is being made (CI: under load the turn came after the tap and went to her as a new decision)
+        await wait_for(lambda: asked_of(manager, FA), 20)
         state.floor.back()  # the owner turned back to the Advisor (a tap on her face) before the answer was ready
         await asyncio.sleep(3.0)
         await settled(wire, session)
@@ -500,5 +501,30 @@ async def test_item7_the_opening_line_begun_is_never_said_again_in_the_room(fina
         assert not session._stale(lead)
         session._leads_begun.add((lead.run_id, lead.text))  # as the speaker records it when the line starts
         assert session._stale(lead) and not session._stale(intro)
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_item7_an_older_voice_turn_never_takes_back_a_floor_given_since(finance: Any) -> None:
+    """Windows CI (`test_b1b` thanks-typed): the voice turn "I agree" was still waiting to resume the agenda when a
+    typed "I want to speak to Devil's Advocate." gave him the floor; ending, that older turn took the floor back to the
+    Advisor ("a hand-over that gave no answer"), so "Thank you." no longer reached him. A floor given since is the
+    owner's choice: the older turn leaves it, and the agenda waits for the quiet."""
+    from app.voice.metrics import TurnMetric
+    from app.voice.session import _Say
+
+    session, _wire, manager, _voices = await at_the_table(finance)
+    try:
+        turn = TurnMetric(session_id=session.session_id, text="I agree")
+        turn.first_audio_ms = 1.0  # her reply to it was heard
+        session.current_turn = turn
+        session._owner_asked = None  # "Would you like to decide…" answered by that turn
+        session._agenda_held = [_Say("answer", "Market Scout?", None, None, 0, kind="call")]
+        waiting = asyncio.ensure_future(session._resume_after(turn))
+        await asyncio.sleep(0.05)
+        await manager.turn(session.session_id, "I want to speak to Devil's Advocate.")  # typed, meanwhile
+        await asyncio.wait_for(waiting, 90)
+        assert manager.session(session.session_id).floor.talking_to == DA
     finally:
         await session.close()
