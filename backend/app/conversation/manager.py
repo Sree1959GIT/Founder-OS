@@ -150,6 +150,9 @@ LOCAL_ASK = re.compile(
     re.I,
 )
 ON_LOCAL = "We're on the local model now."
+# B1e item 5: back to the cloud model, by voice ("switch to the cloud model") or from Settings (Local only / Cloud only)
+ON_CLOUD = "We're on the cloud model now."
+NO_CLOUD = "There's no cloud model I can use. A key is added in Settings, under AI model."
 # B1c item 1 (design part 7): no owner turn is left in silence. A short holding line when no answer is out after
 # 3 s; a plain line that keeps the thread when the model gives none within the hard limit, or the turn was taken with
 # nothing to say.
@@ -610,6 +613,11 @@ CLOSE_NEXT_WORDS = re.compile(
 )
 
 
+def _words(text: str) -> str:
+    """B1e item 8: a question as its words, for "is this the question already being answered?"."""
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
 def here_line(agent: str, still: bool = False) -> str:
     """B1b item 6: a member asked for who is already seated: "People & Ops is here." (and they have the floor); asked
     again while they hold it: "People & Ops is still here." (never the same line twice, which the loop guard drops)."""
@@ -930,13 +938,15 @@ class ConversationManager:
         speech_timeout_s: float | None = None,
         brain: AdvisorBrain | None = None,
         local_understanding_s: float = 20.0,
-        hold_s: float = 3.0,
+        hold_s: float = 6.0,
         turn_limit_local_s: float = 25.0,
         turn_limit_cloud_s: float = 10.0,
     ) -> None:
         self.orchestrator = orchestrator
         # B1c item 1: the turn step's watchdog (a holding line after `hold_s`; the fallback line at the hard limit)
         self.hold_s = hold_s
+        # B1e item 4: the holding line is rare: the owner turn (situation.turn) that already had one, per session
+        self._held_turn: dict[str, int] = {}
         self.turn_limit_local_s = turn_limit_local_s
         self.turn_limit_cloud_s = turn_limit_cloud_s
         # F138: how long the local model may take over an owner turn when no cloud model answered (it goes first on
@@ -1634,6 +1644,8 @@ class ConversationManager:
             return await self._status_turn(session, text, spoken)
         if name == "local":
             return await self._local_rule_turn(session, text, spoken)
+        if name == "cloud":
+            return await self._cloud_rule_turn(session, text)
         if name == "app":
             return self._app_rule(session, text)
         if name == "cost":
@@ -1763,6 +1775,63 @@ class ConversationManager:
         line = self._go_local(session) or ON_LOCAL
         outcome = self._reply(session, rules, line, session.run_id)
         return outcome.model_copy(update={"talking_to": "advisor"}) if session.floor.talking_to else outcome
+
+    async def _cloud_rule_turn(self, session: Session, text: str) -> TurnOutcome:
+        """B1e item 5: "Switch to the cloud model" (Groq heard as Grok, Grokki, growth, draw): the switch back is made
+        by rule, at once, as the Settings choice "Cloud only" makes it; the header follows."""
+        rules = Classified(kind="answerable_now", by="rules")
+        ok, line = self.set_model_mode("cloud")
+        if ok:
+            self._switch_badge(session, self.cloud_label())  # the badge; the header reads the model in use again
+        if self.cost_waiting(session):
+            return self.cost_rule(session, "continue")  # the gate's waiting call goes on, on the cloud model
+        session.asked = None
+        outcome = self._reply(session, rules, gate.app_line(line), session.run_id)
+        return outcome.model_copy(update={"talking_to": "advisor"}) if session.floor.talking_to else outcome
+
+    @property
+    def model_mode(self) -> str:
+        """B1e item 5: the owner's model choice as it is now: "local" (asked for, or no cloud allowed) or "cloud"."""
+        router = self.orchestrator.router
+        return "local" if (router.stay_local or not router.cloud_allowed) else "cloud"
+
+    def cloud_label(self) -> str:
+        """The cloud model the Advisor's calls go to now, for the switch badge ("Groq · openai/gpt-oss-120b")."""
+        router = self.orchestrator.router
+        chain = [p for p in router.chain("cloud", agent_type="advisor") if p.is_cloud]
+        first = chain[0] if chain else router.cloud
+        if first is None:
+            return "the cloud model"
+        label = provider_label(first.name)
+        return f"{label} · {first.model}" if getattr(first, "model", "") else label
+
+    def cloud_possible(self) -> bool:
+        """A cloud model could take calls if the owner chose it (allowed, with a usable key or row)."""
+        router = self.orchestrator.router
+        if not router.cloud_allowed:
+            return False
+        if router.pool is not None:
+            return bool(router.pool.chain() or router.pool.trials())
+        return router.cloud is not None
+
+    def set_model_mode(self, mode: str) -> tuple[bool, str]:
+        """B1e item 5: the owner's choice, applied at once with no restart: "local" keeps every call on the local model
+        until the owner chooses the cloud again; "cloud" clears any switch to local (the owner's, a limit's or the
+        cost check's) when a cloud model can be used. (applied, the line to say)."""
+        router = self.orchestrator.router
+        if mode == "local":
+            router.stay_local = True
+            self.owner_local = True
+            self.local_since = None
+            return True, ON_LOCAL
+        if not self.cloud_possible():
+            return False, NO_CLOUD
+        router.stay_local = False
+        router.local_agents = {}
+        self.owner_local = False
+        self.local_since = None
+        self.cost.local = False
+        return True, ON_CLOUD
 
     def _app_rule(self, session: Session, text: str) -> TurnOutcome:
         """B1b item 4: a request about the app itself (keys, the mic, the voice, settings) is never a decision, a
@@ -2979,10 +3048,21 @@ class ConversationManager:
             return outcome.model_copy(update={"talking_to": "advisor"})
         running = self._running(session)
         paused = self._pending_agreement(running)
+        own_question = question  # the question said in this turn ("" when the owner only gave the floor)
         if self.spec11 and not question and session.begun is not None:
             # B1d item 3: given the floor with the owner's question pending, the agent answers it (never "<Agent> here.
             # Which numbers shall we look at?")
             question = self.turn_step.pending_question(session)
+        coming = self._answer_coming(agent) if self.spec11 and not apart else None
+        if coming is not None and own_question and _words(own_question) != _words(str(coming.message or "")):
+            coming = None  # a new question of the owner's: asked as itself
+        if coming is not None:
+            # B1e item 8: "I want Financial Analyst to respond" while his answer to the owner's question is still being
+            # made: he has the floor and that answer follows (never "Financial Analyst here. Which numbers shall we
+            # look at?" with the question still open; no second run)
+            if session.floor.talking_to != agent:
+                session.floor.talk_to(agent, handed=True)
+            return self._reply(session, rules, "", session.run_id).model_copy(update={"talking_to": agent})
         if self.spec11 and paused and not apart and (session.floor.in_meeting or session.in_boardroom):
             # B1d item 1: naming an agent at the table gives it the floor THERE: it answers at the table, the team
             # proposed stays proposed (never "I'll hold the decision until you're back with me", never a one-to-one)
@@ -3062,6 +3142,14 @@ class ConversationManager:
         self._say(session, meet.talk_opening(agent), kind="talk", speaker=agent)
         return outcome.model_copy(update={"talking_to": agent})
 
+    def _answer_coming(self, agent: str) -> RunContext | None:
+        """B1e item 8: the agent's own answer to an owner's question, still being made (its latest one-to-one run)."""
+        runs = [r for r in self.orchestrator.runs.values() if getattr(r, "solo", None) == agent and r.message]
+        latest = runs[-1] if runs else None
+        if latest is None or latest.task is None or latest.task.done() or getattr(latest, "cancel_requested", False):
+            return None
+        return latest
+
     def _drop_previous(self, session: Session, running: RunContext | None, agent: str) -> None:
         """§11.16: "Never the previous agent." The answer the agent who held the floor is still preparing (a
         one-to-one run, or one beside the team) ends without a word when the owner turns to someone else."""
@@ -3128,13 +3216,24 @@ class ConversationManager:
 
     # --- B1c item 1: no owner turn left in silence (the turn step's watchdog) ---------------------------------------
     def hold_line(self, session: Session) -> str:
-        """No answer out after 3 s: one short holding line, said at once (a lane event; the voice says it in front of
-        anything waiting). Never the same one as just said."""
+        """No answer out after `hold_s` (6 s): one short holding line, said at once (a lane event; the voice says it
+        only into silence, B1e item 4). Never the same one as just said; at most one per owner turn."""
         line = self.hold_text(session)
+        if not self.may_hold(session):
+            return ""
         if not session.quiet:
             self._emit(session, "narration", text=line, kind="hold")
             session.situation.say("advisor", line)
         return line
+
+    def may_hold(self, session: Session) -> bool:
+        """B1e item 4 (founder rule, 12 Dec): the holding line is rare: at most once per owner turn, whichever
+        watchdog would say it ("One moment.", "Let me look at that…"). True takes this turn's one holding line."""
+        turn = session.situation.turn
+        if self._held_turn.get(session.id) == turn:
+            return False
+        self._held_turn[session.id] = turn
+        return True
 
     @staticmethod
     def hold_text(session: Session) -> str:

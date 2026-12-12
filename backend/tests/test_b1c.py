@@ -208,7 +208,7 @@ def test_the_hard_limit_is_local_or_cloud(finance: Any) -> None:
     from app.config import Settings
 
     s = Settings(_env_file=None)
-    assert (s.turn_hold_s, s.turn_limit_local_s, s.turn_limit_cloud_s) == (3.0, 25.0, 10.0)
+    assert (s.turn_hold_s, s.turn_limit_local_s, s.turn_limit_cloud_s) == (6.0, 25.0, 10.0)  # B1e item 4: 6 s
 
 
 # --- 2. the model turn sees the record ------------------------------------------------------------------------------

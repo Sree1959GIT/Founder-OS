@@ -152,3 +152,235 @@ async def test_item3_mute_mid_utterance_never_leaves_the_voice_paused(finance: A
             assert not session.muted
     finally:
         await session.close()
+
+
+# --- item 4: the holding line is rare ---------------------------------------------------------------------------------
+def test_item4_the_holding_line_waits_about_six_seconds() -> None:
+    """12 Dec: "One moment." on almost every turn (cloud first words ~2.9 s against a 3 s trigger). Now ~6 s."""
+    import inspect
+
+    from app.config import Settings
+    from app.conversation.manager import ConversationManager
+
+    assert Settings(_env_file=None).turn_hold_s == 6.0  # type: ignore[call-arg]
+    assert inspect.signature(ConversationManager.__init__).parameters["hold_s"].default == 6.0
+
+
+@pytest.mark.asyncio
+async def test_item4_at_most_one_holding_line_per_turn(finance: Any) -> None:
+    """A slow agent: the turn's watchdog, the agent's watchdog and the acknowledgement each wanted a line ("One
+    moment.", "Let me look at that…"). Now one holding line for the turn, whichever comes first."""
+    from app.conversation.manager import HOLD_LINES
+    from tests.test_b1c import SlowModel, with_model
+    from tests.test_b1d import _agent_hangs, chat
+
+    session, wire, manager, _ = await at_the_table(finance)
+    try:
+        with_model(manager, SlowModel(0.0, chat("Okay.")), hold=0.3, limit=3.0)
+        _agent_hangs(manager)
+        mark = len(says(wire))
+        await turn("voice", session, wire, manager, "Financial Analyst, can we spend that kind of money?")
+        await asyncio.sleep(1.5)
+        holding = [t for _s, t in says(wire)[mark:] if t in HOLD_LINES or t == boardroom.LOOK_AT_THAT]
+        assert len(holding) == 1, says(wire)[mark:]
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_item4_never_a_holding_line_while_a_line_plays(finance: Any) -> None:
+    """Never while an agent speaks or is about to: the watchdog fires while a line is still playing: no line."""
+    from app.conversation.manager import HOLD_LINES
+    from tests.test_b1c import SlowModel, understood, with_model
+
+    session, wire, manager, _ = await at_the_table(finance)
+    try:
+        with_model(manager, SlowModel(1.2, understood("chat", "Dubai rents are high.")), hold=0.3, limit=5.0)
+        mark = len(says(wire))
+        heard_all(session)
+        session.speaking_until = session.clock() + 30  # an agent's line is still being heard
+        task = asyncio.ensure_future(session.control({"type": "text", "text": "What do you think about the rent?"}))
+        await asyncio.sleep(1.0)
+        assert not [t for _s, t in says(wire)[mark:] if t in HOLD_LINES], says(wire)[mark:]
+        await task
+    finally:
+        await session.close()
+
+
+# --- item 5: back to the cloud model, by voice and from Settings, with no restart ------------------------------------
+def test_item5_cloud_requests_in_the_words_the_recogniser_hears() -> None:
+    from app.conversation.turn_step import cloud_request, local_request
+
+    for said in ["Switch to the cloud model.", "Switch to Groq.", "Switch to Grok.", "Switch to Grokki.",
+                 "Switch to growth.", "Switch to the growth model.", "Can we switch to draw?", "Use the Grok key.",
+                 "Go back to the cloud.", "Switch from local to the cloud model."]:  # fmt: skip
+        assert cloud_request(said), said
+    for said in ["What drives growth?", "We need growth in Dubai.", "Don't switch to the cloud.", "Draw the chart.",
+                 "Are you on the cloud model?", "Should we move our data to the cloud?",
+                 "Switch to local."]:  # fmt: skip
+        assert not cloud_request(said), said
+    assert local_request("Switch from the cloud to local.") and not cloud_request("Switch from the cloud to local.")
+
+
+def _cloud_on(manager: Any) -> None:
+    from app.llm.fake import FakeProvider
+
+    router = manager.orchestrator.router
+    router.cloud_allowed = True
+    router.cloud = FakeProvider(name="groq", model="openai/gpt-oss-120b", is_cloud=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["voice", "typed"])
+@pytest.mark.parametrize("words", ["Switch to the cloud model.", "Switch to Grokki."])
+async def test_item5_switch_to_local_then_back_to_the_cloud_by_voice(finance: Any, path: str, words: str) -> None:
+    """12 Dec: "switch to local" stuck; there was no way back to the cloud without a server restart."""
+    from app.conversation.manager import ON_CLOUD
+    from tests.test_b1_turn_step import home
+    from tests.test_b1b import turn_text
+
+    session, wire, manager = await home(finance)
+    try:
+        _cloud_on(manager)
+        router = manager.orchestrator.router
+        await turn_text(path, session, wire, manager, "Switch to local.")
+        assert router.stay_local is True and manager.model_mode == "local"
+        brief, reply = await turn_text(path, session, wire, manager, words)
+        assert brief["rule"] == "cloud" and brief["advisor_calls"] == 0, brief
+        assert reply == ON_CLOUD, reply
+        assert router.stay_local is False and manager.owner_local is False and manager.model_mode == "cloud"
+        assert router.chain("cloud", agent_type="advisor")[0].is_cloud  # the next call goes to the cloud model
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_item5_with_no_cloud_model_she_says_where_a_key_is_added(finance: Any) -> None:
+    from app.conversation.manager import NO_CLOUD
+    from tests.test_b1_turn_step import home
+    from tests.test_b1b import turn_text
+
+    session, wire, manager = await home(finance)
+    try:
+        _brief, reply = await turn_text("typed", session, wire, manager, "Switch to the cloud model.")
+        assert reply == NO_CLOUD and manager.model_mode == "local"
+    finally:
+        await session.close()
+
+
+def test_item5_settings_local_only_or_cloud_only_applies_at_once(settings: Any) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.llm.fake import FakeProvider
+    from app.main import create_app
+
+    app = create_app(settings.model_copy(update={"auto_load_sample_data": False}))
+    with TestClient(app) as client:
+        assert client.put("/api/settings/model-mode", json={"mode": "cloud"}).status_code == 409  # no cloud model
+        router = app.state.conversation.orchestrator.router
+        router.cloud_allowed = True
+        router.cloud = FakeProvider(name="groq", model="openai/gpt-oss-120b", is_cloud=True)
+        body = client.put("/api/settings/model-mode", json={"mode": "local"}).json()
+        assert body["model_mode"] == "local" and router.stay_local is True  # live, no restart
+        assert client.get("/api/settings").json()["model_mode"] == "local"
+        body = client.put("/api/settings/model-mode", json={"mode": "cloud"}).json()
+        assert body["model_mode"] == "cloud" and body["cloud_possible"] is True and router.stay_local is False
+        assert app.state.conversation.model_mode == "cloud"
+
+
+# --- item 6: no claim of an action the app did not do -----------------------------------------------------------------
+def test_item6_the_gate_strips_claims_and_says_where_it_is_done() -> None:
+    from app.conversation import gate
+
+    said = gate.line("I'll use the Grok key… Let me do that right away.")
+    assert said == gate.CANT_SETUP and "Settings" in said
+    assert gate.line("I've switched to the cloud model for you.") == gate.CANT_SETUP
+    assert gate.line("I'll email the landlord today.") == gate.CANT_EXTERNAL
+    assert gate.line("Rent is high. Let me do that right away.") == "Rent is high."
+    for kept in ["I'll look at the numbers. Rent is the biggest cost.", "Let me check the runway first.",
+                 "I'll update the financial model with these numbers.",
+                 "Sure, I'll hand over to the Financial Analyst.", "We're on the cloud model now."]:  # fmt: skip
+        assert gate.line(kept) == kept, kept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["voice", "typed"])
+async def test_item6_a_model_reply_that_claims_an_action_is_never_said(finance: Any, path: str) -> None:
+    from app.conversation import gate
+    from tests.test_b1_turn_step import home
+    from tests.test_b1c import SlowModel, understood, with_model
+
+    session, wire, manager = await home(finance)
+    try:
+        claim = "Sure, I'll update your Groq key settings now. Let me do that right away."
+        with_model(manager, SlowModel(0.0, understood("chat", claim)), hold=5.0, limit=10.0)
+        lines, _outcome = await turn(path, session, wire, manager, "Can you fix that for me?")
+        said = " ".join(t for _s, t in lines)
+        assert "Let me do that" not in said and "I'll update" not in said, lines
+        assert gate.CANT_SETUP in said, lines
+    finally:
+        await session.close()
+
+
+# --- items 7 and 8: the Advisor chairs; agents never re-introduce themselves with a question pending -----------------
+def _agent_slow(manager: Any, delay: float) -> None:
+    orch = manager.orchestrator
+    original = orch._execute
+
+    async def execute(run: Any) -> Any:
+        if getattr(run, "solo", None):
+            await asyncio.sleep(delay)
+        return await original(run)
+
+    orch._execute = execute
+
+
+def test_item8_an_answer_never_reintroduces_the_agent() -> None:
+    from app.conversation import gate
+
+    assert gate.no_self_intro("Mm, good. Financial Analyst here.", "Financial Analyst") == ""
+    assert gate.no_self_intro("Financial Analyst here. We can afford it.", "Financial Analyst") == "We can afford it."
+    assert gate.no_self_intro("This is the Financial Analyst. Rent is high.", "Financial Analyst") == "Rent is high."
+    kept = "The Financial Analyst view: rent is high."
+    assert gate.no_self_intro(kept, "Financial Analyst") == kept
+
+
+@pytest.mark.asyncio
+async def test_item8_asked_again_while_his_answer_is_coming_no_reintroduction(finance: Any) -> None:
+    """12 Dec: "Financial Analyst here. Which numbers shall we look at?" with her question still open. Now: given the
+    floor again while his answer is still being made, he says no opening; the answer follows."""
+    session, wire, manager, _ = await at_the_table(finance)
+    try:
+        _agent_slow(manager, 4.0)
+        mark = len(says(wire))
+        heard_all(session)
+        await spoken(session, "Financial Analyst, do you think we can spend that kind of money?")
+        await asyncio.sleep(0.5)
+        await spoken(session, "I want Financial Analyst to respond.")
+        await wait_for(lambda: any(s == FA for s, _t in says(wire)[mark:]), 20)
+        await settled(wire, session)
+        fa = [t for s, t in says(wire)[mark:] if s == FA]
+        assert not [t for t in fa if t.startswith("Financial Analyst here") or "shall we look at" in t], fa
+        assert len([r for r in manager.orchestrator.runs.values() if getattr(r, "solo", None) == FA]) == 1
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_item7_an_agent_never_starts_unasked_after_the_floor_went_back_to_her(finance: Any) -> None:
+    """Founder rule: the Advisor chairs. The owner thanked the agent and turned back to her while its answer was still
+    being made: the answer is not said over the chair (it is on screen)."""
+    session, wire, manager, _ = await at_the_table(finance)
+    try:
+        _agent_slow(manager, 1.5)
+        state = manager.session(session.session_id)
+        await say(session, wire, "I want to speak to the Financial Analyst.")
+        mark = len(says(wire))
+        await spoken(session, "What would three support hires cost us?")
+        await asyncio.sleep(0.2)
+        state.floor.back()  # the owner turned back to the Advisor (a tap on her face) before the answer was ready
+        await asyncio.sleep(3.0)
+        await settled(wire, session)
+        assert not [t for s, t in says(wire)[mark:] if s == FA and "hold" not in t.lower()], says(wire)[mark:]
+    finally:
+        await session.close()

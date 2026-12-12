@@ -103,6 +103,7 @@ function useSwitchBadge(): string | null {
   useEffect(() => {
     if (!switching) return;
     setNow(Date.now());
+    window.dispatchEvent(new Event("founderos:health")); // B1e item 5: the header names the new model at once
     const left = switching.at + SWITCH_BADGE_MS - Date.now();
     if (left <= 0) return;
     const timer = setTimeout(() => setNow(Date.now()), left);

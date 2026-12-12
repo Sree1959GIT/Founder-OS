@@ -264,6 +264,40 @@ _GET_BARE = re.compile(
 )
 
 
+# B1e item 5: back to the cloud model in any words. The recogniser hears "Groq" as Grok, Grokki, growth or draw:
+# Grok-like words count anywhere a model is named; "growth" and "draw" only with "model"/"key", or ending the sentence.
+_CLOUD_NOUN = r"(?:cloud|groq|grok|grokk?i|grokky|grock|groc)\b(?:\s+(?:model|mode|llm|ai|key|api))?"
+CLOUD_REQUEST = re.compile(
+    r"\b(?:switch|change|chang|move|go|swap|shift|turn|put|run|use|using|try|back)\w*\b"
+    r"(?:\s+\w+){0,4}?\s+(?:to\s+|on\s?to\s+|over\s+to\s+|back\s+to\s+|on\s+|with\s+)?(?:the\s+|a\s+|our\s+|your\s+)?"
+    + _CLOUD_NOUN
+    + r"|\b(?:switch|change|move|go|swap|shift|use)\w*\s+(?:it\s+)?(?:over\s+|back\s+)?(?:to\s+)?(?:the\s+)?"
+    r"(?:growth|draw)(?:\s+(?:model|mode|key)\b|\s*[.!?]*$)",
+    re.I,
+)
+# a business question about the cloud is never a model switch ("Should we move our data to the cloud?")
+_CLOUD_BUSINESS = re.compile(
+    r"\b(?:should|shall)\s+we\b|\b(?:migrat\w*|host\w*)\b|\bour\s+(?:data|servers?|files|systems?|infrastructure|"
+    r"business|company|operations|software|platform|product|app)\b",
+    re.I,
+)
+_TO_MODEL = re.compile(r"\bto\s+(?:the\s+|a\s+|our\s+)?(local|cloud|groq|grok\w*|grock|groc|growth|draw)\b", re.I)
+
+
+def cloud_request(text: str) -> bool:
+    """B1e item 5: "Switch to the cloud model", "Use the Grok key", "Go back to Groq". When local is named too, the
+    model after "to" is the one asked for ("switch from local to cloud")."""
+    said = text.strip().replace("\u2019", "'")
+    if not CLOUD_REQUEST.search(said) or _NOT_ASKED.search(said) or status_question(said):
+        return False
+    if _CLOUD_BUSINESS.search(said):
+        return False
+    if LOCAL_REQUEST.search(said):
+        wanted = _TO_MODEL.findall(said)
+        return bool(wanted) and wanted[-1].lower() != "local"
+    return True
+
+
 def local_request(text: str) -> bool:
     said = text.strip().replace("\u2019", "'")
     return bool(LOCAL_REQUEST.search(said)) and not _NOT_ASKED.search(said) and not status_question(said)
@@ -302,6 +336,7 @@ RULES = (
     "thanks",
     "meet_team",  # "meet the team" / "introduce the rest": the voice introduces them (its presentation)
     "status",  # "are you on the local model?": the record's model status (B1b item 3)
+    "cloud",  # B1e item 5: back to the cloud model, in any words ("Groq" heard as Grok, Grokki, growth, draw)
     "local",  # switch to local, in any words, anywhere (B1b item 2)
     "app",  # a request about the app itself: never a decision (B1b item 4)
     "cost",  # the answer to "Shall I continue?" while a cloud call waits at the gate (B1e item 2)
@@ -467,6 +502,8 @@ class TurnStep:
             return Rule("meet_team")
         if m.spec11 and status_in(said, session.asked):
             return Rule("status")
+        if m.spec11 and cloud_request(said):
+            return Rule("cloud")  # B1e item 5: before local ("switch from local to the cloud model")
         if m.spec11 and local_request(said):
             return Rule("local")
         if m.spec11 and APP_REQUEST.search(said) and m.add_request(said) is None and m.talk_request(said) is None:
