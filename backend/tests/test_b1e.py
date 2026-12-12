@@ -482,3 +482,23 @@ async def test_item1_named_mid_agenda_the_agent_keeps_the_floor_for_a_follow_up(
         assert state.floor.talking_to == DA and not state.floor.handed
     finally:
         await session.close()
+
+
+@pytest.mark.asyncio
+async def test_item7_the_opening_line_begun_is_never_said_again_in_the_room(finance: Any) -> None:
+    """Windows CI simulator (messy_6dec): the owner spoke while "Let me bring in the team on …" was being heard; after
+    "We're in the boardroom now." the introductions resumed and that opening line was said again. Begun once, it is
+    stale on the replay (the introductions themselves continue)."""
+    import dataclasses
+
+    from app.voice.session import BRING_IN, _Say
+
+    session, _wire, _manager, _voices = await at_the_table(finance)
+    try:
+        lead = _Say("conversation", f"{BRING_IN} on opening an office in Dubai.", "run_x", None, 0, intro=True)
+        intro = dataclasses.replace(lead, text="Financial Analyst here.", speaker=FA)
+        assert not session._stale(lead)
+        session._leads_begun.add((lead.run_id, lead.text))  # as the speaker records it when the line starts
+        assert session._stale(lead) and not session._stale(intro)
+    finally:
+        await session.close()

@@ -141,6 +141,7 @@ APPROVAL_ASK = "This needs your approval. Say approve, or hold it."
 SHORT_ANSWER_WORDS = 4  # F128: fewer words than this is not an answer ("OK.")
 QUESTION_WAIT_S = 8.0  # §11.42: after "Do you agree with the findings…?" the room waits this long for the owner
 HELD_WAIT_S = 8.0  # F131: a held agenda resumes after the reply, or this long after an owner turn that produced none
+BRING_IN = "Let me bring in the team"  # the opening line of the introductions (M7g-1)
 # §11.42: the agenda's own lines (kinds of boardroom.Line): an owner turn is answered before the next one of these
 AGENDA_KINDS = frozenset(
     ("open", "call", "report", "follow_up", "follow_answer", "give", "challenge", "reply", "note", "phase", "add",
@@ -432,6 +433,7 @@ class VoiceSession:
         # M7g-2b
         self._challenged: set[str] = set()  # decisions (their topic) that have had their one challenge round
         self._intro_left: list[str] = []  # F47: the agents a skipped introduction did not reach
+        self._leads_begun: set[tuple[str | None, str]] = set()  # B1e: "Let me bring in the team on …" lines begun
         self._intro_run: str | None = None
         self._close_remind: asyncio.Task[Any] | None = None  # F58: the one reminder of the closing question
         # §11.25 (F98, F100): where the owner's screen is. No agent ever speaks on Home: before an introduction or any
@@ -1789,6 +1791,10 @@ class VoiceSession:
         floor = self.manager.session(self.session_id).floor
         if item.text.startswith(TO_BOARDROOM) and item.speaker == HOST:
             return self._in_the_room()
+        if item.intro and item.speaker == HOST and item.text.startswith(BRING_IN):
+            # B1e (Windows CI): the owner spoke while "Let me bring in the team on …" was being heard; the introductions
+            # resume after her reply, but that opening line, already begun, is never said again in the room
+            return (item.run_id, item.text) in self._leads_begun
         if item.text == boardroom.CLOSE_REMIND:
             # B1c item 5: the owner answered "memo, or keep it open?" (or is answering it): never asked again
             asked = self.manager.session(self.session_id).asked
@@ -2476,6 +2482,8 @@ class VoiceSession:
             if not item.intro:  # the introductions are not part of the meeting's talk
                 self.manager.note_said(self.session_id, item.speaker, item.words or item.text, item.run_id, item.kind)
             self._current = item
+            if item.intro and item.speaker == HOST and item.text.startswith(BRING_IN):
+                self._leads_begun.add((item.run_id, item.text))
             try:
                 await self._speak(item, spoken)
             finally:
@@ -2804,7 +2812,7 @@ class VoiceSession:
             return
         profile = self.meeting.profiles.load()
         known = set(profile.introduced)
-        lead = lead or (f"Let me bring in the team on {topic}." if topic else "Let me bring in the team.")
+        lead = lead or (f"{BRING_IN} on {topic}." if topic else f"{BRING_IN}.")
         self._intro_left = []
         # B1b (part 3): the faces are the record's seats: the team being introduced is the record's table, and each
         # face takes its seat with the first line of its own introduction (the screen has no intro seating of its own)
