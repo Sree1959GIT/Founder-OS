@@ -455,3 +455,30 @@ async def test_item1_asked_again_after_his_answer_was_cut_he_recaps_it(finance: 
         assert fa[0].startswith("I covered that earlier: ") and len(fa[0].split()) > 6, fa
     finally:
         await session.close()
+
+
+@pytest.mark.asyncio
+async def test_item1_named_mid_agenda_the_agent_keeps_the_floor_for_a_follow_up(finance: Any) -> None:
+    """Windows CI (B1e): named while the agenda was still being said, the agent answered at the table and the floor
+    went straight back to the Advisor (the agenda resumed at once, as after her own hand-over), so "Thank you." or a
+    follow-up no longer reached the agent. The owner's own choice holds the floor; the agenda waits for the quiet."""
+    import tests.test_meeting_golden as g
+
+    session, wire, manager, _voices = g.golden(finance)
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await g.say(session, g.DUBAI)
+        await g.said_after(wire, 0, lambda t: t.endswith(g.DEEPER), 15)
+        await g.say(session, "Yes")
+        await g.said_after(wire, 0, lambda t: t.endswith("Anyone else, or fewer?"), 15)
+        await g.say(session, "That's fine")
+        await g.said_after(wire, 0, lambda t: t.endswith("what do we know?"), 30)  # the agenda is being said
+        mark = len(says(wire))
+        await g.say(session, "Devil's Advocate, what worries you most?")
+        await wait_for(lambda: any(s == DA for s, _t in says(wire)[mark:]), 20)
+        state = manager.session(session.session_id)
+        await asyncio.sleep(1.0)
+        assert state.floor.talking_to == DA and not state.floor.handed
+    finally:
+        await session.close()

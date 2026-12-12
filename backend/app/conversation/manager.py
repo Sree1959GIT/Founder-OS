@@ -3062,7 +3062,7 @@ class ConversationManager:
             # made: he has the floor and that answer follows (never "Financial Analyst here. Which numbers shall we
             # look at?" with the question still open; no second run)
             if session.floor.talking_to != agent:
-                session.floor.talk_to(agent, handed=True)
+                session.floor.talk_to(agent, handed=session.floor.pending is not None)
             return self._reply(session, rules, "", session.run_id).model_copy(update={"talking_to": agent})
         if self.spec11 and paused and not apart and (session.floor.in_meeting or session.in_boardroom):
             # B1d item 1: naming an agent at the table gives it the floor THERE: it answers at the table, the team
@@ -3080,7 +3080,9 @@ class ConversationManager:
             # pending) answers it AT THE TABLE: the Advisor chairs and gives the floor without a hand-over line, never
             # a one-to-one; the meeting stays open around it
             self._drop_previous(session, running, agent)
-            session.floor.talk_to(agent, handed=True)
+            # the owner's own choice (not her hand-over): the agent keeps the floor for a follow-up and the agenda waits
+            # for the quiet after its answer (F135); "handed" only keeps a proposal waiting from being paused
+            session.floor.talk_to(agent, handed=session.floor.pending is not None)
             answered = self._held_answer(session, question)
             return answered.model_copy(update={"talking_to": agent, "reply": "", "kind": "answerable_now"})
         if paused:
