@@ -148,7 +148,8 @@ describe("G23 (§11.15, F79): seats come from the floor's roster, never from the
     let state = reducer(withSession, { type: "event", event: event(TEAM, 1) });
     expect(state.seats).toEqual(TEAM);
     state = reducer(state, { type: "event", event: event(null, 2) });
-    expect(state.seats).toBeNull();
+    // B1b (item 5, design part 1): no list changes nothing; the record's own list (the room at rest included) is sent
+    expect(state.seats).toEqual(TEAM);
     state = reducer(state, { type: "seats", seats: ["librarian"] });
     expect(state.seats).toEqual(["librarian"]);
     expect(seatsIn({ reply: "" })).toBeUndefined(); // an older message says nothing about the seats

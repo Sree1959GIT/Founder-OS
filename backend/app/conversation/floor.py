@@ -27,6 +27,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Any
 
 HOST = "advisor"
 
@@ -71,6 +72,17 @@ STOP_NOW = re.compile(
 )
 COVERED = "I covered that earlier: {recap}"
 NOTHING_MORE = "Nothing new from me beyond what I said earlier."  # = boardroom.NOTHING_NEW
+NOTHING_EITHER = "Nothing new from me either."  # B1e: right after another agent's NOTHING_MORE
+AGREE = "I agree with the {name}: {recap}"  # B1d: another agent's answer said again by this one
+
+
+def _title(agent: str) -> str:
+    from app.agents.registry import REGISTRY  # here: the registry is not needed to import the floor
+
+    spec = REGISTRY.get(agent)
+    return spec.title if spec is not None else agent.replace("_", " ").title()
+
+
 DRIFT_TURNS = 4  # §6: after about four one-to-one turns off the charter
 ONE_TO_ONE_S = 120.0  # §11.10: a one-to-one of about two minutes while others still have findings to give
 THANKS = "Thank you, everyone."  # §11.11: after this line, total silence until the owner starts something new
@@ -93,6 +105,23 @@ def _key(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
 
 
+def recap(line: str) -> str:
+    """The one-line recap of an answer: its first sentence. B1c item 4: a list's number is no sentence end, so a
+    recap never stops mid-list ("Key person: …. First steps: 1." is "Key person: …."), and a heading left dangling
+    ("First steps:") goes with it."""
+    text = re.sub(r"^\(?\d{1,2}[.)]\s+", "", " ".join(line.split()))
+    found = re.match(r"(.+?[.!?])(?=\s|$)", text)
+    first = found.group(1) if found else text
+    while True:
+        cut = re.sub(r"(?:\s+[A-Z][\w '&-]{0,40}:)?\s*(?:^|\s)\(?\d{1,2}[.)]$", "", first).rstrip(" :;,-")
+        if cut == first or not cut:
+            break
+        first = cut
+    if not first.strip():
+        first = text
+    return first.rstrip(".!?:;, ") + "."
+
+
 @dataclass
 class Pending:
     """A decision whose team is proposed and not yet agreed (only a clear yes agrees it)."""
@@ -105,6 +134,8 @@ class Pending:
 
 @dataclass
 class Floor:
+    # B1b (part 3): the record that holds the team proposed and waiting (`pending`); None: kept here (tests, tools)
+    record: Any = field(default=None, repr=False, compare=False)
     clock: Callable[[], float] = time.monotonic
     state: FloorState = FloorState.ADVISOR
     agent: str | None = None  # AGENT(x): x
@@ -120,7 +151,8 @@ class Floor:
     approved: bool = False  # §9: the one approval of this meeting has been given
     closing_asked: str | None = None  # "finish or stop now?" asked about this speaker
     said: list[tuple[str, str]] = field(default_factory=list)  # (speaker, line) said aloud, newest last
-    answers: dict[str, tuple[str, str]] = field(default_factory=dict)  # answer key -> (speaker, one-line recap)
+    # answer key -> (speaker, one-line recap, the question it answered)
+    answers: dict[str, tuple[str, str, str]] = field(default_factory=dict)
     # §11.5: agents with a raised hand, in the order they raised it; the Advisor gives each the floor in turn
     hands: list[str] = field(default_factory=list)
     # §11.6, §11.13: the agenda waits for the owner's answer before the options ("concur" | "continue"), for this run
@@ -347,40 +379,64 @@ class Floor:
         return None
 
     # ------------------------------------------------------------------------------------------------ no loops
-    def guard(self, speaker: str, line: str, *, answer: bool = False) -> str | None:
+    def guard(self, speaker: str, line: str, *, answer: bool = False, question: str = "") -> str | None:
         """§5 "nothing ever loops": the line to say, or None to say nothing.
 
-        The same line is never spoken twice in a row. An answer that would repeat an earlier answer word-for-word is
-        replaced by "I covered that earlier: <one-line recap>". CLOSED: agents say nothing."""
+        The same line is never spoken twice in a row. An answer that would repeat an earlier answer word-for-word, to
+        the same question asked again, is replaced by "I covered that earlier: <one-line recap>". B1c item 4: an
+        answer to a NEW question (`question`, the owner's words it answers) is never "covered earlier": it is said as
+        the answer. CLOSED: agents say nothing."""
         if not line.strip() or not self.may_speak(speaker) or self.hushed:
             return None
         if self.hush_pending and THANKS in line:
             self.hush_pending, self.hushed = False, True  # this line is the last until the owner starts again
         key = _key(line)
-        if self.said and _key(self.said[-1][1]) == key:
+        earlier = self.answers.get(key) if answer and len(key) > 30 else None
+        # B1c item 4: the same agent answering a new question in the same words (never another agent's line again)
+        new_question = earlier is not None and earlier[0] == speaker and self._new_question(earlier, question)
+        if key == _key(NOTHING_MORE) and self.said and self.said[-1][0] != speaker and _key(self.said[-1][1]) == key:
+            # B1e: another agent's "Nothing new from me…" just said: this agent's own (never dropped as a repeat,
+            # which was silence once no hand-over line stood between them, nor that agent's line word for word)
+            self.said.append((speaker, NOTHING_EITHER))
+            del self.said[:-50]
+            return NOTHING_EITHER
+        if self.said and _key(self.said[-1][1]) == key and not new_question:
             return None
         if answer and len(key) > 30:
-            earlier = self.answers.get(key)
-            if earlier is not None:
+            if earlier is not None and earlier[0] not in (speaker, "advisor") and earlier[1] != NOTHING_MORE:
+                # B1d: another agent's answer in the same words is never "I covered that earlier" (this agent never
+                # said it): it agrees, naming whose answer it was
+                line = AGREE.format(name=_title(earlier[0]), recap=earlier[1])
+                if self.said and _key(self.said[-1][1]) == _key(line):
+                    return None
+            elif earlier is not None and not new_question:
                 line = COVERED.format(recap=earlier[1])
                 if self.said and _key(self.said[-1][1]) == _key(line):
                     line = NOTHING_MORE  # asked again straight after: still an answer, never the same line twice
                     if _key(self.said[-1][1]) == _key(line):
                         return None
-            else:
-                recap = re.split(r"(?<=[.!?])\s", line.strip(), maxsplit=1)[0]
-                self.answers[key] = (speaker, recap.rstrip(".!?") + ".")
+            elif earlier is None:
+                self.answers[key] = (speaker, recap(line), _key(question))
         self.said.append((speaker, line))
         del self.said[:-50]
         return line
 
-    def asked_again(self, line: str) -> str:
-        """F178: a new question to the agent with the floor whose answer is, word for word, the line just said: it is
-        still answered ("I covered that earlier: …"), never silence. (A line delivered twice is not asked again.)"""
+    @staticmethod
+    def _new_question(earlier: tuple[str, str, str], question: str) -> bool:
+        """B1c item 4: is `question` another question than the one the earlier answer was given to?"""
+        return bool(question.strip()) and bool(earlier[2]) and _key(question) != earlier[2]
+
+    def asked_again(self, line: str, question: str = "") -> str:
+        """F178: the same question asked again of the agent with the floor, answered word for word as the line just
+        said: it is still answered ("I covered that earlier: …"), never silence. (A line delivered twice is not asked
+        again.) B1c item 4: a NEW question (`question`) whose answer happens to be the same words is answered with
+        them, never with "covered earlier"."""
         key = _key(line)
         if not (self.said and _key(self.said[-1][1]) == key) or len(key) <= 30:
             return line
         earlier = self.answers.get(key)
+        if earlier is not None and earlier[0] == self.said[-1][0] and self._new_question(earlier, question):
+            return line
         return COVERED.format(recap=earlier[1]) if earlier is not None else NOTHING_MORE
 
     def snapshot(self) -> dict[str, object]:
@@ -398,3 +454,20 @@ class Floor:
             "waiting": self.waiting[1] if self.waiting else None,
             "seats": self.seats(),
         }
+
+
+def _pending_get(self: Floor) -> Pending | None:
+    record = self.__dict__.get("record")
+    return record.pending if record is not None else self.__dict__.get("_pending")
+
+
+def _pending_set(self: Floor, value: Pending | None) -> None:
+    record = self.__dict__.get("record")
+    if record is not None:
+        record.pending = value
+    else:
+        self.__dict__["_pending"] = value
+
+
+# B1b (part 3): the team proposed and waiting for the owner's yes lives in the situation record (`Situation.pending`)
+Floor.pending = property(_pending_get, _pending_set)  # type: ignore[assignment,method-assign]

@@ -31,8 +31,12 @@ export function useHealth(pollMs: number = HEALTH_POLL_MS): HealthState {
 
     void load();
     const timer = window.setInterval(() => void load(), pollMs);
+    // B1e item 5: a change of model in Settings is in the header at once, not at the next poll
+    const now = () => void load();
+    window.addEventListener("founderos:health", now);
     return () => {
       cancelled = true;
+      window.removeEventListener("founderos:health", now);
       window.clearInterval(timer);
       controller.abort();
     };

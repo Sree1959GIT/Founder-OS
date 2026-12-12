@@ -44,7 +44,9 @@ CAVEAT = re.compile(
 _CLAUSE_START = re.compile(r"(?:[,;:\u2013\u2014]\s*|\s+)(?:and|but|so|while|with|though)?\s*$", re.I)
 
 # --- F146 model talk about switching, local mode, providers, keys or limits -------------------------------------------
-_PROVIDERS = r"groq|gemini|openai|open\s?router|anthropic|ollama|qwen|llama|mistral|deepseek|claude"
+_PROVIDERS = (  # B1e item 6: "Groq" as the recogniser hears it too (Grok, Grokki)
+    r"groq|grok|grokk?i|gemini|openai|open\s?router|anthropic|ollama|qwen|llama|mistral|deepseek|claude"
+)
 MODEL_TALK = re.compile(
     r"\b(?:switch|shift|mov|chang|fall|go|going|went|drop|hand)\w*\b[^.!?]{0,40}?"
     r"\b(?:local|cloud|offline|online)\s+(?:mode|model|ai|version|server)s?\b"
@@ -58,6 +60,66 @@ MODEL_TALK = re.compile(
     r"|\brate[\s-]limited\b|\bhit\s+(?:its|the|a|my|our|their)\s+(?:\w+\s+)?limit\b|\bquotas?\b",
     re.I,
 )
+
+# --- B1e item 6: claims of an action the app did not do --------------------------------------------------------------
+# 12 Dec: asked to use the Groq key, she said "I'll use the Grok key… Let me do that right away." Nothing was done. A
+# model never says it has done, or will do, what only the owner can do in Settings (keys, models, the mic, the voice)
+# or what the app cannot do at all (send, email, book, pay …). The sentence goes; one line says what she can't do and
+# where it is done. App code's own lines (registered with `app_line`, and saying what the app really did) pass.
+_SETUP_VERB = (
+    r"use|using|switch|chang|updat|add|sav|set(?:\s+up)?|enabl|disabl|turn\w*\s+(?:on|off)|install|configur|connect|"
+    r"enter|past|appl|activat|restart|reset|plug\w*\s+in|link|swap|replac|remov|delet|rotat"
+)
+_APP_OBJECT = (
+    r"(?:api\s+|access\s+|secret\s+)?keys?|tokens?|settings?|(?:cloud|local|ai|language|groq|grok\w*|gemini)\s+models?|"
+    r"providers?|groq|grok\w*|gemini|openai|passwords?|mic(?:rophone)?|volume|the\s+app|notifications?|integrations?"
+)
+_EXTERNAL_VERB = r"send|email|e-mail|book|pay|transfer|publish|submit|upload|download|forward|invite"
+_I_ACT = (
+    r"\b(?:i(?:'ll|\s+will|'m\s+going\s+to|\s+am\s+going\s+to|'ve|\s+have|'m|\s+am|\s+just|\s+can\s+go\s+ahead\s+and)"
+    r"|let\s+me)\s+(?:go\s+ahead\s+and\s+|now\s+|quickly\s+|just\s+|also\s+)?"
+)
+SETUP_CLAIM = re.compile(rf"{_I_ACT}(?:{_SETUP_VERB})\w*\b[^.!?…]{{0,40}}?\b(?:{_APP_OBJECT})\b", re.I)
+EXTERNAL_CLAIM = re.compile(rf"{_I_ACT}(?:{_EXTERNAL_VERB})(?:ed|ing|s)?\b", re.I)
+DONE_CLAIM = re.compile(
+    r"\blet\s+me\s+do\s+(?:that|it|this)\b|\bi(?:'ll|\s+will)\s+do\s+(?:that|it|this)\s+(?:right\s+away|now|for\s+you|"
+    r"straight\s+away|immediately)\b|\bconsider\s+it\s+done\b|\b(?:that's|it's|all)\s+done\s+now\b",
+    re.I,
+)
+_SETTING_WORD = re.compile(r"\b(?:keys?|tokens?|settings?|passwords?|mic(?:rophone)?|volume|notifications?)\b", re.I)
+CANT_SETUP = "I can't change that from here. Keys, models and the other settings are changed in Settings."
+CANT_EXTERNAL = "I can't send, book or pay for anything from here; that's done outside FounderOS."
+
+
+def no_self_intro(text: str, name: str) -> str:
+    """B1e item 8: an agent's answer never re-introduces it ("Mm, good. Financial Analyst here. …", "This is the
+    Financial Analyst."): its name was said when it sat down. The rest of the line, or "" when nothing is left."""
+    if not name:
+        return text
+    lead = re.compile(
+        rf"^\W*(?:(?:mm+|hmm+|okay|ok|right|good|sure|yes|great|so)\b[,.!\s]*)*(?:this\s+is\s+|it'?s\s+)?(?:the\s+|your\s+)?"
+        rf"{re.escape(name)}(?:\s+here)?\s*(?:[,.!:\u2014\u2013-]+\s*|$)",
+        re.I,
+    )
+    match = lead.match(text)
+    if match is None or not re.search(r"\bhere\b|this\s+is|it'?s\s", match.group(0), re.I):
+        return text
+    out = text[match.end() :].strip()
+    return out[:1].upper() + out[1:] if out else ""
+
+
+def action_claim(sentence: str) -> str:
+    """B1e item 6: the kind of action a sentence claims that the app did not do: "setup", "external", "done" or ""."""
+    if is_app_line(sentence):
+        return ""
+    if SETUP_CLAIM.search(sentence):
+        if MODEL_TALK.search(sentence) and not _SETTING_WORD.search(sentence):
+            return ""  # F146: a model's own switch talk goes quietly (the app announces a real switch itself)
+        return "setup"
+    if EXTERNAL_CLAIM.search(sentence):
+        return "external"
+    return "done" if DONE_CLAIM.search(sentence) else ""
+
 
 # --- F167 offers of what the app cannot do (a web search on request) -------------------------------------------------
 _WEB = (
@@ -246,7 +308,8 @@ def prose(text: str) -> str:
 
 def clean(text: str, *, replying: bool = True, caveat_said: bool = False, model_talk: bool = True) -> str:
     """The text as the owner may hear or see it: prose (F170 tables as sentences, F172 no stray markdown or inline
-    source notes), no citation marks (F159), no model sentence about switching, local mode, providers, keys or limits
+    source notes), no citation marks (F159), no claim of an action the app did not do (B1e item 6: the line saying
+    what she can't do and where instead), no model sentence about switching, local mode, providers, keys or limits
     (F146), the app's caveat at most once and no restatement of it (F120), and no acknowledgement in front when the
     owner has not spoken (`replying=False`, F155)."""
     if not text:
@@ -256,10 +319,15 @@ def clean(text: str, *, replying: bool = True, caveat_said: bool = False, model_
     kept: list[str] = []
     said = caveat_said
     offered_web = False  # F167: a web search came up, so "Let me know if you'd like me to do that" offers it
+    claims: list[str] = []
     for i in range(0, len(parts), 2):
         sentence = parts[i]
         gap = parts[i + 1] if i + 1 < len(parts) else ""
         if not sentence.strip():
+            continue
+        claim = action_claim(sentence)
+        if claim:
+            claims.append(claim)  # B1e item 6: never a claim of an action the app did not do
             continue
         if model_talk and MODEL_TALK.search(sentence) and not is_app_line(sentence):
             continue
@@ -283,6 +351,13 @@ def clean(text: str, *, replying: bool = True, caveat_said: bool = False, model_
                 if not sentence:
                     continue
         kept.append(sentence + gap)
+    if claims:
+        # what she can't do, and where it is done (once): "setup" (and a bare "Let me do that right away") -> Settings
+        cant = CANT_EXTERNAL if "external" in claims and "setup" not in claims else CANT_SETUP
+        if "done" in claims and len(set(claims)) == 1 and kept:
+            cant = ""  # "Let me do that." after a line that did nothing wrong: the claim goes, nothing to explain
+        if cant and _key(cant) not in _key("".join(kept)):
+            kept.append((" " if kept and not kept[-1].endswith((" ", "\n")) else "") + cant)
     out = "".join(kept).strip()
     out = re.sub(r"[ \t]{2,}", " ", out)
     out = re.sub(r"\s+([.,!?;:])", r"\1", out)

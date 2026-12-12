@@ -76,6 +76,9 @@ def build_conversation(
         natural_speech=settings.voice_natural_speech and settings.llm_provider != "fake",
         speech_timeout_s=settings.voice_speech_timeout_s,
         local_understanding_s=settings.understanding_local_timeout_s,
+        hold_s=settings.turn_hold_s,
+        turn_limit_local_s=settings.turn_limit_local_s,
+        turn_limit_cloud_s=settings.turn_limit_cloud_s,
         brain=AdvisorBrain(
             VaultRetriever(vault) if vault is not None else None,
             MeetingMemory(settings.workspace_data_dir() / "meetings"),
@@ -84,6 +87,8 @@ def build_conversation(
     )
     # MEETING_SPEC §11.24: each meeting's transcript and record go to data/<workspace>/meetings/
     manager.meetings_dir = settings.workspace_data_dir() / "meetings"
+    # B1 (design part 1): data/<workspace>/situation.json, and one line per change in situation.log
+    manager.turn_step.log.directory = settings.workspace_data_dir()
     return manager
 
 

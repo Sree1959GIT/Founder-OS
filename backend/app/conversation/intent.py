@@ -306,11 +306,15 @@ class IntentRouter:
         self.calls = 0
 
     async def understand(self, text: str, state: TurnState, *, talk: str = "", layers: str = "",
-                         record: str = "") -> Understood | None:  # fmt: skip
+                         record: str = "", situation: str = "") -> Understood | None:  # fmt: skip
         provider = self.pick()
         if provider is None:
             return None
         parts = [f"## State\n{state.describe()}"]
+        if situation:
+            # B1c item 2: the situation record in short (her open question, the model in use, the last lines), so a
+            # follow-up to her own question is answered on the thread
+            parts.append(f"## Situation record\n{situation}")
         if record:
             parts.append(f"## Meeting record\n{record}")
         if layers:

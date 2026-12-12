@@ -357,9 +357,11 @@ function withRunEvent(run: RunView, event: AgentEvent): RunView {
 
 /** §11.15: the seats a backend message carries; undefined when it says nothing about them (an older backend). */
 export function seatsIn(data: Record<string, unknown>): string[] | null | undefined {
+  // B1b (item 5): the seats are only ever the situation record's list. A message with no list ("seats": null) changes
+  // nothing on the table; it never means "every agent" (that drew all 11 faces for a moment mid-hand-over).
   if (!("seats" in data)) return undefined;
   const seats = data.seats;
-  return Array.isArray(seats) ? seats.map(String) : null;
+  return Array.isArray(seats) ? seats.map(String) : undefined;
 }
 
 /**

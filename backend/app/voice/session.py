@@ -42,11 +42,13 @@ from app.agents.specialists import REGULATORY_NOTE
 from app.agents.verifier import extract_figures
 from app.conversation import gate
 from app.conversation.agree import TO_BOARDROOM, talk_opening
+from app.conversation.agree import name_of as cast_name
 from app.conversation.classifier import by_rules as lane_rules
 from app.conversation.classifier import intent_of, is_filler, is_noise, plain
 from app.conversation.floor import finish_answer, finish_or_stop
 from app.conversation.manager import RESUME as GO_ON
 from app.conversation.manager import ConversationManager, change_reminder
+from app.conversation.turn_step import CARRY_ON, COME_BACK, VOICE_RULES
 from app.profile import Profile
 from app.voice import boardroom
 from app.voice.audio import FRAME_MS, IN_RATE, OUT_RATE, FrameBuffer, float_to_pcm16, pcm16_to_float, rms
@@ -60,10 +62,8 @@ from app.voice.meeting import (
     HAND_UP,
     HUSH,
     HUSHED_NOTE,
-    INTRO_REST,
     JOIN_IN,
     JOIN_WAIT_S,
-    MEET_TEAM,
     MOVE_ON,
     RESUME,
     STOP_WORK,
@@ -95,6 +95,7 @@ FLOOR_WAIT_S = 12  # a room that never goes quiet (a television) must not silenc
 ON_SCREEN = "I've put that on screen."  # before §11.8 only
 SCRIPTED = ("open", "call", "note", "phase", "decide", "options", "follow_up", "give", "concur")
 SILENCE_ASK = "Anything else you'd like to discuss on this?"  # §11.8
+AGENT_STILL = "I'm still working that out. I'll give you my answer as soon as it's ready."  # B1d item 5
 MODEL_LOCAL = gate.app_line("Everything runs locally on our server.")  # §11.1
 GREETING_START = re.compile(r"^(?:good (?:morning|afternoon|evening|day)|welcome|hello|hi)\b", re.I)  # §11.14
 
@@ -106,10 +107,6 @@ def _first_sentence(text: str) -> tuple[str, str]:
 
 
 KEPT_FOR_LATER = "Okay, it stays open for later."
-CARRY_ON = re.compile(
-    r"\b(carry on|keep going|go on|continue|let (?:him|her|them|me) (?:go on|continue|finish))\b", re.I
-)
-COME_BACK = re.compile(r"^(?:yes|yeah|yep|ok(?:ay)?|sure|fine|please|let's|come back|go ahead)\b", re.I)
 PROVIDER_LABELS = {
     "anthropic": "Claude",
     "gemini": "Gemini",
@@ -144,6 +141,7 @@ APPROVAL_ASK = "This needs your approval. Say approve, or hold it."
 SHORT_ANSWER_WORDS = 4  # F128: fewer words than this is not an answer ("OK.")
 QUESTION_WAIT_S = 8.0  # §11.42: after "Do you agree with the findings…?" the room waits this long for the owner
 HELD_WAIT_S = 8.0  # F131: a held agenda resumes after the reply, or this long after an owner turn that produced none
+BRING_IN = "Let me bring in the team"  # the opening line of the introductions (M7g-1)
 # §11.42: the agenda's own lines (kinds of boardroom.Line): an owner turn is answered before the next one of these
 AGENDA_KINDS = frozenset(
     ("open", "call", "report", "follow_up", "follow_answer", "give", "challenge", "reply", "note", "phase", "add",
@@ -185,13 +183,16 @@ STOCK_MAX_MS = 1500.0  # audio shorter than this that reads as a stock phrase is
 STOCK_QUIET_RMS = 0.02  # or audio this quiet (or under half the owner's learnt level)
 
 
-def stock_phrase(text: str, speech_ms: float, level: float, voice_level: float | None = None) -> bool:
+def stock_phrase(
+    text: str, speech_ms: float, level: float, voice_level: float | None = None, *, one_to_one: bool = False
+) -> bool:
     """F164: a transcript that is only a stock phrase ("Thank you.", "Thanks for watching.") from short or quiet
-    audio: Whisper's habit on silence. It is dropped: no row, no turn."""
+    audio: Whisper's habit on silence. It is dropped: no row, no turn. B1 (part 8 a, founder decision 3): in a
+    one-to-one "Thank you." ends it, so a short one at the owner's level is a turn; only quiet audio is dropped."""
     if not STOCK_PHRASE.match(text or ""):
         return False
     quiet = level < STOCK_QUIET_RMS or (voice_level is not None and level < 0.5 * voice_level)
-    return speech_ms < STOCK_MAX_MS or quiet
+    return quiet if one_to_one else speech_ms < STOCK_MAX_MS or quiet
 
 
 _PLAIN_ANSWER = re.compile(r"^(yes|yeah|yep|yup|no|nope|nah|stop|cancel|okay|ok|sure|restart)$", re.I)
@@ -302,6 +303,8 @@ class _Say:
     card: dict[str, Any] | None = None  # §11.18: what the speaker presents (engine figures, source, key points)
     kind: str = ""  # the agenda line's kind (report, challenge, reply…), for the meeting record (§11.20)
     words: str = ""  # MEETING_SPEC §12.12: the line as said in the moment (`text` stays the gist the logic reads)
+    seats: list[str] | None = None  # B1 (part 8 d): the record's seats, shown on the screen as this line is heard
+    hold: bool = False  # B1c item 1: the turn step's holding line ("One moment."): said while the turn is worked out
 
 
 @dataclass
@@ -313,7 +316,31 @@ class _Offers:
     more: list[Segment] = field(default_factory=list)  # what the last summary left on offer, in order
 
 
+class _RecordField:
+    """A voice attribute kept in the session's situation record (B1d item 10)."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __get__(self, obj: Any, owner: Any = None) -> Any:
+        if obj is None:
+            return self
+        return getattr(obj.manager.session(obj.session_id).situation.thread, self.name)
+
+    def __set__(self, obj: Any, value: Any) -> None:
+        setattr(obj.manager.session(obj.session_id).situation.thread, self.name, value)
+
+
 class VoiceSession:
+    # B1d item 10: the state of the four presentation rules lives in the situation record (`Situation.thread`); the
+    # voice reads and writes it there, and the turn step names the rule from it (`TurnStep.voice_rule`).
+    _closing_choice = _RecordField("closing_choice")
+    _close_held = _RecordField("close_held")
+    _finish_or_move = _RecordField("finish_or_move")
+    _concur_unheard = _RecordField("concur_unheard")
+    _agenda_held = _RecordField("agenda_held")
+    _moderating = _RecordField("moderating")
+
     def __init__(
         self,
         manager: ConversationManager,
@@ -336,6 +363,7 @@ class VoiceSession:
         self.clock = clock
         self.session_id = manager.session(session_id).id
         self.endpointer = Endpointer(self.config.vad_threshold, silence_ms=self.config.end_silence_ms)
+        self.muted = False  # B1e item 3: the owner's mic is off; the voice speaks on
         self.frames = FrameBuffer()
         self.preroll: deque[np.ndarray] = deque(maxlen=max(1, round(PREROLL_MS / FRAME_MS)))
         self.arrivals: deque[float] = deque(maxlen=4096)  # arrival time per frame index (index - offset)
@@ -370,6 +398,7 @@ class VoiceSession:
         self._answering = 0
         self._answers_idle = asyncio.Event()
         self._answers_idle.set()
+        self._rule_turns: dict[str, None] = {}  # B1b: the turns a rule took (their lines are never reworded)
         self._owner_spoke = False  # F155: an acknowledgement only once the owner has spoken or tapped
         self._unsure: str | None = None  # words read back to the founder ("Did you say ...?"), awaiting yes or no
         # §12.8: where cloud transcription would come from (None: never offered), and the one offer's state
@@ -404,6 +433,7 @@ class VoiceSession:
         # M7g-2b
         self._challenged: set[str] = set()  # decisions (their topic) that have had their one challenge round
         self._intro_left: list[str] = []  # F47: the agents a skipped introduction did not reach
+        self._leads_begun: set[tuple[str | None, str]] = set()  # B1e: "Let me bring in the team on …" lines begun
         self._intro_run: str | None = None
         self._close_remind: asyncio.Task[Any] | None = None  # F58: the one reminder of the closing question
         # §11.25 (F98, F100): where the owner's screen is. No agent ever speaks on Home: before an introduction or any
@@ -411,21 +441,16 @@ class VoiceSession:
         self._place = ""
         self.place = "home"  # (the manager is told: F174)
         self._go_ok = ""  # F174: the one reply that may still say "Let's go to the boardroom" (G36)
-        self._closing_choice: str | None = None  # §5: "finish the point, or stop now?" asked about this speaker
-        self._close_held: list[_Say] = []  # the lines paused while she asks it
-        self._finish_or_move: list[_Say] | None = None  # F49: the cut summary, while she asks "finish, or move on?"
         self._last_outcome: Any = None  # the lane's outcome of the turn being taken
         # MEETING_SPEC §11
+        self._named = ""  # B1d item 10: the rule the turn step named for the turn being taken
         self._model_noticed = False  # §11.1: the Advisor says which model is in use, once per session
         self._turn_said: set[str] = set()  # turns that have had a line queued for them (§11.1 acknowledgement)
-        self._concur_unheard: str | None = None  # this turn held "Do you agree…?" before it was heard (run)
         self._concur_heard_at: dict[str, float] = {}  # run -> when "Do you agree with the findings…?" is heard
-        self._agenda_held: list[_Say] = []  # §11.5: the agenda paused by the owner's tap, resumed back with her
         self._released: TurnMetric | None = None  # §11.42: the turn whose reply has let the agenda go on
         self._release: asyncio.Task[Any] | None = None
         self._release_turn: TurnMetric | None = None
         self._turns_running = 0  # owner turns still being worked out (their reply may not be queued yet)
-        self._moderating: str | None = None  # §11.10: "Shall we come back to <agent> after?" asked about this agent
         self._silence: asyncio.Task[Any] | None = None  # §11.8: the one "Anything else …?" after an answer
         self._heard_at: list[asyncio.TimerHandle] = []  # §11.4: floor changes due when a line's audio is heard
         # F147 (9 Dec): hands raised by a line that was actually said (not dropped), and the agent whose "add" is not
@@ -456,6 +481,8 @@ class VoiceSession:
 
     async def close(self) -> None:
         self._closed = True
+        with contextlib.suppress(Exception):
+            self.manager.session(self.session_id).shown_seats = None  # B1: no voice, the lane carries the record's
         tasks = list(self._tasks)
         for task in tasks:
             task.cancel()
@@ -489,6 +516,11 @@ class VoiceSession:
             self.place = "boardroom"  # §11.25: the app moves there with this outcome
         if turn:
             message = self._with_seats(message)  # type: ignore[arg-type]
+        if isinstance(message, dict):
+            shown = (message.get("outcome") or {}).get("seats") if turn else message.get("seats")
+            if isinstance(shown, list):
+                # B1 (part 8 d): what the screen shows now; the lane's own events carry the same seats
+                self.manager.session(self.session_id).shown_seats = list(shown)
         try:
             await self.send(message)
         except Exception:  # the socket closed under us: the session ends with it
@@ -501,6 +533,10 @@ class VoiceSession:
 
     def speaking(self) -> bool:
         return self.paused_at is not None or self.clock() < self.speaking_until
+
+    def _owner_speaking(self) -> bool:
+        """The owner is speaking right now (not just being understood)."""
+        return bool(self.endpointer.in_speech or self.ptt_active)
 
     def _update_floor(self) -> None:
         if self.endpointer.in_speech or self.ptt_active or self._hearing > 0:
@@ -540,8 +576,12 @@ class VoiceSession:
             self._reset_endpointer()
             self.ptt_active = False
             self.utterance = []
+            if self.paused_at is not None:  # B1e item 3: the utterance that paused her is gone; never left paused
+                await self._resume()
             self._update_floor()
             await self._set_state("listening" if self.config.mode == "duplex" else "idle")
+        elif kind == "mute":
+            await self._mute(bool(message.get("muted")))
         elif kind == "dev_cost_check":
             # Fix round 11 (simulator only, fake models): the meeting's cost check-in comes now ("We've used about …
             # so far. Shall I continue?"), so F176's "Change over to the local model" can be answered.
@@ -625,7 +665,24 @@ class VoiceSession:
                 return
             self._spawn(self._turn(typed, self.clock(), None))
 
+    async def _mute(self, muted: bool) -> None:
+        """B1e item 3: Mute only turns off the owner's mic. The utterance being heard is dropped (no frames will come
+        to end it) and a voice paused for it plays on: the team's lines go on while the owner is muted."""
+        self.muted = muted
+        if not muted:
+            return
+        self._reset_endpointer()
+        self.utterance = []
+        self.preroll.clear()
+        self.ptt_active = False
+        self.interrupted_for_current = False
+        if self.paused_at is not None:
+            await self._resume()
+        self._update_floor()
+
     async def audio(self, data: bytes) -> None:
+        if self.muted:  # B1e item 3: a muted mic is heard by nothing, whatever the client still sends
+            return
         now = self.clock()
         if self.config.mode == "ptt":
             if self.ptt_active:
@@ -864,7 +921,8 @@ class VoiceSession:
                 "confidence": heard.confidence,
             }
         )
-        if stock_phrase(heard.text, speech_ms, rms(samples), self._voice_level):
+        one_to_one = self.manager.session(self.session_id).floor.talking_to is not None
+        if stock_phrase(heard.text, speech_ms, rms(samples), self._voice_level, one_to_one=one_to_one):
             # F164 (fix round 9): "Thank you." made out of silence or a breath is never a turn. F160: what she was
             # saying goes on, and listening starts again.
             logger.info("Voice: dropped a stock-phrase transcript {!r} ({:.0f} ms)", heard.text, speech_ms)
@@ -1065,7 +1123,11 @@ class VoiceSession:
             await self._say("conversation", self.manager.RECOVERY, None, self.current_turn, keep=True, first=True)
         finally:
             self._turns_running -= 1
-            if self.config.spec11 and self._agenda_held and self.current_turn is not None:
+            # B1: the record as this turn left it (the screen and the simulator read who is seated and has the floor)
+            with contextlib.suppress(Exception):
+                await self._emit({"type": "situation", "situation": self.manager.end_turn(self.session_id)})
+            paused = self.manager.session(self.session_id).paused  # B1d item 7: "talk to you later": no agenda
+            if self.config.spec11 and self._agenda_held and self.current_turn is not None and not paused:
                 self._spawn(self._resume_after(self.current_turn))
             if self._joined is not None and self._last_outcome is not None and self._last_outcome.meeting:
                 # The meeting just closed: the cut summary is over too (no resume, no "finish or move on?").
@@ -1169,11 +1231,16 @@ class VoiceSession:
         """F58: "Memo, or keep it open for later?" once, after a silence; then she waits without a word."""
         await asyncio.sleep(0)
         await self._answers_idle.wait()  # the summary and its question are said first
+        # B1c item 5: the silence is counted from the question HEARD (its audio played out), not from its audio made
+        while self.speaking() or not self._says.empty() or self._current is not None:
+            await asyncio.sleep(0.05)
+        spoke = self._turns_taken
         await asyncio.sleep(self.config.close_remind_s)
         await self._answers_idle.wait()
         asked = self.manager.session(self.session_id).asked
-        if asked is not None and asked.kind == "close_next" and asked.ref == ref:
-            await self._say("conversation", boardroom.CLOSE_REMIND, None, None, keep=True)
+        quiet = spoke == self._turns_taken and not self._turns_running and not self._hearing
+        if quiet and asked is not None and asked.kind == "close_next" and asked.ref == ref:
+            await self._say("conversation", boardroom.CLOSE_REMIND, None, None, keep=True, script=True)
         self._close_remind = None
 
     async def _ask_finish_or_move(self) -> None:
@@ -1198,10 +1265,19 @@ class VoiceSession:
         # turn was noted the moment it was heard; "Close" chosen at "finish or stop?" is not a turn of its own)
         if not noted:
             self.manager.note_owner(self.session_id, text, via="typed" if stt_ms is None else "voice")
+        rule = self.manager.begin_turn(self.session_id, text)  # B1: every spoken turn is the turn step's
+        named = rule.name if rule is not None else ""  # B1d item 10: the presentation rules are named here too
+        self._named = named
+        if rule is not None and (rule.name not in VOICE_RULES or rule.then is not None):
+            # B1b item 7 (design part 2): a turn a rule takes makes no model call, its lines included: they are said
+            # as written (on the local model a reworded "I'm back" was a 240 s wait and a second Advisor call)
+            self._rule_turns[turn.id] = None
+            if len(self._rule_turns) > 200:
+                self._rule_turns.pop(next(iter(self._rule_turns)))
         if self._naming is not None and await self._name_turn(text):
             turn.kind = "name"
             return
-        if await self._close_choice_turn(text, end_t, stt_ms, speech_ms, turn):
+        if named in ("close_choice", "close") and await self._close_choice_turn(text, end_t, stt_ms, speech_ms, turn):
             return
         if self.config.spec11:
             await self._hold_for_owner()  # §11.42: the owner's turn comes first
@@ -1212,9 +1288,13 @@ class VoiceSession:
             repeat_close = command == "close" and floor.state.value in ("closing", "closed")
             if not repeat_close and not is_noise(text) and lane_rules(text) != "backchannel":
                 floor.wake()  # §11.11: the owner starts something new: the silence after the meeting ends
-            if self._moderating is not None and await self._moderation_answer(text, turn):
+            commanding = named in ("stop", "close")  # B1d item 6: her command goes to its rule, never an answer here
+            if self._moderating is not None and named != "moderation":
+                self._moderating = None  # not an answer to "Shall we come back to <agent> after?": it lapses
+            if named == "moderation" and await self._moderation_answer(text, turn):
                 return
-            moved = self.manager.next_steps_run(self.session_id, text) if command is None else None
+            # B1b: the step names the rule; the voice says its options (F168)
+            moved = self.manager.next_steps_run(self.session_id, text) if named == "next_steps" else None
             if moved is not None:
                 # F168 (fix round 10): "next steps", "move on", "let's look at the options", or a yes to "Shall we
                 # move to options, or keep deliberating?": the options and the recommendation now, from whoever had
@@ -1236,7 +1316,7 @@ class VoiceSession:
             if unheard and GO_ON.match(plain(text).replace("\u2019", "'")):
                 waiting = None  # F135: "Go on" before the question was heard is not its answer: the agenda goes on
                 floor.waiting = None
-            if waiting is not None:
+            if waiting is not None and named == "agenda" and not commanding:
                 answered = self.manager.owner_answers_agenda(self.session_id, text)
                 if answered is not None:
                     # §11.6 / §11.13: the owner agrees (or picks up): now the options and the recommendation.
@@ -1264,7 +1344,7 @@ class VoiceSession:
             # M7g-2b (F49): the answer to "Shall I finish the summary, or move on?". Anything else moves on.
             items, self._finish_or_move = self._finish_or_move, None
             words = plain(text)
-            if FINISH.match(words):
+            if self._named == "finish_or_move" and FINISH.match(words):
                 turn.kind = "finish_summary"
                 self._joined = items
                 await self._resume_joined()
@@ -1273,13 +1353,14 @@ class VoiceSession:
                 turn.kind = "move_on"
                 await self._say("conversation", "Okay, moving on.", None, turn, keep=True, first=True)
                 return
-        if INTRO_REST.match(plain(text)):
+        begun = self.manager.session(self.session_id).begun
+        rule = begun[1] if begun is not None else None
+        if rule is not None and rule.then is not None:
+            rule = rule.then  # a presentation rule that said nothing: the step's own rule (B1d item 10)
+        if rule is not None and rule.name == "meet_team":
+            # B1b: the turn step names it ("introduce the rest", "meet the team"); the voice introduces them
             turn.kind = "meet_team"
-            await self._continue_intros(turn)
-            return
-        if MEET_TEAM.match(plain(text)):
-            turn.kind = "meet_team"
-            await self._meet_team(turn)
+            await (self._continue_intros(turn) if rule.agent == "rest" else self._meet_team(turn))
             return
         if await self._voice_command(text, turn):
             return
@@ -1294,7 +1375,11 @@ class VoiceSession:
         turn.kind = outcome.kind or "run"
         if outcome.answered:  # "yes" to an offer: recorded as what it did, like the offer's own words
             turn.kind = _ANSWERED[str(outcome.answered["what"]), bool(outcome.answered["accept"])]
-        await self._emit({"type": "turn", "text": text, "outcome": outcome.model_dump(mode="json")})
+        dumped = outcome.model_dump(mode="json")
+        arriving = self._arriving(outcome)
+        if arriving is not None:
+            dumped["seats"] = arriving  # B1 (part 8 d): the new seat shows with its announcement, not before it
+        await self._emit({"type": "turn", "text": text, "outcome": dumped})
         if outcome.kind == "stop":
             # Founder re-test S1: a stopped run is never summarised or spoken. Its queued lines go now, nothing of
             # its answer is said later, and no offer of an earlier summary is left to say yes to.
@@ -1312,7 +1397,8 @@ class VoiceSession:
             # §5 (F59): never filler ("On it"): in a one-to-one the agent simply answers, and a decision is restated
             # with its offer at once.
             ack = outcome.reply or ("" if quiet_start else (ACK_METRIC if lookup else ACK_TEAM))
-            await self._say("conversation", ack, None, turn, keep=True, first=True)
+            held = outcome.seats if arriving is not None and outcome.reply else None  # B1 (part 8 d)
+            await self._say("conversation", ack, None, turn, keep=True, first=True, seats=held)
             if outcome.opening and outcome.talking_to:
                 # §11.36: the member who has just sat down says its one line, in its own voice, before it answers.
                 await self._say("conversation", outcome.opening, None, turn, keep=True, speaker=outcome.talking_to)
@@ -1354,8 +1440,9 @@ class VoiceSession:
                 # §11.42 (F124): already there: the screen is sent there again, and she never says "Let's go".
                 await self.go_to_boardroom()
                 reply = WE_ARE_THERE
-            await self._say("conversation", reply, outcome.run_id, turn, keep=True, first=True)
-            if not outcome.started_run:
+            seats = outcome.seats if arriving is not None else None
+            await self._say("conversation", reply, outcome.run_id, turn, keep=True, first=True, seats=seats)
+            if not outcome.started_run and not (outcome.seated_already and not outcome.opening):
                 await self._talk_opening(outcome.talking_to, turn, outcome.opening)
         elif (
             outcome.kind == "backchannel"
@@ -1371,6 +1458,17 @@ class VoiceSession:
             self.offers.amendment_id = outcome.amendment_id
         if outcome.answered:
             self.offers.amendment_id = self.offers.queue_id = None
+
+    def _arriving(self, outcome: Any) -> list[str] | None:
+        """B1 (part 8 d): an agent joining the table with this reply ("Sure, I'll bring in People & Ops.", "The
+        Prioritiser isn't at the table yet. I'll bring them in."): the seats shown until that line is heard (the new
+        seat comes with it). None: nothing arrives."""
+        shown = self.manager.session(self.session_id).shown_seats
+        new = outcome.seats or []
+        agent = outcome.talking_to
+        if shown is None or not outcome.reply or not agent or agent == HOST or agent not in new or agent in shown:
+            return None
+        return [a for a in shown if a in new] or [a for a in new if a != agent]
 
     # --------------------------------------------------------------------------------- MEETING_SPEC §11 helpers
     def _bias_stt(self) -> None:
@@ -1474,8 +1572,14 @@ class VoiceSession:
         if outcome.reply or outcome.started_run:
             self._silence = self._spawn(self._silence_after(turn, outcome.run_id))
 
+    def _hold_quiet(self) -> bool:
+        """B1e item 4: a holding line only into silence: never while a line plays, is being made or waits (an agent
+        speaking, or about to)."""
+        return not self.speaking() and self._current is None and self._says.empty()
+
     async def _ack_if_silent(self, turn: TurnMetric, run_id: str) -> None:
-        await asyncio.sleep(self.config.ack_after_s)
+        # B1e item 4: the acknowledgement is the turn's one holding line: after `hold_s` (6 s), never at 0.8 s
+        await asyncio.sleep(max(self.config.ack_after_s, self.manager.hold_s))
         run = self.manager.orchestrator.runs.get(run_id)
         if turn.id in self._turn_said or turn.first_audio_ms is not None or self.quiet or self.current_turn is not turn:
             return
@@ -1484,7 +1588,9 @@ class VoiceSession:
             return
         floor = self.manager.session(self.session_id).floor
         speaker = run.solo or floor.holder()
-        if floor.hushed or not floor.may_speak(speaker):
+        if floor.hushed or not floor.may_speak(speaker) or not self._hold_quiet():
+            return
+        if not self.manager.may_hold(self.manager.session(self.session_id)):
             return
         await self._say("conversation", boardroom.LOOK_AT_THAT, None, turn, keep=True, first=True, speaker=speaker)
 
@@ -1498,8 +1604,8 @@ class VoiceSession:
         playing = [s for _, s in self._playing] + ([self._current] if self._current is not None else [])
         if not any(s.run_id == meeting and s.lane == "answer" for s in [*queued, *playing]):
             return
-        cut = await self._interrupt("tap")
         turn = self.current_turn
+        cut = [s for s in await self._interrupt("tap") if not self._answered_now(s, turn)]
         kept = [s for s in cut if (s.run_id == meeting and s.lane == "answer") or self._earlier(s, turn)]
         self._agenda_held = [*kept, *self._agenda_held]
         self._unask_held(kept)
@@ -1525,6 +1631,13 @@ class VoiceSession:
         return s.kind in AGENDA_KINDS and s.turn is not turn and s.lane == "answer"
 
     @staticmethod
+    def _answered_now(s: _Say, turn: TurnMetric | None) -> bool:
+        """B1e: her own question from an earlier turn ("Shall I continue?"), cut by the owner speaking now: the owner is
+        answering it, so it is never said again after the reply (the agenda's own questions keep their rules)."""
+        said = (s.words or s.text).rstrip()
+        return s.lane == "conversation" and s.speaker == HOST and said.endswith("?") and s.turn is not turn
+
+    @staticmethod
     def _earlier(s: _Say, turn: TurnMetric | None) -> bool:
         """F163 (fix round 9): a line still unheard from an earlier turn (the Advisor's framing, say). It waits with
         the held agenda, so it never comes between a hand-over and that agent's answer."""
@@ -1548,7 +1661,7 @@ class VoiceSession:
         if not any(self._agenda_line(s, turn) for s in unheard):
             return
         del playing
-        cut = await self._interrupt("owner")
+        cut = [s for s in await self._interrupt("owner") if not self._answered_now(s, turn)]
         kept = [s for s in cut if self._held_line(s, turn)]
         self._agenda_held = [*kept, *self._agenda_held]
         self._unask_held(kept)
@@ -1557,17 +1670,15 @@ class VoiceSession:
                 self._says.put_nowait(dataclasses.replace(s, epoch=self.epoch))
 
     def _with_seats(self, message: dict[str, Any]) -> dict[str, Any]:
-        """F134 (8 Dec): every outcome sent to the screen says who is seated. One that says nothing (a face tapped, an
-        offer answered, a recovery) would show the full roster of 11; in a meeting it carries the floor's roster."""
+        """F134, B1b item 5: every outcome sent to the screen says who is seated, and it is the record's seats (the
+        ones the voice has shown, while a new seat waits for its line). One that said nothing (a face tapped, an offer
+        answered, a recovery) made the screen draw every agent for a moment."""
         outcome = message.get("outcome")
         if not isinstance(outcome, dict) or outcome.get("seats") is not None:
             return message
-        if outcome.get("meeting") in ("closed", "kept"):
-            return message  # the team has left the table
-        seats = self.manager.session(self.session_id).floor.seats()
-        if seats is None:
-            return message
-        return {**message, "outcome": {**outcome, "seats": seats}}
+        state = self.manager.session(self.session_id)
+        seats = state.shown_seats if state.shown_seats is not None else self.manager.turn_step.seats(state)
+        return {**message, "outcome": {**outcome, "seats": list(seats)}}
 
     async def _after_owner_turns(self, limit_s: float = 15.0) -> None:
         """F132: waits until the owner's current turn has its reply under way (its first line heard), or has nothing
@@ -1601,6 +1712,8 @@ class VoiceSession:
         model, a run that never answers, a hand-over the owner did not ask for) lets the agenda resume then."""
         await asyncio.sleep(0)
         started = self.clock()
+        given = self.manager.session(self.session_id).floor
+        floor_then = (given.talking_to, given.agent_since)  # B1e: whose floor it was when this turn began to wait
         replied = False
         while self.clock() - started < HELD_WAIT_S:
             if turn.first_audio_ms is not None or self._turn_says(turn):
@@ -1617,6 +1730,12 @@ class VoiceSession:
         floor = self.manager.session(self.session_id).floor
         outcome = self._last_outcome
         hers = outcome is None or outcome.talking_to in (None, "advisor")
+        given_since = floor.talking_to not in (None, "advisor") and (floor.talking_to, floor.agent_since) != floor_then
+        if given_since and hers and not floor.handed:
+            # B1e (Windows CI): another turn (typed, or a face tapped) gave an agent the floor while this one waited:
+            # the owner's choice, never taken back as "a hand-over that gave no answer"; the agenda waits for the quiet
+            self._spawn(self._resume_after_silence(turn))
+            return
         if floor.talking_to not in (None, "advisor") and not floor.handed and replied and not hers:
             # The owner chose to talk with one agent: the agenda waits for "back to the Advisor" (§11.5), or for
             # 8 s of silence after that agent's answer (F135).
@@ -1680,6 +1799,14 @@ class VoiceSession:
         floor = self.manager.session(self.session_id).floor
         if item.text.startswith(TO_BOARDROOM) and item.speaker == HOST:
             return self._in_the_room()
+        if item.intro and item.speaker == HOST and item.text.startswith(BRING_IN):
+            # B1e (Windows CI): the owner spoke while "Let me bring in the team on …" was being heard; the introductions
+            # resume after her reply, but that opening line, already begun, is never said again in the room
+            return (item.run_id, item.text) in self._leads_begun
+        if item.text == boardroom.CLOSE_REMIND:
+            # B1c item 5: the owner answered "memo, or keep it open?" (or is answering it): never asked again
+            asked = self.manager.session(self.session_id).asked
+            return asked is None or asked.kind != "close_next" or bool(self._turns_running or self._hearing)
         closing = floor.state.value in ("closing", "closed")
         if closing and item.kind in AGENDA_KINDS:
             return True
@@ -1733,8 +1860,11 @@ class VoiceSession:
 
         playing = [s for _, s in self._playing] + ([self._current] if self._current is not None else [])
         if any(other(s) for s in playing):
-            cut = await self._interrupt("hand-over")
+            turn = self.current_turn
+            cut = [s for s in await self._interrupt("hand-over") if not self._answered_now(s, turn)]
             for s in cut:
+                if s.intro and any(s is p for p in playing):
+                    continue  # B1b: an introduction line already sent is never said (or sent) a second time
                 if not other(dataclasses.replace(s, epoch=self.epoch)):
                     self._says.put_nowait(dataclasses.replace(s, epoch=self.epoch))
             return
@@ -1840,8 +1970,56 @@ class VoiceSession:
             return
         if session.asked is not None or self._moderating is not None or self._closing_choice is not None:
             return
+        if session.paused:
+            return  # B1d item 7: she waits until the owner is ready
+        self.manager.turn_step.event(session, "silence")  # B1: an app event goes through the turn step
         await self._say("conversation", SILENCE_ASK, None, None, keep=True)
         self._silence = None
+
+    def _owner_still_waits(self, run: Any) -> bool:
+        session = self.manager.session(self.session_id)
+        return (
+            run.run_id not in session.superseded
+            and run.run_id not in self._stopped
+            and not getattr(run, "cancel_requested", False)
+            and session.floor.state.value not in ("closing", "closed")
+            and session.floor.talking_to == run.solo
+        )
+
+    def _answer_awaited(self, run: Any) -> bool:
+        """B1e item 7: an agent's answer is still awaited although it does not hold the floor: the meeting at the table
+        (the answer beside the team's run) or the owner's question to it still the pending one."""
+        session = self.manager.session(self.session_id)
+        if run.run_id in session.superseded or session.floor.state.value in ("closing", "closed"):
+            return False
+        return (
+            session.floor.talking_to is None and session.floor.in_meeting and session.beside.get(run.solo) == run.run_id
+        )
+
+    def _same_question(self, run: Any) -> bool:
+        """The owner asked this agent the same thing again: the floor's recap ("I covered that earlier") answers it."""
+        from app.conversation.floor import _key
+
+        floor = self.manager.session(self.session_id).floor
+        key = _key(str(run.message or ""))
+        return bool(key) and any(sp == run.solo and q == key for sp, _r, q in floor.answers.values())
+
+    async def _agent_watch(self, run: Any, turn: TurnMetric | None) -> None:
+        """B1d item 5 (design part 7): an agent asked directly that has not answered after `hold_s` (6 s): one short
+        holding line; at the limit (25 s local, 10 s cloud) it says it is still working on it, and its answer follows
+        when ready. Cancelled as soon as the answer (or an early figure) is out."""
+        m = self.manager
+        session = m.session(self.session_id)
+        await asyncio.sleep(m.hold_s)
+        if run.task.done() or not self._owner_still_waits(run):
+            return
+        if self._hold_quiet() and m.may_hold(session):  # B1e item 4: once per turn, only into silence
+            await self._say("conversation", m.hold_text(session), None, turn, keep=True, first=True, script=True,
+                            hold=True)  # fmt: skip
+        await asyncio.sleep(max(0.0, m.agent_limit_s(session) - m.hold_s))
+        if run.task.done() or not self._owner_still_waits(run):
+            return
+        await self._say("answer", AGENT_STILL, run.run_id, turn, speaker=run.solo, script=True, hold=True)
 
     def _more_asked(self) -> list[Any]:
         """The lane's own record of the offer of more (founder W3) is not a question that blocks the voice's offer."""
@@ -1994,6 +2172,8 @@ class VoiceSession:
             return
         self.offers.voiced_runs.add(run_id)
         said_early = ""
+        solo = bool(self.config.spec11 and run.solo)
+        watch = asyncio.ensure_future(self._agent_watch(run, turn)) if solo else None
         first = asyncio.ensure_future(run.deltas.tap().get())  # the canvas reads the queue itself; this is a copy
         try:
             await asyncio.wait({first, run.task}, return_when=asyncio.FIRST_COMPLETED)
@@ -2002,10 +2182,20 @@ class VoiceSession:
         if not run.task.done():
             said_early = self._early_metric(run_id)
             if said_early:
+                if watch is not None:
+                    watch.cancel()
                 await self._say("answer", said_early, run_id, turn, speaker=run.solo or HOST)
-        await asyncio.wait({run.task})
+        try:
+            await asyncio.wait({run.task})
+        finally:
+            if watch is not None:
+                watch.cancel()
         result = run.result
         if run.task.cancelled() or run.task.exception() is not None or result is None or result.status != "done":
+            if solo and self._owner_still_waits(run):
+                # B1d item 5: an agent asked directly whose answer failed still answers (never silence)
+                line = self.manager.own_answer(self.session_id, run.solo, str(run.message or ""))
+                await self._say("answer", line, run_id, turn, speaker=run.solo)
             return  # the lane says it was cancelled, failed or held back
         if run_id in self._stopped or run.cancel_requested:
             return  # founder re-test S1: a run the founder stopped is never summarised
@@ -2016,6 +2206,11 @@ class VoiceSession:
         if self.config.spec11 and getattr(run, "agree", False) and not run.reuse and closed:
             # §11.43 (F125): the meeting was closed while its team worked: nothing of it is said (its findings are on
             # screen); never "Nothing to add" or "Do you agree…?" after "Thank you, everyone.".
+            return
+        if solo and not self._owner_still_waits(run) and not self._answer_awaited(run):
+            # B1e item 7 (founder rule): the Advisor chairs. The owner has moved the floor on (back to her, or to the
+            # meeting): an agent never starts unasked with an answer nobody is waiting for (it is on screen).
+            logger.info("{}'s late answer is not said: the floor is {}", run.solo, session.floor.talking_to)
             return
         spoken = summarise(result)
         # M7g-2a: the agent the founder asked for alone answers in its own voice. M7g-2b (founder re-test R5): so does
@@ -2033,9 +2228,12 @@ class VoiceSession:
             )
         for item in table:
             fixed = (item.speaker == HOST and item.kind in SCRIPTED) or item.kind == "nothing"
+            text = item.text if item.speaker == HOST else gate.no_self_intro(item.text, cast_name(item.speaker))
+            if not text:
+                continue  # B1e item 8: nothing but "<Agent> here." is no line of the agenda
             await self._say(
                 "answer",
-                item.text,
+                text,
                 run_id,
                 turn,
                 speaker=item.speaker,
@@ -2047,15 +2245,21 @@ class VoiceSession:
                 kind=item.kind,
             )
         lead = [] if table else list(spoken.lead)
+        if self.config.spec11 and run.solo and not table and lead and not self._same_question(run):
+            # B1d item 5: a new question gets a new answer, never the agent's findings said again
+            lead = self.manager.new_answer(self.session_id, run.solo, str(run.message or ""), lead)
         body = [x for x in lead if x.strip() != REGULATORY_NOTE]  # fix round 11: "OK." and the note is no answer
         if self.config.spec11 and run.solo and not table and len(" ".join(body).split()) < SHORT_ANSWER_WORDS:
             # F128: an agent asked directly never answers just "OK.": it answers from its findings and brain, or
             # says what it would need.
             lead = [self.manager.own_answer(self.session_id, run.solo, run.message)]
         if self.config.spec11 and run.solo and not table and lead and turn is not None:
-            lead[0] = self.manager.session(self.session_id).floor.asked_again(lead[0])  # F178: never silence
+            # F178: never silence; B1c item 4: "covered earlier" only for the same question asked again
+            lead[0] = self.manager.session(self.session_id).floor.asked_again(lead[0], str(run.message or ""))
         for line in lead:
-            if line != said_early:
+            if voice_of != HOST:
+                line = gate.no_self_intro(line, cast_name(voice_of))  # B1e item 8: never re-introduced in an answer
+            if line and line != said_early:
                 await self._say("answer", line, run_id, turn, speaker=voice_of)
         if self.config.spec11 and run.solo:
             self._moderate(run.solo)
@@ -2135,6 +2339,8 @@ class VoiceSession:
         gives: str | None = None,
         card: dict[str, Any] | None = None,
         kind: str = "",
+        seats: list[str] | None = None,
+        hold: bool = False,
     ) -> None:
         if self.config.spec11:
             # §11.31 (F106): speech, never read-out text: no lists, headings, markdown, source tags or internal notes.
@@ -2186,6 +2392,8 @@ class VoiceSession:
             gives,
             card,
             kind,
+            seats=seats,
+            hold=hold,
         )
         new = [item]
         if self.config.spec11 and not self._model_noticed and lane == "conversation" and speaker == HOST and not intro:
@@ -2207,9 +2415,10 @@ class VoiceSession:
     async def _speaker(self) -> None:
         while not self._closed:
             item = await self._says.get()
-            if not self._floor.is_set():
-                # Never start a line while the founder is speaking or being understood. It goes back to the head of
-                # the queue, so the reply to what they are saying can still be put in front of it.
+            if not self._floor.is_set() and not (item.hold and not self._owner_speaking()):
+                # Never start a line while the founder is speaking or being understood (B1c: the holding line is
+                # said while the turn is being worked out, never while the owner is still speaking). It goes back to
+                # the head of the queue, so the reply to what they are saying can still be put in front of it.
                 for s in [item, *_drain(self._says)]:
                     self._says.put_nowait(s)
                 if await self._floor_free():
@@ -2241,7 +2450,10 @@ class VoiceSession:
             # re-run summary is said in full.
             run = self.manager.orchestrator.runs.get(item.run_id) if item.run_id else None
             answer = item.lane == "answer" and not item.script and not item.intro and bool(getattr(run, "solo", None))
-            allowed = self.manager.session(self.session_id).floor.guard(item.speaker, item.text, answer=answer)
+            question = str(getattr(run, "message", "") or "") if answer else ""  # B1c item 4: the question answered
+            allowed = self.manager.session(self.session_id).floor.guard(
+                item.speaker, item.text, answer=answer, question=question
+            )
             if allowed is None:
                 continue
             if allowed != item.text:
@@ -2250,7 +2462,8 @@ class VoiceSession:
             if self.config.spec11 and not self._hand_check(item):
                 continue
             speech = self.manager.speech
-            if speech is not None and item.lane != "answer" and not item.spoken:
+            by_rule = item.turn is not None and getattr(item.turn, "id", item.turn) in self._rule_turns
+            if speech is not None and item.lane != "answer" and not item.spoken and not by_rule:
                 # §12.12: said in the moment, from the style guide (fixed lines and agents' own findings as they are)
                 who = "the Advisor" if item.speaker == HOST else self.meeting.cast.get(item.speaker).name
                 words = await speech.render(item.text, speaker=who)
@@ -2277,6 +2490,8 @@ class VoiceSession:
             if not item.intro:  # the introductions are not part of the meeting's talk
                 self.manager.note_said(self.session_id, item.speaker, item.words or item.text, item.run_id, item.kind)
             self._current = item
+            if item.intro and item.speaker == HOST and item.text.startswith(BRING_IN):
+                self._leads_begun.add((item.run_id, item.text))
             try:
                 await self._speak(item, spoken)
             finally:
@@ -2384,6 +2599,15 @@ class VoiceSession:
         if item.hand or item.gives:
             # §11.4, §11.5: the hand goes up (or is given the floor) when the line is heard, not when it is made.
             self._heard_at.append(asyncio.get_running_loop().call_later(starts_in, self._hands_heard, item))
+        seats = item.seats
+        if item.intro and seats is not None:
+            # B1b (item 5): an introduction line sent once its introduction is over (the meeting's roster is in the
+            # record; on a slow machine the line goes out after it) carries the record's seats, never the faces as
+            # they stood when the line was queued
+            step, state = self.manager.turn_step, self.manager.session(self.session_id)
+            now_seated = step.seats(state)  # a meeting's roster in the record ends the introduction's own table
+            if self.session_id not in step.intros:
+                seats = now_seated
         await self._emit(
             {
                 "type": "say",
@@ -2402,6 +2626,8 @@ class VoiceSession:
                 "about": item.about or (item.speaker if item.intro and item.speaker != HOST else None),
                 # §11.18: the presenter card, shown beside the speaker's face while this line is heard
                 **({"card": item.card} if item.card else {}),
+                # B1 (part 8 d): the seat of an agent joining the table shows as its announcement is heard
+                **({"seats": seats} if seats is not None else {}),
             }
         )
 
@@ -2594,16 +2820,23 @@ class VoiceSession:
             return
         profile = self.meeting.profiles.load()
         known = set(profile.introduced)
-        lead = lead or (f"Let me bring in the team on {topic}." if topic else "Let me bring in the team.")
+        lead = lead or (f"{BRING_IN} on {topic}." if topic else f"{BRING_IN}.")
         self._intro_left = []
-        await self._say("conversation", lead, run_id, turn, intro=True)
-        for agent in seats:
+        # B1b (part 3): the faces are the record's seats: the team being introduced is the record's table, and each
+        # face takes its seat with the first line of its own introduction (the screen has no intro seating of its own)
+        state = self.manager.session(self.session_id)
+        table = self.manager.turn_step.introducing(state, seats)
+        await self._say("conversation", lead, run_id, turn, intro=True, seats=[a for a in table if a not in seats])
+        for i, agent in enumerate(seats):
             voice = cast.get(agent)
+            joined = [a for a in table if a not in seats] + seats[: i + 1]
+            self.manager.turn_step.event(state, "introduced", agent=agent)
             if full or agent not in known:
-                await self._say("conversation", voice.intro, run_id, turn, intro=True, about=agent)
+                await self._say("conversation", voice.intro, run_id, turn, intro=True, about=agent, seats=joined)
                 await self._say("conversation", voice.hello, run_id, turn, intro=True, speaker=agent)
             else:
-                await self._say("conversation", f"{voice.name} here.", run_id, turn, intro=True, speaker=agent)
+                name = f"{voice.name} here."
+                await self._say("conversation", name, run_id, turn, intro=True, speaker=agent, seats=joined)
         if any(a not in known for a in seats):
             self.meeting.profiles.update(introduced=sorted(known | set(seats)))
         await self._emit({"type": "meet", "team": seats, "run_id": run_id})
@@ -2771,6 +3004,13 @@ class VoiceSession:
                 # §11.12: the one cost check-in, said at once (the Continue button sits beside the cost line).
                 text = str(event.data.get("text", ""))
                 await self._say("conversation", text, event.run_id, None, keep=True, first=True, script=True)
+                continue
+            if kind == "hold":
+                # B1c item 1: the turn step has no answer yet after 3 s: one short holding line, at once
+                turn = self.current_turn
+                if turn is not None and turn.id not in self._turn_said and self._turns_running and self._hold_quiet():
+                    await self._say("conversation", str(event.data.get("text", "")), None, turn, keep=True,
+                                    first=True, script=True, hold=True)  # fmt: skip
                 continue
             if kind == "limit":
                 # F132: a model notice follows her answer to the owner, never leads it (its own task: the lane's

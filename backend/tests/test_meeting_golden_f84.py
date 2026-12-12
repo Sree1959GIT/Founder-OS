@@ -166,7 +166,7 @@ async def test_g29_hire_five_people_in_dubai_stays_in_the_dubai_meeting(finance:
         mark, asked = len(texts(wire)), len(seen)
         await say(session, "Devil's Advocate, your take?")
         await wait_for(lambda: sum(w == "devils_advocate" for w, _ in says(wire)[mark:]) >= 1, 20)
-        assert texts(wire)[mark] == boardroom.hand_over_to("devils_advocate")
+        assert boardroom.hand_over_to("devils_advocate") not in texts(wire)[mark:]  # B1e item 1: at the table
         await wait_for(lambda: any("Devil's Advocate" in s for s, _ in seen[asked:]), 20)
         take_prompt = next(u for s, u in seen[asked:] if "Devil's Advocate" in s)
         assert "I want to hire five people in Dubai" in take_prompt and scenario[2][:30] in take_prompt

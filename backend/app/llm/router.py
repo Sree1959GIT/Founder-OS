@@ -58,6 +58,7 @@ class LLMRouter:
         # raises `LLMUnavailable` sends the call to the local model instead.
         self.spent_usd = 0.0
         self.cloud_gate: Callable[[], Awaitable[None]] | None = None
+        self.gate_local = False  # B1e (simulator and tests, fake models only): local calls wait at the gate too
         # MEETING_SPEC §11.39 (F114): the first usage or rate limit in a meeting switches the team to the local model,
         # announced once; while `stay_local` is set no call is tried against the limit again. `on_limit(provider)` is
         # told of each limit hit (the conversation manager announces the switch and sets `stay_local`).
@@ -215,7 +216,7 @@ class LLMRouter:
             report = FilterReport()
             started = time.perf_counter()
             try:
-                if provider.is_cloud and self.cloud_gate is not None:
+                if (provider.is_cloud or self.gate_local) and self.cloud_gate is not None:
                     await self.cloud_gate()
                 payload, report = self._payload(provider, messages)
                 if self.pool is not None and provider.is_cloud:
@@ -263,7 +264,7 @@ class LLMRouter:
             started = False
             restorer = StreamRestorer(self.names if provider.is_cloud else None)
             try:
-                if provider.is_cloud and self.cloud_gate is not None:
+                if (provider.is_cloud or self.gate_local) and self.cloud_gate is not None:
                     await self.cloud_gate()
                 payload, report = self._payload(provider, messages)
                 async for chunk in await provider.complete(payload, tools=tools, json_schema=json_schema, stream=True):
