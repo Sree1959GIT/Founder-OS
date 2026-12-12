@@ -267,3 +267,22 @@ def test_b1d_counts_spare_a_real_new_question_a_tap_and_a_correction() -> None:
     assert meeting.advisor_answered() == []
     meeting.turns[0] = (1.0, "Don't ask me that question again. Tell me whether we have money.")
     assert len(meeting.parked_unasked()) == 1  # the same offer for a complaint is counted
+
+
+def test_b1e_an_agents_reply_in_the_agenda_round_is_no_short_answer() -> None:
+    """B1e: an agent named at the table answers there and the Advisor's agenda runs on; its "Nothing to add." to
+    "Anything to add before I sum up?" is the round's reply, not a short answer to the owner (messy_6dec). A short
+    answer to the owner still counts."""
+    m = sim()
+    meeting = m.Meeting("messy_6dec", 1)
+    meeting.turns = [(1.0, "I want to speak to the Financial Analyst"), (9.0, "What is our runway?")]
+    meeting.asked_agents = [(1.0, "financial_analyst"), (9.0, "financial_analyst")]
+    lines = [
+        (1.5, "financial_analyst", "From what I found: a full Dubai office is modelled at $30,000.00 up front."),
+        (4.0, "advisor", "Anything to add before I sum up?"),
+        (4.5, "financial_analyst", "Nothing to add."),
+        (9.5, "financial_analyst", "OK."),
+    ]
+    for got, who, text in lines:
+        meeting.heard.append(m.Heard(got, who, text, got + 1.0, got))
+    assert meeting.short_answers() == ["financial_analyst: 'OK.'"]

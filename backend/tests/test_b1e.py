@@ -385,3 +385,73 @@ async def test_item7_an_agent_never_starts_unasked_after_the_floor_went_back_to_
         assert not [t for s, t in says(wire)[mark:] if s == FA and "hold" not in t.lower()], says(wire)[mark:]
     finally:
         await session.close()
+
+
+@pytest.mark.asyncio
+async def test_item8_back_to_the_agent_after_another_was_asked_he_answers(finance: Any) -> None:
+    """Simulator floor_6dec_pm: the Financial Analyst is asked, the Devil's Advocate is asked while his answer is still
+    coming, then "I want Financial Analyst to answer my question": he answers (never silence and "Anything else…")."""
+    session, wire, manager, _ = await at_the_table(finance)
+    try:
+        _agent_slow(manager, 1.5)
+        await say(session, wire, "What would three support hires cost us?")
+        heard_all(session)
+        await spoken(session, "Can I get response from Financial Analyst?")
+        await asyncio.sleep(0.3)
+        await spoken(session, "Can I have Devil's Advocate comment on that?")
+        await asyncio.sleep(0.3)
+        mark = len(says(wire))
+        await spoken(session, "I want Financial Analyst to answer my question")
+        await wait_for(lambda: any(s == FA and len(t.split()) > 4 for s, t in says(wire)[mark:]), 20)
+    finally:
+        await session.close()
+
+
+def test_item1_another_agents_nothing_new_is_still_his_answer() -> None:
+    """Simulator floor_6dec_pm (B1e): the Devil's Advocate said "Nothing new from me beyond what I said earlier.", then
+    "I want Financial Analyst to answer my question" got the same words from the Financial Analyst. With no hand-over
+    line between them any more, the floor dropped them as a repeat: silence."""
+    from app.conversation.floor import NOTHING_EITHER, NOTHING_MORE, Floor
+
+    floor = Floor()
+    q = "What would three support hires cost us?"
+    assert floor.guard(DA, NOTHING_MORE, answer=True, question=q) == NOTHING_MORE
+    assert floor.guard(FA, NOTHING_MORE, answer=True, question=q) == NOTHING_EITHER  # his own words, never silence
+    assert floor.guard(FA, NOTHING_EITHER, answer=True, question=q) is None  # his own line twice in a row: never
+
+
+@pytest.mark.asyncio
+async def test_item1_asked_again_after_his_answer_was_cut_he_recaps_it(finance: Any) -> None:
+    """Simulator floor_6dec_pm, with its fake model ("OK." to everything): the Financial Analyst's answer is cut off by
+    "Can I have Devil's Advocate comment on that?"; "I want Financial Analyst to answer my question" then gets his
+    answer (a recap of his finding), never silence and never the Devil's Advocate's words again."""
+    import tests.test_meeting_golden as g
+    from app.llm.fake import FakeProvider
+    from tests.test_meeting_golden_f107 import HIRING
+
+    real = g.FakeProvider
+    g.FakeProvider = lambda default=None, **k: FakeProvider(**k)  # type: ignore[assignment]
+    try:
+        session, wire, _manager, _voices = g.golden(finance, "always")
+    finally:
+        g.FakeProvider = real
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await g.meeting(session, wire)
+        for text, pause in [
+            (HIRING, 3.5),
+            ("I want to speak to the Market Scout", 1.5),
+            ("What would three support hires cost us?", 2.5),
+            ("Can I get response from Financial Analyst?", 1.3),
+            ("Can I have Devil's Advocate comment on that?", 1.6),
+        ]:
+            await g.say(session, text)
+            await asyncio.sleep(pause)
+        mark = len(says(wire))
+        await g.say(session, "I want Financial Analyst to answer my question")
+        await wait_for(lambda: any(s == FA for s, _t in says(wire)[mark:]), 15)
+        fa = [t for s, t in says(wire)[mark:] if s == FA]
+        assert fa[0].startswith("I covered that earlier: ") and len(fa[0].split()) > 6, fa
+    finally:
+        await session.close()

@@ -1117,6 +1117,9 @@ class Meeting:
             for h in heard:
                 if h.got < t or h.got >= stop or h.speaker != agent or ARRIVAL.search(h.text):
                     continue
+                if self._agenda_or_call(h):
+                    continue  # B1e: the agenda's round ("Anything to add before I sum up?" "Nothing to add.") runs on
+                    # around an agent answering at the table: its reply in the round is not its answer to the owner
                 if not h.text.startswith(ACKS) and len(h.text.split()) < SHORT_ANSWER_WORDS:
                     out.append(f"{agent}: {h.text!r}")
         return out

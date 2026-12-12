@@ -72,6 +72,7 @@ STOP_NOW = re.compile(
 )
 COVERED = "I covered that earlier: {recap}"
 NOTHING_MORE = "Nothing new from me beyond what I said earlier."  # = boardroom.NOTHING_NEW
+NOTHING_EITHER = "Nothing new from me either."  # B1e: right after another agent's NOTHING_MORE
 AGREE = "I agree with the {name}: {recap}"  # B1d: another agent's answer said again by this one
 
 
@@ -393,6 +394,12 @@ class Floor:
         earlier = self.answers.get(key) if answer and len(key) > 30 else None
         # B1c item 4: the same agent answering a new question in the same words (never another agent's line again)
         new_question = earlier is not None and earlier[0] == speaker and self._new_question(earlier, question)
+        if key == _key(NOTHING_MORE) and self.said and self.said[-1][0] != speaker and _key(self.said[-1][1]) == key:
+            # B1e: another agent's "Nothing new from me…" just said: this agent's own (never dropped as a repeat,
+            # which was silence once no hand-over line stood between them, nor that agent's line word for word)
+            self.said.append((speaker, NOTHING_EITHER))
+            del self.said[:-50]
+            return NOTHING_EITHER
         if self.said and _key(self.said[-1][1]) == key and not new_question:
             return None
         if answer and len(key) > 30:

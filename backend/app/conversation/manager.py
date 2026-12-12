@@ -52,7 +52,8 @@ from app.conversation.classifier import (
 )
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
 from app.conversation.counsel import Counsel, fallback_turn, home_prompt, natural
-from app.conversation.floor import KEEP_GOING, TIME_OFFER, TO_OPTIONS, Floor, FloorState
+from app.conversation.floor import COVERED, KEEP_GOING, TIME_OFFER, TO_OPTIONS, Floor, FloorState
+from app.conversation.floor import recap as floor_recap
 from app.conversation.handoff import explain_request, named_agents, offered_agent, without_switch_talk
 from app.conversation.intent import LIMITED, IntentRouter, TurnState, Understood, check, safety
 from app.conversation.record import MeetingRecord
@@ -4845,8 +4846,14 @@ class ConversationManager:
         used = self._own_said.setdefault((session.id, agent), set())
         fresh = [x for x in said if x not in used]
         if said and not fresh:
-            # everything it found has been said: a new sentence, never the same finding again (no loop)
-            return boardroom.NOTHING_NEW
+            # everything it found has been said. B1e: asked again (its answer may have been cut off), it recaps its most
+            # relevant finding once; then a new sentence, never the same finding again (no loop)
+            want = set(re.findall(r"[a-z]{4,}", question.lower()))
+            best = max(said, key=lambda x: len(want & set(re.findall(r"[a-z]{4,}", x.lower()))))
+            if f"covered:{best}" in used:
+                return boardroom.NOTHING_NEW
+            used.add(f"covered:{best}")
+            return COVERED.format(recap=floor_recap(best))
         if fresh:
             want = set(re.findall(r"[a-z]{4,}", question.lower()))
             best = max(fresh, key=lambda x: len(want & set(re.findall(r"[a-z]{4,}", x.lower()))))
