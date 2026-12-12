@@ -6,7 +6,7 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B1e: the founder's voice test (12 Dec, on 65ddfa6, local qwen3:8b and cloud Groq), same branch and PR #24
-**Status: Part A (causes, below) and Part B (fixes 1-8) done; checks in progress (see "B1e: checks").** Do not touch PR #25. Tests: `backend/tests/test_b1e.py` (backend, voice and typed) and `frontend/e2e/b1e.spec.ts` (the real frontend, items 1-3).
+**Status: done. Part A (causes, below) and Part B (fixes 1-8); all checks pass (see "B1e: checks"). Next: the founder's Windows checklist below.** Do not touch PR #25. Tests: `backend/tests/test_b1e.py` (backend, voice and typed) and `frontend/e2e/b1e.spec.ts` (the real frontend, items 1-3).
 
 ### B1e: what changed (Part B)
 - [x] **1. A named agent answers at the table.** In an open meeting a seated agent named with a question (or with the owner's question pending) answers it there: no "Sure, I'll hand over to …", no one-to-one, the meeting and its seats stay (`_talk_to_agent`, the B1e branch beside B1d's `_at_the_table`). The G38 golden tests now expect no hand-over line. The silence after it had two causes in the browser, both fixed below (items 2 and 3).
@@ -20,11 +20,11 @@
 - [x] **8. No re-introduction with a question pending.** An agent's answer never opens with "<Agent> here." / "Mm, good. <Agent> here." / "This is the <Agent>." (`gate.no_self_intro`, on the agenda and one-to-one answers; the arrival and introduction lines are untouched). "I want Financial Analyst to respond" while his answer is still being made gives him the floor with no opening and no second run (`_answer_coming`).
 
 ### B1e: checks
-- Backend `pytest -q`: **2659 passed, 1 skipped**; `ruff check` and `ruff format --check` clean.
+- Backend `pytest -q`: **2663 passed, 1 skipped**; `ruff check` and `ruff format --check` clean.
 - Frontend: lint, `tsc --noEmit`, vitest **216 passed** (new `ModelModeCard.test.tsx`), build; Playwright **26 passed** (new `e2e/b1e.spec.ts`: item 1 the named agent's answer is shown in the caption and queued as audio, no hand-over; item 2 the check-in, Continue, the waiting answer arrives and the next turn is answered; item 3 Mute while a sound holds the voice: the backend resumes and the browser's audio runs).
 - **On 65ddfa6** (a worktree with the new tests copied in): `test_b1e.py` **24 of 26 fail** (the 2 that pass are guards: the Prioritiser answering after "Can I get Prioritiser?", and "at most one holding line" (item 4's other two tests fail there)); `e2e/b1e.spec.ts` **3 of 3 fail**; the new simulator count on `b1e_room` reads **"approval not resumed 1"** ("Continue, please.": nothing heard, the founder's exact failure).
 - `intent_eval --fake-qwen`: **84/84** (55/84 without the mends, as before).
-- `meeting_sim --fake --strict --script all`: running at wrap-up (see the status line).
+- `meeting_sim --fake --strict --script all`: **35 meetings, all 43 counts 0** (exit 0), including the new "approval not resumed". The first full run found one more silence (`floor_6dec_pm`, see item 1), fixed and rerun.
 - Updated to the founder's new rules: golden G13 (no acknowledgement before an answer within ~6 s), G23, G29, G38 and F163 (no hand-over line when a seated agent is named with a question in an open meeting), `test_b1c` (`TURN_HOLD_S` 6).
 
 ### B1e: Windows checklist (founder's exact lines; each once on cloud (Groq) and once on local (qwen3:8b))
