@@ -38,10 +38,11 @@ test("11.36: asking for an agent who is not at the table seats it (real backend)
   await expect(prioritiser).toHaveCount(0); // the agreed team has no Prioritiser
   const before = Number(await table.getAttribute("data-seats"));
   await ask(page, "Ask the advisor", "I want to speak to the Prioritiser");
-  await expect(page.getByText("The Prioritiser isn't at the table yet. I'll bring them in.").first()).toBeVisible({ timeout: 15_000 });
+  // B2 A1 (founder, 13 Dec): one hand-in: "The Prioritiser is joining us.", then "Sarah, the Prioritiser, has joined."
+  await expect(page.getByText("The Prioritiser is joining us.").first()).toBeVisible({ timeout: 15_000 });
   await expect(prioritiser).toHaveCount(1, { timeout: 15_000 }); // her seat appears at the table
   await expect.poll(async () => Number(await table.getAttribute("data-seats"))).toBe(before + 1);
-  await expect(page.getByText("Prioritiser here.").first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Sarah, the Prioritiser, has joined.").first()).toBeVisible({ timeout: 15_000 });
 });
 
 test("11.36: the new member's face is lit while she speaks, never the Advisor's (voice)", async ({ page }) => {
