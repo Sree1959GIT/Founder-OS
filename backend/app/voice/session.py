@@ -82,6 +82,7 @@ from app.voice.metrics import BargeIn, TurnMetric, VoiceMetrics
 from app.voice.spoken import Segment, metric_lead, speakable, spoken_text, summarise, team_line
 from app.voice.stt import STT
 from app.voice.tts import TTS, for_speech, speech_chunks
+from app.voice.tts import warm as warm_line
 from app.voice.turn_taking import TurnVerdict, decide
 from app.voice.vad import VAD, Endpointer
 
@@ -382,6 +383,7 @@ class VoiceSession:
         self._ends: dict[str, float] = {}  # turn id -> end of the founder's speech
         self._says: asyncio.Queue[_Say] = asyncio.Queue()
         self._tasks: set[asyncio.Task[Any]] = set()
+        self.warming: asyncio.Task[Any] | None = None  # the acknowledgements made ready at start (B2 part 0)
         self._partial_busy = False
         self._last_partial = 0.0
         self._closed = False
@@ -476,7 +478,7 @@ class VoiceSession:
                 await self._emit({"type": "kept", "run_id": kept[0], "objective": kept[1]})
         self._spawn(self._speaker())
         self._spawn(self._listen_to_lane())
-        self._spawn(asyncio.to_thread(self._warm_acks))
+        self.warming = self._spawn(asyncio.to_thread(self._warm_acks))
         await self._set_state("listening" if self.config.mode == "duplex" else "idle")
 
     async def close(self) -> None:
@@ -502,7 +504,7 @@ class VoiceSession:
     def _warm_acks(self) -> None:
         for line in ACKS:
             with contextlib.suppress(Exception):
-                self.tts.synthesize(line)
+                warm_line(self.tts, line)  # B2 part 0: made ready, never counted as said
 
     async def _emit(self, message: dict[str, Any] | bytes) -> None:
         if self._closed:

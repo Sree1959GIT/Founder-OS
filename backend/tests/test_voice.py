@@ -33,7 +33,7 @@ from app.main import create_app
 from app.voice import turn_taking
 from app.voice.audio import FRAME, IN_RATE, FrameBuffer, float_to_pcm16, pcm16_to_float, read_wav, resample
 from app.voice.metrics import VoiceMetrics
-from app.voice.session import ON_SCREEN, VoiceConfig, VoiceSession
+from app.voice.session import ACKS, ON_SCREEN, VoiceConfig, VoiceSession
 from app.voice.stt import FakeSTT
 from app.voice.tts import CachedTTS, FakeTTS, for_speech, speech_chunks
 from app.voice.vad import Endpointer, EnergyVAD, build_vad
@@ -257,8 +257,11 @@ async def test_the_conversation_lane_never_speaks_a_figure(finance: Any) -> None
     session, _, _, tts, _ = make(finance, [])
     await session.start()
     await session._say("conversation", "Your runway is 10.65 months.", None, None)
+    # B2 part 0: wait for the replaced line itself; before, the warm-up's own ON_SCREEN satisfied this check (an
+    # answer queued at once drops the narration still waiting, so the line was never really said here).
+    await _until(lambda: ON_SCREEN in tts.spoken)
     await session._say("answer", "Your runway is 10.65 months.", None, None)
-    await _until(lambda: ON_SCREEN in tts.spoken and "Your runway is 10.65 months." in tts.spoken)
+    await _until(lambda: "Your runway is 10.65 months." in tts.spoken)
     # The lane's line was replaced; the checked answer may say its figure.
     assert tts.spoken.count("Your runway is 10.65 months.") == 1
     await session.close()
@@ -267,7 +270,8 @@ async def test_the_conversation_lane_never_speaks_a_figure(finance: Any) -> None
 async def test_quiet_mode_silences_speech(finance: Any) -> None:
     session, wire, _, tts, manager = make(finance, ["What is our runway?"])
     await session.start()
-    await asyncio.sleep(0.05)
+    assert session.warming is not None
+    await session.warming  # B2 part 0: the acknowledgements' warm-up is done before the quiet turn
     tts.spoken.clear()
     await session.control({"type": "quiet", "quiet": True})
     await session.control({"type": "text", "text": "What is our runway?"})
@@ -276,6 +280,19 @@ async def test_quiet_mode_silences_speech(finance: Any) -> None:
     await manager.orchestrator.runs[run_id].task  # type: ignore[misc]
     await asyncio.sleep(0.1)
     assert tts.spoken == [] and not wire.of("say")
+    await session.close()
+
+
+async def test_warm_up_is_never_counted_as_speech(finance: Any) -> None:
+    """B2 part 0 (arm64 CI flake): on a slow runner the acknowledgements' warm-up was still running after a test's
+    first steps and the fake recorded those lines as spoken. Warming is apart from speech, however slow."""
+    session, _wire, _, tts, _ = make(finance, [])
+    tts.delay_s = 0.02  # a slow engine: the warm-up outlives start()
+    await session.start()
+    tts.spoken.clear()
+    assert session.warming is not None
+    await session.warming
+    assert tts.spoken == [] and tts.warmed == list(ACKS)
     await session.close()
 
 
