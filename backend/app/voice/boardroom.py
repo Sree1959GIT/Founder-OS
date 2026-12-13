@@ -41,6 +41,7 @@ _LEAD = (
     r"(?:(?:ok(?:ay)?|right|so|alright|good|great|thanks|thank you|yeah|yes)[,.!\s]+)*"
     # F169 (fix round 11): "That's it for now. We can close the meeting."
     r"(?:(?:that's|that is)\s+(?:it|all|enough)(?:\s+for\s+(?:now|today))?[,.!\s]+)?"
+    r"(?:(?:advisor|adviser|meera)[,.!\s]+)?(?:(?:i\s+think|i\s+guess|maybe|now|so|okay|ok|then)[,\s]+)*"
     r"(?:(?:let's|let us|can we|could we|we can|we could|you can|i'd like to|i want to|please|shall we)\s+)?"
 )
 CLOSE_MEETING = re.compile(
@@ -49,7 +50,8 @@ CLOSE_MEETING = re.compile(
     r"|conclude(?:\s+(?:this|it|here))?"
     r"|wrap(?:\s+(?:it|this|things))?\s+up"
     r"|close meeting"
-    r")(?:\s+(?:here|now|for (?:now|today)))?[\s.!,?]*(?:please)?[\s.!?]*$",
+    r")(?:\s+(?:here|now|then|for (?:now|today)|right now))*[\s.!,?]*(?:please|then|now)?[\s.!,?]*"
+    r"(?:(?:advisor|adviser|meera|everyone|everybody|team)[\s.!?]*)?$",
     re.I,
 )
 _REPLY_HINT = re.compile(r"\b(assum\w+|if\b|depends?|but\b|however|although|only\b|still\b|unless|even so)", re.I)

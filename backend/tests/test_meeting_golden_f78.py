@@ -127,7 +127,8 @@ async def test_g23_the_team_stays_seated_through_one_to_one_presentation_and_han
         assert floor.seats() == team and floor.state is FloorState.AGENT
         # A hand-over, in the founder's words: still everyone at the table.
         await say(session, "I want to talk to Devil's Advocate")
-        await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("devils_advocate"), 15)
+        # B1e item 1: with the owner's question pending he answers it at the table (no hand-over line)
+        await wait_for(lambda: floor.talking_to == "devils_advocate", 15)
         assert seats_of(wire)[-1] == team
         # The owner removes a member: the only way (besides close) that seats change.
         await say(session, "Drop Market Scout")

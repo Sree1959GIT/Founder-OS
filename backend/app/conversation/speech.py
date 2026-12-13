@@ -43,6 +43,15 @@ FIXED_EXACT = {
     "just to check: shall i stop the team?",
     "okay, the team carries on.",
     "the team has already finished, so there's nothing to stop.",
+    # B1c item 1: the turn step's holding and fallback lines are said as written (never a model call while it waits)
+    "one moment.",
+    "just a moment.",
+    "bear with me a second.",
+    "sorry, i lost that. could you say it once more?",
+    "sorry, that got lost on my side. once more?",
+    "okay. what would you like to look at next?",
+    "sure. what shall we look at?",
+    "memo, or keep it open for later?",  # B1c item 5: the close reminder is never a slow reworded question
 }
 FIXED_START = re.compile(
     r"^(?:This should cost about|We've used about|We're hitting the .* usage limit|Sure, I'll hand over to)\b", re.I

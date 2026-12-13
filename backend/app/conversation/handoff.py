@@ -103,7 +103,11 @@ def offered_agent(reply: str) -> str | None:
 SWITCH_TALK = re.compile(
     r"\b(?:switch\w*|mov\w*|go(?:ing)?|fall\w*|chang\w*)\b(?:\s+\w+){0,3}?\s+(?:to\s+|back\s+to\s+|over\s+to\s+)?"
     r"(?:the\s+)?(?:local|cloud|offline|online|groq|gemini|openai|qwen)\s+(?:mode|model|ai)\b"
-    r"|\b(?:switch\w*|mov\w*)\s+over\s+to\s+(?:local|cloud)\b",
+    r"|\b(?:switch\w*|mov\w*)\s+over\s+to\s+(?:local|cloud)\b"
+    # B1b item 3 (11 Dec): "Yes, we've switched over and are now running on the local LLM model." while the header
+    # said Cloud: the model status is the record's (the badge, a status answer), never a model's claim
+    r"|\b(?:switched|changed|moved)\s+(?:it\s+)?over\b|\b(?:running|now|we'?re|i'?m|we\s+are|i\s+am)\s+(?:\w+\s+){0,2}?on\s+"
+    r"(?:the\s+)?(?:local|cloud|offline|groq|gemini|qwen|ollama)\b|\blocal\s+llm\b",
     re.I,
 )
 

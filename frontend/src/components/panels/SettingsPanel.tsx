@@ -5,6 +5,7 @@ import { ErrorNote, Pill, Section } from "@/components/common";
 import { HealthBadge } from "@/components/HealthBadge";
 import { useHealth } from "@/hooks/useHealth";
 import { ModelListCard } from "@/components/panels/ModelListCard";
+import { ModelModeCard } from "@/components/panels/ModelModeCard";
 import { AgentVoices, YouCard } from "@/components/panels/YouCard";
 import { Button } from "@/components/ui/button";
 import { leaveTo, setNavigationGuard } from "@/hooks/useRoute";
@@ -80,7 +81,14 @@ function changedSettings(saved: SettingsView, draft: SettingsView): Partial<Edit
 
 /** Facts the AI model card changes on the server: never an edit of this page (founder F4). */
 function cardFields(fresh: SettingsView): Partial<SettingsView> {
-  return { spend: fresh.spend, ai_model: fresh.ai_model, cloud_usable: fresh.cloud_usable, fx: fresh.fx };
+  return {
+    spend: fresh.spend,
+    ai_model: fresh.ai_model,
+    cloud_usable: fresh.cloud_usable,
+    fx: fresh.fx,
+    model_mode: fresh.model_mode,
+    cloud_possible: fresh.cloud_possible,
+  };
 }
 
 function providerWord(p: { name: string; configured: boolean }, fromCard: boolean): string {
@@ -175,6 +183,12 @@ export function SettingsPanel() {
       .catch(() => undefined);
   }, []);
 
+  const applyMode = useCallback((fresh: SettingsView) => {
+    const mode = { model_mode: fresh.model_mode, cloud_possible: fresh.cloud_possible, ai_model: fresh.ai_model };
+    setView((v) => (v ? { ...v, ...mode } : fresh));
+    setSaved((v) => (v ? { ...v, ...mode } : fresh));
+  }, []);
+
   const discard = () => {
     setView(saved);
     setSavedNote(false);
@@ -267,6 +281,9 @@ export function SettingsPanel() {
 
       {/* M7h-lite (founder, 8 Dec): the list of models, tried in order, Local last */}
       <ModelListCard onChanged={refreshCloud} />
+
+      {/* B1e item 5: Local only / Cloud only, applied at once; never an edit of this page */}
+      <ModelModeCard view={view} onApplied={applyMode} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Section title="Cloud">

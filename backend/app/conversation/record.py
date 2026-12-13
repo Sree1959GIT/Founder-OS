@@ -26,6 +26,8 @@ HOST = "advisor"
 TABLE_HEADER = "| Time | Speaker | Line | Via | Floor | Answered by run |\n|---|---|---|---|---|---|\n"
 NOTHING_YET = "I haven't made a point in this meeting yet. What would you like me to look at?"
 TALK_IN_PROMPT = 10  # §11.20: the last ~10 turns of talk go to every agent turn
+COMPACT_LINE = 200  # B1f item 3: an agent follow-up's record: each line cut to about a sentence
+COMPACT_TALK = 6  # B1f item 3: and its last six lines of talk
 _FILLER = re.compile(r"^(?:let me look at that|sure, i'll hand over|okay|thank you, everyone|i said:|.* said:)", re.I)
 
 
@@ -196,8 +198,12 @@ class MeetingRecord:
         who = _name(agent)
         return speaker or HOST, f"{who[0].upper()}{who[1:]} said: {' '.join(lines)}"
 
-    def prompt_block(self, for_agent: str | None = None) -> str:
-        """The record as one block for an agent's prompt (§11.20)."""
+    def prompt_block(self, for_agent: str | None = None, *, compact: bool = False) -> str:
+        """The record as one block for an agent's prompt (§11.20). `compact` (B1f item 3): an agent's follow-up in the
+        meeting, kept small for a cloud model's per-minute limit: each finding, reply and line of talk cut to about
+        one sentence, the options' figures whole (engine figures are never cut), the last lines of talk kept."""
+        if compact:
+            return self._compact(for_agent)
         parts = [
             "MEETING RECORD (you are in this meeting; answer from it when asked about it)",
             f"Objective: {self.objective}",
@@ -230,6 +236,34 @@ class MeetingRecord:
             parts.append("Last turns of talk:\n" + "\n".join(rows))
         if for_agent and self.said_by(for_agent):
             parts.append(f"What you ({_name(for_agent)}) said earlier: " + " ".join(self.said_by(for_agent)))
+        return "\n".join(parts)
+
+    def _compact(self, for_agent: str | None) -> str:
+        def cut(text: str, size: int = COMPACT_LINE) -> str:
+            text = " ".join(text.split())
+            return text if len(text) <= size else text[: size - 1].rsplit(" ", 1)[0] + "\u2026"
+
+        parts = ["MEETING RECORD (you are in this meeting; answer from it)", f"Objective: {self.objective}"]
+        if self.findings:
+            rows = [f"- {_name(a)}: {cut(f.text)}" for a, found in self.findings.items() for f in found[:1]]
+            parts.append("Findings so far:\n" + "\n".join(rows))
+        if self.challenge:
+            parts.append("Challenge:\n" + "\n".join(f"- {_name(w)}: {cut(t)}" for w, t in self.challenge[-2:]))
+        if self.options:
+            parts.append("Options (engine figures):\n" + "\n".join(f"- {o}" for o in self.options))
+        if self.leading:
+            parts.append(f"Leading option: {self.leading}.")
+        if self.scenarios:  # recorded when computed: an answer still being said is not in the talk yet
+            parts.append(
+                "Scenarios asked in this meeting:\n"
+                + "\n".join(f"- {cut(q)} -> {_name(a)}: {cut(ans)}" for a, q, ans in self.scenarios[-2:])
+            )
+        recent = [t for t in self.talk if not t.text.startswith("The options.")][-COMPACT_TALK:]
+        if recent:
+            rows = [f"- {'Founder' if t.speaker == 'founder' else _name(t.speaker)}: {cut(t.text)}" for t in recent]
+            parts.append("Last turns of talk:\n" + "\n".join(rows))
+        if for_agent and self.said_by(for_agent):
+            parts.append(f"What you ({_name(for_agent)}) said earlier: " + cut(" ".join(self.said_by(for_agent)), 300))
         return "\n".join(parts)
 
     def as_dict(self) -> dict[str, Any]:

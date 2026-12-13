@@ -220,6 +220,10 @@ class RunContext:
     agree: bool = False
     # M7g-2a (brief item 3): the founder asked for this one agent; it answers as itself, not through the Advisor.
     solo: str | None = None
+    # B1f item 1: the agent the owner asked, kept when its run gives no answer of its own (`solo` is then cleared so
+    # the screen shows the Advisor's text), so the voice still answers in that agent's voice and never drops it.
+    asked_agent: str | None = None
+    asked_at: float = field(default_factory=time.perf_counter)  # B1f: when the owner asked (moves after count)
     # Founder answers (3 Dec): agents a proposed team always has (the agent the founder was talking to; Market
     # Scout for a place). The founder can still take anyone off.
     include: list[str] = field(default_factory=list)
@@ -285,6 +289,9 @@ class AgentOrchestrator:
         # Founder F12: (the member's currency, USD -> it), set by the app at startup from Settings and today's rate.
         self.currency_rate: Callable[[], tuple[str, float]] = lambda: ("USD", 1.0)
         self.runs: dict[str, RunContext] = {}
+        # B1f, dev only (fake models: the simulator and the browser tests): an agent asked alone that is slow
+        # ("delay_s", throttled Groq then Gemini on 13 Dec) or whose own call fails ("fail", Groq's 429)
+        self.dev_agents: dict[str, dict[str, Any]] = {}
         self.graph = self._build()
 
     # ---------------------------------------------------------------- graph
@@ -453,6 +460,14 @@ class AgentOrchestrator:
         if self.stage_delay_s > 0:
             # Dev only (FOUNDEROS_STAGE_DELAY_S): every instance of a stage waits together, so one pause a stage.
             await asyncio.sleep(self.stage_delay_s)
+        if run.solo == inst.type and self.dev_agents.get(inst.type, {}).get("fail"):
+            # dev only (fake models): the agent's own call fails, as Groq's 429 did on 13 Dec
+            error = "HTTP 429: Limit 8000 tokens per minute (simulated)"
+            self.bus.emit("agent.done", state["run_id"], inst.id, status="failed", error=error)
+            failed = AgentResult(
+                agent_id=inst.id, type=inst.type, name=inst.name, brief=inst.brief, status="failed", error=error
+            )
+            return {"results": [failed]}
         while True:
             task = asyncio.create_task(self._in_a_slot(inst, state))
             run.agent_tasks[inst.id] = task
@@ -598,6 +613,7 @@ class AgentOrchestrator:
             reuse=dict(reuse or {}),
             agree=agree,
             solo=solo,
+            asked_agent=solo,
             include=list(include or []),
             lookup=lookup,
         )
@@ -610,6 +626,9 @@ class AgentOrchestrator:
         started = time.perf_counter()
         self.bus.emit("run.started", run.run_id, message=run.message)
         try:
+            slow = float(self.dev_agents.get(run.solo or "", {}).get("delay_s") or 0) if run.solo else 0.0
+            if slow > 0:
+                await asyncio.sleep(slow)  # dev only (fake models): a slow agent
             state = await self.graph.ainvoke({"run_id": run.run_id, "message": run.message, "results": []})
         except asyncio.CancelledError:
             self.bus.emit("run.finished", run.run_id, status="cancelled")

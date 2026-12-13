@@ -314,7 +314,31 @@ def _view(request: Request) -> dict[str, Any]:
         # Founder F12: the member's currency and today's rate (US dollars when there is none). The cap stays in USD.
         "fx": fx.info(settings.member_currency) if fx is not None else _usd_info(settings.member_currency),
         "privacy_note": PRIVACY_NOTE,
+        **_model_mode(request),
     }
+
+
+def _model_mode(request: Request) -> dict[str, Any]:
+    """B1e item 5: the owner's model choice as it is now (Local only / Cloud only), and whether Cloud can be chosen."""
+    manager = getattr(request.app.state, "conversation", None)
+    if manager is None:
+        return {"model_mode": "local", "cloud_possible": False}
+    return {"model_mode": manager.model_mode, "cloud_possible": manager.cloud_possible()}
+
+
+class ModelModeUpdate(BaseModel):
+    mode: Literal["local", "cloud"]
+
+
+@router.put("/settings/model-mode")
+async def update_model_mode(body: ModelModeUpdate, request: Request) -> dict[str, Any]:
+    """B1e item 5: Settings, "Local only / Cloud only": applied at once (no restart); the header follows on its next
+    read of the health. The voice's "switch to the cloud model" makes the same switch."""
+    manager = request.app.state.conversation
+    applied, line = manager.set_model_mode(body.mode)
+    if not applied:
+        raise HTTPException(409, line)
+    return {**_view(request), "line": line}
 
 
 @router.get("/settings")

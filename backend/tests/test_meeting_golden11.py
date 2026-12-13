@@ -72,16 +72,13 @@ async def test_g13_instant_acknowledgement_and_one_model_notice(finance: Any, po
         await say(session, "Can I speak to Market Scout?")
         await said_after(wire, 0, lambda t: t == meet.talk_opening("market_scout"), 15)
         mark = len(texts(wire))
-        asked = asyncio.get_running_loop().time()
         await say(session, "Who are our rivals there?")
-        await said_after(wire, mark, lambda t: t == boardroom.LOOK_AT_THAT, 3)
-        took = asyncio.get_running_loop().time() - asked
-        assert took < 1.5, took  # about a second, never a silent gap
-        ack = next(m for m in wire.of("say")[mark:] if m["text"] == boardroom.LOOK_AT_THAT)
-        assert ack["speaker"] == "market_scout"  # the floor holder acknowledges, in its own voice
-        await wait_for(
-            lambda: any(w == "market_scout" and t != boardroom.LOOK_AT_THAT for w, t in says(wire)[mark:]), 15
-        )  # then the answer itself
+        await wait_for(lambda: any(w == "market_scout" for w, _t in says(wire)[mark:]), 15)  # the answer itself
+        # B1e item 4 (founder rule, 12 Dec, replaces the 0.8 s acknowledgement): an answer within ~6 s gets no holding
+        # line or acknowledgement in front of it
+        from app.conversation.manager import HOLD_LINES
+
+        assert not [t for _w, t in says(wire)[mark:] if t == boardroom.LOOK_AT_THAT or t in HOLD_LINES]
         await say(session, "Back to the Advisor")
         await asyncio.sleep(0.3)
         notices = [(who, t) for who, t in says(wire) if t == MODEL_LOCAL]

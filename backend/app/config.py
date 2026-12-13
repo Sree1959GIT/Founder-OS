@@ -115,6 +115,9 @@ class Settings(BaseSettings):
     cloud_monthly_cap_usd: float = Field(default=25.0, ge=0)
     # USD per million tokens, added to the built-in table, as JSON: {"my-model": [0.5, 1.5]}.
     llm_prices: dict[str, list[float]] = Field(default_factory=dict)
+    # B1f item 3: each cloud provider's tokens-per-minute limit ("provider" or "provider:model" -> tokens), kept under
+    # by queueing its calls. A 429 that states a limit teaches it too. Groq's free tier: 8000 (the founder's account).
+    llm_tpm_limits: dict[str, int] = Field(default_factory=lambda: {"groq": 8000})
     anthropic_api_key: SecretStr | None = None
     claude_model: str = "claude-sonnet-5-5"
     gemini_backend: Literal["ai_studio", "vertex"] = "ai_studio"
@@ -239,6 +242,12 @@ class Settings(BaseSettings):
     # M7h-lite (F138): when no cloud model answers an owner turn, the local model gets it (same context, ahead of the
     # agents) for up to this many seconds; the keyword rules read the turn only when no model answers at all.
     understanding_local_timeout_s: float = Field(default=20.0, gt=0, le=120)
+    # B1c item 1 (design part 7): an owner turn with no answer out after this long gets one holding line ("One
+    # moment."); one with no answer within the hard limit (local / cloud) gets a short fallback line. Never silence.
+    # B1e item 4 (founder rule): rare: after ~6 s, at most once per turn, never while an agent speaks or is about to.
+    turn_hold_s: float = Field(default=6.0, gt=0, le=30)
+    turn_limit_local_s: float = Field(default=25.0, gt=0, le=300)
+    turn_limit_cloud_s: float = Field(default=10.0, gt=0, le=300)
     # §12.12: the Advisor's lines are said in the moment from a style guide (fixed: safety, closing, cost check-in).
     voice_natural_speech: bool = True
     # F119: seconds a line may wait for generated speech; slower and it is said as written, and generation rests for

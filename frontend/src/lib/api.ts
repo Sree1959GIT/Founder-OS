@@ -397,6 +397,9 @@ export interface SettingsView {
   /** F12: the member's currency ("" until chosen: the browser's region is used) and today's rate. */
   member_currency?: string;
   fx?: FxInfo;
+  /** B1e item 5: the owner's model choice as it is now (Local only / Cloud only), and whether Cloud can be chosen. */
+  model_mode?: "local" | "cloud";
+  cloud_possible?: boolean;
 }
 export interface AIModelInUse {
   preset: string;
@@ -873,6 +876,9 @@ export const setModelOptions = (options: {
   mode?: "fallback" | "share";
   local_only?: boolean;
 }) => send<ModelListView>("/api/settings/ai-models/options", "POST", options);
+/** B1e item 5: Local only / Cloud only, applied at once (no restart). */
+export const setModelMode = (mode: "local" | "cloud") =>
+  send<SettingsView>("/api/settings/model-mode", "PUT", { mode });
 export const putSettings = (update: Partial<SettingsView>) =>
   send<SettingsView>("/api/settings", "PUT", update);
 

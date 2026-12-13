@@ -8,6 +8,7 @@ Any cloud failure falls back to the local provider, and the completion records `
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Literal
@@ -16,6 +17,7 @@ from loguru import logger
 
 from app.config import DeepProvider, Settings
 from app.llm.base import Completion, LLMError, LLMProvider, LLMUnavailable, Message, StreamChunk, ToolSpec, WebAnswer
+from app.llm.budget import RETRY_WAIT_S, TokenBudget, estimate_tokens
 from app.llm.cloud import AnthropicAPIProvider, GeminiProvider, OpenAICompatibleProvider
 from app.llm.costs import CallRecord, CostLedger
 from app.llm.fake import FakeProvider
@@ -58,6 +60,7 @@ class LLMRouter:
         # raises `LLMUnavailable` sends the call to the local model instead.
         self.spent_usd = 0.0
         self.cloud_gate: Callable[[], Awaitable[None]] | None = None
+        self.gate_local = False  # B1e (simulator and tests, fake models only): local calls wait at the gate too
         # MEETING_SPEC §11.39 (F114): the first usage or rate limit in a meeting switches the team to the local model,
         # announced once; while `stay_local` is set no call is tried against the limit again. `on_limit(provider)` is
         # told of each limit hit (the conversation manager announces the switch and sets `stay_local`).
@@ -72,6 +75,13 @@ class LLMRouter:
         # F166 (fix round 9): agents whose calls fell to the local model while the Advisor stays on the cloud (agent
         # type -> until when, wall clock): the header says so ("… · Market Scout on local").
         self.local_agents: dict[str, float] = {}
+        # B1f item 3: each cloud provider's tokens-per-minute budget (calls wait in order under its limit; a 429 whose
+        # reset is soon is retried on the same model), the busy notice (the manager says it once per meeting) and the
+        # switch notice for a fallback `on_limit` does not announce (the badge: never a switch mid-answer unseen)
+        self.budget: TokenBudget | None = None
+        self.on_busy: Callable[[str], None] | None = None
+        self.on_switch: Callable[..., None] | None = None
+        self.sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep
 
     def _limited(
         self, provider: LLMProvider, exc: LLMError, to: LLMProvider | None = None, agent_type: str = ""
@@ -80,6 +90,7 @@ class LLMRouter:
         `on_limit` (said once per meeting); without it only a usage or rate limit is (§11.39)."""
         kind = self.pool.failed(provider, exc) if self.pool is not None and self.pool.row_of(provider) else ""
         if self.on_limit is None or (kind == "key" or (not kind and fallback_reason(exc) != "rate_limit")):
+            self._switched(provider, to, agent_type)
             return
         try:
             if self.pool is not None and to is not None:
@@ -88,6 +99,52 @@ class LLMRouter:
                 self.on_limit(provider.name)
         except Exception:  # the announcement must never break the call that is falling back
             logger.exception("The usage-limit notice failed")
+
+    def _switched(self, provider: LLMProvider, to: LLMProvider | None, agent_type: str) -> None:
+        """B1f item 3: a fallback `on_limit` does not announce (a refused key, a busy or failed call): the badge only,
+        so a change of model mid-answer is always seen."""
+        if self.on_switch is None or to is None or to is provider:
+            return
+        try:
+            self.on_switch(provider.name, to=to, agent=agent_type)
+        except Exception:  # the badge must never break the call that is falling back
+            logger.exception("The switch badge failed")
+
+    async def _admit(self, provider: LLMProvider, payload: list[Message], tools: list[ToolSpec] | None) -> int:
+        """B1f item 3: a cloud call waits under its provider's tokens-per-minute limit. Returns the tokens counted."""
+        if not provider.is_cloud or self.budget is None:
+            return 0
+        tokens = estimate_tokens(payload, tools)
+        await self.budget.admit(provider, tokens, on_busy=lambda name, _seconds: self._busy(name))
+        return tokens
+
+    def _busy(self, name: str) -> None:
+        if self.on_busy is None:
+            return
+        try:
+            self.on_busy(name)
+        except Exception:  # the notice must never break the call
+            logger.exception("The busy notice failed")
+
+    def _spent(self, provider: LLMProvider, estimated: int, completion: Completion | None) -> None:
+        if self.budget is None or not estimated or completion is None or completion.usage is None:
+            return
+        self.budget.spent(provider, estimated, completion.usage.input_tokens + completion.usage.output_tokens)
+
+    def _retry_wait(self, provider: LLMProvider, exc: LLMError, tries: int) -> float | None:
+        """B1f item 3: a cloud call refused for its per-minute limit is retried on the same model once its reset comes,
+        when that is soon (twice at most): the meeting stays on one model. None: move on to the next model."""
+        if not provider.is_cloud or self.budget is None or exc.status != 429 or tries >= 2:
+            return None
+        from app.llm.model_list import classify
+
+        if classify(exc)[0] != "rate_limit":
+            return None  # a used-up quota does not come back in seconds
+        wait = self.budget.refused(provider, exc.detail or str(exc), getattr(exc, "retry_after", None))
+        if wait is None or wait > RETRY_WAIT_S:
+            return None
+        self._busy(provider.name)
+        return max(wait, 0.2)
 
     def cloud_ready(self, agent_type: str = "") -> bool:
         """Is any cloud model ready for a `cloud` call now (allowed, not cooling, under the cap)?"""
@@ -212,30 +269,47 @@ class LLMRouter:
         failed: str | None = None
         reason = "error"
         for i, provider in enumerate(chain):
-            report = FilterReport()
-            started = time.perf_counter()
-            try:
-                if provider.is_cloud and self.cloud_gate is not None:
-                    await self.cloud_gate()
-                payload, report = self._payload(provider, messages)
-                if self.pool is not None and provider.is_cloud:
-                    self.pool.trying(provider)
-                if provider.is_cloud:
-                    completion = await provider.complete(payload, tools=tools, json_schema=json_schema)
-                else:
-                    async with self.gate.slot():
+            tries = 0
+            answered: Completion | None = None
+            while True:
+                report = FilterReport()
+                started = time.perf_counter()
+                estimated = 0
+                try:
+                    if (provider.is_cloud or self.gate_local) and self.cloud_gate is not None:
+                        await self.cloud_gate()
+                    payload, report = self._payload(provider, messages)
+                    estimated = await self._admit(provider, payload, tools)
+                    if self.pool is not None and provider.is_cloud:
+                        self.pool.trying(provider)
+                    if provider.is_cloud:
                         completion = await provider.complete(payload, tools=tools, json_schema=json_schema)
-            except (LLMError, TimeoutError) as caught:
-                exc = _as_llm_error(caught)
-                self._record(provider, agent_type, started, report, failed_from=failed, error=type(exc).__name__)
-                if self.pool is not None and i == len(chain) - 1 and provider.is_cloud:
-                    self.pool.failed(provider, exc)
-                if i == len(chain) - 1:
-                    raise exc from caught
-                logger.warning("LLM {} failed, falling back to {}: {}", provider.name, chain[i + 1].name, exc)
-                failed, reason = provider.name, fallback_reason(exc)
-                self._limited(provider, exc, chain[i + 1], agent_type)
-                continue
+                    else:
+                        async with self.gate.slot():
+                            completion = await provider.complete(payload, tools=tools, json_schema=json_schema)
+                except (LLMError, TimeoutError) as caught:
+                    exc = _as_llm_error(caught)
+                    self._record(provider, agent_type, started, report, failed_from=failed, error=type(exc).__name__)
+                    wait = self._retry_wait(provider, exc, tries)
+                    if wait is not None:
+                        tries += 1
+                        logger.info("LLM {} is at its per-minute limit: the call waits {:.1f} s", provider.name, wait)
+                        await self.sleep(wait)
+                        continue
+                    if self.pool is not None and i == len(chain) - 1 and provider.is_cloud:
+                        self.pool.failed(provider, exc)
+                    if i == len(chain) - 1:
+                        raise exc from caught
+                    logger.warning("LLM {} failed, falling back to {}: {}", provider.name, chain[i + 1].name, exc)
+                    failed, reason = provider.name, fallback_reason(exc)
+                    self._limited(provider, exc, chain[i + 1], agent_type)
+                    break
+                self._spent(provider, estimated, completion)
+                answered = completion
+                break
+            if answered is None:
+                continue  # this provider failed: the next one takes the call
+            completion = answered
             self._record(provider, agent_type, started, report, completion, failed)
             if self.pool is not None and provider.is_cloud:
                 self.pool.answered(provider)  # F151: a pending row that answered is Ready from now on
@@ -257,15 +331,19 @@ class LLMRouter:
         chain = self.chain(privacy, needs_tools=bool(tools), agent_type=agent_type)
         failed: str | None = None
         reason = "error"
-        for i, provider in enumerate(chain):
+        retries: dict[int, int] = {}
+        i = 0
+        while i < len(chain):
+            provider = chain[i]
             report = FilterReport()
             started_at = time.perf_counter()
             started = False
             restorer = StreamRestorer(self.names if provider.is_cloud else None)
             try:
-                if provider.is_cloud and self.cloud_gate is not None:
+                if (provider.is_cloud or self.gate_local) and self.cloud_gate is not None:
                     await self.cloud_gate()
                 payload, report = self._payload(provider, messages)
+                await self._admit(provider, payload, tools)
                 async for chunk in await provider.complete(payload, tools=tools, json_schema=json_schema, stream=True):
                     started = True
                     if chunk.done:
@@ -286,6 +364,11 @@ class LLMRouter:
             except (LLMError, TimeoutError) as caught:
                 exc = _as_llm_error(caught)
                 self._record(provider, agent_type, started_at, report, failed_from=failed, error=type(exc).__name__)
+                wait = None if started else self._retry_wait(provider, exc, retries.get(i, 0))
+                if wait is not None:
+                    retries[i] = retries.get(i, 0) + 1
+                    await self.sleep(wait)
+                    continue  # B1f item 3: the same model, once its per-minute limit resets
                 if started or i == len(chain) - 1:
                     if self.pool is not None and provider.is_cloud:
                         self.pool.failed(provider, exc)
@@ -293,6 +376,7 @@ class LLMRouter:
                 logger.warning("LLM {} failed, falling back to {}: {}", provider.name, chain[i + 1].name, exc)
                 failed, reason = provider.name, fallback_reason(exc)
                 self._limited(provider, exc, chain[i + 1], agent_type)
+                i += 1
 
     def can_search_web(self, privacy: Privacy, agent_type: str) -> bool:
         return any(p.is_cloud and p.supports_web_search for p in self.chain(privacy, agent_type=agent_type))
@@ -421,7 +505,7 @@ def build_routes(settings: Settings) -> dict[str, LLMProvider | None]:
 
 
 def build_router(settings: Settings) -> LLMRouter:
-    return LLMRouter(
+    router = LLMRouter(
         build_local_provider(settings),
         build_cloud_provider(settings),
         cloud_allowed=settings.cloud_allowed,
@@ -432,3 +516,5 @@ def build_router(settings: Settings) -> LLMRouter:
             prices={model: (float(p[0]), float(p[1])) for model, p in settings.llm_prices.items()},
         ),
     )
+    router.budget = TokenBudget(settings.llm_tpm_limits)  # B1f item 3
+    return router
