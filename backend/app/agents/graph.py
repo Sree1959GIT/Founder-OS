@@ -223,7 +223,7 @@ class RunContext:
     # B1f item 1: the agent the owner asked, kept when its run gives no answer of its own (`solo` is then cleared so
     # the screen shows the Advisor's text), so the voice still answers in that agent's voice and never drops it.
     asked_agent: str | None = None
-    asked_at: float = field(default_factory=time.monotonic)  # B1f: when the owner asked (moves after it count)
+    asked_at: float = field(default_factory=time.perf_counter)  # B1f: when the owner asked (moves after count)
     # Founder answers (3 Dec): agents a proposed team always has (the agent the founder was talking to; Market
     # Scout for a place). The founder can still take anyone off.
     include: list[str] = field(default_factory=list)

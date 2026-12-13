@@ -253,6 +253,11 @@ class MeetingRecord:
             parts.append("Options (engine figures):\n" + "\n".join(f"- {o}" for o in self.options))
         if self.leading:
             parts.append(f"Leading option: {self.leading}.")
+        if self.scenarios:  # recorded when computed: an answer still being said is not in the talk yet
+            parts.append(
+                "Scenarios asked in this meeting:\n"
+                + "\n".join(f"- {cut(q)} -> {_name(a)}: {cut(ans)}" for a, q, ans in self.scenarios[-2:])
+            )
         recent = [t for t in self.talk if not t.text.startswith("The options.")][-COMPACT_TALK:]
         if recent:
             rows = [f"- {'Founder' if t.speaker == 'founder' else _name(t.speaker)}: {cut(t.text)}" for t in recent]

@@ -179,10 +179,12 @@ class Floor:
     def owner_moved(self, to: str | None) -> None:
         """The owner's own move of the floor (a face tapped, an agent or the Advisor named, a new question put to
         someone): an answer to her earlier question is dropped only when she moved on to someone else since."""
-        self.moves = [*self.moves[-19:], (time.monotonic(), to or HOST)]
+        # perf_counter, not monotonic: on Windows monotonic ticks every ~16 ms, so a tap right after the run
+        # started read as the same instant and was not counted (CI, B1f)
+        self.moves = [*self.moves[-19:], (time.perf_counter(), to or HOST)]
 
     def moved_on(self, agent: str | None, since: float) -> bool:
-        """Did the owner move on to someone other than `agent` after `since` (time.monotonic)? The app's own resets
+        """Did the owner move on to someone other than `agent` after `since` (time.perf_counter)? The app's own resets
         (an agenda resuming, a hand-over that timed out) never count: an answer is never dropped because the floor is
         None."""
         return any(t > since and who != agent for t, who in self.moves)
