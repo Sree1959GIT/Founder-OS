@@ -1086,6 +1086,8 @@ class ConversationManager:
         orchestrator.router.on_busy = self._cloud_busy
         orchestrator.router.on_switch = self._model_switched
         self.busy_announced: set[str] = set()
+        # B1f: per session, (the agent asked to answer another's points, that other agent): "X, respond." answers it
+        self.points_asked: dict[str, tuple[str, str]] = {}
         # F151: a "not checked yet" row is tried once, quietly, before Local only while a meeting is on
         orchestrator.router.in_meeting = lambda: any(s.floor.in_meeting for s in self.sessions.values())
 
@@ -2863,6 +2865,9 @@ class ConversationManager:
         earlier = self.turn_step.pending_question(session) or self._earlier_question(session)
         points = self._points_of(session, ref)
         if points:
+            named = [a for a in named_agents(ref) if a in REGISTRY and REGISTRY[a].spawnable]
+            if agent and named:
+                self.points_asked[session.id] = (agent, named[0])  # B1f: who was asked to answer whose points
             return points  # F175: "counter Devil's Advocate's inputs": that agent's points, to answer in substance
         if ref and not _REFERS_EARLIER.match(ref):
             return ref if ref.endswith("?") else f"{ref[0].upper()}{ref[1:]}?"  # "hiring 3 people"
@@ -2877,20 +2882,12 @@ class ConversationManager:
             point = f'What do you make of what {what} just said: "{last[1]}"?'
             # B1f: the owner's question first, the point to answer last (what the agent responds to)
             return f"The question was: {earlier} {point}" if earlier else point
-        if last is not None and earlier and self._answered_already(session, earlier):
-            # B1f (13 Dec): "I want Financial Analyst to respond." after the Devil's Advocate's input on his points: the
-            # owner's question was answered already, so he responds to what was just said (with the question beside it)
+        if last is not None and agent and self.points_asked.get(session.id) == (last[0], agent):
+            # B1f (13 Dec): "I want Financial Analyst to respond." right after the Devil's Advocate was asked for its
+            # input on his points: he responds to that input (G38: otherwise the owner's earlier question, as before)
             what = meet.the(meet.name_of(last[0]))
-            return f'The question was: {earlier} Respond to what {what} just said: "{last[1]}"'
+            return f'Respond to what {what} just said on your points: "{last[1]}"'
         return earlier or (f'What do you make of "{last[1]}"?' if last is not None else "What is your view?")
-
-    @staticmethod
-    def _answered_already(session: Session, question: str) -> bool:
-        """The owner's question has had an agent's answer in this meeting (the floor keeps who answered what)."""
-        from app.conversation.floor import _key
-
-        key = _key(question)
-        return bool(key) and any(q == key for _sp, _r, q in session.floor.answers.values())
 
     def _points_of(self, session: Session, ref: str) -> str:
         """F175 (fix round 11): a reference to another agent's points ("Devil's Advocate's inputs", "what the Financial
@@ -2996,7 +2993,7 @@ class ConversationManager:
             if request is None:
                 continue
             agent, ref, comment = request
-            question = self._referred(session, ref, comment)
+            question = self._referred(session, ref, comment, agent)
             session.asked = None
             if session.floor.talking_to == agent:
                 return self._ask_one(session, question)
