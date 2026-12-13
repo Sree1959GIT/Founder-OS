@@ -27,10 +27,10 @@
 ### B1f: checks
 - `test_b1f.py`: **27 passed**. On 23ab193 (a worktree with the tests copied in): **22 of 27 fail**; the 5 that pass there are guards or a wording that already worked: item1d (the owner's tap drops the answer), item1b's "Can I get Prioritiser?" ("I want to get Prioritiser." fails), and the item 4 guard ×3 (item4b is the item 4 failure).
 - `e2e/b1f.spec.ts`: **4 passed**. On 23ab193 with only the dev control ported in: **3 of 4 fail** (the failing-call case passes there in the browser; its pytest twin item1a fails there).
-- Simulator: `b1f_room` --fake --strict: all counts 0 (exit 0). `--script all`: PENDING.
-- Backend full `pytest -q`: PENDING. `ruff check` / `ruff format --check`: clean.
+- Simulator `--fake --strict --script all`: **36 meetings; 35 with every count 0** on the first full run; `b1d_room` failed there ("I want Devil's Advocate to respond.": nothing heard) because it ran while `_referred` was mid-edit; rerun alone on c43a341: **every count 0** (exit 0). `b1f_room` on c43a341: every count 0 (exit 0); the new "answer dropped" is 0 in all 36. Seen in `b1d_room` and older: a second agent whose answer is the same words as the first one's is said as "I covered that earlier: …" (`Floor.asked_again`, not changed in B1f).
+- Backend full `pytest -q`: **2695 passed, 1 skipped** (on c43a341; the first full run found 9 failures, G38 ×8 and `test_b1d` respond, from a too-broad "respond" rule: narrowed, see item 1). `ruff check` / `ruff format --check`: clean.
 - Frontend: lint, `tsc --noEmit`, vitest **216 passed**, build. `intent_eval --fake-qwen`: **84/84** (55/84 without the mends, as before).
-- CI: PENDING.
+- CI on c43a341: Frontend and Smoke Playwright green; the backend jobs were still running when this HANDOVER-only commit restarted CI (same code). Check the PR's latest commit: all 5 jobs must be green.
 
 ### B1f: Windows checklist (on this PR's head; PowerShell in the repo, `run.bat`, voice hands-free, **cloud Groq**; say each line exactly)
 1. **Item 1, slow agent:** open the Dubai meeting; when the findings end say "I want to get Prioritiser.", then "What should be our priority now?" (twice). **Expected:** the Prioritiser answers both (the second time a recap); never silence. In the backend log no "late answer is not said"; a line "…'s answer is not said (moved_on …)" only after you named someone else.
