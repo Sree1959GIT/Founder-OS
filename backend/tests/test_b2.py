@@ -90,3 +90,82 @@ def test_a4_app_lines_are_not_talk() -> None:
 
 
 _ = asyncio
+
+
+# --- A5: Cloud mode never waits on a cold local model; the Advisor's short reply goes first ------------------------
+class _ColdLocal:
+    """A local model Ollama has unloaded: every call would wait for the reload (94 s on 13 Dec)."""
+
+    def __new__(cls, *args: Any, **kw: Any) -> Any:
+        from app.llm.fake import FakeProvider
+
+        class Cold(FakeProvider):
+            loads: int = 0
+
+            async def loaded(self) -> bool:
+                return False
+
+            async def ensure_loaded(self) -> None:
+                type(self).loads += 1
+
+        return Cold(name="ollama", model="qwen3:8b", text="From Local.")
+
+
+def test_a5_a_quick_step_in_cloud_mode_never_waits_for_a_cold_local_model() -> None:
+    """19:29-19:31 on 13 Dec: qwen3:8b unloaded, and the planner (privacy local) waited 94.3 s for the reload after
+    "Yes". In Cloud mode a quick step skips the cold model (its own fallback takes it) and the model is loaded again in
+    the background; in Local mode it still waits for it."""
+    from app.agents.runtime import _plan_decision
+    from app.llm.base import LLMUnavailable, Message
+    from app.llm.router import LLMRouter
+    from tests.test_b1f import _groq
+
+    local = _ColdLocal()
+    router = LLMRouter(local, _groq(text="From Groq."), cloud_allowed=True)
+
+    async def run() -> Any:
+        with pytest.raises(LLMUnavailable):
+            await router.complete("local", [Message.user("Pick one.")], quick=True)
+        planned = await _plan_decision("Should we open an office in Dubai?", router, "test", None)
+        await asyncio.sleep(0)
+        return planned
+
+    planned = asyncio.run(run())
+    assert not local.calls, "a quick step waited on the cold local model"
+    assert "default team" in planned.planner and planned.team
+    assert type(local).loads >= 1  # loaded again in the background for the calls that must stay local
+    router.stay_local = True  # Local mode: the owner chose it, the call waits for the model
+    asyncio.run(router.complete("local", [Message.user("Pick one.")], quick=True))
+    assert len(local.calls) == 1
+
+
+def test_a5_the_advisors_short_reply_goes_ahead_of_the_teams_calls(monkeypatch: Any) -> None:
+    """13 Dec 19:29: "groq is at its per-minute limit: answers wait for it" while the team's calls filled Groq's
+    window; her short reply queued behind them (first come, first served) and timed out. Now her call has its own
+    queue ahead of the team's and a share of the limit kept for it."""
+    import time
+
+    import app.llm.budget as budget_module
+    from app.llm.base import Message
+    from app.llm.budget import TokenBudget
+    from app.llm.router import LLMRouter
+    from tests.test_b1f import _groq
+
+    monkeypatch.setattr(budget_module, "WINDOW_S", 1.5)  # a minute's window, scaled down
+    groq = _groq(text="From Groq.")
+    router = LLMRouter(_ColdLocal(), groq, cloud_allowed=True)
+    router.budget = TokenBudget({"groq": 8000})
+    monkeypatch.setattr(router, "_spent", lambda *_a, **_k: None)  # the fake's usage is tiny: keep the estimates
+    big = [Message.user("x" * 4 * 5600)]  # about 6,000 tokens with the answer's room
+
+    async def run() -> float:
+        await router.complete("cloud", big, agent_type="financial_analyst")  # the team's first call
+        second = asyncio.ensure_future(router.complete("cloud", big, agent_type="devils_advocate"))  # must wait
+        await asyncio.sleep(0.1)
+        started = time.perf_counter()
+        await router.complete("cloud", [Message.user("Yes, let's start the Dubai office.")], agent_type="advisor")
+        took = time.perf_counter() - started
+        await second
+        return took
+
+    assert asyncio.run(run()) < 0.5

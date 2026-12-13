@@ -955,15 +955,23 @@ class _UnderstandingModel(LLMProvider):
         count_advisor_call()  # B1: at most one Advisor call per owner turn (design part 2)
         token = OWNER_TURN.set(True)
         try:
+            cold = False
             if self.manager._cloud_for_understanding():
+                # B2 A5: in Cloud mode a cold local model (Ollama unloaded it) is no fallback for her short reply: the
+                # cloud gets the whole time instead of 4 s, and the rules take the turn if it gives nothing
+                cold = await router.local_cold()
+                wait = self.manager.fast_timeout_s + (self.manager.local_understanding_s if cold else 0.0)
                 try:
                     return await asyncio.wait_for(
                         router.complete(
                             "cloud", messages, json_schema=json_schema, agent_type="advisor", include_local=False
                         ),
-                        self.manager.fast_timeout_s,
+                        wait,
                     )
                 except (LLMError, TimeoutError) as exc:
+                    if cold:
+                        logger.info("Understanding: no cloud model answered ({}); the local model is not loaded", exc)
+                        raise LLMUnavailable("no cloud answer, and the local model is not loaded") from exc
                     logger.info("Understanding: no cloud model answered ({}); the local model takes the turn", exc)
                     if isinstance(exc, LLMError) and fallback_reason(exc) == "rate_limit":
                         # F166: her own calls moved to local: the badge and the one line now agree with the header

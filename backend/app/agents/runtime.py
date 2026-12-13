@@ -538,7 +538,8 @@ async def _plan_decision(message: str, router: LLMRouter, how: str, decision_id:
     }
     messages = [Message.system(REGISTRY["planner"].prompt()), Message.user(message)]
     try:
-        data = (await router.complete(REGISTRY["planner"].privacy, messages, json_schema=schema)).json()
+        # B2 A5: the planner is a quick step: in Cloud mode it never waits for a cold local model (the default team)
+        data = (await router.complete(REGISTRY["planner"].privacy, messages, json_schema=schema, quick=True)).json()
         if not isinstance(data, dict):
             raise LLMError(f"the plan was not a JSON object: {str(data)[:100]}")
         tasks = [
