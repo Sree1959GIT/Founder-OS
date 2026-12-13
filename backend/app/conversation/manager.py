@@ -347,9 +347,9 @@ _ADD_BARE = re.compile(
 )
 
 
-# B1f item 1 (13 Dec): agent to agent. "Financial Analyst, what's your take on that?" (what the other agent just said),
-# "I want Devil's Advocate's input on Financial Analyst points.", "Devil's Advocate to speak about this whatever financial
-# analyst spoke now." (the other agent's points).
+# B1f item 1 (13 Dec): agent to agent. "Financial Analyst, what's your take on that?" (what the other agent just
+# said), "I want Devil's Advocate's input on Financial Analyst points.", "Devil's Advocate to speak about this whatever
+# financial analyst spoke now." (the other agent's points).
 _TAKE_ON_THAT = re.compile(
     r"^(?P<who>[^,:;.!?]{3,40})\s*[,:;]\s*(?:so\s+|and\s+|now\s+)?(?:what(?:'s| is)\s+your|what\s+are\s+your|your|"
     r"any|do\s+you\s+have\s+(?:a|any))\s+(?:take|view|thoughts?|opinion|input|reaction|comments?)"
@@ -589,6 +589,7 @@ LIMIT_SWITCH = gate.app_line("I'm switching to local mode for now.")
 LOCAL_AGENT_S = 120.0  # F166: how long the header names an agent that fell to the local model
 # F146: a move to the next row (same provider or another) is shown, never said: a badge by the Advisor's face (~4 s)
 SWITCHING_TO = "Switching to {to}"
+CLOUD_BUSY = gate.app_line("The cloud model is busy; answers may be slower.")  # B1f item 3, once per meeting
 SWITCH_BADGE_S = 4.0
 # §11.39 (F121): "How is it going?" in a meeting with no team at work is answered, never taken as a new question.
 MEETING_GOING = "Going well. The team has reported on {topic}; would you like to decide, ask more, or park it?"
@@ -1072,6 +1073,10 @@ class ConversationManager:
         self.limit_offered: set[str] = set()  # meetings offered the switch back (once each)
         self.clock: Callable[[], float] = time.monotonic
         orchestrator.router.on_limit = self._usage_limit
+        # B1f item 3: the cloud model busy at its per-minute limit (said once per meeting), and the badge for any switch
+        orchestrator.router.on_busy = self._cloud_busy
+        orchestrator.router.on_switch = self._model_switched
+        self.busy_announced: set[str] = set()
         # F151: a "not checked yet" row is tried once, quietly, before Local only while a meeting is on
         orchestrator.router.in_meeting = lambda: any(s.floor.in_meeting for s in self.sessions.values())
 
@@ -3797,6 +3802,28 @@ class ConversationManager:
             self.limit_announced.add(session.floor.meeting or "")
             self._say(session, LIMIT_SWITCH, kind="limit")
 
+    def _cloud_busy(self, provider: str) -> None:
+        """B1f item 3: a cloud call waits at its provider's per-minute limit (it stays on that model): once per meeting
+        (or once outside one) she says "The cloud model is busy; answers may be slower." at the next pause."""
+        sessions = [s for s in self.sessions.values() if s.floor.in_meeting] or list(self.sessions.values())[-1:]
+        for session in sessions:
+            key = session.floor.meeting or session.id
+            if key in self.busy_announced:
+                continue
+            self.busy_announced.add(key)
+            logger.info("{} is at its per-minute limit: answers wait for it (same model)", provider)
+            self._say(session, CLOUD_BUSY, kind="limit")
+
+    def _model_switched(self, provider: str, to: LLMProvider | None = None, agent: str = "") -> None:
+        """B1f item 3: a call moved to another model for a reason `_usage_limit` does not announce (a refused key, a
+        busy or failed call): the badge by the Advisor's face, so a switch mid-answer is always seen (no line)."""
+        if not self.spec11 or to is None:
+            return
+        local = f"Local · {getattr(to, 'model', '') or 'Qwen'}"
+        target = local if not to.is_cloud else f"{provider_label(to.name)} · {to.model}"
+        for session in [s for s in self.sessions.values() if s.floor.in_meeting]:
+            self._switch_badge(session, target)
+
     def _switch_badge(self, session: Session, target: str) -> None:
         """F146: "Switching to <row label>" by the Advisor's face; the same switch again within 4 s is not re-sent."""
         text = SWITCHING_TO.format(to=target)
@@ -3876,7 +3903,8 @@ class ConversationManager:
             return self._decision_block(session, agent)
         if record is None:
             return ""
-        block = record.prompt_block(agent)
+        # B1f item 3: an agent's follow-up in the meeting carries the compact record (a cloud model's per-minute limit)
+        block = record.prompt_block(agent, compact=self.spec11)
         if self.spec11:
             # §11.37 (F112): a question in the meeting is a turn, not a new run: a natural spoken answer.
             block = f"{block}\n{MEETING_TURN}".strip()

@@ -296,3 +296,199 @@ def test_item2c_the_option_is_found_in_the_question_as_asked() -> None:
     assert (
         whole == "do you think we have that kind of money to spend to appoint a remote rep in Dubai in January, 2027?"
     )
+
+
+# --- item 3: a cloud provider's tokens-per-minute budget ------------------------------------------------------------
+GROQ_429 = (
+    "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_test` service tier `on_demand` on tokens "
+    "per minute (TPM): Limit 8000, Used 7210, Requested 1300. Please try again in 3.825s. Need more tokens?"
+)
+
+
+class _Clock:
+    """A fake clock whose sleep moves it on (the budget's waits take no real time)."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.slept: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def _groq(**kw: Any) -> Any:
+    from app.llm.fake import FakeProvider
+
+    return FakeProvider(name="groq", model="openai/gpt-oss-120b", is_cloud=True, **kw)
+
+
+def test_item3a_calls_wait_in_order_under_the_providers_limit() -> None:
+    """Groq's free tier: 8000 tokens a minute. A call that would go over waits until the window has room (in order,
+    one queue per provider); the first wait over 2 s is reported once as the cloud model being busy."""
+    from app.llm.budget import TokenBudget
+
+    clock = _Clock()
+    budget = TokenBudget({"groq": 8000}, clock=clock, sleep=clock.sleep)
+    busy: list[tuple[str, float]] = []
+    budget.on_busy = lambda name, seconds: busy.append((name, seconds))
+    groq, gemini = _groq(), type("P", (), {"name": "gemini", "model": "flash"})()
+
+    async def run() -> list[float]:
+        first = await budget.admit(groq, 5000)
+        clock.now += 30
+        second = await budget.admit(groq, 5000)  # 10000 > 8000: waits until the first leaves the window
+        other = await budget.admit(gemini, 50000)  # no limit known for gemini: never waits
+        return [first, second, other]
+
+    waited = asyncio.run(run())
+    assert waited[0] == 0 and waited[2] == 0
+    assert waited[1] == pytest.approx(30.0)  # the first call (at 1000) leaves the 60 s window at 1060; now is 1030
+    assert busy == [("groq", pytest.approx(30.0))]
+
+
+def test_item3b_the_limit_is_learned_from_the_429_and_the_window_is_full_until_its_reset() -> None:
+    from app.llm.budget import TokenBudget, stated_limit, stated_wait
+
+    assert stated_limit(GROQ_429) == 8000 and stated_wait(GROQ_429) == pytest.approx(3.825)
+    assert stated_wait("Please try again in 1m2.5s") == pytest.approx(62.5) and stated_limit("Bad request") is None
+    clock = _Clock()
+    budget = TokenBudget(clock=clock, sleep=clock.sleep)  # no limit in the settings: learned from the refusal
+    groq = _groq()
+    assert budget.refused(groq, GROQ_429) == pytest.approx(3.825)
+    assert budget.limit(groq) == 8000
+    assert budget.wait_for(groq, 1300) == pytest.approx(3.825)  # the provider's own reset, not a whole minute
+
+
+def test_item3c_a_429_at_the_per_minute_limit_is_retried_on_the_same_model_never_another() -> None:
+    """13 Dec: each Groq 429 fell over to Gemini mid-meeting. Now the call waits for Groq's stated reset and goes to
+    Groq again: the meeting stays on one model, and the busy notice is given (said once per meeting)."""
+    from app.llm.base import LLMError, Message
+    from app.llm.budget import TokenBudget
+    from app.llm.fake import FakeProvider
+    from app.llm.router import LLMRouter
+
+    groq = _groq(script=[LLMError("HTTP 429", status=429, detail=GROQ_429), "From Groq."])
+    router = LLMRouter(FakeProvider(name="ollama", model="qwen3:8b", text="From Local."), groq, cloud_allowed=True)
+    clock = _Clock()
+    router.budget = TokenBudget(clock=clock, sleep=clock.sleep)
+    router.sleep = clock.sleep
+    busy: list[str] = []
+    switched: list[Any] = []
+    router.on_busy = busy.append
+    router.on_switch = lambda name, **kw: switched.append((name, kw))
+    completion = asyncio.run(router.complete("cloud", [Message.user("What does a remote rep cost?")]))
+    assert completion.text == "From Groq." and completion.provider == "groq"
+    assert len(groq.calls) == 2 and not switched
+    assert busy == ["groq"] and clock.slept == [pytest.approx(3.825)]
+    assert router.budget.limit(groq) == 8000
+
+
+def test_item3d_any_switch_of_model_mid_answer_shows_the_badge() -> None:
+    """Never a switch of provider unseen: a fallback the usage-limit line does not announce (a busy server, a refused
+    key, a quota) still calls the switch notice (the badge by the Advisor's face)."""
+    from app.llm.base import LLMError, Message
+    from app.llm.fake import FakeProvider
+    from app.llm.router import LLMRouter
+
+    groq = _groq(script=[LLMError("HTTP 503", status=503, detail="Service unavailable")])
+    router = LLMRouter(FakeProvider(name="ollama", model="qwen3:8b", text="From Local."), groq, cloud_allowed=True)
+    switched: list[tuple[str, str]] = []
+    router.on_switch = lambda name, to=None, **_: switched.append((name, getattr(to, "name", "")))
+    completion = asyncio.run(router.complete("cloud", [Message.user("q")]))
+    assert completion.text == "From Local."
+    assert switched == [("groq", "ollama")]
+
+
+@pytest.mark.asyncio
+async def test_item3e_the_busy_line_is_said_once_and_the_agent_still_answers_on_the_same_model(finance: Any) -> None:
+    """In a meeting on Groq: the Devil's Advocate's calls hit the per-minute limit twice. It still answers (from
+    Groq, after the wait), "The cloud model is busy; answers may be slower." is said once, and no switch is made."""
+    from app.conversation.manager import CLOUD_BUSY, SWITCHING_TO
+    from app.llm.base import LLMError
+    from app.llm.budget import TokenBudget
+
+    session, wire, manager, _ = await at_the_table(finance)
+    try:
+        router = manager.orchestrator.router
+        refusals = {"left": 2}
+
+        def reply(messages: list[Any], tools: Any, schema: Any) -> Any:
+            system = str(messages[0].content) if messages else ""
+            if "You are the Devil's Advocate" in system and schema is None and refusals["left"]:
+                refusals["left"] -= 1
+                raise LLMError("HTTP 429", status=429, detail=GROQ_429.replace("3.825s", "0.3s"))
+            return responder(messages, tools, schema)
+
+        router.cloud_allowed = True
+        router.cloud = _groq(default=reply)
+        router.budget = TokenBudget()
+        mark, shown = len(says(wire)), len(wire.messages)
+        await say(session, wire, "I want Devil's Advocate's input on Financial Analyst points.")
+        await wait_for(lambda: bool(_from(wire, mark, DA)), 25)
+        await say(session, wire, "Devil's Advocate, what worries you most about a remote rep?")
+        await settled(wire, session)
+        assert len(_from(wire, mark, DA)) >= 2, says(wire)[mark:]
+        lines = [t for _s, t in says(wire)[mark:]]
+        assert lines.count(CLOUD_BUSY) == 1, lines
+        assert not refusals["left"]
+        badges = [m.get("text", "") for m in wire.messages[shown:] if m.get("type") == "narration"]
+        assert not [b for b in badges if b.startswith(SWITCHING_TO.split("{")[0])], badges
+        assert router.chain("cloud_allowed", agent_type=DA)[0].name == "groq"
+        on_groq = [c for c in router.cloud.calls if "You are the Devil's Advocate" in str(c["messages"][0].content)]
+        assert len(on_groq) >= 3  # refused twice, then answered: always the same model
+    finally:
+        await session.close()
+
+
+def _long_record() -> Any:
+    """A record the size of the 13 Dec meeting: five agents' findings with figures and sources, a challenge and its
+    replies, the options, scenarios and a long talk."""
+    from app.conversation.record import MeetingRecord
+
+    record = MeetingRecord(meeting_id="run_x", objective="Should we open an office in Dubai?")
+    sentence = "Local rents in Dubai are rising and a small office would take most of the runway we have left. "
+    for agent in ("financial_analyst", "market_scout", "regulatory_tax", "librarian", "devils_advocate"):
+        for n in range(3):
+            record.add_finding(agent, f"{n}: " + sentence * 4, ["$11,924/month"], ["vault/dubai.md"])
+    record.note("devils_advocate", "The plan assumes demand we have not seen. " * 5, kind="challenge")
+    record.note("financial_analyst", "The figures show the cost is real. " * 5, kind="reply")
+    record.options = [
+        "Full Dubai office: $48,000 one-off, $31,500 a month, runway down 2.6 months",
+        "One remote rep: $11,924 a month, runway down 0.8 months",
+        "Wait six months: no cost now, runway unchanged",
+    ]
+    record.leading = "One remote rep"
+    record.scenarios = [("financial_analyst", "What if rents rise 10%?", sentence * 3)] * 4
+    for n in range(14):
+        record.note("founder" if n % 2 else "financial_analyst", f"line {n}: " + sentence * 2)
+    return record
+
+
+def test_item3f_an_agents_follow_up_carries_a_smaller_record_with_the_options_and_the_last_lines() -> None:
+    """Smaller prompts for agent follow-ups: the compact record keeps the objective, every option's engine figures
+    and the last lines of talk, and is well under half the whole record."""
+    record = _long_record()
+    whole, small = record.prompt_block(FA), record.prompt_block(FA, compact=True)
+    assert len(small) < 0.5 * len(whole), (len(small), len(whole))
+    assert record.objective in small and "Leading option: One remote rep" in small
+    for option in record.options:
+        assert option in small, option  # engine figures are never cut
+    assert "line 13:" in small and "line 8:" in small and "line 2:" not in small  # the last lines of talk
+
+
+@pytest.mark.asyncio
+async def test_item3g_an_agents_follow_up_in_the_meeting_is_asked_with_the_compact_record(finance: Any) -> None:
+    session, wire, manager, _ = await at_the_table(finance)
+    try:
+        mark = len(says(wire))
+        await say(session, wire, "Financial Analyst, what would a remote rep cost us?")
+        await wait_for(lambda: bool(_from(wire, mark, FA)), 20)
+        calls = manager.orchestrator.router.local.calls
+        sent = [c for c in calls if "You are the Financial Analyst" in str(c["messages"])]
+        assert sent and "Options (engine figures):" in str(sent[-1]["messages"])
+    finally:
+        await session.close()

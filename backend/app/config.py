@@ -115,6 +115,9 @@ class Settings(BaseSettings):
     cloud_monthly_cap_usd: float = Field(default=25.0, ge=0)
     # USD per million tokens, added to the built-in table, as JSON: {"my-model": [0.5, 1.5]}.
     llm_prices: dict[str, list[float]] = Field(default_factory=dict)
+    # B1f item 3: each cloud provider's tokens-per-minute limit ("provider" or "provider:model" -> tokens), kept under
+    # by queueing its calls. A 429 that states a limit teaches it too. Groq's free tier: 8000 (the founder's account).
+    llm_tpm_limits: dict[str, int] = Field(default_factory=lambda: {"groq": 8000})
     anthropic_api_key: SecretStr | None = None
     claude_model: str = "claude-sonnet-5-5"
     gemini_backend: Literal["ai_studio", "vertex"] = "ai_studio"

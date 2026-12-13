@@ -374,13 +374,14 @@ async def test_item7_an_agent_never_starts_unasked_after_the_floor_went_back_to_
     session, wire, manager, _ = await at_the_table(finance)
     try:
         _agent_slow(manager, 1.5)
-        state = manager.session(session.session_id)
         await say(session, wire, "I want to speak to the Financial Analyst.")
         mark = len(says(wire))
         await spoken(session, "What would three support hires cost us?")
         # his answer is being made (CI: under load the turn came after the tap and went to her as a new decision)
         await wait_for(lambda: asked_of(manager, FA), 20)
-        state.floor.back()  # the owner turned back to the Advisor (a tap on her face) before the answer was ready
+        # the owner turned back to the Advisor (a tap on her face) before the answer was ready (B1f: an explicit move
+        # by the owner, never a floor reset of the system's own)
+        manager.talk_to(session.session_id, "advisor")
         await asyncio.sleep(3.0)
         await settled(wire, session)
         assert not [t for s, t in says(wire)[mark:] if s == FA and "hold" not in t.lower()], says(wire)[mark:]
