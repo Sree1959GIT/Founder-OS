@@ -975,6 +975,19 @@ class ConversationError(ValueError):
 _RECAP = re.compile(r"^(?:I covered that earlier|I agree with (?:the )?[A-Z][\w&' ]{2,40}|As I said(?: earlier)?):\s+")
 
 
+# B1f (Windows CI): a hand-over or arrival line ("Financial Analyst here. Which numbers shall we look at?", "People &
+# Ops is still here. Go ahead.", "Yes, I'm here. Go ahead."): no point of the agent's, never quoted as one
+_GREETING = re.compile(
+    r"^(?:Yes, I'm here|(?:The )?[A-Z][\w&']*(?: (?:&|[A-Z][\w&']*))* (?:is (?:still )?)?here)\."
+    r"(?:\s+(?:[^.?!]{0,60}\?|Go ahead\.))?$"
+)
+
+
+def _point(line: str) -> bool:
+    """B1f: does an agent's line say something another agent can respond to (not a greeting)?"""
+    return not _GREETING.match(line.strip())
+
+
 def _substance(line: str) -> str:
     """B1f: an agent's line without the floor's recap wording ("I covered that earlier: …", "I agree with the
     Prioritiser: …"): what was actually said, for another agent to respond to."""
@@ -2872,7 +2885,7 @@ class ConversationManager:
         if ref and not _REFERS_EARLIER.match(ref):
             return ref if ref.endswith("?") else f"{ref[0].upper()}{ref[1:]}?"  # "hiring 3 people"
         last = next(
-            (s for s in reversed(session.floor.said) if s[0] not in (HOST_AGENT, "advisor", agent)),
+            (s for s in reversed(session.floor.said) if s[0] not in (HOST_AGENT, "advisor", agent) and _point(s[1])),
             None,
         )
         if last is not None:
@@ -2897,8 +2910,8 @@ class ConversationManager:
             return ""
         agent = named[0]
         record = session.record or session.last_record
-        said = list(record.said_by(agent)) if record is not None else []
-        said = said or [t for who, t in session.floor.said if who == agent]
+        said = [x for x in (record.said_by(agent) if record is not None else []) if _point(x)]
+        said = said or [t for who, t in session.floor.said if who == agent and _point(t)]
         name = meet.the(meet.name_of(agent))
         if not said:
             return f"Respond to {name}'s points in this meeting, in substance."

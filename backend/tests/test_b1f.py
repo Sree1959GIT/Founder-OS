@@ -197,6 +197,39 @@ async def test_item1f_long_sentences_addressed_to_an_agent_get_its_answer(financ
         await session.close()
 
 
+@pytest.mark.asyncio
+async def test_item1e_a_greeting_is_never_quoted_as_the_other_agents_point(finance: Any) -> None:
+    """Windows CI (G29): the other agent's answer was still on its way, so the last thing it had said was its
+    greeting; "what's your take on that?" then asked about "Financial Analyst here. Which numbers shall we look at?".
+    A greeting is no point: the agent's last real line is quoted."""
+    from app.conversation.manager import _point
+
+    for line in (
+        "Financial Analyst here. Which numbers shall we look at?",
+        "Prioritiser here.",
+        "People & Ops is still here. Go ahead.",
+        "The Devil's Advocate is here. Go ahead.",
+        "Yes, I'm here. Go ahead.",
+    ):
+        assert not _point(line), line
+    assert _point("Prioritiser here. I'd start with the remote rep: it tests demand for less.")
+    assert _point("The cash may hold, but the demand behind the office is unproven.")
+    session, _wire, manager, _ = await at_the_table(finance)
+    try:
+        state = manager.session(session.session_id)
+        state.floor.said = [
+            *state.floor.said,
+            (FA, "A small office fits our cash if local rents stay flat."),
+            (FA, "Financial Analyst here. Which numbers shall we look at?"),
+        ]
+        question = manager._referred(state, "", True, DA)
+        assert "A small office fits our cash" in question and "Which numbers" not in question, question
+        points = manager._points_of(state, "the Financial Analyst's points")
+        assert "Which numbers" not in points, points
+    finally:
+        await session.close()
+
+
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
