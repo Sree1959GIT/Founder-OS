@@ -65,6 +65,7 @@ from app.conversation.turn_step import (
     TurnStep,
     complaint_rest,
     count_advisor_call,
+    local_request,
     owner_question,
     separate,
     status_follow_up,
@@ -151,6 +152,15 @@ LOCAL_ASK = re.compile(
     re.I,
 )
 ON_LOCAL = "We're on the local model now."
+
+
+def wants_local(text: str) -> bool:
+    """B2 A3: one meaning, one test. The owner asks for the local model in any words the turn step's `local` rule
+    takes ("Let's do local.", "OK. Let's do Local.", "Advisor, let's do the local") as well as `LOCAL_ASK`'s. Before,
+    the spend check-in read local with `LOCAL_ASK` only, so "OK. Let's do Local." was its "OK": a yes, on the cloud."""
+    return bool(LOCAL_ASK.search(plain(text))) or local_request(text)
+
+
 # B1e item 5: back to the cloud model, by voice ("switch to the cloud model") or from Settings (Local only / Cloud only)
 ON_CLOUD = "We're on the cloud model now."
 NO_CLOUD = "There's no cloud model I can use. A key is added in Settings, under AI model."
@@ -3438,7 +3448,7 @@ class ConversationManager:
         return bool(NEXT_STEPS.search(words) or (timed and (TO_OPTIONS.search(words) or yes)))
 
     def local_rule(self, session: Session, text: str) -> bool:
-        return bool(self.spec11 and LOCAL_ASK.search(plain(text)))
+        return bool(self.spec11 and wants_local(text))
 
     def repeat_rule(self, session: Session, text: str) -> bool:
         record = self.meeting_record(session.id)
@@ -4758,7 +4768,7 @@ class ConversationManager:
         words = plain(text).replace("\u2019", "'")
         if not words:
             return None
-        if LOCAL_ASK.search(words):
+        if wants_local(text):
             return True  # F176: carry on, on the local model (`_cost_answered` makes the switch)
         if COST_CONTINUE.match(words):
             return True
@@ -4822,7 +4832,7 @@ class ConversationManager:
         yes = self._yes_no(asked, text)
         if yes is None and re.match(r"^(?:please\s+)?(?:continue|carry on|go on|keep going)\b", words):
             yes = True
-        local = bool(LOCAL_ASK.search(words))
+        local = wants_local(text)  # B2 A3: "OK. Let's do Local." is local, never the cloud's "OK"
         if yes is None and local:
             yes = True  # F176: "Change over to the local model." carries on, on the local model
         if yes is None:
@@ -4855,7 +4865,7 @@ class ConversationManager:
 
     def _local_turn(self, session: Session, text: str) -> TurnOutcome | None:
         """F176: "Switch to the local model" said in a meeting (not as an answer to the cost check): the same switch."""
-        if not self.spec11 or not session.floor.in_meeting or not LOCAL_ASK.search(plain(text)):
+        if not self.spec11 or not session.floor.in_meeting or not wants_local(text):
             return None
         if session.asked is not None and session.asked.kind == "cost":
             return None  # the cost check's own answer (`_cost_answered`)
