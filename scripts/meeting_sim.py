@@ -1872,7 +1872,7 @@ async def run_meeting(
                 if step.say.lower().startswith("close the meeting") and gap > CLOSE_ACK_S:
                     m.slow_close.append(f"{gap:.1f} s to acknowledge {step.say!r}")
             if step.expect is not None:
-                speakers = [h.speaker for h in after]
+                speakers = [step.expect if joined(h, step.expect) else h.speaker for h in after]
                 answered = step.expect in speakers
                 others = [s for s in speakers if s not in ("advisor", step.expect)]
                 first_other = speakers.index(others[0]) if others else len(speakers)
@@ -1887,9 +1887,27 @@ async def run_meeting(
     return m
 
 
+_ROLES = {
+    "devils_advocate": "Devil's Advocate",
+    "people_ops": "People & Ops",
+    "revenue_customer": "Revenue & Customer",
+    "regulatory_tax": "Regulatory & Tax",
+}
+
+
+def joined(h: Heard, expect: str | None) -> bool:
+    """B2 A1 (founder, 13 Dec): an absent agent joins with the Advisor's "Sarah, the Prioritiser, has joined." (its
+    seat lights with it) and says nothing of its own until asked: that line is the turn going to that agent."""
+    if not expect or expect == "advisor" or h.speaker != "advisor" or not h.text.endswith("has joined."):
+        return False
+    role = _ROLES.get(expect, expect.replace("_", " ").title())
+    return role.lower() in h.text.lower()
+
+
 def answers(h: Heard, expect: str) -> bool:
-    """A line by the addressed agent that is its answer, not an acknowledgement ("Let me look at that…")."""
-    return h.speaker == expect and not h.text.startswith(ACKS)
+    """A line by the addressed agent that is its answer, not an acknowledgement ("Let me look at that…"), or the
+    Advisor's line that it has joined (B2 A1)."""
+    return (h.speaker == expect and not h.text.startswith(ACKS)) or joined(h, expect)
 
 
 CLOSE_CHOICE = "finish the point, or stop now?"  # §5: "Close the meeting" said while an agent speaks
