@@ -157,7 +157,7 @@ test("B1f item 1: a slow Prioritiser keeps the floor and answers (the app's own 
   const wire = await voiceOn(page);
   await atTheTable(wire);
   await say(wire, "I want to get Prioritiser.");
-  await heard(wire, (l) => l.speaker === "prioritiser");
+  await heard(wire, has("the Prioritiser, has joined.")); // B2 A1: the Advisor's hand-in, no line of her own
   await page.waitForTimeout(1000);
   // throttled Groq, then Gemini: slower than the 8 s a hand-over waits before the agenda resumes
   await send(wire, { type: "dev_agent", agent: "prioritiser", delay_s: 10 });

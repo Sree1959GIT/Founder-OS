@@ -1,7 +1,7 @@
 import { ArrowUpRight, Check, DoorOpen, FastForward, Focus, Hand, Mic, MicOff, PanelRightClose, PanelRightOpen, PanelsLeftRight, Radio, RotateCcw, Square, Undo2, Users, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
-import { Face, memberOf } from "@/components/boardroom/faces";
+import { calledBy, Face, memberOf } from "@/components/boardroom/faces";
 import { MicButton } from "@/components/chat/VoiceControls";
 import { Pill } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -166,6 +166,11 @@ function SeatView({ seat, speaking, voiceSpeaking, size = 56, order = 0 }: { sea
       >
         {seat.name}
       </span>
+      {memberOf(seat.type).first ? (
+        <span className="text-[11px] font-semibold leading-4 text-muted-foreground" data-testid="seat-first">
+          {memberOf(seat.type).first}
+        </span>
+      ) : null}
       {seat.type === "advisor" ? <SwitchBadge /> : null}
       {voiceSpeaking ? (
         <span className="inline-flex items-center gap-1 rounded-full bg-signal py-0.5 pl-2 pr-0.5 text-[11px] font-bold uppercase tracking-[0.08em] text-on-signal" data-testid="speaking-tag">
@@ -453,7 +458,7 @@ function CaptionBar({ line, who, seats, speaking, canClose }: { line: string; wh
         ) : line ? (
           <span className="line-clamp-2">
             <span className="text-muted-foreground" data-testid="caption-speaker">
-              {who === "you" ? "You: " : `${voice.on ? voice.speaker.name : "Advisor"}: `}
+              {who === "you" ? "You: " : `${voice.on ? calledBy(voice.speaker.id, voice.speaker.name) : calledBy("advisor")}: `}
             </span>
             {line}
           </span>

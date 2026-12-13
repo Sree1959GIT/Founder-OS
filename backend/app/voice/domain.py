@@ -177,6 +177,10 @@ _TERM_STOP = {
 def meeting_terms(objective: str, seated: list[str]) -> list[str]:
     """§11.33 (F108): the words a meeting adds to what the recogniser expects: the seated agents' names and the
     objective's key words ("Dubai", "office", "support", "team")."""
+    from app.voice.cast import first_names
+
+    firsts = first_names()
     names = [REGISTRY[a].title for a in seated if a in REGISTRY]
+    names += [firsts[a] for a in seated if a in firsts]  # B2 Part C: "Sarah", "Victor" are heard as names
     words = [w for w in re.findall(r"[A-Za-z][A-Za-z'&-]{2,}", objective) if w.lower() not in _TERM_STOP]
     return list(dict.fromkeys([*names, *words]))[:20]

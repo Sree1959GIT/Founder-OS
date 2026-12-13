@@ -36,7 +36,8 @@ from app.voice.meeting import FINISH, INTRO_REST, MEET_TEAM, STOP_WORK
 if TYPE_CHECKING:
     from app.conversation.manager import ConversationManager, Session, TurnOutcome
 
-# B2 adds the agents' first names (design part 6); the hook is here so talk-to already reads them.
+# Design part 6 hook. B2 Part C reads first names where every role name is read (`manager.agent_named`, `named_in`,
+# from voices.json), so "Sarah, what should we do first?" keeps its question; this table stays empty.
 FIRST_NAMES: dict[str, str] = {}
 
 # B2 Part B: the owner gives a raised hand the floor: "Go ahead, Victor.", "Victor, go ahead.", "Yes, go ahead."

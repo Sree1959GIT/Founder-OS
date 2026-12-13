@@ -77,7 +77,7 @@ from app.llm.model_list import OWNER_TURN
 from app.llm.router import fallback_reason
 from app.llm.spend import symbol
 from app.voice import boardroom
-from app.voice.cast import called, first_name
+from app.voice.cast import called, first_name, first_names
 from app.voice.domain import count_reading
 from app.voice.spoken import summarise
 
@@ -470,6 +470,14 @@ AGENT_ALIASES: dict[str, tuple[str, ...]] = {
     "devils_advocate": ("devil's advocate", "devils advocate", "advocate"),
     "memo_writer": ("memo writer", "memo"),
 }
+
+
+def first_named(word: str) -> str | None:
+    """B2 Part C: the agent a first name names ("sarah" -> prioritiser, "meera" -> advisor), from voices.json; exact
+    words only (never a fuzzy match: "victory" is not Victor)."""
+    return {n.lower(): a for a, n in first_names().items()}.get(word.strip().lower())
+
+
 # F116: single words that also mean other things ("the memo", "our finance"): a name only as part of a longer alias.
 _PLAIN_WORDS = {"finance", "financials", "tax", "memo", "people", "revenue", "lens", "analyst", "advocate", "market"}
 
@@ -499,6 +507,10 @@ def named_in(text: str) -> str | None:
     """F116: the agent a turn names anywhere in it ("Just the Financial Analyst", "Speed to Prioritiser", "What did
     devils advocat say?"): the longest exact alias first, then a sure fuzzy match (11.28) of two or three words."""
     words = re.findall(r"[a-z&']+", text.lower().replace("\u2019", "'"))
+    for word in words:
+        named = first_named(word)
+        if named is not None and named != "advisor":
+            return named  # B2 Part C: an agent's first name, anywhere in the turn
     for n in (4, 3, 2, 1):
         for i in range(len(words) - n + 1):
             chunk = " ".join(words[i : i + n])
@@ -2826,6 +2838,9 @@ class ConversationManager:
             return None  # §11.44 (F126): "the", "someone": no name, so no agent is guessed
         if re.fullmatch(r"(?:the\s+)?(?:advisor|adviser|host|chair)(?:\s+again)?", words):
             return "advisor"
+        named = first_named(words)
+        if named is not None:
+            return named  # B2 Part C: "Sarah", "Victor", "Meera"
         for kind, names in AGENT_ALIASES.items():
             if any(words == alias or words == f"{alias}s" for alias in names):
                 return kind

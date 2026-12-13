@@ -165,6 +165,9 @@ test("B2 A1: 'Speak to Prioritiser.' is one hand-in: joining, then '<Name>, the 
   expect(joined.speaker).toBe("advisor");
   await heard(wire, answerBy("prioritiser"), mark, 45_000);
   await expect(seat(page, "prioritiser")).toBeVisible({ timeout: 15_000 });
+  // Part C: the founder's names on the seats (by name or role)
+  await expect(seat(page, "prioritiser").getByTestId("seat-first")).toHaveText("Sarah");
+  await expect(seat(page, "financial_analyst").getByTestId("seat-first")).toHaveText("George");
   const said = wire.lines.slice(mark);
   expect(said.filter((l) => /isn't at the table|bring them in/.test(l.text))).toEqual([]);
   const joining = said.findIndex((l) => l.text === "The Prioritiser is joining us.");

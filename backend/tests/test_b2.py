@@ -353,3 +353,55 @@ def test_b_go_ahead_names_the_raised_hand(words: str, hands: list[str], agent: s
     session = type("S", (), {})()
     session.floor = type("F", (), {"hands": hands})()
     assert step.go_ahead(session, words) == agent
+
+
+# --- Part C: agent names (rebuild of the stale names PR on main) ----------------------------------------------------
+NAMES = {
+    "advisor": "Meera",
+    "financial_analyst": "George",
+    "market_scout": "Leo",
+    "librarian": "Emma",
+    "people_ops": "Priya",
+    "revenue_customer": "Ravi",
+    "regulatory_tax": "Arjun",
+    "prioritiser": "Sarah",
+    "perspective_lens": "Isabel",
+    "devils_advocate": "Victor",
+    "memo_writer": "Alice",
+}
+
+
+def test_c_every_agent_has_the_founders_name() -> None:
+    from app.voice.cast import first_names
+
+    assert first_names() == NAMES
+
+
+@pytest.mark.parametrize(
+    ("words", "rule", "agent", "question"),
+    [
+        ("Sarah, what should we do first?", "talk_to", "prioritiser", "what should we do first?"),
+        ("I want to speak to Sarah.", "talk_to", "prioritiser", ""),
+        ("Okay, I want to speak to Prioritiser", "talk_to", "prioritiser", ""),
+        ("George, what's our runway?", "talk_to", "financial_analyst", "what's our runway?"),
+        ("Can I get Victor?", "add", "devils_advocate", None),
+        ("Talk to Leo", "talk_to", "market_scout", ""),
+        ("Victory is near", None, None, None),  # never a fuzzy first name
+    ],
+)
+def test_c_an_agent_is_addressed_by_name_or_role(
+    finance: Any, words: str, rule: str | None, agent: str, question: Any
+) -> None:
+    from tests.test_meeting_golden import golden
+
+    session, _wire, manager, _ = golden(finance)
+    found = manager.turn_step.rule(manager.session(session.session_id), words)
+    assert (found.name, found.agent) == (rule, agent) if rule else found is None, found
+    if question is not None:
+        assert manager.talk_request(words) == (agent, question)
+
+
+def test_c_the_recogniser_expects_the_seated_agents_names() -> None:
+    from app.voice.domain import meeting_terms
+
+    assert {"Sarah", "Victor"} <= set(meeting_terms("Dubai office", ["prioritiser", "devils_advocate"]))
