@@ -27,6 +27,7 @@ from loguru import logger
 
 from app.agents.registry import REGISTRY
 from app.conversation.classifier import addressed, by_rules, is_filler, is_noise, plain
+from app.conversation.handoff import named_agents
 from app.conversation.situation import Situation, SituationLog, Waiting
 from app.voice import boardroom
 from app.voice.meeting import FINISH, INTRO_REST, MEET_TEAM, STOP_WORK
@@ -225,6 +226,34 @@ _QUESTION = re.compile(
 )
 
 
+# B1f item 2 (13 Dec): the voice's endpointer cut one long question into utterances ("Financial Analyst, do you think
+# we have that kind of money to spend" / "to appoint a remote rep in Dubai?" / "in January, 2027?"). A turn that only
+# continues the question before it is that question, completed; never a new question that cancels the answer coming.
+_CONTINUES = re.compile(
+    r"^(?:\.{2,}|\u2026)?\s*(?:(?:to|in|on|by|for|with|from|at|before|after|within|during|until|about|including|"
+    r"especially|than|like|plus|over|under|per)\b|(?:and|or|but)\b(?!\s+(?:what|who|how|why|when|where|which|is|are|"
+    r"do|does|did|can|could|should|would|will|shall|let'?s|i|we)\b))",
+    re.I,
+)
+
+
+def continuation(text: str) -> bool:
+    """A short turn that only continues the owner's question before it ("to appoint a remote rep in Dubai?", "in
+    January, 2027?", "…and for two years?"). Never a turn that names an agent or asks its own question."""
+    said = text.strip().replace("\u2019", "'")
+    words = plain(said).split()
+    return bool(_CONTINUES.match(said)) and 1 <= len(words) <= 14 and not named_agents(said)
+
+
+def joined(earlier: str, more: str) -> str:
+    """The owner's question and its continuation as one question."""
+    head = earlier.strip().rstrip(" ?.!,\u2026")
+    tail = more.strip().lstrip(" .\u2026")
+    tail = tail[:1].lower() + tail[1:] if tail[:2] != "I " else tail
+    end = "" if tail.endswith(("?", ".", "!")) else "?"
+    return f"{head} {tail}{end}"
+
+
 def owner_question(text: str) -> bool:
     """A question of the owner's for the table ("Who would run the office?", "Do you think we can spend that?"). Not a
     talk-to or respond request alone ("I want Financial Analyst to respond." asks nothing new)."""
@@ -403,6 +432,7 @@ class TurnStep:
         # outside a meeting: who sits at the one-to-one's table (the agent talked to, and members the owner added)
         self.tables: dict[str, list[str]] = {}
         self._decide_before: dict[str, str | None] = {}
+        self.joins: dict[str, tuple[str, str]] = {}  # B1f item 2: session -> (the words said, the whole question)
         # "Meet the team" outside a meeting: the team being (or just) introduced, seated until the floor moves
         self.intros: dict[str, list[str]] = {}  # the "decide, ask more, or park it?" open as a turn began
 
@@ -623,6 +653,7 @@ class TurnStep:
         rule = self.rule(session, text)
         rule = self.voice_rule(session, text, rule) or rule
         sit = session.situation
+        prior = str(session.owner_question or "") if sit.turn - session.owner_question_turn <= 0 else ""
         sit.turn += 1
         sit.last_rule = rule.name if rule is not None else ""
         sit.advisor_calls = 0
@@ -634,11 +665,28 @@ class TurnStep:
         asked = complaint_rest(text) if base is not None and base.name == "complaint" else text
         # a question put to the table (a meeting, a one-to-one, or an agent named): never one she took as a decision
         table = sit.place in ("meeting", "one_to_one") or (base is not None and base.name in ("held", "talk_to"))
-        if table and (base is None or base.name in ("held", "talk_to", "complaint")) and owner_question(asked):
-            to = addressed(asked)  # "Financial Analyst, do you think …?": the question as the agent is asked it
-            question = to[1] if to is not None and to[1].strip() else asked
+        self.joins.pop(session.id, None)
+        if table and prior and base is not None and base.name == "held" and continuation(text):
+            # B1f item 2: the rest of the question before: the agent is asked the whole question, once
+            whole = joined(prior, text)
+            session.owner_question, session.owner_question_turn = whole, sit.turn
+            self.joins[session.id] = (text, whole)
+            return rule
+        to = addressed(asked)  # "Financial Analyst, do you think …?": the question as the agent is asked it
+        question = to[1] if to is not None and to[1].strip() else asked
+        # B1f item 2: "Financial Analyst, do you think we have that kind of money to spend" (cut before its "?")
+        if (
+            table
+            and (base is None or base.name in ("held", "talk_to", "complaint"))
+            and (owner_question(asked) or (question != asked and owner_question(question)))
+        ):
             session.owner_question, session.owner_question_turn = question.strip(), sit.turn
         return rule
+
+    def joined_question(self, session: Session, text: str) -> str:
+        """B1f item 2: this turn's words, or the whole question when they only continue the one before."""
+        join = self.joins.get(session.id)
+        return join[1] if join is not None and join[0] == text else text
 
     def pending_question(self, session: Session) -> str:
         """B1d item 3: the owner's question still waiting for an agent (asked this turn or the one before): an agent
@@ -669,7 +717,11 @@ class TurnStep:
             session.begun = (text, rule, begun[2])
         if rule is not None and rule.name in VOICE_RULES:
             rule = rule.then  # the voice had nothing of the presentation to say: the step's own rule takes the turn
+        holder = session.floor.talking_to
         outcome = await self._watched(session, rule, text, spoken)
+        if session.floor.talking_to != holder:
+            # B1f item 1: the owner's turn moved the floor (thanks, back to the team, a command): an owner's move
+            session.floor.owner_moved(session.floor.talking_to)
         if rule is None and self.silent(session, text, outcome):
             # B1c item 1: every owner turn gets an answer ("Yes." after the switch line got nothing on --local)
             logger.info("Owner turn {!r} was taken with nothing to say: she keeps the thread", text)

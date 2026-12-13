@@ -220,6 +220,10 @@ class RunContext:
     agree: bool = False
     # M7g-2a (brief item 3): the founder asked for this one agent; it answers as itself, not through the Advisor.
     solo: str | None = None
+    # B1f item 1: the agent the owner asked, kept when its run gives no answer of its own (`solo` is then cleared so
+    # the screen shows the Advisor's text), so the voice still answers in that agent's voice and never drops it.
+    asked_agent: str | None = None
+    asked_at: float = field(default_factory=time.monotonic)  # B1f: when the owner asked (moves after it count)
     # Founder answers (3 Dec): agents a proposed team always has (the agent the founder was talking to; Market
     # Scout for a place). The founder can still take anyone off.
     include: list[str] = field(default_factory=list)
@@ -598,6 +602,7 @@ class AgentOrchestrator:
             reuse=dict(reuse or {}),
             agree=agree,
             solo=solo,
+            asked_agent=solo,
             include=list(include or []),
             lookup=lookup,
         )

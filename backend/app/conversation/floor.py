@@ -172,6 +172,20 @@ class Floor:
     memo_table: list[str] | None = None
     # F169 (fix round 11): the roster of the last meeting at the table (the agreed team and members the owner added)
     last_roster: list[str] = field(default_factory=list)
+    # B1f item 1: the owner's own floor moves, (time.monotonic(), to whom), the last 20
+    moves: list[tuple[float, str]] = field(default_factory=list)
+
+    # ------------------------------------------------------------------------------------------------ B1f item 1
+    def owner_moved(self, to: str | None) -> None:
+        """The owner's own move of the floor (a face tapped, an agent or the Advisor named, a new question put to
+        someone): an answer to her earlier question is dropped only when she moved on to someone else since."""
+        self.moves = [*self.moves[-19:], (time.monotonic(), to or HOST)]
+
+    def moved_on(self, agent: str | None, since: float) -> bool:
+        """Did the owner move on to someone other than `agent` after `since` (time.monotonic)? The app's own resets
+        (an agenda resuming, a hand-over that timed out) never count: an answer is never dropped because the floor is
+        None."""
+        return any(t > since and who != agent for t, who in self.moves)
 
     # ------------------------------------------------------------------------------------------------ transitions
     def talk_to(self, agent: str, *, handed: bool = False) -> None:

@@ -316,6 +316,13 @@ _REFERS_EARLIER = re.compile(
     r"(?:said|asked)|(?:what|the point)\s+\w+\s+(?:just\s+)?(?:said|made))?(?:\s+(?:please|too|as well|now))?$",
     re.I,
 )
+# B1f item 2: when the owner's question is set ("in January, 2027", "next March", "by Q2 2027"), and money asked about
+_WHEN = re.compile(
+    r"\b(?:(?:jan|febr)uary|march|april|may|june|july|august|(?:septem|octo|novem|decem)ber)(?:,?\s+(?:19|20)\d\d)?\b"
+    r"|\bq[1-4](?:\s+(?:19|20)\d\d)?\b|\b(?:19|20)\d\d\b",
+    re.I,
+)
+_MONEY_ASKED = re.compile(r"\b(?:money|cost|costs|afford|spend|budget|cash|runway|price|expensive|cheap)\b", re.I)
 # §11.40 (F115): "Can I get the Prioritiser for this meeting?", "Add the Prioritiser", "Bring in the Prioritiser",
 # "Bring the Prioritiser in", "I want the Prioritiser in this meeting".
 _PLACE = r"(?:meeting|discussion|table|boardroom|board\s+room|room|call|conversation|team)"
@@ -332,9 +339,56 @@ _ADD_MEMBER = re.compile(
 _ADD_BARE = re.compile(
     _R_LEAD
     + r"(?:please\s+)?(?:add|bring\s+in|invite|call\s+in)\s+(?:the\s+|our\s+|an?\s+)?(?P<who>[^.!?,]+?)[\s.!?]*$"
-    r"|" + _R_LEAD + r"(?:please\s+)?(?:bring|get|call)\s+(?:the\s+|our\s+|an?\s+)?(?P<who2>[^.!?,]+?)\s+in[\s.!?]*$",
+    r"|" + _R_LEAD + r"(?:please\s+)?(?:bring|get|call)\s+(?:the\s+|our\s+|an?\s+)?(?P<who2>[^.!?,]+?)\s+in[\s.!?]*$"
+    # B1f item 1 (13 Dec): "I want to get Prioritiser.", "I'd like to bring in the Prioritiser", "Get me Prioritiser."
+    r"|" + _R_LEAD + r"(?:i(?:'d| would)?\s+(?:just\s+|really\s+)?(?:want|like|need)\s+to\s+(?:get|have|bring\s+in|add|"
+    r"call\s+in)|(?:please\s+)?get\s+me)\s+(?:the\s+|our\s+|an?\s+)?(?P<who3>[^.!?,]+?)[\s.!?]*$",
     re.I,
 )
+
+
+# B1f item 1 (13 Dec): agent to agent. "Financial Analyst, what's your take on that?" (what the other agent just said),
+# "I want Devil's Advocate's input on Financial Analyst points.", "Devil's Advocate to speak about this whatever financial
+# analyst spoke now." (the other agent's points).
+_TAKE_ON_THAT = re.compile(
+    r"^(?P<who>[^,:;.!?]{3,40})\s*[,:;]\s*(?:so\s+|and\s+|now\s+)?(?:what(?:'s| is)\s+your|what\s+are\s+your|your|"
+    r"any|do\s+you\s+have\s+(?:a|any))\s+(?:take|view|thoughts?|opinion|input|reaction|comments?)"
+    r"(?:\s+(?:on|about|of|to|regarding)\s+(?P<ref>[^?!.]+?))?(?:\s+(?:now|then|please))?$"
+    r"|^(?P<who2>[^,:;.!?]{3,40})\s*[,:;]\s*(?:what\s+do\s+you\s+(?:think|make|say)(?:\s+(?:of|about|to)\s+"
+    r"(?P<ref2>[^?!.]+?))?|do\s+you\s+agree(?:\s+with\s+(?P<ref3>[^?!.]+?))?)(?:\s+(?:now|then|please))?$",
+    re.I,
+)
+_INPUT_ON = re.compile(
+    r"^(?P<who>.+?)'s?\s+(?:input|view|take|thoughts?|opinion|response|reaction|comments?)\s+"
+    r"(?:on|about|to|regarding)\s+(?P<ref>.+)$"
+    r"|^(?P<who2>.+?)\s+to\s+(?:speak|talk|respond|comment|react|answer|reply|weigh\s+in)\s+(?:about|on|to)\s+"
+    r"(?P<ref2>.+)$",
+    re.I,
+)
+
+
+def agent_on_agent(text: str) -> tuple[str, str, bool] | None:
+    """B1f item 1: (who, the reference, comment) when the owner asks one agent to respond to another agent (or to
+    what was just said). Read per sentence; the last sentence that is such a request wins. None: not one."""
+    said = text.strip().replace("\u2019", "'")
+    for sentence in reversed([x.strip(" ,") for x in re.split(r"(?<=[.!?])\s+", said) if x.strip(" ,.?!")]):
+        t = sentence.rstrip(" ?.!")
+        take = _TAKE_ON_THAT.match(t)
+        if take is not None:
+            who = take["who"] or take["who2"] or ""
+            ref = take["ref"] or take["ref2"] or take["ref3"] or ""
+            return who.strip(" ,"), ref.strip(), True
+        on = _INPUT_ON.match(t)
+        if on is None:
+            continue
+        who, ref = (on["who"], on["ref"]) if on["who"] else (on["who2"], on["ref2"])
+        asked = named_agents(who)
+        about = named_agents(ref)
+        if not asked or (about and about[-1] == asked[-1]):
+            continue
+        if about or re.match(r"(?i)^(?:this|that|it|what)\b", ref.strip()):
+            return asked[-1], ref.strip(), True
+    return None
 
 
 def respond_words(text: str) -> tuple[str, str, bool] | None:
@@ -372,7 +426,7 @@ def add_words(text: str) -> str | None:
         return match["who"].strip(" ,")
     bare = _ADD_BARE.match(t)
     if bare is not None:
-        return (bare["who"] or bare["who2"] or "").strip(" ,") or None
+        return (bare["who"] or bare["who2"] or bare["who3"] or "").strip(" ,") or None
     return None
 
 
@@ -1130,6 +1184,9 @@ class ConversationManager:
     ) -> RunContext:
         session.asked = None  # a new run: whatever was being asked about the old one is over
         session.more = None
+        if session.begun is not None:
+            # B1f item 1: a new question of the owner's put to someone (an agent, the team, the Advisor)
+            session.floor.owner_moved(solo or HOST_AGENT)
         snapshot = RunSnapshot(
             session_id=session.id,
             message=message,
@@ -1903,6 +1960,15 @@ class ConversationManager:
                 return answered
             if self.turn_step.held(session, text) is None:
                 return None
+        whole = self.turn_step.joined_question(session, text)
+        if whole != text:
+            # B1f item 2: the rest of the question before ("to appoint a remote rep in Dubai?"): the whole question is
+            # asked once (the answer to its first half is replaced by the answer to all of it)
+            count = session.floor.one_to_one
+            outcome = self._held_answer(session, whole)
+            session.floor.one_to_one = count  # not a one-to-one turn of its own: the drift count is not moved
+            session.focus_after.pop(outcome.run_id or "", None)
+            return outcome
         return self._recall(session, text) or self._meeting_follow_up(session, text) or self._held_answer(session, text)
 
     async def _canonical(self, session: Session, text: str, spoken: bool) -> TurnOutcome:
@@ -2738,11 +2804,11 @@ class ConversationManager:
     def respond_request(self, text: str) -> tuple[str, str, bool] | None:
         """§11.32 (F107): (agent, the reference, comment) for "I want <agent> to answer", "Can I have <agent> respond to
         this", "<agent>, respond to that", "Let <agent> answer", "Can I get response from <agent>". None: not one."""
-        words = respond_words(text)
+        words = respond_words(text) or agent_on_agent(text)
         if words is None:
             return None
         who, ref, comment = words
-        agent = self.agent_named(who)
+        agent = who if who in REGISTRY else self.agent_named(who)
         if agent is None:
             named = self._named_first(who)
             agent = named[0] if named is not None and not named[1] else None
@@ -2775,8 +2841,9 @@ class ConversationManager:
             return said
         return ""
 
-    def _referred(self, session: Session, ref: str, comment: bool) -> str:
-        """§11.32: the question a respond request refers to, for the new agent to answer from the meeting record."""
+    def _referred(self, session: Session, ref: str, comment: bool, agent: str | None = None) -> str:
+        """§11.32: the question a respond request refers to, for the new agent to answer from the meeting record.
+        B1f item 1: "what's your take on that?" is what ANOTHER agent just said (never the agent's own last line)."""
         ref = re.sub(r"^(?:to|on|about|regarding|for)\s+", "", ref.strip(" ,.?!"), flags=re.I).strip()
         # B1d item 3: the owner's question still pending (this turn or the one before) is the one to answer
         earlier = self.turn_step.pending_question(session) or self._earlier_question(session)
@@ -2786,7 +2853,7 @@ class ConversationManager:
         if ref and not _REFERS_EARLIER.match(ref):
             return ref if ref.endswith("?") else f"{ref[0].upper()}{ref[1:]}?"  # "hiring 3 people"
         last = next(
-            (s for s in reversed(session.floor.said) if s[0] not in (HOST_AGENT, "advisor")),
+            (s for s in reversed(session.floor.said) if s[0] not in (HOST_AGENT, "advisor", agent)),
             None,
         )
         if comment and last is not None:
@@ -2915,7 +2982,7 @@ class ConversationManager:
         if request is None:
             return None
         agent, ref, comment = request
-        question = self._referred(session, ref, comment)
+        question = self._referred(session, ref, comment, agent)
         if not (self._pending_agreement(self._running(session)) and not separate(text)):
             session.asked = None  # whatever was being asked is over: the owner chose who speaks
         return self.talk_to(session.id, agent, question=question, apart=separate(text))
@@ -3035,6 +3102,9 @@ class ConversationManager:
 
     def _talk_to_agent(self, session: Session, agent: str, question: str, apart: bool = False) -> TurnOutcome:
         rules = Classified(kind="answerable_now", by="rules")
+        # B1f item 1: the owner's own move (a face tapped, a name said): an answer still coming from someone else is
+        # for nobody now (the agent named gets the floor; "advisor": back to her)
+        session.floor.owner_moved(agent if agent in REGISTRY and REGISTRY[agent].spawnable else HOST_AGENT)
         if agent == "advisor" or agent not in REGISTRY or not REGISTRY[agent].spawnable:
             session.floor.back()
             pending = session.floor.pending
@@ -3436,6 +3506,14 @@ class ConversationManager:
         # §11.20: inside a meeting this is a turn of the meeting, never a new run with its own context: the agent reads
         # the meeting record (charter, findings, challenge, options, the last turns of talk).
         meeting = self._record_block(session, agent)
+        found = self.named_option(session, text) if self.spec11 else None
+        if found is not None:
+            # B1f item 2: the question names an option: its engine figures, to answer the question as asked
+            meeting = (
+                f"{meeting}\nThe owner's question is about the option "
+                f"{boardroom.option_line(found[0], found[1])} (engine figures: use exactly these numbers; answer the "
+                "question as asked, about this option and when the owner said)."
+            ).strip()
         run = self._start_run(session, text, plan_override=plan_, solo=agent, lookup=True, meeting=meeting)
         self._count_one_to_one(session, agent, run.run_id, text)
         return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True, talking_to=agent)
@@ -4832,11 +4910,54 @@ class ConversationManager:
         rules = Classified(kind="answerable_now", by="rules")
         return self._reply(session, rules, glossary.answer(term, found), session.run_id)
 
+    def named_option(self, session: Session, question: str) -> tuple[Any, str] | None:
+        """B1f item 2: the option of the decision at the table that the owner's question names ("to appoint a remote
+        rep in Dubai?" -> "One remote rep"), with the decision's currency. None: no option named."""
+        decision = self.orchestrator.runs.get(session.floor.meeting or "") or self._open_decision(session)
+        result = decision.result if decision is not None else None
+        frame = getattr(result, "decision_frame", None)
+        options = list(getattr(frame, "options", None) or [])
+        said = set(re.findall(r"[a-z]{3,}", question.lower().replace("-", " ")))
+        said |= {w.rstrip("s") for w in said}
+        filler = {"one", "the", "and", "office", "full", "small", "change", "price", "prices", "new", "not", "now"}
+        best: tuple[int, Any] | None = None
+        for option in options:
+            words = {w for w in re.findall(r"[a-z]{3,}", option.name.lower().replace("-", " ")) if w not in filler}
+            hits = len(words & said)
+            if words and hits and hits * 2 >= len(words) and (best is None or hits > best[0]):
+                best = (hits, option)
+        if best is None and "full office" in question.lower():
+            best = (1, next((o for o in options if o.is_full), None))
+        if best is None or best[1] is None:
+            return None
+        return best[1], boardroom._currency(result)
+
+    def option_answer(self, session: Session, question: str) -> str:
+        """B1f item 2: the named option answered from the engine's figures (the record's options): its cost, its
+        runway effect and when, as the owner asked it. "": no option named. Code's words; no figure is made up."""
+        found = self.named_option(session, question)
+        if found is None:
+            return ""
+        option, currency = found
+        line = boardroom.option_line(option, currency)  # "One remote rep: $11,924.00 a month, runway down 0.7 months"
+        cost = line.split(": ", 1)[1] if ": " in line else line
+        when = _WHEN.search(question)
+        start = f" from {when.group(0).replace(',', '')}" if when else ""
+        trade = option.trade_off.strip().rstrip(".") if not extract_figures(option.trade_off) else ""
+        trade_off = f" The trade-off: {trade}." if trade else ""
+        return f"{option.name}{start} would cost {cost}.{trade_off}"
+
     def own_answer(self, session_id: str, agent: str, question: str) -> str:
         """F128: an agent asked directly whose answer came back as a word or two ("OK.") answers from what it found
         in this meeting (its checked statements), then from its own brain (found before, with the date), else says
         what it would need. Code's words and the agent's own checked sentences: no figure is made up."""
         session = self.session(session_id)
+        if agent == "financial_analyst" or _MONEY_ASKED.search(question):
+            # B1f item 2: an option named in the question ("a remote rep", "in January, 2027") is answered as asked,
+            # from the options' engine figures
+            answered = self.option_answer(session, question)
+            if answered:
+                return answered
         decision = self.orchestrator.runs.get(session.floor.meeting or "") or self._open_decision(session)
         result = decision.result if decision is not None else None
         mine = next((a for a in getattr(result, "agents", []) or [] if a.type == agent and a.status == "done"), None)
