@@ -1571,7 +1571,7 @@ class VoiceSession:
         """B2 Part B: hands clear when the topic moves on. A follow-up to the agent whose answer the hand responds to
         keeps it up (given at the pause after that answer); any other turn lowers it."""
         floor = self.manager.session(self.session_id).floor
-        if not floor.hands or outcome.point_by:
+        if not floor.points or outcome.point_by:
             if outcome.point_by:
                 await self._emit_hands()
             return

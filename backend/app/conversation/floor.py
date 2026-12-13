@@ -322,9 +322,11 @@ class Floor:
         return True
 
     def lower_hands(self) -> list[str]:
-        """B2 Part B: the topic moved on: raised hands come down, unsaid. Returns the hands that were up."""
-        was = list(self.hands)
-        self.hands, self.points, self.point_topic = [], {}, ""
+        """B2 Part B: the topic moved on: the discussion's raised hands (those with a point) come down, unsaid. A hand
+        raised in the agenda's findings round (§11.5) waits for the agenda. Returns the hands that came down."""
+        was = [a for a in self.hands if a in self.points]
+        self.hands = [a for a in self.hands if a not in self.points]
+        self.points, self.point_topic = {}, ""
         return was
 
     def tap(self, agent: str) -> None:
