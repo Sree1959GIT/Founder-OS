@@ -25,7 +25,7 @@
 - [x] **e2e** (bc7cdff) `frontend/e2e/b1f.spec.ts`: a slow Prioritiser across the app's own floor reset answers; a failing agent answers in its own voice; the owner's tap mid-answer drops it (guard, `dropped` "moved_on", that run never said); the question cut into three utterances is answered by the FA with "remote rep" and "January 2027", no focus line.
 
 ### B1f: checks
-- `test_b1f.py`: **36 passed**. On 23ab193 (a worktree with the tests copied in): of the first 25, **20 fail** (passing there: the guard item1d, one wording of item1b, and the item 4 guard ×3); item4b ×2 and item5 ×3 fail there too.
+- `test_b1f.py`: **27 passed**. On 23ab193 (a worktree with the tests copied in): **22 of 27 fail**; the 5 that pass there are guards or a wording that already worked: item1d (the owner's tap drops the answer), item1b's "Can I get Prioritiser?" ("I want to get Prioritiser." fails), and the item 4 guard ×3 (item4b is the item 4 failure).
 - `e2e/b1f.spec.ts`: **4 passed**. On 23ab193 with only the dev control ported in: **3 of 4 fail** (the failing-call case passes there in the browser; its pytest twin item1a fails there).
 - Simulator: `b1f_room` --fake --strict: all counts 0 (exit 0). `--script all`: PENDING.
 - Backend full `pytest -q`: PENDING. `ruff check` / `ruff format --check`: clean.
