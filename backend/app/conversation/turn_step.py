@@ -60,7 +60,8 @@ _LOCAL_NOUN = (
     r"please|instead|for\s+now|mode)))"
 )
 LOCAL_REQUEST = re.compile(
-    r"\b(?:switch|change|chang|move|go|swap|shift|turn|put|run|use|using|try|stay|stick|fall\s+back|drop)\w*\b"
+    r"\b(?:(?:switch|change|chang|move|go|swap|shift|turn|put|run|use|using|try|stay|stick|fall\s+back|drop)\w*"
+    r"|do|doing)\b"  # B1f item 5: "Let's do local."
     r"(?:\s+\w+){0,4}?\s+(?:to\s+|on\s?to\s+|over\s+to\s+|back\s+to\s+|on\s+|with\s+)?(?:the\s+|a\s+|our\s+|your\s+)?"
     + _LOCAL_NOUN
     + r"|\bsave\b(?:\s+\w+){0,3}?\s+(?:on\s+)?(?:the\s+|our\s+)?(?:api|cloud|groq|gemini|token)\s*(?:costs?|money|"

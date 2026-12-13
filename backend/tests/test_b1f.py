@@ -14,7 +14,7 @@ import pytest
 
 from app.voice.cast import HOST
 from tests.test_b1d import heard_all
-from tests.test_b1e import FA, say
+from tests.test_b1e import FA, _cloud_on, say
 from tests.test_fix_round11 import at_the_table, settled, spoken
 from tests.test_m7g2b import finance as finance_fixture
 from tests.test_meeting_golden import responder, says
@@ -490,5 +490,141 @@ async def test_item3g_an_agents_follow_up_in_the_meeting_is_asked_with_the_compa
         calls = manager.orchestrator.router.local.calls
         sent = [c for c in calls if "You are the Financial Analyst" in str(c["messages"])]
         assert sent and "Options (engine figures):" in str(sent[-1]["messages"])
+    finally:
+        await session.close()
+
+
+# --- item 5: "Let's do local." switches to the local model, by rule --------------------------------------------------
+def test_item5a_lets_do_local_is_a_request_for_the_local_model() -> None:
+    from app.conversation.turn_step import cloud_request, local_request
+
+    for said in ["Let's do local.", "Let's do local now.", "Let's go local.", "Let's do local, please.",
+                 "Can we do local?", "OK, let's do the local one.", "Let's use local."]:  # fmt: skip
+        assert local_request(said) and not cloud_request(said), said
+    for said in ["What do local rents cost?", "Let's do local hiring first.", "Do local customers pay on time?",
+                 "Let's not do local.", "Are we on local now?"]:  # fmt: skip
+        assert not local_request(said), said
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["voice", "typed"])
+async def test_item5b_lets_do_local_switches_at_once_with_no_model_call(finance: Any, path: str) -> None:
+    from app.conversation.manager import ON_LOCAL
+    from tests.test_b1_turn_step import home
+    from tests.test_b1b import turn_text
+
+    session, wire, manager = await home(finance)
+    try:
+        _cloud_on(manager)
+        brief, reply = await turn_text(path, session, wire, manager, "Let's do local.")
+        assert brief["rule"] == "local" and brief["advisor_calls"] == 0, brief
+        assert reply in (ON_LOCAL, "I'm switching to local mode for now."), reply
+        assert manager.orchestrator.router.stay_local is True and manager.model_mode == "local"
+    finally:
+        await session.close()
+
+
+# --- item 4: the meeting's context survives a change of model -------------------------------------------------------
+DA_POINT = "The plan assumes demand we have not seen yet."
+
+
+def _da_on_groq(manager: Any, *, fail_after: int | None = None) -> Any:
+    """The meeting on Groq; the Devil's Advocate says `DA_POINT` first. `fail_after`: its later calls on Groq fail
+    (503, a busy server) so they fall back to the local model."""
+    from app.llm.base import LLMError
+
+    router = manager.orchestrator.router
+    count = {"da": 0}
+
+    def reply(messages: list[Any], tools: Any, schema: Any) -> Any:
+        system = str(messages[0].content) if messages else ""
+        if "You are the Devil's Advocate" in system and schema is None:
+            count["da"] += 1
+            if fail_after is not None and count["da"] > fail_after:
+                raise LLMError("HTTP 503", status=503, detail="Service unavailable")
+            if count["da"] == 1:
+                return DA_POINT
+        return responder(messages, tools, schema)
+
+    router.cloud_allowed = True
+    router.cloud = _groq(default=reply)
+    return router
+
+
+def _da_calls(provider: Any) -> list[str]:
+    return [
+        "\n".join(str(m.content) for m in c["messages"])
+        for c in provider.calls
+        if c["messages"] and "You are the Devil's Advocate" in str(c["messages"][0].content) and not c["json_schema"]
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["voice", "settings", "fallback"])
+async def test_item4_after_a_change_of_model_the_same_agent_answers_a_follow_up_in_context(
+    finance: Any, how: str
+) -> None:
+    """Switch model mid-meeting (by voice, from Settings, or a fallback), then ask the same agent a follow-up: it still
+    has the floor, and its call on the new model carries the meeting so far (the record, the last lines, its own
+    point) and the owner's pending question; it answers in its own voice. Guard: this passes on 23ab193 too (the
+    switch itself kept the context, also mid-answer and on a 429 fallback); `item4b` is the founder's failure."""
+    session, wire, manager, _ = await at_the_table(finance)
+    try:
+        router = _da_on_groq(manager, fail_after=1 if how == "fallback" else None)
+        await say(session, wire, "I want to speak to the Devil's Advocate.")
+        mark = len(says(wire))
+        await say(session, wire, "What worries you most about the Dubai office?")
+        await wait_for(lambda: DA_POINT in _from(wire, mark, DA), 20)
+        await settled(wire, session)
+        if how == "voice":
+            await say(session, wire, "Switch to local.")
+        elif how == "settings":
+            manager.set_model_mode("local")
+        state = manager.session(session.session_id)
+        assert state.floor.talking_to == DA, state.floor.talking_to  # the switch never takes the floor from it
+        mark = len(says(wire))
+        await say(session, wire, "And what would change your mind on that?")
+        await wait_for(lambda: bool(_from(wire, mark, DA)), 20)
+        assert not [t for s, t in says(wire)[mark:] if s == HOST and t == ADVISOR_ANSWER]
+        calls = _da_calls(router.local)
+        assert calls, "the follow-up was not asked on the local model"
+        prompt = calls[-1]
+        assert "MEETING RECORD" in prompt and DA_POINT in prompt, prompt[-1500:]
+        assert "And what would change your mind on that?" in prompt
+        assert "Should we open an office in Dubai?" in prompt  # the record's objective
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["voice", "settings"])
+async def test_item4b_after_a_switch_a_follow_up_whose_call_fails_is_still_answered_in_context(
+    finance: Any, how: str
+) -> None:
+    """13 Dec: after the change of model the Financial Analyst's follow-up came to nothing, then the Advisor's "Let's
+    stay focused on the full Dubai office". After a switch, his follow-up is answered in his own voice and in context
+    (the owner's pending question about a remote rep in January 2027, from the record's options), even when his own
+    call on the new model gives no answer."""
+    session, wire, manager, _ = await at_the_table(finance)
+    try:
+        _cloud_on(manager)
+        await say(session, wire, "I want to speak to the Financial Analyst.")
+        mark = len(says(wire))
+        await say(session, wire, "What would the full Dubai office cost us?")
+        await wait_for(lambda: bool(_from(wire, mark, FA)), 20)
+        await settled(wire, session)
+        if how == "voice":
+            await say(session, wire, "Switch to local.")
+        else:
+            manager.set_model_mode("local")
+        assert manager.session(session.session_id).floor.talking_to == FA
+        _agent(manager, "Financial Analyst", fail=True)
+        mark = len(says(wire))
+        await say(session, wire, "And what about a remote rep in January, 2027?")
+        await wait_for(lambda: bool(_from(wire, mark, FA)), 20)
+        line = " ".join(_said_raw(wire, mark, FA))
+        assert "One remote rep" in line and "January 2027" in line, says(wire)[mark:]
+        hers = [t for s, t in says(wire)[mark:] if s == HOST]
+        assert not [t for t in hers if t.startswith("Let's stay focused") or t == ADVISOR_ANSWER], hers
     finally:
         await session.close()
