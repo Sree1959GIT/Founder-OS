@@ -5,6 +5,14 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
+## B1f: the founder's cloud test (13 Dec, 08:55-09:10 IST, on 23ab193, cloud Groq), same branch and PR #24
+**Status: in progress (session started 03:53 UTC).** Do not touch PR #25. Fake providers only.
+Causes found (by reading the code against the founder's log):
+- **1a "None's late answer is not said: the floor is financial_analyst"**: when the agent's own call gives no answer (Groq's 429, then nothing usable), `graph._advise_node` sets `run.solo = None` and the Advisor writes the answer; the voice's late-answer guard (`_speak_answer`, B1e item 7) then compares the floor with `None` and drops it.
+- **1b "prioritiser's late answer is not said: the floor is None"**: an agent slower than `HELD_WAIT_S` (8 s: throttled Groq, then Gemini) makes `_resume_after` treat the turn as "a hand-over that gave no answer": it takes the floor back to the Advisor and resumes the agenda; the guard then drops the answer that arrives.
+- **2**: the founder's long question came as three utterances ("…money to spend" / "to appoint a remote rep in Dubai?" / "in January, 2027?"); each one cancelled the answer before (newest wins), the last was asked alone (off-topic, so the focus line "Let's stay focused on …" followed), and that answer was dropped as in 1a. The Advisor's focus line was all that was heard.
+Plan: [ ] 1 never drop (guard: only an explicit move by the owner) · [ ] 2 fragments joined, options in the agent's own answer · [ ] 3 tokens-per-minute budget · [ ] 4 context across a switch · [ ] 5 "Let's do local." · [ ] simulator "answer dropped" + `b1f_room` · [ ] e2e `b1f.spec.ts` · [ ] checks, Windows checklist.
+
 ## B1e: the founder's voice test (12 Dec, on 65ddfa6, local qwen3:8b and cloud Groq), same branch and PR #24
 **Status: done. Part A (causes, below) and Part B (fixes 1-8); all checks pass (see "B1e: checks"). Next: the founder's Windows checklist below.** Do not touch PR #25. Tests: `backend/tests/test_b1e.py` (backend, voice and typed) and `frontend/e2e/b1e.spec.ts` (the real frontend, items 1-3).
 
