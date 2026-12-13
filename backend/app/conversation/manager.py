@@ -972,6 +972,15 @@ class ConversationError(ValueError):
     """The founder acted on something that is gone or not on offer (the API answers 409)."""
 
 
+_RECAP = re.compile(r"^(?:I covered that earlier|I agree with (?:the )?[A-Z][\w&' ]{2,40}|As I said(?: earlier)?):\s+")
+
+
+def _substance(line: str) -> str:
+    """B1f: an agent's line without the floor's recap wording ("I covered that earlier: …", "I agree with the
+    Prioritiser: …"): what was actually said, for another agent to respond to."""
+    return _RECAP.sub("", line.strip()).strip() or line.strip()
+
+
 class ConversationManager:
     # F117/F118: said by the Advisor when a turn fails, so the room is never silent.
     RECOVERY = "Sorry, I lost my thread for a moment. Could you say that again?"
@@ -2861,11 +2870,27 @@ class ConversationManager:
             (s for s in reversed(session.floor.said) if s[0] not in (HOST_AGENT, "advisor", agent)),
             None,
         )
+        if last is not None:
+            last = (last[0], _substance(last[1]))  # B1f: what was said, never the recap's own words around it
         if comment and last is not None:
             what = meet.the(meet.name_of(last[0]))
-            point = f'What do you make of what {what} just said: "{last[1]}"'
-            return f"{point} The question was: {earlier}" if earlier else f"{point}?"
+            point = f'What do you make of what {what} just said: "{last[1]}"?'
+            # B1f: the owner's question first, the point to answer last (what the agent responds to)
+            return f"The question was: {earlier} {point}" if earlier else point
+        if last is not None and earlier and self._answered_already(session, earlier):
+            # B1f (13 Dec): "I want Financial Analyst to respond." after the Devil's Advocate's input on his points: the
+            # owner's question was answered already, so he responds to what was just said (with the question beside it)
+            what = meet.the(meet.name_of(last[0]))
+            return f'The question was: {earlier} Respond to what {what} just said: "{last[1]}"'
         return earlier or (f'What do you make of "{last[1]}"?' if last is not None else "What is your view?")
+
+    @staticmethod
+    def _answered_already(session: Session, question: str) -> bool:
+        """The owner's question has had an agent's answer in this meeting (the floor keeps who answered what)."""
+        from app.conversation.floor import _key
+
+        key = _key(question)
+        return bool(key) and any(q == key for _sp, _r, q in session.floor.answers.values())
 
     def _points_of(self, session: Session, ref: str) -> str:
         """F175 (fix round 11): a reference to another agent's points ("Devil's Advocate's inputs", "what the Financial
@@ -2880,7 +2905,7 @@ class ConversationManager:
         name = meet.the(meet.name_of(agent))
         if not said:
             return f"Respond to {name}'s points in this meeting, in substance."
-        quoted = " ".join(said[-2:])
+        quoted = " ".join(dict.fromkeys(_substance(x) for x in said[-2:]))
         return f'Respond to {name}\'s points, in substance: "{quoted}"'
 
     # --- F150: what she is doing lives in app state ------------------------------------------------------------------
@@ -3840,6 +3865,20 @@ class ConversationManager:
         if getattr(self.orchestrator.router.local, "name", "") != "fake":
             return False
         self.dev_fault = True
+        return True
+
+    def dev_agent(self, agent: str, delay_s: float = 0.0, fail: bool = False) -> bool:
+        """B1f (the simulator and the browser tests, fake models only): the named agent asked alone is slow and/or its
+        own call fails, as on Groq on 13 Dec. A delay and fail of 0/False clears it."""
+        if getattr(self.orchestrator.router.local, "name", "") != "fake":
+            return False
+        kind = agent if agent in REGISTRY else self.agent_named(agent)
+        if kind is None or kind == HOST_AGENT:
+            return False
+        if delay_s <= 0 and not fail:
+            self.orchestrator.dev_agents.pop(kind, None)
+        else:
+            self.orchestrator.dev_agents[kind] = {"delay_s": max(0.0, min(delay_s, 60.0)), "fail": fail}
         return True
 
     def dev_cost_check(self, session_id: str) -> bool:
@@ -4990,11 +5029,15 @@ class ConversationManager:
         result = decision.result if decision is not None else None
         mine = next((a for a in getattr(result, "agents", []) or [] if a.type == agent and a.status == "done"), None)
         said = boardroom.statements(mine) if mine is not None else []
+        used = self._own_said.setdefault((session.id, agent), set())
         if agent == "prioritiser" and result is not None:
             leading = boardroom.leading_option(result)
+            line = ""
             if leading is not None:
-                return f"I'd start with {leading.name}; it's the smallest step that still tests the decision."
-        used = self._own_said.setdefault((session.id, agent), set())
+                line = f"I'd start with {leading.name}; it's the smallest step that still tests the decision."
+            if line and line not in used:
+                used.add(line)  # B1f: said once; asked again, its findings or what it would need (never a loop)
+                return line
         fresh = [x for x in said if x not in used]
         if said and not fresh:
             # everything it found has been said. B1e: asked again (its answer may have been cut off), it recaps its most

@@ -286,3 +286,52 @@ def test_b1e_an_agents_reply_in_the_agenda_round_is_no_short_answer() -> None:
     for got, who, text in lines:
         meeting.heard.append(m.Heard(got, who, text, got + 1.0, got))
     assert meeting.short_answers() == ["financial_analyst: 'OK.'"]
+
+
+def test_b1f_an_owner_question_whose_computed_answer_was_not_said_is_counted() -> None:
+    """B1f (13 Dec, Groq: "None's late answer is not said: the floor is financial_analyst"): the backend's "dropped"
+    notice of an agent's answer to the owner is counted unless the owner moved on (turned to another agent or the
+    Advisor after asking, asked it something newer, stopped it, closed the meeting)."""
+    m = sim()
+    meeting = m.Meeting("b1f_room", 1)
+    meeting.turns = [
+        (1.0, "I want to get Prioritiser."),
+        (3.0, "What should be our priority now?"),
+        (20.0, "Devil's Advocate, what do you think?"),
+    ]
+    meeting.asked_agents = [(1.0, "prioritiser"), (3.0, "prioritiser"), (20.0, "devils_advocate")]
+    meeting.dropped = [
+        (12.0, {"type": "dropped", "agent": "prioritiser", "why": "moved_on"}),  # the floor reset, nobody moved on
+        (13.0, {"type": "dropped", "agent": "", "why": ""}),  # a run with no speaker (the 13 Dec None)
+        (14.0, {"type": "dropped", "agent": "prioritiser", "why": "superseded"}),  # asked something newer: fine
+        (22.0, {"type": "dropped", "agent": "prioritiser", "why": "moved_on"}),  # the owner turned to the DA: fine
+        (23.0, {"type": "dropped", "agent": "devils_advocate", "why": "closed"}),  # the meeting closed: fine
+    ]
+    found = meeting.answer_dropped()
+    assert len(found) == 2, found
+    assert "What should be our priority now?" in found[0] and "None" in found[1]
+    assert "answer dropped" in m.ROUND2 and m.ROUND2["answer dropped"] == "answer_dropped"
+
+
+def test_b1f_room_says_the_founders_lines_and_is_a_default_script() -> None:
+    m = sim()
+    said = [step.say for step in m.SCRIPTS["b1f_room"]]
+    for line in [
+        "I want to get Prioritiser.",
+        "What should be our priority now?",
+        "Yeah. What did it? Devil's Advocate to speak about this whatever financial analyst spoke now.",
+        "I want Devil's Advocate's input on Financial Analyst points.",
+        "Financial Analyst, what's your take on that?",
+        "Prioritiser, what's your take on that?",
+        "I want Financial Analyst to respond.",
+        "Financial Analyst, do you think we have that kind of money to spend?",
+        "to appoint a remote rep in Dubai?",
+        "in January, 2027?",
+        "Let's do local.",
+    ]:
+        assert line in said, line
+    assert said.count("What should be our priority now?") == 2
+    assert "b1f_room" in m.DEFAULT_SCRIPTS and "b1f_room" in m.SCRIPT_ENV
+    cut = [step for step in m.SCRIPTS["b1f_room"] if step.cut]
+    assert [s.say for s in cut] == ["Financial Analyst, do you think we have that kind of money to spend?",
+                                    "to appoint a remote rep in Dubai?"]  # fmt: skip

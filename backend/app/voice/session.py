@@ -586,6 +586,14 @@ class VoiceSession:
             # Fix round 11 (simulator only, fake models): the meeting's cost check-in comes now ("We've used about …
             # so far. Shall I continue?"), so F176's "Change over to the local model" can be answered.
             self.manager.dev_cost_check(self.session_id)
+        elif kind == "dev_agent":
+            # B1f (simulator and browser tests only, fake models): an agent that is slow and/or whose own call fails
+            delay = message.get("delay_s")
+            self.manager.dev_agent(
+                str(message.get("agent") or ""),
+                float(delay) if isinstance(delay, int | float) else 0.0,
+                bool(message.get("fail")),
+            )
         elif kind == "dev_fail_turn":
             self.manager.dev_fail_turn()  # fix round 3 (simulator only, fake models): the next owner turn fails inside
         elif kind == "dev_usage_limit":
@@ -1993,19 +2001,26 @@ class VoiceSession:
         await self._say("conversation", SILENCE_ASK, None, None, keep=True)
         self._silence = None
 
+    def _why_not_said(self, run: Any) -> str:
+        """Why an answer to the owner is not said ("" when the owner still waits for it): "superseded" (a newer
+        question to the agent), "stopped", "closed", or "moved_on" (the owner turned to someone else)."""
+        session = self.manager.session(self.session_id)
+        if run.run_id in session.superseded:
+            return "superseded"
+        if run.run_id in self._stopped or getattr(run, "cancel_requested", False):
+            return "stopped"
+        if session.floor.state.value in ("closing", "closed"):
+            return "closed"
+        if session.floor.moved_on(_asked(run), getattr(run, "asked_at", 0.0)):
+            return "moved_on"
+        return ""
+
     def _owner_still_waits(self, run: Any) -> bool:
         """B1f item 1 (founder rule, 13 Dec): an answer to the owner's question is always said, unless the owner
         explicitly moved on to someone else since she asked (a face tapped, another agent or the Advisor named, a new
         question to someone else), stopped it, closed the meeting or asked the agent something newer. Never dropped
         because the floor is None (the app's own resets: an agenda resuming, a hand-over that timed out)."""
-        session = self.manager.session(self.session_id)
-        return (
-            run.run_id not in session.superseded
-            and run.run_id not in self._stopped
-            and not getattr(run, "cancel_requested", False)
-            and session.floor.state.value not in ("closing", "closed")
-            and not session.floor.moved_on(_asked(run), getattr(run, "asked_at", 0.0))
-        )
+        return not self._why_not_said(run)
 
     def _same_question(self, run: Any) -> bool:
         """The owner asked this agent the same thing again: the floor's recap ("I covered that earlier") answers it."""
@@ -2204,10 +2219,13 @@ class VoiceSession:
                 watch.cancel()
         result = run.result
         if run.task.cancelled() or run.task.exception() is not None or result is None or result.status != "done":
-            if solo and self._owner_still_waits(run):
+            why = self._why_not_said(run) if solo else ""
+            if solo and not why:
                 # B1d item 5: an agent asked directly whose answer failed still answers (never silence)
                 line = self.manager.own_answer(self.session_id, agent, str(run.message or ""))
                 await self._say("answer", line, run_id, turn, speaker=agent)
+            elif why:
+                await self._emit({"type": "dropped", "run_id": run_id, "agent": agent, "why": why})
             return  # the lane says it was cancelled, failed or held back
         if run_id in self._stopped or run.cancel_requested:
             return  # founder re-test S1: a run the founder stopped is never summarised
@@ -2219,13 +2237,13 @@ class VoiceSession:
             # §11.43 (F125): the meeting was closed while its team worked: nothing of it is said (its findings are on
             # screen); never "Nothing to add" or "Do you agree…?" after "Thank you, everyone.".
             return
-        if solo and not self._owner_still_waits(run):
+        why = self._why_not_said(run) if solo else ""
+        if why:
             # B1e item 7, B1f item 1 (founder rules): the Advisor chairs. The owner moved on to someone else since she
-            # asked: an agent never starts unasked with an answer nobody is waiting for (it is on screen).
-            logger.info(
-                "{}'s answer is not said: the owner moved on (the floor is {})", agent, session.floor.talking_to
-            )
-            await self._emit({"type": "dropped", "run_id": run_id, "agent": agent, "why": "moved_on"})
+            # asked (or stopped it, asked it something newer, closed the meeting): an agent never starts unasked with
+            # an answer nobody is waiting for (it is on screen). The simulator counts any other drop.
+            logger.info("{}'s answer is not said ({}; the floor is {})", agent, why, session.floor.talking_to)
+            await self._emit({"type": "dropped", "run_id": run_id, "agent": agent, "why": why})
             return
         spoken = summarise(result)
         # M7g-2a: the agent the founder asked for alone answers in its own voice. M7g-2b (founder re-test R5): so does

@@ -235,6 +235,8 @@ class Step:
     heard_first: bool = False  # with at_once: the next turn waits until `until` has been heard (it may queue behind)
     linger: float = 0.0  # seconds to keep listening after this step (a line said late, after the close, is caught)
     before: dict[str, Any] | None = None  # a control message sent just before `say` (a face tapped, a usage limit)
+    # B1f: the owner goes on after this many seconds with no wait (one question cut into utterances by her pauses)
+    cut: float = 0.0
 
 
 # §11.31: on Home she explores first (one question per turn) and confirms the real decision before the deeper look.
@@ -259,6 +261,13 @@ B1_ANSWERS = {  # B1 (Context & deliberation): the agent's answer to each one-to
     # B1e (b1e_room): the founder's turns of 12 Dec
     "What should be our priority now?": "Prove the demand first: three signed clients before any lease.",
     "Is the answer ready?": "Yes: I'm fine with the order, as long as the demand check comes before the lease.",
+    # B1f (b1f_room): the founder's turns of 13 Dec; the agent-to-agent questions quote the other agent's point
+    'just said: "Prove the demand first': "Three clients first is right: the lease would take much of the cash.",
+    'just said: "Three clients first': "Then the lease waits; three signed clients this quarter come first.",
+    "Respond to the Financial Analyst's points": "The cash may hold, but the demand behind the office is unproven.",
+    "Devil's Advocate just said": "The risk is fair: a remote rep tests the demand for far less money.",
+    "remote rep in Dubai in January": "Yes, one remote rep from January 2027 fits our cash; the full office does not.",
+    "what would a remote rep cost": "Far less than the office: the remote rep's monthly cost is in the options.",
 }
 
 
@@ -669,6 +678,44 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Continue, please.", "advisor", until="carrying on"),
         Step("Is the answer ready?", "devils_advocate"),
     ],
+    # B1f (founder cloud test 13 Dec on 23ab193, Groq): the founder's lines, in order. The Prioritiser is slow (as
+    # throttled Groq was, longer than the 8 s a hand-over waits) and the Financial Analyst's own call fails once (the
+    # 429): every answer to the owner is said, by the agent asked, never the Advisor in its place.
+    "b1f_room": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Good to go", "advisor", until=CONCUR, timeout=900),
+        Step("I want to get Prioritiser.", "prioritiser", until="Prioritiser here"),
+        Step(
+            "What should be our priority now?",
+            "prioritiser",
+            before={"type": "dev_agent", "agent": "prioritiser", "delay_s": 10},
+        ),
+        Step("What should be our priority now?", "prioritiser"),
+        Step("Financial Analyst, what's your take on that?", "financial_analyst"),
+        Step("Prioritiser, what's your take on that?", "prioritiser"),
+        Step(
+            "Yeah. What did it? Devil's Advocate to speak about this whatever financial analyst spoke now.",
+            "devils_advocate",
+            before={"type": "dev_agent", "agent": "prioritiser", "delay_s": 0},
+        ),
+        Step("I want Devil's Advocate's input on Financial Analyst points.", "devils_advocate"),
+        Step("I want Financial Analyst to respond.", "financial_analyst"),
+        Step(
+            "Financial Analyst, do you think we have that kind of money to spend?",
+            cut=0.5,
+            before={"type": "dev_agent", "agent": "financial_analyst", "delay_s": 3},
+        ),
+        Step("to appoint a remote rep in Dubai?", cut=0.5),
+        Step("in January, 2027?", "financial_analyst"),
+        Step("Let's do local.", "advisor", until="local"),
+        Step(
+            "Financial Analyst, what would a remote rep cost us then?",
+            "financial_analyst",
+            before={"type": "dev_agent", "agent": "financial_analyst", "fail": True},
+        ),
+        Step("Let's close this meeting.", "advisor", until=CLOSE_ASK, timeout=300),
+    ],
     "f141_home_decision": [
         Step("Can I start a Dubai office?", "advisor", until="Is that right?", timeout=30),
         Step(
@@ -701,6 +748,7 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
             "b1_new_question",
             "b1d_room",
             "b1e_room",
+            "b1f_room",
         )
     },
     "f141_home_decision": {
@@ -768,7 +816,7 @@ DEFAULT_SCRIPTS = [
     "messy_6dec",
     "floor_6dec_pm",
     *[k for k in SCRIPTS if re.match(r"f1\d\d_", k)],
-    *[k for k in SCRIPTS if k.startswith(("b1_", "b1d_", "b1e_"))],
+    *[k for k in SCRIPTS if k.startswith(("b1_", "b1d_", "b1e_", "b1f_"))],
 ]
 
 
@@ -949,6 +997,8 @@ class Meeting:
     seats: list[tuple[float, list[str] | None, str]] = field(default_factory=list)  # (when, outcome seats, go_to)
     # B1: the situation record as each turn left it (when, brief), and every seats change the screen was sent
     records: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
+    # B1f: the backend's "dropped" notices (an agent's computed answer to the owner that was not said, and why)
+    dropped: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
     shown: list[tuple[float, list[str]]] = field(default_factory=list)
 
     def now(self) -> float:
@@ -1364,6 +1414,33 @@ class Meeting:
                     out.append(f"{words!r} ({question!r} pending): {h.text[:60]!r}")
         return out
 
+    def answer_dropped(self) -> list[str]:
+        """B1f item 1 (founder rule, 13 Dec): an answer to the owner's question is always said, unless the owner
+        explicitly moved on: asked the agent something newer, stopped it, closed the meeting, or turned to another
+        agent (or tapped/named the Advisor) after asking. Any other computed answer that was not said is counted
+        (13 Dec: "None's late answer is not said: the floor is financial_analyst")."""
+        out: list[str] = []
+        for at, msg in self.dropped:
+            agent, why = str(msg.get("agent") or ""), str(msg.get("why") or "")
+            if why in ("superseded", "stopped", "closed"):
+                continue
+            asked = [t for t, a in self.asked_agents if a == agent and t < at]
+            since = asked[-1] if asked else 0.0
+            moved = [
+                (n, words)
+                for n, (t, words) in enumerate(self.turns)
+                if since < t < at
+                and (
+                    n in self.tapped
+                    or any(t2 == t and a != agent for t2, a in self.asked_agents)
+                    or re.match(r"^\W*(?:advisor|thank you)\b", words, re.I)
+                )
+            ]
+            if not agent or why != "moved_on" or not moved:
+                question = next((w for t, w in reversed(self.turns) if t <= since), "") if asked else ""
+                out.append(f"{agent or 'None'}'s answer to {question!r} was not said ({why or 'no reason'})")
+        return out
+
     def approval_unresumed(self) -> list[str]:
         """B1e item 2: a yes to "Shall I continue?" lets the meeting go on: "Okay, carrying on." (or the switch to
         local), and the owner's next turn is answered, never met with silence or the check-in again."""
@@ -1725,6 +1802,8 @@ async def run_meeting(
                             for h in m.heard:  # §11.42: lines not yet heard are flushed by the client
                                 if h.at > now and not h.cut:
                                     h.cut, h.cut_at = True, now
+                        if msg.get("type") == "dropped":
+                            m.dropped.append((m.now(), msg))
                         if msg.get("type") == "situation" and isinstance(msg.get("situation"), dict):
                             m.records.append((m.now(), msg["situation"]))
                         if msg.get("type") == "say" and isinstance(msg.get("seats"), list):
@@ -1769,6 +1848,9 @@ async def run_meeting(
             # §11.28: with end of speech at about 1.2 s, two sentences said with a short pause are one turn.
             words = f"{step.say} {step.then}".strip() if step.then else step.say
             await ws.send(json.dumps({"type": "text", "text": words}))
+            if step.cut:
+                await asyncio.sleep(step.cut)  # B1f: she goes on after a short pause (the same question, cut)
+                continue
 
             async def say(text: str) -> None:
                 await ws.send(json.dumps({"type": "text", "text": text}))
@@ -1933,7 +2015,10 @@ ROUNDB1D = {
 }
 # B1e (founder voice test 12 Dec on 65ddfa6, local and cloud): each fails --strict
 ROUNDB1E = {"approval not resumed": "approval_unresumed"}
-ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10, **ROUND11, **ROUNDB1, **ROUNDB1D, **ROUNDB1E}
+# B1f (founder cloud test 13 Dec on 23ab193, Groq): each fails --strict
+ROUNDB1F = {"answer dropped": "answer_dropped"}
+ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10, **ROUND11}
+ROUND2 = {**ROUND2, **ROUNDB1, **ROUNDB1D, **ROUNDB1E, **ROUNDB1F}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------

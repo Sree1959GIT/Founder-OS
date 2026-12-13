@@ -101,6 +101,14 @@ class FakeProvider(LLMProvider):
         user = str(messages[-1].content) if messages else ""
         found = [k for k in table["by_turn"] if k and k in user]
         if not found:
+            # B1f: an agent's last message can be a tool nudge ("Call weighted_scoring now…"): the owner's question is
+            # then in its latest user message before it
+            for earlier in reversed(messages[:-1]):
+                if earlier.role == "user":
+                    user = str(earlier.content)
+                    found = [k for k in table["by_turn"] if k and k in user]
+                    break
+        if not found:
             return str(table.get("default", "OK."))
         return str(table["by_turn"][max(found, key=user.rfind)])  # the latest phrase: the turn being answered
 
