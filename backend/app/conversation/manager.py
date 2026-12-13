@@ -77,6 +77,7 @@ from app.llm.model_list import OWNER_TURN
 from app.llm.router import fallback_reason
 from app.llm.spend import symbol
 from app.voice import boardroom
+from app.voice.cast import called, first_name
 from app.voice.domain import count_reading
 from app.voice.spoken import summarise
 
@@ -659,9 +660,17 @@ MEETING_TURN = (
 
 
 def not_at_table(agent: str) -> str:
-    """§11.36: "The Prioritiser isn't at the table yet. I'll bring them in." """
+    """B2 A1 (replaces §11.36's "The Prioritiser isn't at the table yet. I'll bring them in."): the Advisor says the
+    agent is joining; "has joined" follows when it is ready (`joined_line`). Never "not at the table"."""
     name = meet.the(meet.name_of(agent))
-    return f"{name[0].upper()}{name[1:]} isn't at the table yet. I'll bring them in."
+    return f"{name[0].upper()}{name[1:]} is joining us."
+
+
+def joined_line(agent: str) -> str:
+    """B2 A1: the Advisor's "Sarah, the Prioritiser, has joined.": the newcomer's seat lights as this is heard."""
+    who = called(agent)
+    who = f"{who[0].upper()}{who[1:]}"
+    return f"{who}, has joined." if "," in who else f"{who} has joined."  # "Sarah, the Prioritiser, has joined."
 
 
 def bring_in(agent: str) -> str:
@@ -769,6 +778,13 @@ class TurnOutcome(BaseModel):
     meeting: str | None = Field(default=None, description='M7g-2b: "closed" once the meeting ends (the team leaves)')
     opening: str = Field(
         default="", description='§11.36: the agent\'s own first line when it joins the table ("Prioritiser here.")'
+    )
+    joined: str = Field(
+        default="",
+        description='B2 A1: the Advisor\'s "Sarah, the Prioritiser, has joined." (the new seat lights with it)',
+    )
+    point_by: str = Field(
+        default="", description='B2 Part B: the agent whose raised hand the owner gave the floor ("Go ahead, Victor")'
     )
     dropped: str | None = Field(default=None, description="§11.46: the run of a decision the owner just dropped")
     topic: str | None = Field(
@@ -1097,6 +1113,7 @@ class ConversationManager:
         self.sessions: dict[str, Session] = {}
         # B1 (design part 2): ONE turn step takes every owner turn and app event, and writes the situation record
         self.turn_step = TurnStep(self)
+        self.dev_points: dict[str, str] = {}  # B2 Part B: agent -> what it raises a hand to say (fake models only)
         # §11.24: data/<workspace>/meetings, where each meeting's record and transcript are written (None: memory only)
         self.meetings_dir: Path | None = None
         self.dropped: set[str] = set()  # §11.46: decision runs the owner dropped (never offered again)
@@ -1768,6 +1785,8 @@ class ConversationManager:
         if name == "rerun":
             # the meeting's own re-run of one member (its findings again), else that agent answers again
             return self._rerun(session, text) or self._rerun_agent(session, agent)
+        if name == "hand":
+            return self._hand_turn(session, agent)
         if name == "talk_to":
             return self._respond(session, text) or self._talk_to(session, text, agent)
         if name == "continue":
@@ -3060,9 +3079,26 @@ class ConversationManager:
             return outcome.model_copy(update={"talking_to": agent})
         floor.add_member(agent)
         floor.tap(agent)
-        outcome = self._reply(session, rules, bring_in(agent), session.run_id)
-        self._say(session, arrival(agent), kind="talk", speaker=agent)
-        return outcome.model_copy(update={"talking_to": agent, "opening": arrival(agent)})
+        return self._hand_in(session, agent, self.turn_step.pending_question(session) if self.spec11 else "")
+
+    def _hand_in(self, session: Session, agent: str, question: str, paused: bool = False) -> TurnOutcome:
+        """B2 A1 (founder rule, 13 Dec): one synchronised hand-in, from the floor's roster (the agent is seated and
+        has the floor before this is called). The Advisor says the agent is joining; the voice says "<Name>, the
+        <role>, has joined." when it is ready, and the new seat lights with that line; the owner's pending question
+        is answered by the agent, never asked again. Never "not at the table" for an agent seated or joining."""
+        rules = Classified(kind="answerable_now", by="rules")
+        reply = not_at_table(agent)
+        reply = f"{reply} {boardroom.PAUSED}" if paused else reply
+        joined = joined_line(agent)
+        update: dict[str, Any] = {"talking_to": agent, "go_to": None, "opening": "", "joined": joined}
+        if question:
+            asked = self._ask_one(session, question)
+            session.local.add("lane", reply)
+            self._say(session, joined, kind="talk", speaker=HOST_AGENT)
+            return asked.model_copy(update={**update, "reply": reply, "kind": "answerable_now"})
+        outcome = self._reply(session, rules, reply, session.run_id)
+        self._say(session, joined, kind="talk", speaker=HOST_AGENT)
+        return outcome.model_copy(update=update)
 
     def _add_member(self, session: Session, text: str) -> TurnOutcome | None:
         """§11.40: "Can I get the Prioritiser for this meeting?" during the discussion: the current speaker stops at the
@@ -3230,8 +3266,8 @@ class ConversationManager:
             # F174: a team at the table, or the owner's screen already in the boardroom: no "Let's go to the boardroom"
             seated = (seats is not None and bool(session.floor.team)) or session.in_boardroom
             if absent:
-                reply = not_at_table(agent)
-            elif meeting or seated:
+                return self._hand_in(session, agent, question, paused=paused)  # B2 A1: one hand-in
+            if meeting or seated:
                 reply = boardroom.hand_over_to(agent)
             else:
                 reply = f"{boardroom.hand_over_to(agent)} {meet.to_boardroom(agent)}"
@@ -3350,12 +3386,23 @@ class ConversationManager:
         """No answer out after `hold_s` (6 s): one short holding line, said at once (a lane event; the voice says it
         only into silence, B1e item 4). Never the same one as just said; at most one per owner turn."""
         line = self.hold_text(session)
+        if self.for_an_agent(session) is not None:
+            return ""  # B2 A2: a question addressed to an agent gets no holding line; its seat shows "thinking…"
         if not self.may_hold(session):
             return ""
         if not session.quiet:
             self._emit(session, "narration", text=line, kind="hold")
             session.situation.say("advisor", line)
         return line
+
+    def for_an_agent(self, session: Session) -> str | None:
+        """B2 A2 (founder rule, 13 Dec): the agent this owner turn is addressed to (named in it, or holding the floor),
+        or None when it is the Advisor's. The Advisor says no holding line over an agent's turn."""
+        begun = session.begun
+        rule = begun[1] if begun is not None else None
+        named = rule.agent if rule is not None and rule.name in ("talk_to", "add", "rerun") else ""
+        agent = named or session.floor.talking_to or ""
+        return agent if agent in REGISTRY and REGISTRY[agent].spawnable else None
 
     def may_hold(self, session: Session) -> bool:
         """B1e item 4 (founder rule, 12 Dec): the holding line is rare: at most once per owner turn, whichever
@@ -3895,19 +3942,94 @@ class ConversationManager:
         self.dev_fault = True
         return True
 
-    def dev_agent(self, agent: str, delay_s: float = 0.0, fail: bool = False) -> bool:
+    def dev_agent(self, agent: str, delay_s: float = 0.0, fail: bool = False, disagree: str | None = None) -> bool:
         """B1f (the simulator and the browser tests, fake models only): the named agent asked alone is slow and/or its
-        own call fails, as on Groq on 13 Dec. A delay and fail of 0/False clears it."""
+        own call fails, as on Groq on 13 Dec. A delay and fail of 0/False clears it. B2 Part B: `disagree` is what this
+        agent will raise a hand to say after the next answer of another agent at the table ("" clears it)."""
         if getattr(self.orchestrator.router.local, "name", "") != "fake":
             return False
         kind = agent if agent in REGISTRY else self.agent_named(agent)
         if kind is None or kind == HOST_AGENT:
             return False
+        if disagree is not None:
+            if disagree.strip():
+                self.dev_points[kind] = disagree.strip()
+            else:
+                self.dev_points.pop(kind, None)
+            if delay_s <= 0 and not fail:
+                return True
         if delay_s <= 0 and not fail:
             self.orchestrator.dev_agents.pop(kind, None)
         else:
             self.orchestrator.dev_agents[kind] = {"delay_s": max(0.0, min(delay_s, 60.0)), "fail": fail}
         return True
+
+    # --- B2 Part B: raised hands in the discussion ------------------------------------------------------------------
+    def point_after(self, session_id: str, answered: str) -> str | None:
+        """B2 Part B (founder rule): after `answered`'s answer, an agent at the table with something relevant to add
+        (it disagrees, corrects a figure, has a related finding) raises a hand: ✋ on its seat. It never takes the
+        floor: the Advisor gives it at the next pause (`give_point`) or the owner says "go ahead <name>". One hand at a
+        time; the agent whose hand went up. None: nobody has anything to add."""
+        session = self.sessions.get(session_id)
+        if session is None or not self.spec11 or not answered or answered == HOST_AGENT:
+            return None
+        floor = session.floor
+        if floor.hands:
+            return None
+        for agent in self.turn_step.seats(session):
+            if agent in (answered, HOST_AGENT) or agent not in REGISTRY:
+                continue
+            point = self._point_of(agent)
+            if point and floor.raise_point(agent, point, answered):
+                self.dev_points.pop(agent, None)  # said once
+                logger.info("Raised hand: {} has a point on {}'s answer", agent, answered)
+                return agent
+        return None
+
+    def _point_of(self, agent: str) -> str:
+        """What `agent` has to add. Today: the disagreement a test forces (`dev_agent(disagree=…)`, fake models only).
+        The seam for an agent's own findings (a figure it holds that differs, a related finding) is here."""
+        return self.dev_points.get(agent, "")
+
+    def give_line(self, agent: str) -> str:
+        """B2 Part B: the Advisor gives a raised hand the floor: "Victor has a point. Victor?" (the role, without a
+        first name: "The Devil's Advocate has a point. Devil's Advocate?")."""
+        first = first_name(agent)
+        if first:
+            return f"{first} has a point. {first}?"
+        role = meet.name_of(agent)
+        lead = meet.the(role)
+        return f"{lead[0].upper()}{lead[1:]} has a point. {role}?"
+
+    def give_point(self, session_id: str, agent: str | None = None) -> tuple[str, str] | None:
+        """B2 Part B: the raised hand of `agent` (the first one when None) is given the floor: its hand comes down and
+        it holds the floor, so the owner's follow-up is answered by it. (the agent, its point); None: no such hand."""
+        session = self.sessions.get(session_id)
+        if session is None:
+            return None
+        floor = session.floor
+        agent = agent or (floor.hands[0] if floor.hands else None)
+        if agent is None or agent not in floor.hands:
+            return None
+        point = floor.points.get(agent, "")
+        floor.give_hand(agent)
+        if not point:
+            return None
+        floor.talk_to(agent)
+        return agent, point
+
+    def _hand_turn(self, session: Session, agent: str) -> TurnOutcome:
+        """B2 Part B: "Go ahead, Victor.": the raised hand's point, said by that agent (it then holds the floor)."""
+        rules = Classified(kind="answerable_now", by="rules")
+        given = self.give_point(session.id, agent)
+        if given is None:
+            return self._reply(session, rules, "", session.run_id)
+        return self._reply(session, rules, given[1], session.run_id).model_copy(update={"point_by": given[0]})
+
+    def lower_hands(self, session_id: str) -> bool:
+        """B2 Part B: the topic moved on: raised hands come down unsaid. True: a hand was up."""
+        session = self.sessions.get(session_id)
+        return bool(session is not None and session.floor.lower_hands())
 
     def dev_cost_check(self, session_id: str) -> bool:
         """The simulator's "the cost check-in comes now" (fix round 11, F176): only with fake models, in a meeting."""

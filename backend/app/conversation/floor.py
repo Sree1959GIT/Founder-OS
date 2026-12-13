@@ -155,6 +155,9 @@ class Floor:
     answers: dict[str, tuple[str, str, str]] = field(default_factory=dict)
     # §11.5: agents with a raised hand, in the order they raised it; the Advisor gives each the floor in turn
     hands: list[str] = field(default_factory=list)
+    # B2 Part B: what each raised hand has to say, and the agent whose answer it responds to (the topic)
+    points: dict[str, str] = field(default_factory=dict)
+    point_topic: str = ""
     # §11.6, §11.13: the agenda waits for the owner's answer before the options ("concur" | "continue"), for this run
     waiting: tuple[str, str] | None = None
     # §11.10: when the current one-to-one began (during a meeting), and the agents she will not ask about again
@@ -236,6 +239,7 @@ class Floor:
         self.one_to_one = 0
         self.said, self.answers = [], {}  # "covered earlier" counts within one meeting: a new one reports afresh
         self.hands, self.waiting, self.agent_since, self.moderated = [], None, None, set()
+        self.points, self.point_topic = {}, ""
         self.hush_pending = self.hushed = False
 
     def closing(self) -> None:
@@ -247,6 +251,7 @@ class Floor:
         self.meeting, self.pending, self.closing_asked = None, None, None
         self.approved = False
         self.hands, self.waiting, self.agent_since = [], None, None
+        self.points, self.point_topic = {}, ""
         if self.roster:
             self.last_roster = list(self.roster)  # F169: who was at the table, for a memo asked for after the close
         self.team, self.roster = [], []  # §11.15: on close the team leaves the table
@@ -303,6 +308,24 @@ class Floor:
         """The Advisor gives a raised hand the floor ("Devil's Advocate, you had a point?"): its hand comes down."""
         if agent in self.hands:
             self.hands.remove(agent)
+        self.points.pop(agent, None)
+
+    def raise_point(self, agent: str, point: str, topic: str) -> bool:
+        """B2 Part B (founder rule): in the discussion, an agent at the table with something to add (it disagrees,
+        corrects a figure, has a related finding) raises a hand (✋ on its seat) and waits. It never takes the floor:
+        the Advisor gives it at the next pause, or the owner says "go ahead <name>". One hand at a time."""
+        if agent == HOST or self.hands or not point.strip():
+            return False
+        self.hands.append(agent)
+        self.points[agent] = point.strip()
+        self.point_topic = topic
+        return True
+
+    def lower_hands(self) -> list[str]:
+        """B2 Part B: the topic moved on: raised hands come down, unsaid. Returns the hands that were up."""
+        was = list(self.hands)
+        self.hands, self.points, self.point_topic = [], {}, ""
+        return was
 
     def tap(self, agent: str) -> None:
         """§11.5: the owner's choice always wins. Tapping a face, even while hands are raised, gives that agent the

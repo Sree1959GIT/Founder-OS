@@ -429,20 +429,25 @@ def _agent_hangs(manager: Any, *, fail: bool = False) -> None:
     orch._execute = execute
 
 
-async def test_a_slow_agent_gets_a_holding_line_then_says_it_is_still_working(finance: Any) -> None:
-    """11 Dec (local): "Prioritiser, please respond.", "What are the first steps?" … got no visible reply. Now the
-    watchdog lines, then the answer when ready."""
+async def test_a_slow_agent_gets_a_holding_line_then_says_it_is_still_working(finance: Any, monkeypatch: Any) -> None:
+    """11 Dec (local): "Prioritiser, please respond.", "What are the first steps?" … got no visible reply. Updated to
+    B2 A2 (founder rule, 13 Dec): a question addressed to an agent gets no spoken holding line from anyone; the reply
+    is visible on its seat ("thinking…", then "still thinking…"), and the answer follows when ready."""
+    import app.voice.session as voice
     from app.voice.session import AGENT_STILL
 
+    monkeypatch.setattr(voice, "SEAT_SLOW_S", 1.0)
     session, wire, manager, _voices = await at_the_table(finance)
     try:
         with_model(manager, SlowModel(0.0, chat("Okay.")), hold=0.3, limit=1.5)
         _agent_hangs(manager)
+        mark, shown = len(says(wire)), len(wire.messages)
         await turn("voice", session, wire, manager, "Financial Analyst, can we spend that kind of money?")
-        await wait_for(lambda: AGENT_STILL in [t for _w, t in says(wire)], 10)
-        said = says(wire)
-        assert any(t in HOLD_LINES for _w, t in said[-4:]), said[-4:]
-        assert (FA, AGENT_STILL) in said
+        seats = lambda: [(m["agent"], m["status"]) for m in wire.messages[shown:] if m.get("type") == "seat"]  # noqa: E731
+        await wait_for(lambda: (FA, "slow") in seats(), 10)
+        assert (FA, "thinking") in seats()
+        said = says(wire)[mark:]
+        assert not [t for _w, t in said if t in HOLD_LINES or t == AGENT_STILL], said
     finally:
         await session.close()
 

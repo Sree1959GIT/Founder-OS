@@ -180,6 +180,11 @@ function SeatView({ seat, speaking, voiceSpeaking, size = 56, order = 0 }: { sea
             <Square aria-hidden="true" className="h-3 w-3 fill-current" />
           </button>
         </span>
+      ) : voice.thinking?.[seat.type] ? (
+        // B2 A2: the owner asked this agent: its seat says it is working on the answer (never a spoken holding line)
+        <span className={cn("rounded-md bg-card/90 px-1.5 text-[11px] leading-4", TONE_CLASS.working)} data-testid="seat-status" data-thinking={voice.thinking[seat.type]}>
+          {voice.thinking[seat.type] === "slow" ? "still thinking…" : "thinking…"}
+        </span>
       ) : (
         seat.status.text ? (
           <span className={cn("rounded-md bg-card/90 px-1.5 text-[11px] leading-4", TONE_CLASS[seat.status.tone])} data-testid="seat-status">

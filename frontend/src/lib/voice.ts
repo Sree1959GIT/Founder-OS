@@ -121,6 +121,10 @@ export interface VoiceHandlers {
   /** M7g-1: the team being introduced, in order. */
   onMeet?: (team: string[]) => void;
   onIntroSkipped?: (left: string[]) => void;
+  /** B2 A2: an agent the owner is waiting on: "thinking", "slow" (still thinking), or null (its answer is out). */
+  onSeat?: (agent: string, status: string | null) => void;
+  /** B2 part B: the agents with a raised hand, in order (the Advisor gives them the floor). */
+  onHands?: (hands: string[]) => void;
   onTurnMetric: (metric: VoiceTurnMetric) => void;
   onBargeIn: (metric: VoiceBargeIn) => void;
   onLevel: (level: number) => void;
@@ -428,6 +432,12 @@ export class VoiceClient {
         break;
       case "hand":
         this.on.onHand?.(m.up === true);
+        break;
+      case "seat":
+        if (typeof m.agent === "string") this.on.onSeat?.(m.agent, typeof m.status === "string" ? m.status : null);
+        break;
+      case "hands":
+        this.on.onHands?.(Array.isArray(m.hands) ? m.hands.map(String) : []);
         break;
       case "meeting":
         if (m.charter && typeof m.charter === "object") this.on.onMeeting?.(m.charter as Charter);

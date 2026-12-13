@@ -14,7 +14,15 @@ from typing import Any
 
 import pytest
 
-from app.conversation.manager import add_words, arrival, bring_in, new_question, not_at_table, respond_words
+from app.conversation.manager import (
+    add_words,
+    arrival,
+    bring_in,
+    joined_line,
+    new_question,
+    not_at_table,
+    respond_words,
+)
 from app.voice import boardroom
 from app.voice.cast import HOST
 from tests.test_m7g2b import finance as finance_fixture
@@ -167,29 +175,33 @@ async def test_g39_an_absent_agent_is_seated_and_speaks_in_her_own_voice(finance
         assert "prioritiser" not in (floor.seats() or [])
         mark = len(texts(wire))
         await say(session, words)
+        # B2 A1 (founder, 13 Dec): one hand-in: "The Prioritiser is joining us.", then "Sarah, the Prioritiser, has
+        # joined." when she is ready (her seat lights with it); her own "Prioritiser here." is gone
         await said_after(wire, mark, lambda t: t == not_at_table("prioritiser"), 15)
-        await wait_for(lambda: arrival("prioritiser") in lines_of(wire, "prioritiser", mark), 15)
+        await said_after(wire, mark, lambda t: t == joined_line("prioritiser"), 15)
         assert "prioritiser" in (floor.seats() or [])  # the seat appears at the table
         assert floor.talking_to == "prioritiser"
         turn = [m for m in wire.of("turn") if (m.get("outcome") or {}).get("talking_to") == "prioritiser"][-1]
         # B1 (design part 8 d): the seat shows with the line announcing it, not with the turn's outcome before it is
-        # heard: the outcome keeps the seats on screen, the "isn't at the table yet" line carries the new seats
+        # heard: the outcome keeps the seats on screen, the "has joined" line carries the new seats (B2 A1)
         assert "prioritiser" not in (turn["outcome"].get("seats") or [])
-        announced = [m for m in wire.of("say") if m.get("text") == not_at_table("prioritiser")][-1]
+        announced = [m for m in wire.of("say") if m.get("text") == joined_line("prioritiser")][-1]
         assert "prioritiser" in (announced.get("seats") or [])
         # Her lines are hers: never the Advisor saying "Prioritiser here." or answering as her.
         assert not [t for who, t in says(wire)[mark:] if who == HOST and t.startswith("Prioritiser")]
         if "response" in words:
-            await wait_for(lambda: len(lines_of(wire, "prioritiser", mark)) >= 2, 20)
+            await wait_for(lambda: len(lines_of(wire, "prioritiser", mark)) >= 1, 20)  # her answer
         no_loops(wire, voices)  # every line in its speaker's voice
     finally:
         await session.close()
 
 
 def test_not_at_table_and_arrival_lines() -> None:
-    assert not_at_table("prioritiser") == "The Prioritiser isn't at the table yet. I'll bring them in."
-    assert arrival("prioritiser") == "Prioritiser here."
-    assert not_at_table("devils_advocate").startswith("Devil's Advocate isn't")
+    # B2 A1 (founder, 13 Dec): never "isn't at the table"; the agent is joining, then has joined (by first name)
+    assert not_at_table("prioritiser") == "The Prioritiser is joining us."
+    assert joined_line("prioritiser") == "Sarah, the Prioritiser, has joined."
+    assert arrival("prioritiser") == "Prioritiser here."  # (still the line of a member who joins with no question)
+    assert not_at_table("devils_advocate").startswith("Devil's Advocate is joining")
 
 
 # --- §11.40 add a member mid-discussion ----------------------------------------------------------------------------
@@ -208,12 +220,13 @@ async def test_g40_add_a_member_stops_the_speaker_and_gives_her_the_floor(
         mark = len(texts(wire))
         await say(session, "Can we afford it?")
         await say(session, words)  # during the Financial Analyst's answer
-        await said_after(wire, mark, lambda t: t == bring_in("prioritiser"), 15)
-        await wait_for(lambda: arrival("prioritiser") in lines_of(wire, "prioritiser", mark), 15)
+        # B2 A1: an added member joins by the same one hand-in as a talk request
+        await said_after(wire, mark, lambda t: t == not_at_table("prioritiser"), 15)
+        await said_after(wire, mark, lambda t: t == joined_line("prioritiser"), 15)
         floor = manager.session(session.session_id).floor
         assert "prioritiser" in (floor.seats() or []) and floor.talking_to == "prioritiser"
         after = says(wire)[mark:]
-        added = next(i for i, (_, t) in enumerate(after) if t == bring_in("prioritiser"))
+        added = next(i for i, (_, t) in enumerate(after) if t == not_at_table("prioritiser"))
         await asyncio.sleep(0.5)
         assert all(who in (HOST, "prioritiser") for who, _ in says(wire)[mark:][added:])  # nobody talks over it
         no_loops(wire, voices)

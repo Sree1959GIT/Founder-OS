@@ -30,6 +30,7 @@ from app.conversation.classifier import addressed, by_rules, is_filler, is_noise
 from app.conversation.handoff import named_agents
 from app.conversation.situation import Situation, SituationLog, Waiting
 from app.voice import boardroom
+from app.voice.cast import first_names
 from app.voice.meeting import FINISH, INTRO_REST, MEET_TEAM, STOP_WORK
 
 if TYPE_CHECKING:
@@ -37,6 +38,10 @@ if TYPE_CHECKING:
 
 # B2 adds the agents' first names (design part 6); the hook is here so talk-to already reads them.
 FIRST_NAMES: dict[str, str] = {}
+
+# B2 Part B: the owner gives a raised hand the floor: "Go ahead, Victor.", "Victor, go ahead.", "Yes, go ahead."
+GO_AHEAD = re.compile(r"\b(?:go\s+ahead|what(?:'s|\s+is)\s+your\s+point|let'?s\s+hear\s+(?:it|you))\b", re.I)
+_GO_FILLER = re.compile(r"\b(?:yes|yeah|ok(?:ay)?|sure|please|then|so)\b", re.I)
 
 # Founder decision 3 (10 Dec): "Thank you" / "that's all" ends a one-to-one and hands the floor back to the Advisor.
 _ENDS = re.compile(
@@ -373,6 +378,7 @@ RULES = (
     "cost_wait",  # any other turn while it waits: her question again (B1e item 2)
     "complaint",  # a complaint, correction or instruction: never a new decision, never a park (B1d item 2)
     "ack",  # a correction about how the app behaves: "Understood." and carry on (B1d item 8)
+    "hand",  # B2 Part B: "Go ahead, Victor.": the raised hand's point, in its own voice
     "later",  # "talk to you later, not now": "Of course. I'll be here when you're ready." and pause (B1d item 7)
     "add",
     "rerun",  # "Re-run the Financial Analyst.": it answers again (B1d item 5)
@@ -543,6 +549,9 @@ class TurnStep:
             # B1e item 2: a cloud call waits at the gate for "Shall I continue?": its answer comes before any other rule
             # ("Continue, please." to an agent holding the floor is this answer); anything else gets her question again
             return Rule("cost") if m.cost_answer(said) is not None else Rule("cost_wait")
+        given = self.go_ahead(session, said) if m.spec11 and session.floor.hands else None
+        if given is not None:
+            return Rule("hand", given)  # B2 Part B: before talk-to ("Go ahead, Victor" is not a talk request)
         if m.spec11 and complaint(said):
             return Rule("complaint")
         if m.spec11 and correction(said):
@@ -618,6 +627,19 @@ class TurnStep:
             return None
         agent = self.manager.agent_named(found["who"].strip(" ,"))
         return agent if agent not in (None, "advisor") and agent in REGISTRY and REGISTRY[agent].spawnable else None
+
+    def go_ahead(self, session: Session, text: str) -> str | None:
+        """B2 Part B: "Go ahead, Victor." / "Devil's Advocate, go ahead." / "Go ahead." with one hand up: the agent
+        whose raised hand the owner gives the floor. None: not this, or that agent has no hand up."""
+        if GO_AHEAD.search(text) is None:
+            return None
+        hands = session.floor.hands
+        rest = _GO_FILLER.sub(" ", GO_AHEAD.sub(" ", text)).strip(" ,.!?")
+        if not rest:
+            return hands[0] if len(hands) == 1 else None
+        firsts = {n.lower(): a for a, n in first_names().items()}
+        named = firsts.get(rest.lower()) or self.manager.agent_named(rest)
+        return named if named in hands else None
 
     def first_name(self, text: str) -> str | None:
         """B2 hook (design part 6): "George, …" or "talk to George" by an agent's first name."""

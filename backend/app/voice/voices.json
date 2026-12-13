@@ -1,12 +1,13 @@
 {
-  "_note": "M7g-1: one Kokoro voice per agent (founder brief, item 4). Data, not agent logic: change a voice here. Kokoro v1.0 voices: a = US, b = UK; f = female, m = male. 'intro' is the Advisor's one line; 'hello' is the agent's own line, in its own voice. M7g-2a: 'role' is the few words in the team proposal; 'open' is the agent's opening line when the founder asks for it alone.",
+  "_note": "M7g-1: one Kokoro voice per agent (founder brief, item 4). Data, not agent logic: change a voice here. Kokoro v1.0 voices: a = US, b = UK; f = female, m = male. 'intro' is the Advisor's one line; 'hello' is the agent's own line, in its own voice. M7g-2a: 'role' is the few words in the team proposal; 'open' is the agent's opening line when the founder asks for it alone. B2 (founder decision, 10 Dec): 'first' is the agent's first name (the Advisor is Meera; her seat still reads 'Advisor').",
   "advisor": {
     "voice": "af_heart",
     "accent": "US, female",
     "intro": "",
     "hello": "Hello. I'm your Advisor. I run the meeting and give you the answer.",
     "role": "",
-    "open": "Sure, I'm back. What shall we look at?"
+    "open": "Sure, I'm back. What shall we look at?",
+    "first": "Meera"
   },
   "planner": {
     "voice": "am_liam",
@@ -22,7 +23,8 @@
     "intro": "First, our Financial Analyst, who checks every number against your own books.",
     "hello": "Hello. I'll keep the numbers honest.",
     "role": "for the numbers",
-    "open": "Financial Analyst here. Which numbers shall we look at?"
+    "open": "Financial Analyst here. Which numbers shall we look at?",
+    "first": "George"
   },
   "market_scout": {
     "voice": "am_fenrir",
@@ -30,7 +32,8 @@
     "intro": "Market Scout looks at the market, prices and competitors.",
     "hello": "Hi. I'll see who else is out there and what they charge.",
     "role": "for the market and competitors",
-    "open": "Market Scout here. Which market shall I look at?"
+    "open": "Market Scout here. Which market shall I look at?",
+    "first": "Leo"
   },
   "librarian": {
     "voice": "bf_emma",
@@ -38,7 +41,8 @@
     "intro": "The Librarian finds what you wrote and decided before.",
     "hello": "Hello. I'll bring back what you've already learnt.",
     "role": "for what you decided before",
-    "open": "Librarian here. What shall I look up in your notes?"
+    "open": "Librarian here. What shall I look up in your notes?",
+    "first": "Emma"
   },
   "people_ops": {
     "voice": "af_bella",
@@ -46,7 +50,8 @@
     "intro": "People and Ops looks at hiring, the team and what people cost.",
     "hello": "Hi. I'll think about the people side.",
     "role": "for hiring and the team",
-    "open": "People & Ops here. What's on your mind about the team?"
+    "open": "People & Ops here. What's on your mind about the team?",
+    "first": "Priya"
   },
   "revenue_customer": {
     "voice": "am_puck",
@@ -54,7 +59,8 @@
     "intro": "Revenue and Customer looks at customers, pricing and where revenue comes from.",
     "hello": "Hey. I'll follow the money from your customers.",
     "role": "for customers and pricing",
-    "open": "Revenue and Customer here. Which customers or prices shall we look at?"
+    "open": "Revenue and Customer here. Which customers or prices shall we look at?",
+    "first": "Ravi"
   },
   "regulatory_tax": {
     "voice": "bm_lewis",
@@ -62,7 +68,8 @@
     "intro": "Regulatory and Tax explains the rules, licences and tax in plain words.",
     "hello": "Good day. I'll keep you on the right side of the rules.",
     "role": "for rules and tax",
-    "open": "Regulatory and Tax here. Which rules or taxes shall I check?"
+    "open": "Regulatory and Tax here. Which rules or taxes shall I check?",
+    "first": "Arjun"
   },
   "prioritiser": {
     "voice": "af_sarah",
@@ -70,7 +77,8 @@
     "intro": "The Prioritiser weighs the options against your goals.",
     "hello": "Hi. I'll rank what matters most.",
     "role": "to rank the options",
-    "open": "Prioritiser here. What shall I help you rank?"
+    "open": "Prioritiser here. What shall I help you rank?",
+    "first": "Sarah"
   },
   "perspective_lens": {
     "voice": "bf_isabella",
@@ -78,7 +86,8 @@
     "intro": "Perspective Lens looks at it from another angle.",
     "hello": "Hello. I'll look at it the way someone else would.",
     "role": "for another point of view",
-    "open": "Perspective Lens here. Whose point of view shall I take?"
+    "open": "Perspective Lens here. Whose point of view shall I take?",
+    "first": "Isabel"
   },
   "devils_advocate": {
     "voice": "am_onyx",
@@ -86,7 +95,8 @@
     "intro": "And our Devil's Advocate argues against it, to find the risks.",
     "hello": "I'll argue the other side, so nothing surprises you.",
     "role": "to challenge it",
-    "open": "Devil's Advocate here. What would you like me to challenge?"
+    "open": "Devil's Advocate here. What would you like me to challenge?",
+    "first": "Victor"
   },
   "memo_writer": {
     "voice": "bf_alice",
@@ -94,7 +104,8 @@
     "intro": "The Memo Writer writes it up as a clear decision memo.",
     "hello": "Hello. I'll write it all down clearly.",
     "role": "to write it up",
-    "open": "Memo Writer here. What shall I write up?"
+    "open": "Memo Writer here. What shall I write up?",
+    "first": "Alice"
   },
   "verifier": {
     "voice": "am_echo",
