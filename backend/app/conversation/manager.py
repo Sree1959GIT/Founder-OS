@@ -347,10 +347,20 @@ _ADD_MEMBER = re.compile(
     r"[\s.!?]*$",
     re.I,
 )
+# B2b item 4 (14 Dec): "I want to get People & Ops into the boardroom.", "Get People & Ops into the room.", "Call
+# Priya in to the meeting.": get/bring/call X in/into the meeting/boardroom/room
+_ADD_INTO = re.compile(
+    _R_LEAD
+    + r"(?:(?:can|could|may)\s+(?:i|we|you)\s+(?:please\s+)?|i(?:'d| would)?\s+(?:just\s+|really\s+)?(?:want|like|need)\s+"
+    r"to\s+|(?:please\s+)?|let'?s\s+)(?:get|bring|call|have|add|invite)\s+(?:the\s+|our\s+|an?\s+)?(?P<who>[^.!?,]+?)"
+    r"\s+(?:in(?:to)?|in\s+to|to|at|for)\s+(?:this\s+|the\s+|our\s+)?" + _PLACE + r"[\s.!?]*$",
+    re.I,
+)
 _ADD_BARE = re.compile(
     _R_LEAD
     + r"(?:please\s+)?(?:add|bring\s+in|invite|call\s+in)\s+(?:the\s+|our\s+|an?\s+)?(?P<who>[^.!?,]+?)[\s.!?]*$"
-    r"|" + _R_LEAD + r"(?:please\s+)?(?:bring|get|call)\s+(?:the\s+|our\s+|an?\s+)?(?P<who2>[^.!?,]+?)\s+in[\s.!?]*$"
+    r"|" + _R_LEAD + r"(?:(?:can|could|may)\s+(?:i|we|you)\s+|let'?s\s+)?(?:please\s+)?(?:bring|get|call)\s+"
+    r"(?:the\s+|our\s+|an?\s+)?(?P<who2>[^.!?,]+?)\s+in[\s.!?]*$"
     # B1f item 1 (13 Dec): "I want to get Prioritiser.", "I'd like to bring in the Prioritiser", "Get me Prioritiser."
     r"|" + _R_LEAD + r"(?:i(?:'d| would)?\s+(?:just\s+|really\s+)?(?:want|like|need)\s+to\s+(?:get|have|bring\s+in|add|"
     r"call\s+in)|(?:please\s+)?get\s+me)\s+(?:the\s+|our\s+|an?\s+)?(?P<who3>[^.!?,]+?)[\s.!?]*$",
@@ -429,9 +439,21 @@ def respond_words(text: str) -> tuple[str, str, bool] | None:
     return None
 
 
+def _vocative_off(text: str) -> str:
+    """B2b item 4: "Can we get People & Ops in the meeting, Neera?" -> "Can we get People & Ops in the meeting?": a
+    name the owner addresses (the Advisor, or any agent's first name as heard) at the start or the end is not part of
+    the request."""
+    names = r"(?:advisor|adviser|" + "|".join(sorted(map(re.escape, heard_first_names()), key=len, reverse=True)) + r")"
+    t = re.sub(rf"^\W*{names}\s*[,:]\s*", "", text, flags=re.I)
+    return re.sub(rf"\s*,\s*{names}\s*(?=[.!?]*$)", "", t, flags=re.I)
+
+
 def add_words(text: str) -> str | None:
     """§11.40: the member an add request names ("the Prioritiser for this meeting" -> "Prioritiser"), or None."""
-    t = text.strip().replace("\u2019", "'")
+    t = _vocative_off(text.strip().replace("\u2019", "'"))
+    into = _ADD_INTO.match(t)
+    if into is not None:
+        return into["who"].strip(" ,")
     match = _ADD_MEMBER.match(t)
     if match is not None:
         return match["who"].strip(" ,")
@@ -472,10 +494,27 @@ AGENT_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 
+# B2b item 4 (14 Dec): how the recogniser hears some first names. Exact words only, as for the names themselves.
+HEARD_AS: dict[str, tuple[str, ...]] = {
+    "advisor": ("mira", "neera", "meara", "mera", "meerah"),
+    "financial_analyst": ("josh", "georg", "jorge", "georgie"),
+}
+
+
+def heard_first_names() -> dict[str, str]:
+    """B2b: every word that names an agent by first name (lower case) -> agent type: the names in voices.json and the
+    ways the recogniser hears them."""
+    out = {n.lower(): a for a, n in first_names().items()}
+    for agent, heard in HEARD_AS.items():
+        for word in heard:
+            out.setdefault(word, agent)
+    return out
+
+
 def first_named(word: str) -> str | None:
     """B2 Part C: the agent a first name names ("sarah" -> prioritiser, "meera" -> advisor), from voices.json; exact
-    words only (never a fuzzy match: "victory" is not Victor)."""
-    return {n.lower(): a for a, n in first_names().items()}.get(word.strip().lower())
+    words only (never a fuzzy match: "victory" is not Victor). B2b: also as the recogniser hears it ("Neera", "Josh")."""
+    return heard_first_names().get(word.strip().lower())
 
 
 # F116: single words that also mean other things ("the memo", "our finance"): a name only as part of a longer alias.
