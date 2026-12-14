@@ -6,7 +6,7 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B2b-fix: the money verdict and the founder's Windows test (14 Dec 15:01-15:15 IST, cloud Groq, on 5479f5f), same branch and PR #27
-**Status: items 1-6 fixed; all 27 new backend tests and both new browser tests fail on d5f38e2 (the code as tested) and pass after. Checks below; CI on PR #27.** Fake providers only, no real key, `.env` not read.
+**Status: items 1-6 fixed; all 27 new backend tests and both new browser tests fail on d5f38e2 (the code as tested) and pass after. Checks below; CI 5/5 green on 9f6c4db (PR #27, no conflicts, not merged).** Fake providers only, no real key, `.env` not read.
 
 ### B2b-fix: what changed
 1. **Money verdict** (`manager._money_verdict`): decided from the asked option's own effect.
