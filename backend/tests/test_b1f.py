@@ -309,7 +309,7 @@ async def test_item2b_his_answer_uses_the_options_when_his_own_call_fails(financ
                               "remote rep in Dubai in January, 2027?")  # fmt: skip
         await wait_for(lambda: bool(_from(wire, mark, FA)), 20)
         line = " ".join(_said_raw(wire, mark, FA))
-        assert "One remote rep" in line and "January 2027" in line, line
+        assert "one remote rep" in line.lower() and "January 2027" in line, line  # B2b: "the money for one remote rep"
         cost = _remote_rep(manager, session.session_id).split(": ", 1)[1].split(",")[0]  # "$11,924.00 a month"
         figure = re.search(r"[\d,]+(?:\.\d+)?", cost).group(0).split(".")[0]
         spoken_line = " ".join(_from(wire, mark, FA))

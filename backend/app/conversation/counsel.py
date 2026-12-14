@@ -105,7 +105,8 @@ class Counsel:
         return f"whether to {action}" if match else action
 
     def confirm_line(self) -> str:
-        return f"Sounds like the real question is {self.whether()}. Is that it?"
+        """B2b-fix item 2 (founder rule, 14 Dec: no re-confirm): she sums it up; the deeper look is offered next."""
+        return f"Sounds like the real question is {self.whether()}."
 
 
 def home_prompt() -> str:

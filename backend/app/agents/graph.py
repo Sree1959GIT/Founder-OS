@@ -292,6 +292,9 @@ class AgentOrchestrator:
         # B1f, dev only (fake models: the simulator and the browser tests): an agent asked alone that is slow
         # ("delay_s", throttled Groq then Gemini on 13 Dec) or whose own call fails ("fail", Groq's 429)
         self.dev_agents: dict[str, dict[str, Any]] = {}
+        self.dev_team_s = (
+            0.0  # B2b item 3 (simulator and tests, fake models only): an agreed team's research takes this
+        )
         self.graph = self._build()
 
     # ---------------------------------------------------------------- graph
@@ -383,6 +386,8 @@ class AgentOrchestrator:
             for inst in the_plan.team:
                 self.bus.emit("agent.spawned", run.run_id, inst.id, **inst.model_dump())
                 self.bus.emit("agent.status", run.run_id, inst.id, status="queued")
+        if agree and the_plan.team and self.dev_team_s > 0:
+            await asyncio.sleep(self.dev_team_s)  # B2b item 3 (dev only, fake models): the team's research is slow
         run.timings["agents_start"] = time.perf_counter()
         return {"plan": the_plan, "approved": True}
 

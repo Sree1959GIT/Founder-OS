@@ -22,7 +22,7 @@ from app.agents.decision_frame import cost_phrase
 from app.agents.verifier import extract_figures, format_money, split_sentences, verify_numbers
 from app.conversation import gate
 from app.voice.cast import HOST, name_of
-from app.voice.spoken import field_points, field_sentences, spoken_text, summarise
+from app.voice.spoken import field_points, field_sentences, risk_prose, spoken_text, summarise
 
 # Who reports at the table: everyone the founder met, except the ones whose work is not a finding of their own.
 NOT_REPORTING = {HOST, "planner", "verifier", "memo_writer", "devils_advocate"}
@@ -146,6 +146,7 @@ def statements(agent: Any) -> list[str]:
     known = _known(agent)
     out: list[str] = []
     raw = gate.prose(str(getattr(agent, "text", "") or ""))  # F170, F172: tables as sentences, no source notes
+    raw = risk_prose(raw)  # B2b-fix item 4: a risk card as sentences, never "Mitigation: …"
     natural = field_sentences(raw)  # F153: "Owner: … Trade-off: … First steps: 1. …" said as natural sentences
     pieces = natural or split_sentences(raw)
     # F120 (fix round 7): "**Costs only: …**\n\nThe cost implications …" came through as one piece: split it again

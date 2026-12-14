@@ -549,8 +549,13 @@ class TurnStep:
         if m.spec11 and m.cost_waiting(session):
             # B1e item 2: a cloud call waits at the gate for "Shall I continue?": its answer comes before any other rule
             # ("Continue, please." to an agent holding the floor is this answer); anything else gets her question again
-            return Rule("cost") if m.cost_answer(said) is not None else Rule("cost_wait")
+            if m.cost_answer(said) is not None:
+                return Rule("cost")
+            added = self._add(said)  # B2b-fix item 5: bringing someone in is answered before the spend check-in
+            return Rule("add", added) if added is not None else Rule("cost_wait")
         given = self.go_ahead(session, said) if m.spec11 and session.floor.hands else None
+        if given is None and m.spec11:
+            given = m.pointed_hand(session, said)  # B2b-fix item 3: "let's continue" / "Victor had a point"
         if given is not None:
             return Rule("hand", given)  # B2 Part B: before talk-to ("Go ahead, Victor" is not a talk request)
         if m.spec11 and complaint(said):
@@ -562,10 +567,12 @@ class TurnStep:
         # add X / talk to X in any sentence of the turn ("I'm sorry. Can I get Prioritiser? I want to speak to
         # Prioritiser.": B1b item 5)
         sentences = [x for x in _SENTENCES.split(said) if x.strip()] or [said]
-        for sentence in [said, *sentences] if len(sentences) > 1 else [said]:
-            added = m.add_request(sentence) or self._get_bare(sentence)
-            if added is not None:
-                return Rule("add", added)
+        which = m.add_which(session, said) if m.spec11 else None
+        if which is not None:
+            return Rule("add", which)  # B2b-fix item 5: the answer to "People & Ops or Market Scout?"
+        added = self._add(said)
+        if added is not None:
+            return Rule("add", added)
         rerun = RERUN.match(said) if m.spec11 else None
         again = m.agent_named(rerun["who"]) if rerun is not None else None
         if again not in (None, "advisor") and again in REGISTRY:
@@ -593,6 +600,20 @@ class TurnStep:
         held = self.held(session, said)
         if held is not None:
             return Rule("held", held)  # last: the one-to-one's own record rules (repeat, continue) come first
+        return None
+
+    def _add(self, said: str) -> str | None:
+        """An add request in any sentence of the turn: the agent, "a|b" for a name heard as two agents (B2b-fix item 5),
+        or None."""
+        m = self.manager
+        sentences = [x for x in _SENTENCES.split(said) if x.strip()] or [said]
+        for sentence in [said, *sentences] if len(sentences) > 1 else [said]:
+            added = m.add_request(sentence) or self._get_bare(sentence)
+            if added is not None:
+                return added
+            pair = m.add_pair(sentence) if m.spec11 else None
+            if pair is not None:
+                return "|".join(pair)
         return None
 
     def voice_rule(self, session: Session, text: str, base: Rule | None) -> Rule | None:

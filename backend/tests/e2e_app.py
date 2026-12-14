@@ -22,10 +22,29 @@ from app.main import create_app
 INVENTED = "The Gulf market is worth $150 billion [notes/economic-overview.md]."
 
 
-def _reply(_messages: list[Any], _tools: list[Any] | None, schema: dict[str, Any] | None) -> str:
+# B2b item 1 (e2e/b2b.spec.ts): the Financial Analyst's own findings hold two more points than the others'. The first
+# is its "anything to add" in the findings round; the second is never said there, and it bears on any other agent's
+# answer ("Confirm the budget before you commit."): George raises a hand ✋ for it in the discussion.
+FA_MORE = "Hiring locally is the biggest cost."
+FA_POINT = "Nobody owns the budget yet, so nobody can confirm the spending stays inside the plan."
+
+
+# B2b-fix items 3 and 4 (e2e/b2b.spec.ts): the Devil's Advocate writes a risk card, as its prompt asks. Its risk on
+# contractor costs bears on George's answer about contractors: Victor raises a hand, and his point is said as a
+# sentence, never "Risk: …" or "Mitigation: …".
+DA_CARD = (
+    "- Risk: contractor costs in Dubai could rise well above the plan. Likelihood: medium. Impact: high. "
+    "Mitigation: pre-negotiate contractor agreements with fixed rates."
+)
+
+
+def _reply(messages: list[Any], _tools: list[Any] | None, schema: dict[str, Any] | None) -> str:
     if schema is not None:
         return json.dumps(schema_example(schema))
-    return f"{INVENTED} Confirm the budget before you commit."
+    system = str(messages[0].content) if messages else ""
+    more = f" {FA_MORE} {FA_POINT}" if "You are the Financial Analyst" in system else ""
+    card = f"\n{DA_CARD}" if "You are the Devil's Advocate" in system else ""
+    return f"{INVENTED} Confirm the budget before you commit.{more}{card}"
 
 
 def create_e2e_app() -> FastAPI:

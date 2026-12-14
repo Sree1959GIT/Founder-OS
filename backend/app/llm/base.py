@@ -48,6 +48,11 @@ class LLMUnavailable(LLMError):
     """The provider cannot be reached or is not configured. Callers fall back (PRD R3)."""
 
 
+class LocalChosen(LLMUnavailable):
+    """B2b-fix item 6: the owner chose the local model for the rest of the meeting while this cloud call waited at the
+    cost gate. The router goes straight to the local model: no cloud provider is tried, no failure is recorded."""
+
+
 class ToolCall(BaseModel):
     id: str = Field(default_factory=lambda: f"call_{uuid.uuid4().hex[:12]}")
     name: str

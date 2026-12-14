@@ -246,8 +246,11 @@ _EXPLORE = re.compile(
     re.I,
 )
 _THINKING = re.compile(
-    _LEAD_IN + r"(?:i'?m|i am|we'?re|we are)\s+(?:thinking|considering|planning|looking at|toying with|weighing)"
-    r"(?:\s+(?:of|about))?\s+(?P<what>.+?)[\s.!?]*$"
+    _LEAD_IN + r"(?:i'?m|i am|we'?re|we are|i'?ve been|we'?ve been)\s+"
+    r"(?:thinking|considering|planning|looking at|toying with|weighing|"
+    # B2b-fix item 2 (14 Dec): "wondering about", "exploring", "not sure whether": an open decision too
+    r"wondering|exploring|not\s+(?:quite\s+)?sure|undecided)"
+    r"(?:\s+(?:of|about|whether|if))?\s+(?P<what>.+?)[\s.!?]*$"
     r"|" + _LEAD_IN + r"(?:i|we)\s+(?:might|may|want to|would like to|could)\s+(?P<act>(?:open|hire|launch|raise|cut|"
     r"expand|enter|buy|build|start|close|move|increase|lower|invest|sign|acquire|outsource|relocate)\b.+?)[\s.!?]*$",
     re.I,

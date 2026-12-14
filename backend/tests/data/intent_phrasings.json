@@ -119,6 +119,71 @@
    ]
   },
   {
+   "text": "I'm thinking of starting Dubai office.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "founder 14 Dec (B2b-fix item 2)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "I'm considering a second office in Dubai.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (B2b-fix item 2)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "I'm wondering about opening an office in Riyadh.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (B2b-fix item 2)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "We're exploring a support team in Dubai.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (B2b-fix item 2)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
+   "text": "I'm not sure whether to hire a sales manager for the UK.",
+   "state": {
+    "place": "home"
+   },
+   "action": "new_decision",
+   "agent": "",
+   "source": "paraphrase (B2b-fix item 2)",
+   "also": [
+    "confirm_intent"
+   ],
+   "f141": true
+  },
+  {
    "text": "Should we hire two engineers in Dubai?",
    "state": {
     "place": "home"

@@ -459,3 +459,31 @@ def generation_ok(gist: str) -> bool:
     a key or a limit (those are the app's, said as written, so no model prompt ever mentions a switch), and never the
     app's caveat."""
     return not MODEL_TALK.search(gist) and not CAVEAT.search(gist)
+
+
+# --- B2b item 2 (14 Dec): a yes/no question is answered with a verdict first ---------------------------------------
+# "George, do we have enough money to start …?", "Can we afford it?", "Is it worth it?", "Should we wait?"
+_YES_NO = re.compile(
+    r"(?:^|[,.;:!?]\s*|\b(?:so|and|but|now|then|okay|ok|well|tell me|honestly)[,\s]+)"
+    r"(?:do|does|did|can|could|should|shall|will|would|is|are|was|were|have|has|am)(?:n't)?\s+"
+    r"(?:we|i|you|it|they|this|that|there|our|the|he|she)\b",
+    re.I,
+)
+_VERDICT = re.compile(
+    r"^\W*(?:yes|yeah|yep|no|nope|not\s+(?:yet|now|really|quite|with|on|unless)|only\s+if|only\s+(?:just|once|after)|"
+    r"we\s+(?:can|can't|cannot|do|don't|have|haven't|should|shouldn't|could|couldn't)|it\s+(?:is|isn't|does|doesn't)|"
+    r"i\s+(?:think|don't think)\s+(?:so|not)|probably(?:\s+not)?|absolutely|definitely(?:\s+not)?|it\s+depends)\b",
+    re.I,
+)
+
+
+def yes_no_question(text: str) -> bool:
+    """B2b item 2: the owner asked a direct yes/no question ("do we have …", "can we …", "is it …")."""
+    said = text.strip().replace("\u2019", "'")
+    lead = re.match(r"^\W*(?:\w+,\s*)?(?:do|does|can|could|should|is|are|have|has)\s+(?:we|i|it|our)\b", said, re.I)
+    return (bool(_YES_NO.search(said)) and "?" in said) or bool(lead)
+
+
+def verdict_first(answer: str) -> bool:
+    """B2b item 2 (the gate's check): the answer's first words are a verdict: yes, no, only if …, we can / can't …"""
+    return bool(_VERDICT.match(answer.strip().replace("\u2019", "'")))

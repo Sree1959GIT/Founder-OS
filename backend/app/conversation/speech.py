@@ -87,7 +87,14 @@ VARIANTS: dict[str, tuple[str, ...]] = {
                                                             "Shall I get the team to look into it properly?"),
     "what should we focus on this time?": ("What do you want to focus on this time?",
                                            "Where should we put our attention this time?"),
+    # B2b item 4 (14 Dec): "Fair enough. Sorry, I'm not quite with you." was an acknowledgement glued to an apology
+    "sorry, i'm not quite with you. could you put that another way?": (
+        "Sorry, I didn't follow that. Could you say it another way?",
+        "I'm not sure I follow. Could you put it differently?",
+        "Sorry, I lost you there. Could you say that another way?"),
 }  # fmt: skip
+# B2b item 4: a line that apologises or asks again never gets an acknowledgement in front ("Fair enough. Sorry, …")
+_NO_ACK = re.compile(r"^(?:sorry|i'm not sure|i missed|i didn't)\b", re.I)
 
 
 def _key(text: str) -> str:
@@ -264,7 +271,7 @@ class Speech:
         for alt in VARIANTS.get(line.strip().lower(), ()):
             if self._fresh(alt):
                 return alt
-        if self._fresh(line):
+        if self._fresh(line) or _NO_ACK.match(line.strip()):
             return line
         body = _LEAD_ACK.sub("", line.strip(), count=1)
         body = body[:1].upper() + body[1:] if body else body

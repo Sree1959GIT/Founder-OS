@@ -214,13 +214,16 @@ async def _seated_not_started(finance: Any) -> tuple[Any, Any, Any]:
     await said_after(wire, 0, lambda t: t.endswith(DEEPER), 15)
     await say(session, "Yes")
     await said_after(wire, 0, lambda t: t.endswith("Anyone else, or fewer?"), 15)
+    manager.dev_team(30.0)  # B2b item 3: the team's research is slow, so the findings cannot begin during the test
     await say(session, "That's fine")
     await wait_for(lambda: bool(manager.session(session.session_id).floor.seats()), 15)
     await wait_for(lambda: session.place == "boardroom", 15)
     # G36: the agreement's own "Let's go to the boardroom." is said once, before anyone speaks to an agent (on a slow
     # runner it may still be queued: wait for it, so a test's mark comes after it)
     await wait_for(lambda: "Let's go to the boardroom." in texts(wire), 15)
-    assert session._agenda_heard is None  # the agenda has not begun
+    # the findings have not begun (B2b item 3: the Advisor's opening may already be heard right after the introductions,
+    # while the team still works; on a slow runner it is)
+    assert not any(t.endswith("what do we know?") for t in texts(wire)), texts(wire)
     return session, wire, manager
 
 

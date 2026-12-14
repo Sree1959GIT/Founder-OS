@@ -444,6 +444,7 @@ class VoiceSession:
         self._intro_left: list[str] = []  # F47: the agents a skipped introduction did not reach
         self._leads_begun: set[tuple[str | None, str]] = set()  # B1e: "Let me bring in the team on …" lines begun
         self._intro_run: str | None = None
+        self._opened: set[str] = set()  # B2b item 3: meetings whose opening the Advisor said while the team worked
         self._close_remind: asyncio.Task[Any] | None = None  # F58: the one reminder of the closing question
         # §11.25 (F98, F100): where the owner's screen is. No agent ever speaks on Home: before an introduction or any
         # agent's line the app is told to go to the boardroom.
@@ -604,6 +605,16 @@ class VoiceSession:
                 bool(message.get("fail")),
                 str(message["disagree"]) if isinstance(message.get("disagree"), str) else None,  # B2 Part B: ✋
             )
+        elif kind == "dev_team":
+            delay = message.get("delay_s")  # B2b item 3 (simulator and tests only, fake models): a slow team
+            self.manager.dev_team(float(delay) if isinstance(delay, int | float) else 0.0)
+        elif kind == "dev_hand_pause":
+            # B2b-fix item 3 (browser tests only, fake models): no pause long enough to give a raised hand, so only the
+            # owner's words ("Yes, let's continue.") can give it the floor
+            seconds = message.get("seconds")
+            fake = getattr(self.manager.orchestrator.router.local, "name", "") == "fake"
+            if fake and isinstance(seconds, int | float):
+                self.hand_pause_s = max(0.0, min(float(seconds), 600.0))
         elif kind == "dev_fail_turn":
             self.manager.dev_fail_turn()  # fix round 3 (simulator only, fake models): the next owner turn fails inside
         elif kind == "dev_usage_limit":
@@ -1458,7 +1469,10 @@ class VoiceSession:
                 )
         elif outcome.reply and outcome.point_by:
             # B2 Part B: "Go ahead, Victor.": the raised hand's point, in that agent's own voice
-            await self._say("conversation", outcome.reply, None, turn, keep=True, first=True, speaker=outcome.point_by)
+            if outcome.give_line:  # B2b-fix item 3: "Yes, let's continue." with a hand up: she gives it the floor first
+                await self._say("conversation", outcome.give_line, None, turn, keep=True, first=True)
+            first = not outcome.give_line  # after her line, never in front of it
+            await self._say("conversation", outcome.reply, None, turn, keep=True, first=first, speaker=outcome.point_by)
         elif outcome.reply and outcome.spoken:
             # M7g-2b (F50): the closing summary. Its figures are code's, from the decision frame, said the spoken way.
             await self._say("answer", outcome.reply, None, turn, keep=True, first=True, spoken=outcome.spoken)
@@ -1520,10 +1534,11 @@ class VoiceSession:
         hands = list(self.manager.session(self.session_id).floor.hands)
         await self._emit({"type": "hands", "hands": hands})
 
-    async def _raise_after(self, answered: str) -> None:
+    async def _raise_after(self, answered: str, answer: str = "", question: str = "") -> None:
         """B2 Part B (founder rule): after an agent's answer, another agent at the table with something to add raises
-        a hand (✋ on its seat) and waits: agents never take the floor. The Advisor gives it at the next pause."""
-        raised = self.manager.point_after(self.session_id, answered)
+        a hand (✋ on its seat) and waits: agents never take the floor. The Advisor gives it at the next pause. B2b
+        item 1: "something to add" is read from its own findings against this answer and the meeting record."""
+        raised = self.manager.point_after(self.session_id, answered, answer, question)
         if raised is None:
             return
         await self._emit_hands()
@@ -1554,7 +1569,7 @@ class VoiceSession:
                 quiet_since = None
             elif quiet_since is None:
                 quiet_since = now
-            elif now - quiet_since >= HAND_PAUSE_S:
+            elif now - quiet_since >= getattr(self, "hand_pause_s", HAND_PAUSE_S):
                 given = self.manager.give_point(self.session_id, agent)
                 if given is None:
                     break
@@ -1564,7 +1579,7 @@ class VoiceSession:
                 return
             await asyncio.sleep(0.05)
         if agent in floor.hands:
-            floor.give_hand(agent)  # never given in time: it comes down unsaid
+            floor.hand_down_unsaid(agent)  # never given in time: it comes down unsaid (its point kept, B2b-fix 3)
             await self._emit_hands()
 
     async def _hands_after_turn(self, outcome: Any) -> None:
@@ -2430,6 +2445,9 @@ class VoiceSession:
             # F128: an agent asked directly never answers just "OK.": it answers from its findings and brain, or
             # says what it would need.
             lead = [self.manager.own_answer(self.session_id, agent, run.message)]
+        if solo and not table and lead:
+            # B2b item 2: a yes/no question gets its verdict first, then the figures behind it, then it stops
+            lead = self.manager.straight_answer(self.session_id, agent, str(run.message or ""), lead)
         if solo and not table and lead and turn is not None:
             # F178: never silence; B1c item 4: "covered earlier" only for the same question asked again
             lead[0] = self.manager.session(self.session_id).floor.asked_again(lead[0], str(run.message or ""))
@@ -2441,7 +2459,8 @@ class VoiceSession:
         if solo and agent:
             self._moderate(agent)
             if self.config.spec11 and not table:
-                await self._raise_after(agent)  # B2 Part B: an agent at the table with something to add: ✋
+                # B2 Part B: an agent at the table with something to add: ✋ (B2b item 1: judged on this answer)
+                await self._raise_after(agent, " ".join(lead), str(run.message or ""))
         if run_id != self.manager.session(self.session_id).run_id:
             return  # the founder has moved on to another run: its summary owns the offers
         self.offers.more = spoken.more
@@ -2488,6 +2507,7 @@ class VoiceSession:
             objective=run.message,
             depth=floor.depth,
             plan=run.plan,
+            **({"open_line": False} if self.config.spec11 and run.run_id in self._opened else {}),
         )
         if lines and any(x.kind == "challenge" for x in lines):
             self._challenged.add(topic)
@@ -3022,6 +3042,28 @@ class VoiceSession:
         if approval:
             await self._say("conversation", APPROVAL_ASK, run_id, turn, keep=True)
 
+    async def _open_now(self, run_id: str | None) -> None:
+        """B2b item 3 (14 Dec): the start in the boardroom was silent: the Advisor's opening ("Our objective: … Let's
+        hear from each of you.") came only with the finished run. Now, right after the introductions, she opens the
+        discussion while the team still works (the agreed team started on the owner's yes); the agenda then begins
+        with the findings (`_meeting_lines` leaves its own opening out). A run already finished keeps its agenda."""
+        if not (self.config.spec11 and self.config.meeting) or run_id is None:
+            return
+        run = self.manager.orchestrator.runs.get(run_id)
+        if run is None or not getattr(run, "agree", False) or run.plan is None or run.reuse:
+            return
+        if run.task is None or run.task.done() or run_id in self._opened:
+            return
+        floor = self.manager.session(self.session_id).floor
+        profile = self.meeting.profiles.load()
+        frame = getattr(run.plan, "frame", None)
+        line = boardroom.charter(run.message, run.plan, frame, floor.depth).opening(
+            getattr(profile, "first_name", "") or ""
+        )
+        self._opened.add(run_id)
+        # on the conversation lane, kept: an answer-lane line would drop the introductions still waiting to be said
+        await self._say("conversation", line, run_id, self.current_turn, keep=True, script=True, kind="open")
+
     async def _meet_team(self, turn: TurnMetric | None) -> None:
         """ "Meet the team (again)": the full introduction of the team at the table, or of the first advisors when no
         decision is open."""
@@ -3155,6 +3197,8 @@ class VoiceSession:
                     topic=str(event.data.get("topic") or ""),
                     approval=event.data["kind"] == "approval",
                 )
+                if event.data.get("kind") == "team":
+                    await self._open_now(event.run_id)  # B2b item 3: the Advisor opens while the team works
                 if event.data.get("kind") == "team":
                     self._spawn(self._still_working(event.run_id))
                 continue

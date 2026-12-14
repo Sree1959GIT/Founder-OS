@@ -16,7 +16,17 @@ from typing import Any, Literal
 from loguru import logger
 
 from app.config import DeepProvider, Settings
-from app.llm.base import Completion, LLMError, LLMProvider, LLMUnavailable, Message, StreamChunk, ToolSpec, WebAnswer
+from app.llm.base import (
+    Completion,
+    LLMError,
+    LLMProvider,
+    LLMUnavailable,
+    LocalChosen,
+    Message,
+    StreamChunk,
+    ToolSpec,
+    WebAnswer,
+)
 from app.llm.budget import RETRY_WAIT_S, TokenBudget, estimate_tokens
 from app.llm.cloud import AnthropicAPIProvider, GeminiProvider, OpenAICompatibleProvider
 from app.llm.costs import CallRecord, CostLedger
@@ -308,7 +318,10 @@ class LLMRouter:
                 raise LLMUnavailable("no cloud model is ready")
         failed: str | None = None
         reason = "error"
+        to_local = False
         for i, provider in enumerate(chain):
+            if provider.is_cloud and (to_local or self._local_after(chain, i)):
+                continue  # B2b-fix item 6: the owner chose local: no cloud provider is tried, even for a queued call
             tries = 0
             answered: Completion | None = None
             while True:
@@ -329,6 +342,9 @@ class LLMRouter:
                             completion = await provider.complete(payload, tools=tools, json_schema=json_schema)
                 except (LLMError, TimeoutError) as caught:
                     exc = _as_llm_error(caught)
+                    if isinstance(exc, LocalChosen) and i < len(chain) - 1:
+                        to_local = True  # B2b-fix item 6: never "groq failed, falling back to groq"
+                        break
                     self._record(provider, agent_type, started, report, failed_from=failed, error=type(exc).__name__)
                     wait = self._retry_wait(provider, exc, tries)
                     if wait is not None:
@@ -373,8 +389,12 @@ class LLMRouter:
         reason = "error"
         retries: dict[int, int] = {}
         i = 0
+        to_local = False
         while i < len(chain):
             provider = chain[i]
+            if provider.is_cloud and (to_local or self._local_after(chain, i)):
+                i += 1  # B2b-fix item 6: the owner chose local: no cloud provider is tried
+                continue
             report = FilterReport()
             started_at = time.perf_counter()
             started = False
@@ -403,6 +423,9 @@ class LLMRouter:
                 return
             except (LLMError, TimeoutError) as caught:
                 exc = _as_llm_error(caught)
+                if isinstance(exc, LocalChosen) and not started and i < len(chain) - 1:
+                    to_local, i = True, i + 1  # B2b-fix item 6
+                    continue
                 self._record(provider, agent_type, started_at, report, failed_from=failed, error=type(exc).__name__)
                 wait = None if started else self._retry_wait(provider, exc, retries.get(i, 0))
                 if wait is not None:
@@ -417,6 +440,11 @@ class LLMRouter:
                 failed, reason = provider.name, fallback_reason(exc)
                 self._limited(provider, exc, chain[i + 1], agent_type)
                 i += 1
+
+    def _local_after(self, chain: list[LLMProvider], i: int) -> bool:
+        """B2b-fix item 6: the owner chose the local model (`stay_local`) and the local model is later in this chain (a
+        call whose chain was made before the choice): the cloud entries are skipped."""
+        return self.stay_local and any(not p.is_cloud for p in chain[i + 1 :])
 
     def can_search_web(self, privacy: Privacy, agent_type: str) -> bool:
         return any(p.is_cloud and p.supports_web_search for p in self.chain(privacy, agent_type=agent_type))

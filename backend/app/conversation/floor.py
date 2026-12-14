@@ -158,6 +158,8 @@ class Floor:
     # B2 Part B: what each raised hand has to say, and the agent whose answer it responds to (the topic)
     points: dict[str, str] = field(default_factory=dict)
     point_topic: str = ""
+    # B2b-fix item 3: the point of a hand that came down unsaid, until the owner asks for it ("Victor had a point")
+    unsaid: dict[str, str] = field(default_factory=dict)
     # §11.6, §11.13: the agenda waits for the owner's answer before the options ("concur" | "continue"), for this run
     waiting: tuple[str, str] | None = None
     # §11.10: when the current one-to-one began (during a meeting), and the agents she will not ask about again
@@ -239,7 +241,7 @@ class Floor:
         self.one_to_one = 0
         self.said, self.answers = [], {}  # "covered earlier" counts within one meeting: a new one reports afresh
         self.hands, self.waiting, self.agent_since, self.moderated = [], None, None, set()
-        self.points, self.point_topic = {}, ""
+        self.points, self.point_topic, self.unsaid = {}, "", {}
         self.hush_pending = self.hushed = False
 
     def closing(self) -> None:
@@ -251,7 +253,7 @@ class Floor:
         self.meeting, self.pending, self.closing_asked = None, None, None
         self.approved = False
         self.hands, self.waiting, self.agent_since = [], None, None
-        self.points, self.point_topic = {}, ""
+        self.points, self.point_topic, self.unsaid = {}, "", {}
         if self.roster:
             self.last_roster = list(self.roster)  # F169: who was at the table, for a memo asked for after the close
         self.team, self.roster = [], []  # §11.15: on close the team leaves the table
@@ -309,6 +311,17 @@ class Floor:
         if agent in self.hands:
             self.hands.remove(agent)
         self.points.pop(agent, None)
+        self.unsaid.pop(agent, None)
+
+    def hand_down_unsaid(self, agent: str) -> None:
+        """B2b-fix item 3: a hand that was never given in time comes down, and its point is kept for the owner's "Victor
+        had a point"."""
+        point = self.points.get(agent, "")
+        if agent in self.hands:
+            self.hands.remove(agent)
+        self.points.pop(agent, None)
+        if point:
+            self.unsaid = {agent: point}
 
     def raise_point(self, agent: str, point: str, topic: str) -> bool:
         """B2 Part B (founder rule): in the discussion, an agent at the table with something to add (it disagrees,
@@ -325,6 +338,8 @@ class Floor:
         """B2 Part B: the topic moved on: the discussion's raised hands (those with a point) come down, unsaid. A hand
         raised in the agenda's findings round (§11.5) waits for the agenda. Returns the hands that came down."""
         was = [a for a in self.hands if a in self.points]
+        if was:
+            self.unsaid = {a: self.points[a] for a in was}  # B2b-fix item 3: "Victor had a point" still gets it
         self.hands = [a for a in self.hands if a not in self.points]
         self.points, self.point_topic = {}, ""
         return was

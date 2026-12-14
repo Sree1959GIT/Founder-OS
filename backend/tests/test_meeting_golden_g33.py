@@ -84,7 +84,9 @@ async def test_g33_five_turn_exploratory_chat(finance: Any, policy: str, model: 
         await asyncio.sleep(0.05)
         spoken: list[str] = []
         for i, words in enumerate(CHAT):
-            lines = await turn(session, wire, words, lambda t: t.endswith("?"))
+            last = i == len(CHAT) - 1
+            lines = await turn(session, wire, words, (lambda t: t == DEEPER) if last else (lambda t: t.endswith("?")))
+            lines = [t for t in lines if t != DEEPER]  # the offer after her summing up (B2b-fix item 2)
             spoken += lines
             for line in lines:
                 assert sentence_count(line) <= 3, line
@@ -92,18 +94,17 @@ async def test_g33_five_turn_exploratory_chat(finance: Any, policy: str, model: 
                 assert not echoes(line, words), (line, words)
                 assert line.count("?") <= 1, line
                 assert not any(offer in line for offer in TEAM_OFFER), line
-            assert not any(r.agree for r in manager.orchestrator.runs.values())  # no team before the intent
             if i < 2:
+                assert not any(r.agree for r in manager.orchestrator.runs.values())  # no team before the intent
                 assert not any(t.startswith("Sounds like the real question") for t in lines)
-        confirm = spoken[-1]
-        assert confirm == (
-            "Sounds like the real question is whether to open an office in Dubai before March. Is that it?"
-        )
+        # B2b-fix item 2 (founder rule, 14 Dec): she sums it up and offers the deeper look; never "Is that it?"
+        summary = "Sounds like the real question is whether to open an office in Dubai before March."
+        await wait_for(lambda: DEEPER in texts(wire), 15)
+        assert summary in texts(wire) and not any("Is that it?" in t for t in texts(wire))
+        assert not any(t.startswith("So the question is") for t in texts(wire))  # not restated
         if model == "model":
             assert good[1] in spoken and good[2] in spoken  # the model's own words, checked, are used
             assert "He just said: Our clients there keep asking for local support" in seen[1]
-        lines = await turn(session, wire, "Yes, that's it", lambda t: t == DEEPER)
-        assert DEEPER in lines and not any(t.startswith("So the question is") for t in lines)  # not restated
         lines = await turn(session, wire, "Yes", lambda t: t.endswith("Anyone else, or fewer?"))
         assert any(t.startswith("I'd bring in") for t in lines)
         no_loops(wire, voices)
@@ -135,11 +136,14 @@ async def test_g33_a_correction_is_confirmed_again(finance: Any, policy: str) ->
     await session.start()
     try:
         await asyncio.sleep(0.05)
-        for words in CHAT:
+        for words in CHAT[:-1]:
             await turn(session, wire, words, lambda t: t.endswith("?"))
-        lines = await turn(session, wire, "Not quite, I'm thinking of hiring two salespeople in Dubai", None)
-        assert any(t.startswith("Sounds like the real question is whether to hire two salespeople") for t in lines)
-        assert not any(r.agree for r in manager.orchestrator.runs.values())
+        await turn(session, wire, CHAT[-1], lambda t: t == DEEPER)  # B2b-fix item 2: summed up, then the offer
+        lines = await turn(
+            session, wire, "Not quite, I'm thinking of hiring two salespeople in Dubai", lambda t: DEEPER in t
+        )
+        assert any("whether to hire two salespeople" in t for t in lines), lines  # the newest decision, summed up
+        assert not any("Is that it?" in t for t in texts(wire))
     finally:
         await session.close()
 

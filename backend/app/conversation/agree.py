@@ -107,7 +107,7 @@ def place_in(text: str) -> str:
 
 def _as_action(what: str) -> str:
     """ "a small office" -> "open a small office"; "hiring two engineers" -> "hire two engineers"."""
-    what = what.strip().rstrip(".!?")
+    what = re.sub(r"^to\s+", "", what.strip().rstrip(".!?"), flags=re.I)  # "not sure whether to open …"
     low = what.lower()
     for gerund, verb in _GERUNDS.items():
         if low.startswith(gerund + " "):
@@ -211,7 +211,8 @@ def restate(text: str, place: str = "") -> Restated:
     place = place or place_in(text)
     if place and place.lower() in action.lower() and place not in action:
         action = re.sub(rf"\b{re.escape(place.lower())}\b", place, action, flags=re.I)  # "dubai" -> "Dubai"
-        action = re.sub(rf"^open {re.escape(place)} office$", f"open an office in {place}", action)
+    # B2b-fix item 2: "starting Dubai office" -> "open an office in Dubai" (a place's name, capitalised)
+    action = re.sub(r"^(?:open|start) ([A-Z][a-z]+(?: [A-Z][a-z]+)?) office$", r"open an office in \1", action)
     if place and place.lower() not in action.lower():
         action = f"{action} in {place}"
     return Restated(f"Should we {action}?", f"So the question is whether to {action}. {WORTH_IT}")
@@ -310,6 +311,9 @@ _GO = re.compile(
     r"^(?:(?:(?:i'm |i am |we're |we are |all )?good to go|all set|"
     r"yes|yeah|yep|yup|sure|ok|okay|fine|good|great|perfect|right|no|nope|nah|all good|looks good|sounds good|"
     r"that's fine|that is fine|that's good|that works|that's perfect|that's everyone|that's all|that's it|"
+    # B2b item 3 (14 Dec): "That's okay" waited on the understanding call before the team could start
+    r"that's (?:ok|okay|alright|all right|great)|that is (?:ok|okay|alright)|it's (?:ok|okay|fine)|alright|all right|"
+    r"sounds (?:ok|okay|fine|great)|works for me|fine by me|"
     r"no one else|nobody else|no,? that's fine|go|go ahead|let's go|let's do it|let's start|start|start it|"
     r"please do|do it|carry on|go on|thanks|thank you|bring them in|that's the team|approve|approved|run it)\b"
     r"[\s.!,]*)+$",

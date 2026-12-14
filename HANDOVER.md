@@ -5,6 +5,146 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
+## B2b-fix: the money verdict and the founder's Windows test (14 Dec 15:01-15:15 IST, cloud Groq, on 5479f5f), same branch and PR #27
+**Status: items 1-6 fixed; all 27 new backend tests and both new browser tests fail on d5f38e2 (the code as tested) and pass after. Checks below; CI 5/5 green on 9f6c4db (PR #27, no conflicts, not merged).** Fake providers only, no real key, `.env` not read.
+
+### B2b-fix: what changed
+1. **Money verdict** (`manager._money_verdict`): decided from the asked option's own effect.
+   - Runway under 6 months: "No".
+   - Takes runway below, or more than a month further from, the runway goal: "Only if you accept moving further from your 12-month runway goal: …".
+   - More than a month shorter: "Only if we accept a shorter runway".
+   - Otherwise: "Yes, we have the money for travel-led pilot: runway goes from 11.23 to 11.02 months (-0.21)."
+   - A non-runway goal check counts only for the full office.
+   - The Monte Carlo is context: "Even without this, in 81 % of simulated futures cash runs out within 12 months."
+2. **Open decisions** (`classifier._THINKING`: + wondering, exploring, not sure whether/if, "I've been thinking"):
+   - On Home they go to the counsel by rule (`_open_decision_at_home`), before the understanding step.
+   - The counsel never asks "Is that it?". `_sum_up` says "Sounds like the real question is whether to open an office in Dubai before March." and the deeper look follows ("Want a deeper look? I can have the team work on it.").
+   - `agree.restate`: "starting Dubai office" → "open an office in Dubai".
+   - intent_eval has 5 new rows (89 in all).
+3. **Raised hands** (`manager.pointed_hand`, turn step rule `hand`):
+   - While a hand waits, continue / go on / carry on / keep going / keep hashing it out gives that hand the floor: "Victor has a point. Victor?", then his point (`TurnOutcome.give_line`, said first by the voice).
+   - "X had a point", "X raised his hand" and "let X speak" give X the floor, including a hand that came down unsaid (`floor.unsaid`, `floor.hand_down_unsaid`).
+   - New dev control `dev_hand_pause`, fake models only, for the browser test.
+4. **Risk cards** (`spoken.risk_prose`, used by `boardroom.statements`):
+   - The risk is said as a sentence and the likelihood and impact are dropped.
+   - The mitigation becomes "To reduce that risk, we could …".
+   - In `_point_of` a mitigation is a point only when it shares at least 2 content words with the answer or the question.
+5. **Bringing an agent in:**
+   - `_ADD_INTO`/`_ADD_MEMBER` accept "inside".
+   - New `_ADD_PART` covers "to be part of this discussion" and "join / sit in on".
+   - `_advisor_asked` handles the Advisor named mid-sentence ("I want Meera to get …").
+   - `add_pair`/`add_either` handle two-agent names. If one is seated, the other is brought in ("Market Scout is here; bringing in People & Ops."); otherwise she asks "People & Ops or Market Scout?" (`Asked(kind="add_which")`).
+   - The turn step checks an add before `cost_wait`.
+6. **Local means local:**
+   - `_cost_answered` sets `router.stay_local` before it wakes the waiting calls.
+   - The gate raises `LocalChosen`.
+   - The router (`complete`/`stream`) skips every cloud entry, with no fallback log and no failure record, once local is chosen or the gate says so.
+
+### B2b-fix: tests
+- `backend/tests/test_b2b_fix.py` (27 tests): items 1-6, with the founder's figures and lines.
+- `frontend/e2e/b2b.spec.ts`: "B2b-fix item 3" ("Yes, let's continue." with Victor's hand up) and "B2b-fix item 4" (his point from a risk card). Both fail on d5f38e2: item 4 says "Risk: contractor costs in Dubai could rise well above the plan.".
+- G33 (`test_meeting_golden_g33.py`) now expects the summing-up line and the offer, never "Is that it?".
+- Simulator: script `b2b_fix_afternoon` (the founder's afternoon lines in order). `intent()` and `f141_home_decision` now wait for the offer or a question, not "Is that it?" / "Is that right?".
+
+### B2b-fix: checks (this container)
+- Backend full suite: 2793 passed, 1 skipped, and 4 failed on ecd0fd6 (the F141 row count, two G33 correction tests, the simulator's founder phrases). All 4 pinned the old re-confirm flow and are fixed (a correction after the offer is now summed up and offered again, `_deeper_answered`). The targeted re-run passes: 92 passed.
+- On d5f38e2 all 27 `test_b2b_fix.py` tests fail. Item 6 shows the founder's line: "LLM groq failed, falling back to fake: the owner chose to finish this meeting on the local model".
+- Playwright: 39/39 passed. The two B2b-fix browser tests fail on d5f38e2; item 4 says "Risk: contractor costs in Dubai could rise well above the plan.".
+- `meeting_sim --fake --strict --script all`: 36 meetings, every count 0. `b2b_fix_afternoon` alone: every count 0; boardroom open to opening 7.1 s, to first finding 10.0 s.
+- `intent_eval --fake-qwen`: 89/89 with the mends.
+- ruff check and format clean; frontend lint and tsc clean.
+- CI on a524d3a: 4/5 green. On Windows, 1 failed and 2796 passed: `test_b1f.py::test_item1d_guard…` (the owner taps the Advisor before the answer is ready). The guard held: the log says "financial_analyst's answer is not said (moved_on)". George's lines after the mark were the whole meeting said again, Home summary first.
+  - **Cause (test harness, not the app):** the fake voice's clock runs minutes ahead. At "I agree" the whole meeting counts as unheard, and `_hold_for_owner` holds it in `_agenda_held` to resume after that turn. On a slow runner it was still held at the next question and was resumed after it.
+  - `heard_all` (the owner has heard everything, as on the PC) cleared the playing list and the queue, but not the held agenda or the cut list.
+  - Reproduced here by leaving the meeting held (same failure, same mark 39).
+  - Fix: `tests/test_b1d.py::heard_all` drops held lines already said and the cut list. The app is unchanged: on a real PC the clock is the audio itself, so a line already heard is never held.
+
+### B2b-fix: Windows checklist (on this PR's head; `run.bat`, voice hands-free, **cloud Groq**; say each line exactly)
+1. Home: "I'm thinking of starting Dubai office." **Expected:** a short question about it (why now, the outcome), never "So you'd like to … Is that right?". After two answers: "Sounds like the real question is whether to open an office in Dubai …" then "Want a deeper look?".
+2. In the boardroom: "George, do you have enough money with us to whatever Sarah said?" (after Sarah has spoken). **Expected:** a verdict about Sarah's option first. A small option (travel-led pilot, partner) gets "Yes…", never "No" only because of the 81 %. The full office gets "Only if…" or "No…". "Even without this, in 81 % of simulated futures …" comes as context.
+3. When Victor's ✋ is up after George answers: "Keep hashing out things." then "Yes, let's continue." **Expected:** "Victor has a point. Victor?" and Victor's point; George does not carry on. Backend log: "Raised hand: devils_advocate is given the floor", never "Continue: financial_analyst goes on" while the hand is up.
+4. "I think Devil's Advocate had a point. He had raised his hands." **Expected:** Victor is given the floor and says his point, even if his hand already came down.
+5. Victor's point is a sentence: never "Risk:", "Mitigation:", "Likelihood:" or "Impact:".
+6. With Market Scout at the table, each of: "Can we get people and scout inside the boardroom?", "I wanted the People & Scout to be part of this discussion.", "Meera, can you get People & Scout in the boardroom?", "Now I want Meera to get People & Scout in the boardroom." **Expected:** "Market Scout is here; bringing in People & Ops." then "Priya, People & Ops, has joined." (after that: "People & Ops is here."). Never "That's a new question", "Let's stay focused", Victor answering, or the spend check-in in its place.
+7. At the spend check-in: "Change to the local model." **Expected:** the switch line and the Local badge. Backend log: no "LLM groq failed, falling back to groq" and no Groq call after it.
+
+### B2b-fix: causes (read from the code against the founder's log; written before any fix)
+1. **Money verdict** (`manager._money_verdict`):
+   - It said "No" whenever `result.cash_risk.probability >= 0.5`. `cash_risk` is the Monte Carlo of the business as it is (no change), so with the founder's 81 % every option got "No", the $3,000/month pilot included.
+   - It took "moves away from a goal" from `frame.goals`, which is the full office's goal check, and applied it to whichever option was asked, so no option could get "Yes".
+2. **"I'm thinking of starting Dubai office." got "So you'd like to start an office in Dubai. Is that right?"**
+   - On Home with a model, `_turn` calls the understanding step (`_route`) before the Home counsel.
+   - Groq read the turn as `confirm_intent`, and `_confirm_intent` spoke the model's own question because it ended in "?". No echo or re-confirm check runs on that path.
+   - The rule path (`classifier.thinking_of` → counsel) never ran. That path also ended in a re-confirm of its own: the counsel's `confirm_line()` ("Sounds like the real question is … Is that it?").
+   - `_THINKING` did not cover "wondering about", "exploring" or "not sure whether".
+3. **A raised hand lost to "continue".**
+   - The turn step's `continue` rule (`_continue_target`/`_continue_agent`) gives the floor back to `talking_to` (George) or the named agent without looking at `floor.hands`: "Continue: financial_analyst goes on".
+   - "Keep hashing out things." was a follow-up to George, the agent the hand answered (`point_topic`), so the hand stayed up but no quiet pause came. It came down unsaid at `HAND_WAIT_S`.
+   - No rule knew the owner pointing at a hand ("X had a point", "X raised his hand", "let X speak"), so that turn went to the model and got nothing.
+4. **Victor's point was "Mitigation: pre-negotiate contractor agreements…".**
+   - `boardroom.statements` splits a risk card into its labelled pieces ("Risk: …", "Likelihood: medium.", "Impact: high.", "Mitigation: …").
+   - `spoken.field_sentences` only turns People & Ops labels (Owner, Trade-off, Key person, First steps) into prose, so `_point_of` could take a labelled field as the point.
+   - Nothing checked that a mitigation answers the topic.
+5. **Bringing People & Ops in failed four times.**
+   - "People & Scout" / "people and scout" names two agents. `agent_named` returned None, so even "Meera, can you get People & Scout in the boardroom?", which `add_words` parses, was no add request. The turn fell to `held`, and Victor, who held the floor, answered it.
+   - `_ADD_INTO`/`_ADD_MEMBER` had no "inside", no "to be part of this discussion", and no "I want Meera to get X in …" (the Advisor named mid-sentence). Those turns went to the model, which answered "a new question" or with a focus line.
+   - In the turn step, `cost_wait` comes before `add`, so an add request while the spend check-in waited got the check-in again.
+6. **"LLM groq failed, falling back to groq: the owner chose to finish this meeting on the local model".**
+   - The call was an agent's boardroom call already waiting at the cost gate when the check-in was asked. Its router chain was worked out before the switch, so it was [groq, groq, local].
+   - `_cost_answered` sets the gate's event before `_go_local` sets `router.stay_local`. The waiting call woke, and the gate raised `LLMUnavailable`.
+   - The router took that as a Groq failure: it logged the fallback, recorded a Groq error and moved on to the next cloud entry (through the gate again) before it reached local.
+   - No request reached Groq's servers, because the gate runs before `provider.complete`. But the call still walked the cloud chain and Groq was recorded as failing. Once local is chosen, a waiting call must go straight to the local model.
+
+## B2b: founder's B2 test findings (14 Dec, cloud Groq) (branch `claude/friendly-lamport-x5zez3`, from main de62cdd)
+**Session start 04:10 UTC 14 Dec. Status: items 1-5 done with tests that fail on main; PR [Sree1959GIT/Founder-OS#27](https://github.com/Sree1959GIT/Founder-OS/pull/27) open; **CI 5/5 green on 12c99b0**. Next: the founder's Windows checklist (below).** PR #26 (B2) is merged. Fake providers only, no real key, `.env` not read.
+
+### B2b: plan
+- [x] Causes (below, written before any fix).
+- [x] Item 4 (a7a4a49, 584f43b). - [x] Item 1 (469aef7). - [x] Item 2 (5c76f2f). - [x] Item 3 (d9192d0, 85c08c4; simulator measure below). - [x] Browser tests for 1-4 (c2a88ba). - [x] Item 5 (time allowed it; commit below).
+- [x] Wrap-up: full suite, simulator `--strict` all 0, intent_eval 84/84, Playwright, CI 5/5 green on 12c99b0, PR #27.
+
+### B2b: causes (read from the code and reproduced with fake providers; written before any fix)
+- **1. No hand for George in free discussion.** The discussion's hands have one source: `manager._point_of` returns only `dev_points` (what a test forces with `dev_agent(disagree=…)`, fake models only). Nothing reads an agent's own findings or the meeting record, so on a real model no agent ever raises a hand after another agent's answer, however much its findings differ or add. The findings round's hands are a different mechanism (`boardroom.agenda_lines`: "<Agent>, you had a point?" for an unsaid statement), which is why the founder saw hands there and not later. `point_after` is also never told what the answer said (`_raise_after(agent)`), so it could not judge relevance even with findings.
+- **2. A yes/no question answered with a status.** Nothing in the path makes an answer to "do we have / can we …?" start with a verdict: the agent's prompt (`_record_block` + its role prompt) asks for an answer, the record gives the baseline ("Cash is … as of October 2026") first, and the voice says the model's lead as it came (`new_answer` only drops findings already said). The question named no option the engine knows by name ("Dubai office or whatever Prioritiser mentioned now"): `named_option` matched nothing because "whatever <agent> mentioned" is not read as that agent's last point, so the option's engine figures (runway change) were not in the prompt, and no code answer exists for a yes/no money question (only `option_answer`, used when the agent's own call fails).
+- **3. A silent start in the boardroom.** Two causes. (a) "That's okay" is not a yes by rule (`agree.team_answer` returns None; "That's fine" is one): the agreement waits on the understanding call (on Groq, behind its token budget) and the team cannot start before that call returns; with no model it is not agreed at all. (b) Everything the Advisor says in the meeting (her opening "Our objective: … Let's hear from each of you." and every finding) comes from `boardroom.agenda_lines`, built only from the finished run (`_speak_answer` waits for `run.task`: every agent, the Verifier and the Advisor's synthesis). After the introductions nothing is said until the slowest agent and the synthesis are done.
+- **4. "Sorry, I'm not quite with you" for "Can we get People & Ops in the meeting, Neera?" and "I want to get People & Ops into the boardroom."** `add_words`: `_ADD_MEMBER` needs the place at the very end (a trailing ", Neera" vocative breaks it) and its "I want" branch takes "to get People & Ops" as the name; `_ADD_BARE` knows "get/bring/call X in" but not "X in/into the meeting/boardroom/room". The turn then went to the understanding call, which gave nothing usable. Names: `first_named` is exact words only (voices.json `first`), so a recogniser's "Neera"/"Mira" is nobody. The double line: `Speech.vary` puts a stock acknowledgement in front of a line said recently ("Fair enough." + "Sorry, I'm not quite with you. …"), and that line has no ready alternative in `VARIANTS`.
+- **5. People & Ops "Last time … I found this: Owner: You Trade-off: …" on local.** When an agent has no finding of its own in this meeting left to say (`_own_answer`: none in the run, or all said), it falls back to its brain (`AgentBrain.relevant`) and says `f"Last time{when} I found this: {_finding(text)[:200]}"`: the saved entry's raw text, cut at 200 characters (mid-word), never passed through the path every other spoken finding takes (`gate.prose`, `field_sentences` for People & Ops' labelled fields "Owner: … Trade-off: … First steps: 1. …", `gate.clean`, the word limit). People & Ops writes in those fields, so its brain entries are read out as labels. On local it happens more because qwen3:8b's People & Ops run more often ends with no checked statement of its own.
+
+### B2b: what changed
+- **1. Natural raised hands** (469aef7, `manager._point_of`). After an agent answers alone, each other seated agent's own checked findings in this meeting (`boardroom.statements` of its result) are read against the answer, the question and the meeting record. A sentence raises ✋ when it **corrects a figure** (same subject, different figure), **contradicts** (≥3 shared content words, the opposite sense) or **adds a directly related risk** (a risk or condition word: risk, unproven, delay, rising, unless, only if, nobody, not yet … and ≥2 content words shared with the answer or the question). Never: a disclaimer, a "To find: …" list, another agent's figure (`borrowed_point`), or a point already said (`_said_already`: the record's talk, the answer, every point already raised; ≥75 % of the point's own words heard, or only figures already given). B2 rules unchanged: one hand at a time, the Advisor gives the floor at a pause ("George has a point. George?"), agents never speak unasked. `dev_agent(disagree=…)` still wins for tests. `_raise_after` now passes the answer and the question.
+- **2. Straight answers** (5c76f2f). Every agent's turn prompt (`MEETING_TURN`) says: a yes/no or "can we / do we have" question is answered first in one sentence (Yes / No / Only if …), then the one or two figures behind it, then stop. In the voice, a solo answer to a yes/no question is reshaped by code (`manager.straight_answer`): a money question gets the record's verdict (`_money_verdict`: the option's cost, runway from → to with the change, the goal check if it moves away, the Monte Carlo chance of running out: "No: the full office costs $30,000.00 up front and $32,347.24 a month, and runway goes from 11.23 to 9.16 months (-2.07). In 81 % of 1,000 simulated futures, cash runs out within 12 months."); any other answer is led by its verdict sentence, or "It depends." when it has none, and cut to three sentences. "whatever <agent> mentioned/said/suggested" is that agent's last point in the record (`mentioned_point`), used to find the option. Gate: `gate.yes_no_question`, `gate.verdict_first`.
+- **3. Agents come prepared** (d9192d0, 85c08c4). "That's okay" (and "That's alright", "It's fine", "Sounds good/okay", "Works for me", "Fine by me") agrees the team by rule (`agree._GO`), so the team starts the moment the founder agrees on Home, with no understanding call in between. The Advisor's opening ("Our objective: … Let's hear from each of you.") is said right after the introductions while the team works (`session._open_now`, conversation lane, once; `agenda_lines(open_line=False)` later), and each finding is said as soon as the run is done. Test control `{"type":"dev_team","delay_s":N}` (fake models only) slows the research for tests and the simulator.
+- **4. Bringing an agent in** (a7a4a49, 584f43b). `add_words` reads "Can we get X in the meeting", "I want to get X into the boardroom", "bring/call/get/have/add/invite X in/into/to the meeting/boardroom/room", with a leading or trailing vocative ("…, Neera?") taken off. Heard names (`HEARD_AS`): Meera = Mira/Neera/Meara/Mera; George = Josh/Georg/Jorge (exact words, never fuzzy). No "Fair enough. Sorry, I'm not quite with you" double line: an apology is never given an acknowledgement in front (`speech._NO_ACK`), and the line has three ready alternatives.
+- **5. Past findings said naturally** (dd2d51f, `_past_finding`). The brain fallback ("Last time on <date> I found this: …") goes through prose, `field_sentences`, the gate and the word limit: "Last time on 2026-12-06 I found this: The trade-off is that you would pause the product roadmap …", never "Owner: You (People & Ops) Trade-off: …" cut mid-word.
+- **Tests:** `backend/tests/test_b2b.py` (41) and `frontend/e2e/b2b.spec.ts` (4; the e2e app's Financial Analyst holds one extra finding, `FA_POINT`, never said in the findings round). Simulator script `b2b_room` (the founder's lines; boardroom-open timing table in the report).
+
+### B2b: checks (this container)
+- `backend/tests/test_b2b.py`: **42 passed** (one added after the Playwright regression below). On main de62cdd (a worktree, the file copied in): item 4 **17 of 20 fail** (the 3 that pass are guards: "Meera"/"George" still work, "Mirage"/"Joshua" are nobody); item 1 **3 of 3 fail**; item 2 **15 of 15 fail**; item 3 **2 of 2 fail**; item 5 **1 of 1 fails** (the dump reproduced: "…I found this: Owner: You (People & Ops) Trade-off: … who hold").
+- `frontend/e2e/b2b.spec.ts`: **4 passed**; on main **4 of 4 fail** (item 4: People & Ops never seated; item 2: no verdict; item 3: "That's okay" does not open the boardroom; item 1: no ✋ on George's seat).
+- **Item 3 measure** (simulator `--fake --script b2b_room`, research slowed to 20 s by `dev_team` so it is not instant; boardroom open → line):
+
+| | Advisor's opening | First finding spoken |
+|---|---|---|
+| main (de62cdd + the `dev_team` control only) | 20.1 s | 22.9 s |
+| this branch | **7.5 s** (right after the introductions) | **20.4 s** (the moment the research is done) |
+
+  Before, the room was silent from the end of the introductions (~7 s) until the research ended; now the opening fills that gap, and the first finding comes as soon as the team is done. On Groq the gain is larger: "That's okay" no longer waits on the understanding call before the team can start.
+- Regression slices: `test_b2`, `test_b1f`, `test_b1e`, `test_meeting_golden`, `test_fix_round11`: 135 passed; brain/own-answer suites (`test_fix_round2`, `test_fix_round6`, `test_spec12_*`, `test_f117`, `test_voice_round4`): 195 passed.
+- `intent_eval --fake-qwen`: **84/84** (55/84 without the mends, as before). Frontend: lint, `tsc --noEmit`, vitest **216 passed**, build. `ruff check` / `ruff format --check`: clean.
+- Playwright full: **36 passed, 1 failed**: B1f item 2 ("… a remote rep in Dubai? in January, 2027?"): the new yes/no money verdict replaced B1f's option answer and lost "from January 2027", and the option's cost words repeated the runway. Fixed (the date is kept, runway said once from → to, the option's name reads naturally mid-sentence: "the money for one remote rep from January 2027"); new test `test_item2_a_named_option_with_a_date_keeps_the_date_and_says_the_runway_once` fails without the fix; `test_b1f` item 2b now checks the name case-insensitively. `e2e/b1f.spec.ts` + `e2e/b2b.spec.ts` after the fix: **8 passed**; `test_b1f.py` + `test_b2b.py`: **70 passed**.
+- Simulator `--fake --strict --script all` (37 meetings, on c2a88ba): **every count 0** (exit 0).
+- Backend full `pytest -q` (on c2a88ba): **2766 passed, 1 skipped, 2 failed**: `test_b1f` item 2b (the date regression above, fixed) and `test_b1b::test_every_rule_has_a_handler_in_the_step` (reads `inspect.getsource`; `manager.py` was edited during the 44-min run; passes on the current code).
+- CI on b2b0a39: Frontend and Smoke Playwright green; Backend ubuntu **1 failed** (`test_f174_a_hand_over_before_the_agenda_never_says_go_to_the_boardroom[typed]`): its helper asserted `_agenda_heard is None` after "Let's go to the boardroom.", but the early opening (item 3) is now heard right after the introductions, and on the slow runner it already was (reproduced locally with an 8 s wait). The helper now slows the fake team (`dev_team(30)`) so the findings cannot begin, and checks that no finding was called; the F174 assertion itself is unchanged. `test_fix_round11.py`: 21 passed (also with the 8 s wait).
+- **CI 5/5 green on 12c99b0** (Frontend, Smoke Playwright, Backend ubuntu, Backend windows with intent_eval and the simulator `--strict --script all`, Backend arm64). Later commits change HANDOVER only.
+
+### B2b: Windows checklist (on this PR's head; PowerShell in the repo, `run.bat`, voice hands-free, **cloud Groq** unless said; say each line exactly)
+1. **Item 3:** on Home, "Should we open a Dubai office?", "Yes", then when Meera proposes the team say **"That's okay."**. **Expected:** "Let's go to the boardroom." at once; Meera introduces each agent; right after the last introduction she says "Our objective: … Let's hear from each of you." while the agents are still working (cards busy); the first finding ("Financial Analyst, what do we know?") follows as soon as the team is done, with no long silence.
+2. **Item 4:** at the table say **"Can we get People & Ops in the meeting, Neera?"** **Expected:** "People & Ops is joining us." then "Priya, People & Ops, has joined." as her seat lights. Never "Sorry, I'm not quite with you", never "Fair enough. Sorry …". Then **"I want to get People & Ops into the boardroom."** (or with Prioritiser if Priya is already seated: "I want to get Prioritiser into the boardroom."): the same joining lines, or she is already at the table. Also try "Mira, bring the Prioritiser into the room." and "Josh, what's our runway?" (George answers).
+3. **Item 2:** with the Prioritiser seated, ask "What should be our priority now?", then **"George, do we have enough money to start Dubai office or whatever Prioritiser mentioned now?"**. **Expected:** George's first sentence is a verdict ("Yes, …" / "No: …" / "Only if …") about the option Sarah mentioned (or the full office if she named none), with the cost and the runway from → to; then at most the Monte Carlo chance of running out; never "Cash is … as of October 2026" first. Any agent asked "Can we …?" / "Do we have …?" starts with yes, no or only if.
+4. **Item 1:** in free discussion ask another agent a question about money or risk (e.g. "Victor, what should we confirm first?", then later "Leo, what do competitors charge?"). **Expected:** when George's own findings bear on the answer (a different figure, the opposite view, a related risk he has not said yet), ✋ on his seat after the answer, then at the pause "George has a point. George?" and his point; it can happen again later with a different point, never the same point twice, and no hand when his findings have nothing to do with the answer.
+5. **Item 5 (local qwen3:8b):** after the findings, ask People & Ops something twice ("Priya, who would run the hiring?"). **Expected:** if she has nothing new, "Last time on <date> I found this: The trade-off is that …" in natural sentences; never "Owner: You Trade-off: …", never cut mid-word.
+6. **Fake simulator:** `.venv\Scripts\python.exe scripts\meeting_sim.py --fake --strict --script all` (every count 0) and `.venv\Scripts\python.exe scripts\intent_eval.py --fake-qwen` (84/84).
+
 ## B2: founder B1f findings (13 Dec, cloud Groq), raised hands, agent names (branch `claude/awesome-faraday-dj874y`, from main 173d68e)
 **Session start 16:29 UTC 13 Dec. Status: Parts 0, A, B, C done; PR [Sree1959GIT/Founder-OS#26](https://github.com/Sree1959GIT/Founder-OS/pull/26) open; checks below. CI 5/5 green on 89ee5d3. Next: the founder's Windows checklist (below); Part D and natural raised-hand points next session; PR #25 can be closed.** PR #24 merged; PR #25 (names) is stale and is not touched: names are rebuilt here from main. Fake providers only, no real key, `.env` not read. Founder note: if short of credits, Parts 0, A, B only; C and D next session.
 
@@ -1453,3 +1593,4 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | M7g-2b The meeting (fix rounds 6–11) | [Sree1959GIT/Founder-OS#22](https://github.com/Sree1959GIT/Founder-OS/pull/22) | **Major** | ACCEPTED (SM, 2026-12-10), Major; fix round 11 checks 1–5 pass on Windows by voice (F169 memo seats, F173/F178 one-to-one stays with the agent, F174 no boardroom line, F175 keep deliberating, F176 local on request), F179 topic and context carried; after 11 fix rounds. Carried to Context & deliberation: (a) "Thank you" does not end a one-to-one (the agent goes on); (b) the table shows all 11 seats again in a one-to-one after a closed meeting; (c) "Can I get People & Ops in the boardroom?" not understood; (d) "isn't at the table yet, I'll bring them in" said after the seat already appears; (e) Home re-confirm "So you'd like to… Is that right?" too wordy (§13); (f) slow turns on real models (real-model baseline: timeouts, silences >3 s, misroutes); (g) Groq free-tier TPM limits; (h) Gemini tool calls untested on the real API (F171); (i) agent first names (founder decision 10 Dec) |
 | Context & deliberation (design) | [Sree1959GIT/Founder-OS#23](https://github.com/Sree1959GIT/Founder-OS/pull/23) (draft) | n/a (design only; build B1 **Major**, B2 Medium, B3 **Major**) | DECISIONS ANSWERED 2026-12-10 (all 5 yes; B1 raised to Major). Awaiting merge, then B1 |
 | Context & deliberation B2 (founder B1f findings, raised hands, names) | [Sree1959GIT/Founder-OS#26](https://github.com/Sree1959GIT/Founder-OS/pull/26) | Medium | OPEN (13 Dec): Parts 0, A, B, C done; D next session; awaiting CI and the founder's Windows checklist (HANDOVER B2). PR #25 (names) superseded: can be closed |
+| Context & deliberation B2b (founder B2 findings: natural hands, straight answers, agents prepared, bringing agents in, past findings) | [Sree1959GIT/Founder-OS#27](https://github.com/Sree1959GIT/Founder-OS/pull/27) | Medium | OPEN (14 Dec): items 1-5 done with tests that fail on main; CI 5/5 green on 12c99b0; awaiting the founder's Windows checklist (HANDOVER B2b). B2 (PR #26) merged |
