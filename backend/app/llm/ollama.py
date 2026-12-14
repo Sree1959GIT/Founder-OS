@@ -135,6 +135,20 @@ class OllamaProvider(LLMProvider):
         names = {str(entry.get("name", "")), str(entry.get("model", ""))}
         return self.model in names or (":" not in self.model and f"{self.model}:latest" in names)
 
+    async def loaded(self) -> bool:
+        """B2 A5: is the chat model in memory now? (Seen loaded in the last minute, or listed by `/api/ps` within 2 s.)
+        True when the check itself fails: an unknown state never makes a step skip the model."""
+        if time.monotonic() - self._loaded_at < 60:
+            return True
+        try:
+            models = await asyncio.wait_for(self.loaded_models(), 2.0)
+        except Exception:
+            return True
+        if any(self._is_this_model(m) for m in models):
+            self._loaded_at = time.monotonic()
+            return True
+        return False
+
     async def ensure_loaded(self) -> None:
         """Load the chat model first when Ollama has unloaded it (idle `keep_alive`, restart, another app's model).
 

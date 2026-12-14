@@ -81,7 +81,7 @@ class LLMDecisionProvider:
             ),
         ]
         try:
-            completion = await self._router.complete("local", messages, json_schema=schema)
+            completion = await self._router.complete("local", messages, json_schema=schema, quick=True)  # B2 A5
             data = completion.json()
             choice = str(data["choice"])
             probability = float(data.get("probability", 0.5))

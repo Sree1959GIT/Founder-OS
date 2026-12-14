@@ -573,7 +573,7 @@ SCRIPTS: dict[str, list[Step]] = {
         *intent("Should we open an office in Dubai?"),
         Step("Yes", "advisor", until=PROPOSAL),
         Step("Good to go", "advisor", until=CONCUR, timeout=900),
-        Step("I want to speak to the Prioritiser", "prioritiser", until="Prioritiser here."),
+        Step("I want to speak to the Prioritiser", "prioritiser", until="has joined."),
         Step("What comes first?", "prioritiser"),
         Step("Thanks, that's all.", "advisor"),
         Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
@@ -666,7 +666,7 @@ SCRIPTS: dict[str, list[Step]] = {
         *intent("Should we open an office in Dubai?"),
         Step("Yes", "advisor", until=PROPOSAL),
         Step("Good to go", "advisor", until=CONCUR, timeout=900),
-        Step("Can I get Prioritiser?", "prioritiser", until="Prioritiser here"),
+        Step("Can I get Prioritiser?", "prioritiser", until="has joined."),
         Step("What should be our priority now?", "prioritiser"),
         Step("Financial Analyst, do you think we can spend that kind of money?", "financial_analyst"),
         Step(
@@ -685,7 +685,7 @@ SCRIPTS: dict[str, list[Step]] = {
         *intent("Should we open an office in Dubai?"),
         Step("Yes", "advisor", until=PROPOSAL),
         Step("Good to go", "advisor", until=CONCUR, timeout=900),
-        Step("I want to get Prioritiser.", "prioritiser", until="Prioritiser here"),
+        Step("I want to get Prioritiser.", "prioritiser", until="has joined."),
         Step(
             "What should be our priority now?",
             "prioritiser",
@@ -1000,6 +1000,8 @@ class Meeting:
     # B1f: the backend's "dropped" notices (an agent's computed answer to the owner that was not said, and why)
     dropped: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
     shown: list[tuple[float, list[str]]] = field(default_factory=list)
+    # B2 A2: when an agent's seat showed "thinking…" (the founder's rule: no holding line for a named agent)
+    thinking: list[float] = field(default_factory=list)
 
     def now(self) -> float:
         # perf_counter: on Windows `time.monotonic` ticks every ~15.6 ms, so a reply sent at once could share the
@@ -1804,6 +1806,8 @@ async def run_meeting(
                                     h.cut, h.cut_at = True, now
                         if msg.get("type") == "dropped":
                             m.dropped.append((m.now(), msg))
+                        if msg.get("type") == "seat" and msg.get("status"):
+                            m.thinking.append(m.now())
                         if msg.get("type") == "situation" and isinstance(msg.get("situation"), dict):
                             m.records.append((m.now(), msg["situation"]))
                         if msg.get("type") == "say" and isinstance(msg.get("seats"), list):
@@ -1867,12 +1871,14 @@ async def run_meeting(
             after = m.heard[mark:]
             if after:
                 gap = after[0].at - (sent - m.started)
-                if gap > SILENCE_S:
+                # B2 A2: a question to a named agent shows "thinking…" on its seat instead of a holding line
+                shown = any(0 <= t - (sent - m.started) <= SILENCE_S for t in m.thinking)
+                if gap > SILENCE_S and not shown:
                     m.silences.append(f"{gap:.1f} s after {step.say!r}")
                 if step.say.lower().startswith("close the meeting") and gap > CLOSE_ACK_S:
                     m.slow_close.append(f"{gap:.1f} s to acknowledge {step.say!r}")
             if step.expect is not None:
-                speakers = [h.speaker for h in after]
+                speakers = [step.expect if joined(h, step.expect) else h.speaker for h in after]
                 answered = step.expect in speakers
                 others = [s for s in speakers if s not in ("advisor", step.expect)]
                 first_other = speakers.index(others[0]) if others else len(speakers)
@@ -1887,9 +1893,27 @@ async def run_meeting(
     return m
 
 
+_ROLES = {
+    "devils_advocate": "Devil's Advocate",
+    "people_ops": "People & Ops",
+    "revenue_customer": "Revenue & Customer",
+    "regulatory_tax": "Regulatory & Tax",
+}
+
+
+def joined(h: Heard, expect: str | None) -> bool:
+    """B2 A1 (founder, 13 Dec): an absent agent joins with the Advisor's "Sarah, the Prioritiser, has joined." (its
+    seat lights with it) and says nothing of its own until asked: that line is the turn going to that agent."""
+    if not expect or expect == "advisor" or h.speaker != "advisor" or not h.text.endswith("has joined."):
+        return False
+    role = _ROLES.get(expect, expect.replace("_", " ").title())
+    return role.lower() in h.text.lower()
+
+
 def answers(h: Heard, expect: str) -> bool:
-    """A line by the addressed agent that is its answer, not an acknowledgement ("Let me look at that…")."""
-    return h.speaker == expect and not h.text.startswith(ACKS)
+    """A line by the addressed agent that is its answer, not an acknowledgement ("Let me look at that…"), or the
+    Advisor's line that it has joined (B2 A1)."""
+    return (h.speaker == expect and not h.text.startswith(ACKS)) or joined(h, expect)
 
 
 CLOSE_CHOICE = "finish the point, or stop now?"  # §5: "Close the meeting" said while an agent speaks

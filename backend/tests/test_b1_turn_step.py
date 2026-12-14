@@ -314,27 +314,31 @@ def _seats_shown(wire: Any, start: int) -> list[tuple[int, list[str], str]]:
     return out
 
 
+JOINED = "Sarah, the Prioritiser, has joined."  # B2 A1
+
+
 @pytest.mark.parametrize("path", PATHS)
 async def test_a_new_seat_shows_with_its_announcement(finance: Any, path: str) -> None:
     """10 Dec: "The Prioritiser isn't at the table yet. I'll bring them in." was said after the seat had shown. Now
-    the seat shows as the line announcing it is heard (voice), or in the same outcome as the line (typed)."""
+    the seat shows as the line announcing it is heard (voice), or in the same outcome as the line (typed). B2 A1: the
+    line is "The Prioritiser is joining us."; the seat lights with "Sarah, the Prioritiser, has joined."."""
     session, wire, manager, _voices = await at_the_table(finance)
     try:
         start = len(wire.messages)
         if path == "typed":
             outcome = await manager.turn(session.session_id, "I want to speak to the Prioritiser.")
-            assert "prioritiser" in outcome.seats and outcome.reply.endswith("I'll bring them in."), outcome
+            assert "prioritiser" in outcome.seats and outcome.reply == "The Prioritiser is joining us.", outcome
             assert outcome.situation is not None and outcome.situation["seats"] == outcome.seats
             return
         await spoken(session, "I want to speak to the Prioritiser.")
-        await wait_for(lambda: any(w == "prioritiser" for w, _ in says(wire)), 30)
+        await wait_for(lambda: any(t == JOINED for _w, t in says(wire)), 30)
         await settled(wire, session)
         shown = _seats_shown(wire, start)
         first = next((s for s in shown if "prioritiser" in s[1]), None)
         assert first is not None, shown
-        assert first[2].endswith("I'll bring them in."), f"the seat showed before its line: {first}"
+        assert first[2] == JOINED, f"the seat showed before its line: {first}"
         line_at = next(i for i, m in enumerate(wire.messages) if isinstance(m, dict) and m.get("type") == "say"
-                       and str(m.get("text", "")).endswith("I'll bring them in."))  # fmt: skip
+                       and str(m.get("text", "")) == JOINED)  # fmt: skip
         assert first[0] == line_at
     finally:
         await session.close()
@@ -349,13 +353,13 @@ async def test_an_added_member_seat_comes_with_bring_in(finance: Any, path: str)
         if path == "typed":
             outcome = await manager.turn(session.session_id, said)
             assert outcome.situation is not None and "prioritiser" in outcome.situation["seats"]
-            assert outcome.reply == "Sure, I'll bring in the Prioritiser."
+            assert outcome.reply == "The Prioritiser is joining us."  # B2 A1: one hand-in, from the roster
             return
         await spoken(session, said)
-        await wait_for(lambda: any(w == "prioritiser" for w, _ in says(wire)), 30)
+        await wait_for(lambda: any(t == JOINED for _w, t in says(wire)), 30)
         await settled(wire, session)
         first = next((s for s in _seats_shown(wire, start) if "prioritiser" in s[1]), None)
-        assert first is not None and first[2] == "Sure, I'll bring in the Prioritiser.", first
+        assert first is not None and first[2] == JOINED, first
     finally:
         await session.close()
 

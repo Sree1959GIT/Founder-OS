@@ -23,6 +23,9 @@ MAX_WAIT_S = 45.0  # a call never waits longer than this for room; then it goes 
 RETRY_WAIT_S = 30.0  # a 429 whose reset is within this long is retried on the same model
 BUSY_AFTER_S = 2.0  # a wait longer than this is the cloud model being busy (said once per meeting by the manager)
 OUTPUT_TOKENS = 400  # the answer's tokens, before the real usage is known
+# B2 A5: the Advisor's short replies go first. Team calls keep this share of the limit free for her and wait behind
+# any of her calls already waiting; her calls never queue behind the team's.
+PRIORITY_RESERVE = 0.2
 
 _LIMIT = re.compile(
     r"\blimit\D{0,12}(\d[\d,]*)\b[^.]{0,60}?tokens?\s+per\s+minute|tokens?\s+per\s+minute\D{0,20}limit\D{0,12}"
@@ -82,6 +85,8 @@ class TokenBudget:
         self.learned: dict[str, int] = {}
         self.used: dict[str, deque[tuple[float, int]]] = {}
         self.locks: dict[str, asyncio.Lock] = {}
+        self.priority_locks: dict[str, asyncio.Lock] = {}
+        self.priority_waiting: dict[str, int] = {}
         self.clock = clock
         self.sleep = sleep
         self.on_busy: Callable[[str, float], None] | None = None  # (provider name, seconds waited)
@@ -102,11 +107,14 @@ class TokenBudget:
         self.used[key] = kept
         return sum(n for _t, n in kept)
 
-    def wait_for(self, provider: Any, tokens: int) -> float:
-        """Seconds until `tokens` more fit under the provider's limit (0: they fit now; no limit known: 0)."""
+    def wait_for(self, provider: Any, tokens: int, priority: bool = True) -> float:
+        """Seconds until `tokens` more fit under the provider's limit (0: they fit now; no limit known: 0). A team call
+        (`priority` False) fits under the limit less the Advisor's reserve (B2 A5)."""
         limit = self.limit(provider)
         if limit is None:
             return 0.0
+        if not priority:
+            limit = max(1, int(limit * (1 - PRIORITY_RESERVE)))
         key = self.key(provider)
         total = self.in_window(key)
         if total + tokens <= limit:
@@ -119,25 +127,53 @@ class TokenBudget:
                 return max(0.0, WINDOW_S - (now - at))
         return WINDOW_S
 
-    async def admit(self, provider: Any, tokens: int, on_busy: Callable[[str, float], None] | None = None) -> float:
+    async def admit(
+        self,
+        provider: Any,
+        tokens: int,
+        on_busy: Callable[[str, float], None] | None = None,
+        *,
+        priority: bool = False,
+    ) -> float:
         """Wait (in order, one queue per provider) until the call fits; count it. Returns the seconds waited.
-        `on_busy` (else `self.on_busy`) hears of a wait longer than `BUSY_AFTER_S`, before it starts."""
+        `on_busy` (else `self.on_busy`) hears of a wait longer than `BUSY_AFTER_S`, before it starts. B2 A5: a
+        `priority` call (the Advisor's short reply) has its own queue, ahead of the team's, and may use the reserve."""
         key = self.key(provider)
-        lock = self.locks.setdefault(key, asyncio.Lock())
+        locks = self.priority_locks if priority else self.locks
+        lock = locks.setdefault(key, asyncio.Lock())
         waited = 0.0
-        async with lock:
-            told = False
-            while True:
-                wait = self.wait_for(provider, tokens)
-                if wait <= 0 or waited >= MAX_WAIT_S:
-                    break
-                step = min(wait, MAX_WAIT_S - waited)
-                if not told and waited + step > BUSY_AFTER_S:
-                    told = True
-                    self._busy(provider, step, on_busy)
-                await self.sleep(step)
-                waited += step
-            self.used.setdefault(key, deque()).append((self.clock(), tokens))
+        if priority:
+            self.priority_waiting[key] = self.priority_waiting.get(key, 0) + 1
+        try:
+            async with lock:
+                return await self._admit_locked(provider, key, tokens, on_busy, priority, waited)
+        finally:
+            if priority:
+                self.priority_waiting[key] -= 1
+
+    async def _admit_locked(
+        self,
+        provider: Any,
+        key: str,
+        tokens: int,
+        on_busy: Callable[[str, float], None] | None,
+        priority: bool,
+        waited: float,
+    ) -> float:
+        told = False
+        while True:
+            wait = self.wait_for(provider, tokens, priority)
+            if not priority and wait <= 0 and self.priority_waiting.get(key, 0) and waited < MAX_WAIT_S:
+                wait = 0.05  # B2 A5: the Advisor's call waiting goes first
+            if wait <= 0 or waited >= MAX_WAIT_S:
+                break
+            step = min(wait, MAX_WAIT_S - waited)
+            if not told and waited + step > BUSY_AFTER_S:
+                told = True
+                self._busy(provider, step, on_busy)
+            await self.sleep(step)
+            waited += step
+        self.used.setdefault(key, deque()).append((self.clock(), tokens))
         return waited
 
     def spent(self, provider: Any, estimated: int, actual: int) -> None:

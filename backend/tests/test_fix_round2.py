@@ -12,6 +12,7 @@ import pytest
 
 from app.agents.runtime import AgentResult
 from app.conversation import agree as meet
+from app.conversation.manager import joined_line
 from app.llm.fake import FakeProvider
 from app.voice import boardroom
 from app.voice.cast import HOST
@@ -110,7 +111,9 @@ async def test_f128_an_agent_asked_directly_never_answers_just_ok(finance: Any, 
             name = "Prioritiser" if agent == "prioritiser" else "Financial Analyst"
             mark = len(texts(wire))
             await say(session, f"I want to speak to the {name}")
-            await wait_for(lambda a=agent, m=mark: any(w == a for w, _ in says(wire)[m:]), 15)
+            # B2 A1: an absent agent joins with the Advisor's "<Name>, the <role>, has joined." (no line of its own)
+            joined = joined_line(agent)
+            await wait_for(lambda a=agent, m=mark, j=joined: any(w == a or t == j for w, t in says(wire)[m:]), 15)
             await asyncio.sleep(0.5)
             mark = len(texts(wire))
             await say(session, ask)

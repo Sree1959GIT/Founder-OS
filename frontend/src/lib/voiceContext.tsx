@@ -77,6 +77,8 @@ export interface VoiceApi {
   charter: Charter | null;
   /** §11.5: the agents with a raised hand (✋ on their face), in order. */
   hands: string[];
+  /** B2 A2: the seats of agents the owner is waiting on: agent type -> "thinking" or "slow". */
+  thinking: Record<string, string>;
   /** §11.18: the card of the line being heard (shown beside its speaker's face while it speaks), or null. */
   presenting: PresenterCard | null;
   /** §11.13: a meeting kept open in this workspace, or null ("Continue the meeting"). */
@@ -142,6 +144,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const [note, setNote] = useState("");
   const [charter, setCharter] = useState<Charter | null>(null);
   const [hands, setHands] = useState<string[]>([]);
+  const [thinking, setThinking] = useState<Record<string, string>>({});
   const [handUp, setHandUp] = useState(false);
   const [presenting, setPresenting] = useState<PresenterCard | null>(null);
   const [kept, setKept] = useState<{ runId: string; objective: string } | null>(null);
@@ -245,6 +248,12 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         setHandUp(false); // the floor was given
       },
       onHand: (up) => setHandUp(up),
+      onSeat: (agent, status) =>
+        setThinking((t) => {
+          const next = Object.fromEntries(Object.entries(t).filter(([a]) => a !== agent));
+          return status ? { ...next, [agent]: status } : next;
+        }),
+      onHands: (list) => setHands(list),
       onMeeting: (next) => {
         setCharter(next);
         setHands([]);
@@ -512,6 +521,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       note,
       charter,
       hands,
+      thinking,
       presenting,
       kept,
       continueMeeting,
@@ -520,7 +530,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       depth,
       setDepth,
     }),
-    [charter, hands, presenting, kept, continueMeeting, costAsk, continueSpend, depth, setDepth, voice, mode, level, heard, lastHeard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, raiseHand, handUp, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, greet, note],
+    [charter, hands, thinking, presenting, kept, continueMeeting, costAsk, continueSpend, depth, setDepth, voice, mode, level, heard, lastHeard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, raiseHand, handUp, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, greet, note],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

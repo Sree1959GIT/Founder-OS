@@ -169,7 +169,8 @@ def test_item4_the_holding_line_waits_about_six_seconds() -> None:
 @pytest.mark.asyncio
 async def test_item4_at_most_one_holding_line_per_turn(finance: Any) -> None:
     """A slow agent: the turn's watchdog, the agent's watchdog and the acknowledgement each wanted a line ("One
-    moment.", "Let me look at that…"). Now one holding line for the turn, whichever comes first."""
+    moment.", "Let me look at that…"). Now one holding line for the turn, whichever comes first. Updated to B2 A2
+    (founder rule, 13 Dec): for a question addressed to an agent that one is none at all (its seat shows it)."""
     from app.conversation.manager import HOLD_LINES
     from tests.test_b1c import SlowModel, with_model
     from tests.test_b1d import _agent_hangs, chat
@@ -182,7 +183,7 @@ async def test_item4_at_most_one_holding_line_per_turn(finance: Any) -> None:
         await turn("voice", session, wire, manager, "Financial Analyst, can we spend that kind of money?")
         await asyncio.sleep(1.5)
         holding = [t for _s, t in says(wire)[mark:] if t in HOLD_LINES or t == boardroom.LOOK_AT_THAT]
-        assert len(holding) == 1, says(wire)[mark:]
+        assert holding == [], says(wire)[mark:]
     finally:
         await session.close()
 

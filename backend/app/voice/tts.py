@@ -35,6 +35,16 @@ class TTS(Protocol):
         ...
 
 
+def warm(tts: Any, text: str) -> None:
+    """Make a line ready without saying it (B2 part 0): an engine with its own `warm` (the fake, the cache) uses it,
+    any other synthesises once. Warming is never speech: the fake records it apart from what reached the speaker."""
+    own = getattr(tts, "warm", None)
+    if callable(own):
+        own(text)
+    else:
+        tts.synthesize(text)
+
+
 @dataclass
 class FakeTTS:
     """A quiet tone, 60 ms a word: tests hear audio frames without a model."""
@@ -47,12 +57,23 @@ class FakeTTS:
     note: str = ""
     spoken: list[str] = field(default_factory=list)
     voices: list[str | None] = field(default_factory=list)  # the voice of each line in `spoken`
+    warmed: list[str] = field(default_factory=list)  # lines made ready at start, never said (B2 part 0)
+
+    def warm(self, text: str) -> None:
+        """Warm-up (the session's acknowledgements, in a background thread) is not speech: `spoken` holds only lines
+        synthesised to be said, so a test that clears it after `start()` never races the warm-up."""
+        if self.delay_s:
+            time.sleep(self.delay_s)  # as slow as a real line: a slow runner's warm-up outlives a test's first steps
+        self.warmed.append(text)
 
     def synthesize(self, text: str, voice: str | None = None) -> np.ndarray:
         if self.delay_s:
             time.sleep(self.delay_s)
         self.spoken.append(text)
         self.voices.append(voice)
+        return self._tone(text)
+
+    def _tone(self, text: str) -> np.ndarray:
         words = max(1, len(text.split()))
         n = int(OUT_RATE * words * self.ms_per_word / 1000)
         t = np.arange(n, dtype=np.float32) / OUT_RATE
@@ -180,6 +201,17 @@ class CachedTTS:
     @property
     def note(self) -> str:
         return self.inner.note
+
+    def warm(self, text: str) -> None:
+        """Fill the cache for a short line without it counting as said (the inner engine's own `warm`, if any)."""
+        line = text.strip()
+        if (None, line) in self._cache or len(line) > CACHE_CHARS:
+            return
+        own = getattr(self.inner, "warm", None)
+        if callable(own):
+            own(line)  # a fake: nothing to cache, nothing said
+            return
+        self.synthesize(line)
 
     def synthesize(self, text: str, voice: str | None = None) -> np.ndarray:
         line = text.strip()

@@ -82,6 +82,7 @@ from app.voice.metrics import BargeIn, TurnMetric, VoiceMetrics
 from app.voice.spoken import Segment, metric_lead, speakable, spoken_text, summarise, team_line
 from app.voice.stt import STT
 from app.voice.tts import TTS, for_speech, speech_chunks
+from app.voice.tts import warm as warm_line
 from app.voice.turn_taking import TurnVerdict, decide
 from app.voice.vad import VAD, Endpointer
 
@@ -123,6 +124,12 @@ QUEUE_OFFER = "Your next question is ready. Say ask it, or drop it."
 CHANGE_REMINDER_END = "Say yes to restart with it."  # how `change_reminder` ends (founder RL2)
 QUEUED = "I'll keep that for when this run finishes."  # the lane's reply to a question asked mid-run
 STILL_WORKING = "Still working on it."
+JOIN_READY_S = 2.5  # B2 A1: an agent joining is "ready" when its answer begins, or after this long
+SEAT_SLOW_S = 8.0  # B2 A2: past this, an agent's seat shows "still thinking…" (never a spoken holding line)
+# B2 Part B: a raised hand is given the floor after this much quiet (nothing said or on its way); never later than
+# HAND_WAIT_S after it went up (then it comes down unsaid)
+HAND_PAUSE_S = 1.2
+HAND_WAIT_S = 120.0
 SAY_AGAIN = "Okay. Say it again."
 # MEETING_SPEC §12.8: the one offer of cloud transcription, and its answers (said in the moment, §12.12)
 STT_SWITCHED = gate.app_line("Done. I'm using cloud transcription now, so say that again and I should catch it.")
@@ -382,6 +389,8 @@ class VoiceSession:
         self._ends: dict[str, float] = {}  # turn id -> end of the founder's speech
         self._says: asyncio.Queue[_Say] = asyncio.Queue()
         self._tasks: set[asyncio.Task[Any]] = set()
+        self.warming: asyncio.Task[Any] | None = None  # the acknowledgements made ready at start (B2 part 0)
+        self._seats_shown: set[str] = set()  # B2 A2: seats showing "thinking…"
         self._partial_busy = False
         self._last_partial = 0.0
         self._closed = False
@@ -476,7 +485,7 @@ class VoiceSession:
                 await self._emit({"type": "kept", "run_id": kept[0], "objective": kept[1]})
         self._spawn(self._speaker())
         self._spawn(self._listen_to_lane())
-        self._spawn(asyncio.to_thread(self._warm_acks))
+        self.warming = self._spawn(asyncio.to_thread(self._warm_acks))
         await self._set_state("listening" if self.config.mode == "duplex" else "idle")
 
     async def close(self) -> None:
@@ -502,7 +511,7 @@ class VoiceSession:
     def _warm_acks(self) -> None:
         for line in ACKS:
             with contextlib.suppress(Exception):
-                self.tts.synthesize(line)
+                warm_line(self.tts, line)  # B2 part 0: made ready, never counted as said
 
     async def _emit(self, message: dict[str, Any] | bytes) -> None:
         if self._closed:
@@ -593,6 +602,7 @@ class VoiceSession:
                 str(message.get("agent") or ""),
                 float(delay) if isinstance(delay, int | float) else 0.0,
                 bool(message.get("fail")),
+                str(message["disagree"]) if isinstance(message.get("disagree"), str) else None,  # B2 Part B: ✋
             )
         elif kind == "dev_fail_turn":
             self.manager.dev_fail_turn()  # fix round 3 (simulator only, fake models): the next owner turn fails inside
@@ -1379,6 +1389,7 @@ class VoiceSession:
         self._last_outcome = outcome
         if self.config.spec11:
             await self._spec11_outcome(outcome, turn)
+            await self._hands_after_turn(outcome)
         turn.turn_ms = (self.clock() - end_t) * 1000
         turn.kind = outcome.kind or "run"
         if outcome.answered:  # "yes" to an offer: recorded as what it did, like the offer's own words
@@ -1406,11 +1417,20 @@ class VoiceSession:
             # with its offer at once.
             ack = outcome.reply or ("" if quiet_start else (ACK_METRIC if lookup else ACK_TEAM))
             held = outcome.seats if arriving is not None and outcome.reply else None  # B1 (part 8 d)
+            if outcome.joined and arriving is not None:
+                held = arriving  # B2 A1: the seat lights with "… has joined.", never with "… is joining us."
             await self._say("conversation", ack, None, turn, keep=True, first=True, seats=held)
-            if outcome.opening and outcome.talking_to:
-                # §11.36: the member who has just sat down says its one line, in its own voice, before it answers.
-                await self._say("conversation", outcome.opening, None, turn, keep=True, speaker=outcome.talking_to)
-            self._answer(outcome.run_id, turn)
+            if outcome.joined and run is not None:
+                # B2 A1: "<Name>, the <role>, has joined." when the agent is ready (its answer begun, or a moment),
+                # its seat lighting with that line; then its answer to the owner's pending question
+                self._answering += 1  # the answer is on its way: never idle in between
+                self._answers_idle.clear()
+                self._spawn(self._joined_then_answer(run, outcome.joined, outcome.seats, turn))
+            else:
+                if outcome.opening and outcome.talking_to:
+                    # §11.36: the member who has just sat down says its one line, in its own voice, before it answers.
+                    await self._say("conversation", outcome.opening, None, turn, keep=True, speaker=outcome.talking_to)
+                self._answer(outcome.run_id, turn)
         elif outcome.reply and outcome.amendment_id:
             # Founder re-test T1, T3: a change is offered at once, in whatever stage the run is, and before any
             # line of the answer still waiting to be said. From here "yes" means the restart, so no other offer
@@ -1436,6 +1456,9 @@ class VoiceSession:
                     first=True,
                     change=key,
                 )
+        elif outcome.reply and outcome.point_by:
+            # B2 Part B: "Go ahead, Victor.": the raised hand's point, in that agent's own voice
+            await self._say("conversation", outcome.reply, None, turn, keep=True, first=True, speaker=outcome.point_by)
         elif outcome.reply and outcome.spoken:
             # M7g-2b (F50): the closing summary. Its figures are code's, from the decision frame, said the spoken way.
             await self._say("answer", outcome.reply, None, turn, keep=True, first=True, spoken=outcome.spoken)
@@ -1449,8 +1472,15 @@ class VoiceSession:
                 await self.go_to_boardroom()
                 reply = WE_ARE_THERE
             seats = outcome.seats if arriving is not None else None
+            if outcome.joined and arriving is not None:
+                seats = arriving  # B2 A1: the seat lights with "… has joined.", never with "… is joining us."
             await self._say("conversation", reply, outcome.run_id, turn, keep=True, first=True, seats=seats)
-            if not outcome.started_run and not (outcome.seated_already and not outcome.opening):
+            if outcome.joined:
+                # B2 A1: nothing pending: the agent is ready at once; its seat lights with "… has joined."
+                await self._say(
+                    "conversation", outcome.joined, None, turn, keep=True, seats=outcome.seats, spoken=outcome.joined
+                )
+            elif not outcome.started_run and not (outcome.seated_already and not outcome.opening):
                 await self._talk_opening(outcome.talking_to, turn, outcome.opening)
         elif (
             outcome.kind == "backchannel"
@@ -1466,6 +1496,89 @@ class VoiceSession:
             self.offers.amendment_id = outcome.amendment_id
         if outcome.answered:
             self.offers.amendment_id = self.offers.queue_id = None
+
+    async def _joined_then_answer(self, run: Any, joined: str, seats: list[str] | None, turn: TurnMetric) -> None:
+        """B2 A1: the agent is ready when its answer has begun (its first words) or done, or after `JOIN_READY_S`:
+        then the Advisor's "… has joined." (the seat lights as it is heard), then the answer."""
+        try:
+            task = run.task
+            if task is not None and not task.done():
+                first = asyncio.ensure_future(run.deltas.tap().get())
+                try:
+                    await asyncio.wait({first, task}, timeout=JOIN_READY_S, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    first.cancel()
+            await self._say("conversation", joined, None, turn, keep=True, seats=seats, spoken=joined)  # said as is
+            self._answer(run.run_id, turn)
+        finally:
+            self._answering -= 1
+            if self._answering <= 0:
+                self._answers_idle.set()
+
+    # ------------------------------------------------------------------------------ B2 Part B: raised hands ✋
+    async def _emit_hands(self) -> None:
+        hands = list(self.manager.session(self.session_id).floor.hands)
+        await self._emit({"type": "hands", "hands": hands})
+
+    async def _raise_after(self, answered: str) -> None:
+        """B2 Part B (founder rule): after an agent's answer, another agent at the table with something to add raises
+        a hand (✋ on its seat) and waits: agents never take the floor. The Advisor gives it at the next pause."""
+        raised = self.manager.point_after(self.session_id, answered)
+        if raised is None:
+            return
+        await self._emit_hands()
+        self._spawn(self._give_at_pause(raised))
+
+    def _busy(self) -> bool:
+        """Anything said, being said, or about to be: an answer on its way, a queued line, the owner talking."""
+        return (
+            not self._answers_idle.is_set()
+            or self._turns_running > 0
+            or not self._says.empty()
+            or self._current is not None
+            or self.speaking()
+            or self._owner_speaking()
+        )
+
+    async def _give_at_pause(self, agent: str) -> None:
+        """B2 Part B: the Advisor chairs. At the next pause (nothing said or on its way for `HAND_PAUSE_S`) she gives
+        the raised hand the floor ("Victor has a point. Victor?") and the agent says its point. One hand per pause;
+        a hand the owner gave ("go ahead, Victor") or that came down with the topic is not given again."""
+        floor = self.manager.session(self.session_id).floor
+        loop = asyncio.get_running_loop()
+        quiet_since: float | None = None
+        deadline = loop.time() + HAND_WAIT_S
+        while agent in floor.hands and loop.time() < deadline:
+            now = loop.time()
+            if self._busy():
+                quiet_since = None
+            elif quiet_since is None:
+                quiet_since = now
+            elif now - quiet_since >= HAND_PAUSE_S:
+                given = self.manager.give_point(self.session_id, agent)
+                if given is None:
+                    break
+                await self._say("conversation", self.manager.give_line(agent), None, None, keep=True)
+                await self._say("conversation", given[1], None, None, keep=True, speaker=agent)
+                await self._emit_hands()
+                return
+            await asyncio.sleep(0.05)
+        if agent in floor.hands:
+            floor.give_hand(agent)  # never given in time: it comes down unsaid
+            await self._emit_hands()
+
+    async def _hands_after_turn(self, outcome: Any) -> None:
+        """B2 Part B: hands clear when the topic moves on. A follow-up to the agent whose answer the hand responds to
+        keeps it up (given at the pause after that answer); any other turn lowers it."""
+        floor = self.manager.session(self.session_id).floor
+        if not floor.points or outcome.point_by:
+            if outcome.point_by:
+                await self._emit_hands()
+            return
+        if floor.point_topic and floor.talking_to == floor.point_topic and outcome.kind != "stop":
+            return
+        if self.manager.lower_hands(self.session_id):
+            await self._emit_hands()
 
     def _arriving(self, outcome: Any) -> list[str] | None:
         """B1 (part 8 d): an agent joining the table with this reply ("Sure, I'll bring in People & Ops.", "The
@@ -1595,6 +1708,8 @@ class VoiceSession:
         if run is None or run.task is None or run.task.done() or superseded:
             return
         floor = self.manager.session(self.session_id).floor
+        if self.config.spec11 and _asked(run):
+            return  # B2 A2: an agent asked directly: its seat shows "thinking…" (`_agent_watch`), nothing is said
         speaker = run.solo or floor.holder()
         if floor.hushed or not floor.may_speak(speaker) or not self._hold_quiet():
             return
@@ -2036,6 +2151,15 @@ class VoiceSession:
         when ready. Cancelled as soon as the answer (or an early figure) is out."""
         m = self.manager
         session = m.session(self.session_id)
+        agent = _asked(run)
+        if agent and agent != HOST:
+            # B2 A2 (founder rule, 13 Dec): a question addressed to an agent gets no holding line from anyone: its seat
+            # shows "thinking…" while the answer is made (and "still thinking…" past `SEAT_SLOW_S`), nothing is said
+            await self._seat(agent, "thinking")
+            await asyncio.sleep(SEAT_SLOW_S)
+            if not run.task.done() and self._owner_still_waits(run):
+                await self._seat(agent, "slow")
+            return
         await asyncio.sleep(m.hold_s)
         if run.task.done() or not self._owner_still_waits(run):
             return
@@ -2045,7 +2169,18 @@ class VoiceSession:
         await asyncio.sleep(max(0.0, m.agent_limit_s(session) - m.hold_s))
         if run.task.done() or not self._owner_still_waits(run):
             return
-        await self._say("answer", AGENT_STILL, run.run_id, turn, speaker=_asked(run) or HOST, script=True, hold=True)
+        await self._say("answer", AGENT_STILL, run.run_id, turn, speaker=agent or HOST, script=True, hold=True)
+
+    async def _seat(self, agent: str, status: str | None) -> None:
+        """B2 A2: the seat indicator of an agent the owner is waiting on: "thinking" (shown "thinking…"), "slow"
+        ("still thinking…"), or None (cleared: its answer is out, or it is not coming)."""
+        if status is None and agent not in self._seats_shown:
+            return
+        if status is None:
+            self._seats_shown.discard(agent)
+        else:
+            self._seats_shown.add(agent)
+        await self._emit({"type": "seat", "agent": agent, "status": status})
 
     def _more_asked(self) -> list[Any]:
         """The lane's own record of the offer of more (founder W3) is not a question that blocks the voice's offer."""
@@ -2217,6 +2352,8 @@ class VoiceSession:
         finally:
             if watch is not None:
                 watch.cancel()
+            if solo and agent:
+                await self._seat(agent, None)  # B2 A2: the answer is out (or not coming): the seat's "thinking…" ends
         result = run.result
         if run.task.cancelled() or run.task.exception() is not None or result is None or result.status != "done":
             why = self._why_not_said(run) if solo else ""
@@ -2303,6 +2440,8 @@ class VoiceSession:
                 await self._say("answer", line, run_id, turn, speaker=voice_of)
         if solo and agent:
             self._moderate(agent)
+            if self.config.spec11 and not table:
+                await self._raise_after(agent)  # B2 Part B: an agent at the table with something to add: ✋
         if run_id != self.manager.session(self.session_id).run_id:
             return  # the founder has moved on to another run: its summary owns the offers
         self.offers.more = spoken.more

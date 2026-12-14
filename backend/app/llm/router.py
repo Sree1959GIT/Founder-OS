@@ -70,6 +70,7 @@ class LLMRouter:
         # provider, as before). `gate` lets an owner turn go first on the local model (item 9).
         self.pool: ModelPool | None = None
         self.gate = LocalGate()
+        self._warming: asyncio.Future[Any] | None = None  # B2 A5: the local model loading again in the background
         # F151: is a meeting on? (set by the conversation manager) A pending row is tried only then.
         self.in_meeting: Callable[[], bool] | None = None
         # F166 (fix round 9): agents whose calls fell to the local model while the Advisor stays on the cloud (agent
@@ -110,13 +111,47 @@ class LLMRouter:
         except Exception:  # the badge must never break the call that is falling back
             logger.exception("The switch badge failed")
 
-    async def _admit(self, provider: LLMProvider, payload: list[Message], tools: list[ToolSpec] | None) -> int:
-        """B1f item 3: a cloud call waits under its provider's tokens-per-minute limit. Returns the tokens counted."""
+    async def _admit(
+        self, provider: LLMProvider, payload: list[Message], tools: list[ToolSpec] | None, *, priority: bool = False
+    ) -> int:
+        """B1f item 3: a cloud call waits under its provider's tokens-per-minute limit. Returns the tokens counted.
+        B2 A5: the Advisor's own calls (`priority`) go ahead of the team's."""
         if not provider.is_cloud or self.budget is None:
             return 0
         tokens = estimate_tokens(payload, tools)
-        await self.budget.admit(provider, tokens, on_busy=lambda name, _seconds: self._busy(name))
+        await self.budget.admit(provider, tokens, on_busy=lambda name, _seconds: self._busy(name), priority=priority)
         return tokens
+
+    @property
+    def cloud_mode(self) -> bool:
+        """The owner's model choice is the cloud (allowed, not switched to local)."""
+        return bool(self.cloud_allowed and not self.stay_local)
+
+    async def local_cold(self) -> bool:
+        """B2 A5: in Cloud mode, is the local model out of memory (Ollama unloaded it)? A quick step then never waits
+        for its reload (94 s on 13 Dec): it uses the cloud or skips, and the model is loaded again in the background
+        for the calls that must stay local. False when unknown, or in Local mode (there every call waits for it)."""
+        if not self.cloud_mode:
+            return False
+        probe = getattr(self.local, "loaded", None)
+        if not callable(probe):
+            return False
+        try:
+            warm = bool(await probe())
+        except Exception:  # unknown: never skip on a failed check
+            return False
+        if not warm:
+            self._warm_local()
+        return not warm
+
+    def _warm_local(self) -> None:
+        load = getattr(self.local, "ensure_loaded", None)
+        if not callable(load) or (self._warming is not None and not self._warming.done()):
+            return
+        try:
+            self._warming = asyncio.ensure_future(load())
+        except RuntimeError:  # no running loop
+            self._warming = None
 
     def _busy(self, name: str) -> None:
         if self.on_busy is None:
@@ -260,8 +295,13 @@ class LLMRouter:
         *,
         agent_type: str = "",
         include_local: bool = True,
+        quick: bool = False,
     ) -> Completion:
+        """`quick` (B2 A5): a step the owner waits on that has a fallback of its own (the planner's default team, the
+        rules of a decision): in Cloud mode it never waits for the local model's reload."""
         chain = self.chain(privacy, needs_tools=bool(tools), agent_type=agent_type)
+        if quick and chain == [self.local] and await self.local_cold():
+            raise LLMUnavailable("the local model is not loaded; a quick step in Cloud mode does not wait for it")
         if not include_local:  # the caller asks the local model itself (the understanding step, F138)
             chain = [p for p in chain if p.is_cloud]
             if not chain:
@@ -279,7 +319,7 @@ class LLMRouter:
                     if (provider.is_cloud or self.gate_local) and self.cloud_gate is not None:
                         await self.cloud_gate()
                     payload, report = self._payload(provider, messages)
-                    estimated = await self._admit(provider, payload, tools)
+                    estimated = await self._admit(provider, payload, tools, priority=agent_type == "advisor")
                     if self.pool is not None and provider.is_cloud:
                         self.pool.trying(provider)
                     if provider.is_cloud:

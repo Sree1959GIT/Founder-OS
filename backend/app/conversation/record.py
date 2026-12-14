@@ -22,6 +22,8 @@ from typing import Any
 
 from loguru import logger
 
+from app.conversation import gate
+
 HOST = "advisor"
 TABLE_HEADER = "| Time | Speaker | Line | Via | Floor | Answered by run |\n|---|---|---|---|---|---|\n"
 NOTHING_YET = "I haven't made a point in this meeting yet. What would you like me to look at?"
@@ -66,6 +68,28 @@ def slug(text: str, limit: int = 40) -> str:
     drop = {"should", "we", "shall", "can", "could", "a", "an", "the", "our", "to", "i", "is", "it", "in", "of", "for"}
     kept = [w for w in words if w not in drop] or words or ["meeting"]
     return "-".join(kept)[:limit].strip("-") or "meeting"
+
+
+# B2 A4: lines about the app itself (a switch of model, the status, the spend check-in, a holding line) are not talk an
+# agent answers about. They stay in the record (`talk`), but an agent's prompt never sees them as the last thing said:
+# after "We're on the cloud model now." the follow-up "What would change your mind on that?" was read as being about
+# the switch ("The Advisor switched the cloud model.").
+_APP_TALK = re.compile(
+    r"^(?:we're (?:still )?on the (?:local|cloud) model|yes, it's .*model|it's .*as the header shows|i'm switching to "
+    r"local mode|there's no cloud model|okay, carrying on|okay, i'll finish on the local model|we've used about|the "
+    r"cloud model is busy|switching to |one moment|just a moment|bear with me|let me look at that|i'm still working "
+    r"that out|still working on it)",
+    re.I,
+)
+
+
+def app_talk(text: str) -> bool:
+    """B2 A4: a line about the app, never a point of the meeting."""
+    said = " ".join(text.split())
+    if _APP_TALK.match(said):
+        return True
+    sentences = [x for x in re.split(r"(?<=[.!?])\s+", said) if x.strip()]
+    return bool(sentences) and all(gate.is_app_line(x) for x in sentences)
 
 
 @dataclass
@@ -171,7 +195,7 @@ class MeetingRecord:
         return found[-1].text if found else ""
 
     def said_by(self, agent: str, limit: int = 2) -> list[str]:
-        lines = [s.text for s in self.talk if s.speaker == agent and _substance(s.text)]
+        lines = [s.text for s in self.talk if s.speaker == agent and _substance(s.text) and not app_talk(s.text)]
         if not lines:
             lines = [f.text for f in self.findings.get(agent, [])]
         return lines[-limit:]
@@ -230,12 +254,13 @@ class MeetingRecord:
                 "Scenarios asked in this meeting:\n"
                 + "\n".join(f"- {q} -> {_name(a)}: {ans}" for a, q, ans in self.scenarios[-4:])
             )
-        recent = self.talk[-TALK_IN_PROMPT:]
+        recent = [t for t in self.talk if not app_talk(t.text)][-TALK_IN_PROMPT:]
         if recent:
             rows = [f"- {'Founder' if s.speaker == 'founder' else _name(s.speaker)}: {s.text}" for s in recent]
             parts.append("Last turns of talk:\n" + "\n".join(rows))
         if for_agent and self.said_by(for_agent):
             parts.append(f"What you ({_name(for_agent)}) said earlier: " + " ".join(self.said_by(for_agent)))
+            parts.append(self._referent(for_agent))
         return "\n".join(parts)
 
     def _compact(self, for_agent: str | None) -> str:
@@ -258,13 +283,24 @@ class MeetingRecord:
                 "Scenarios asked in this meeting:\n"
                 + "\n".join(f"- {cut(q)} -> {_name(a)}: {cut(ans)}" for a, q, ans in self.scenarios[-2:])
             )
-        recent = [t for t in self.talk if not t.text.startswith("The options.")][-COMPACT_TALK:]
+        recent = [t for t in self.talk if not t.text.startswith("The options.") and not app_talk(t.text)]
+        recent = recent[-COMPACT_TALK:]
         if recent:
             rows = [f"- {'Founder' if t.speaker == 'founder' else _name(t.speaker)}: {cut(t.text)}" for t in recent]
             parts.append("Last turns of talk:\n" + "\n".join(rows))
         if for_agent and self.said_by(for_agent):
             parts.append(f"What you ({_name(for_agent)}) said earlier: " + cut(" ".join(self.said_by(for_agent)), 300))
+            parts.append(self._referent(for_agent, cut))
         return "\n".join(parts)
+
+    def _referent(self, agent: str, cut: Callable[[str], str] | None = None) -> str:
+        """B2 A4: what "that" / "it" in the owner's follow-up means: this agent's own last point (never a line about the
+        app, such as a switch of model)."""
+        last = self.said_by(agent, limit=1)[-1]
+        return (
+            f'Your last point, which "that" or "it" in the owner\'s follow-up refers to: {cut(last) if cut else last} '
+            "(Lines about the app, such as a change of model, are not part of the discussion.)"
+        )
 
     def as_dict(self) -> dict[str, Any]:
         return {

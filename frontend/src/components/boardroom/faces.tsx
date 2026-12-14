@@ -14,26 +14,35 @@ interface Member {
   color: string;
   shape: Shape;
   horns?: boolean;
+  /** B2 Part C: the agent's first name (the same as backend/app/voice/voices.json "first"). */
+  first?: string;
 }
 
 export const TEAM: Record<string, Member> = {
-  advisor: { name: "Advisor", role: "Your host. Runs the meeting and gives you the answer.", color: "#F4EFE6", shape: "circle" },
-  financial_analyst: { name: "Financial Analyst", role: "Checks every number against your own books.", color: "#6EE0B0", shape: "square" },
-  market_scout: { name: "Market Scout", role: "Looks at the market, prices and competitors.", color: "#8FB4FF", shape: "hex" },
-  librarian: { name: "Librarian", role: "Finds what you wrote and decided before.", color: "#C9A7FF", shape: "tall" },
-  people_ops: { name: "People & Ops", role: "Hiring, the team and what people cost.", color: "#FFC857", shape: "squircle" },
-  revenue_customer: { name: "Revenue & Customer", role: "Customers, pricing and where revenue comes from.", color: "#5ED6E0", shape: "pill" },
-  regulatory_tax: { name: "Regulatory & Tax", role: "Rules, licences and tax, in plain words.", color: "#B9C2DD", shape: "shield" },
-  prioritiser: { name: "Prioritiser", role: "Weighs the options against your goals.", color: "#FF9DBB", shape: "diamond" },
-  perspective_lens: { name: "Perspective Lens", role: "Looks at it from another angle.", color: "#B5E655", shape: "drop" },
-  devils_advocate: { name: "Devil's Advocate", role: "Argues against it, to find the risks.", color: "#FF7A6B", shape: "circle", horns: true },
-  memo_writer: { name: "Memo Writer", role: "Writes it up as a clear decision memo.", color: "#F2D3A2", shape: "square" },
+  advisor: { name: "Advisor", first: "Meera", role: "Your host. Runs the meeting and gives you the answer.", color: "#F4EFE6", shape: "circle" },
+  financial_analyst: { name: "Financial Analyst", first: "George", role: "Checks every number against your own books.", color: "#6EE0B0", shape: "square" },
+  market_scout: { name: "Market Scout", first: "Leo", role: "Looks at the market, prices and competitors.", color: "#8FB4FF", shape: "hex" },
+  librarian: { name: "Librarian", first: "Emma", role: "Finds what you wrote and decided before.", color: "#C9A7FF", shape: "tall" },
+  people_ops: { name: "People & Ops", first: "Priya", role: "Hiring, the team and what people cost.", color: "#FFC857", shape: "squircle" },
+  revenue_customer: { name: "Revenue & Customer", first: "Ravi", role: "Customers, pricing and where revenue comes from.", color: "#5ED6E0", shape: "pill" },
+  regulatory_tax: { name: "Regulatory & Tax", first: "Arjun", role: "Rules, licences and tax, in plain words.", color: "#B9C2DD", shape: "shield" },
+  prioritiser: { name: "Prioritiser", first: "Sarah", role: "Weighs the options against your goals.", color: "#FF9DBB", shape: "diamond" },
+  perspective_lens: { name: "Perspective Lens", first: "Isabel", role: "Looks at it from another angle.", color: "#B5E655", shape: "drop" },
+  devils_advocate: { name: "Devil's Advocate", first: "Victor", role: "Argues against it, to find the risks.", color: "#FF7A6B", shape: "circle", horns: true },
+  memo_writer: { name: "Memo Writer", first: "Alice", role: "Writes it up as a clear decision memo.", color: "#F2D3A2", shape: "square" },
   planner: { name: "Planner", role: "Picks who joins the meeting.", color: "#A9B0D0", shape: "pill" },
   verifier: { name: "Verifier", role: "Checks each claim against a source.", color: "#7FDCB8", shape: "shield" },
 };
 
 /** Some of the advisors a team can draw on, shown on the Welcome screen after the host (a team is 2 to 8, per question). */
 export const WELCOME_TEAM = ["financial_analyst", "market_scout", "librarian", "people_ops", "devils_advocate", "memo_writer"];
+
+/** B2 Part C: "Sarah · Prioritiser" (the role alone for an agent without a first name). */
+export const calledBy = (type: string, name?: string): string => {
+  const member = memberOf(type);
+  const role = name ?? member.name;
+  return member.first ? `${member.first} · ${role}` : role;
+};
 
 export const memberOf = (type: string): Member =>
   TEAM[type] ?? { name: type.replace(/_/g, " "), role: "", color: "#A9B0D0", shape: "circle" };
