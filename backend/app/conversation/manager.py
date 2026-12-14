@@ -4058,6 +4058,14 @@ class ConversationManager:
             self.orchestrator.dev_agents[kind] = {"delay_s": max(0.0, min(delay_s, 60.0)), "fail": fail}
         return True
 
+    def dev_team(self, delay_s: float) -> bool:
+        """B2b item 3 (the simulator and tests, fake models only): the next agreed team's research takes `delay_s`, as
+        a team on a throttled cloud model does. 0 clears it."""
+        if getattr(self.orchestrator.router.local, "name", "") != "fake":
+            return False
+        self.orchestrator.dev_team_s = max(0.0, min(float(delay_s), 120.0))
+        return True
+
     # --- B2 Part B: raised hands in the discussion ------------------------------------------------------------------
     def point_after(self, session_id: str, answered: str, answer: str = "", question: str = "") -> str | None:
         """B2 Part B (founder rule): after `answered`'s answer, an agent at the table with something relevant to add

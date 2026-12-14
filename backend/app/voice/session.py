@@ -444,6 +444,7 @@ class VoiceSession:
         self._intro_left: list[str] = []  # F47: the agents a skipped introduction did not reach
         self._leads_begun: set[tuple[str | None, str]] = set()  # B1e: "Let me bring in the team on …" lines begun
         self._intro_run: str | None = None
+        self._opened: set[str] = set()  # B2b item 3: meetings whose opening the Advisor said while the team worked
         self._close_remind: asyncio.Task[Any] | None = None  # F58: the one reminder of the closing question
         # §11.25 (F98, F100): where the owner's screen is. No agent ever speaks on Home: before an introduction or any
         # agent's line the app is told to go to the boardroom.
@@ -604,6 +605,9 @@ class VoiceSession:
                 bool(message.get("fail")),
                 str(message["disagree"]) if isinstance(message.get("disagree"), str) else None,  # B2 Part B: ✋
             )
+        elif kind == "dev_team":
+            delay = message.get("delay_s")  # B2b item 3 (simulator and tests only, fake models): a slow team
+            self.manager.dev_team(float(delay) if isinstance(delay, int | float) else 0.0)
         elif kind == "dev_fail_turn":
             self.manager.dev_fail_turn()  # fix round 3 (simulator only, fake models): the next owner turn fails inside
         elif kind == "dev_usage_limit":
@@ -2493,6 +2497,7 @@ class VoiceSession:
             objective=run.message,
             depth=floor.depth,
             plan=run.plan,
+            **({"open_line": False} if self.config.spec11 and run.run_id in self._opened else {}),
         )
         if lines and any(x.kind == "challenge" for x in lines):
             self._challenged.add(topic)
@@ -3027,6 +3032,27 @@ class VoiceSession:
         if approval:
             await self._say("conversation", APPROVAL_ASK, run_id, turn, keep=True)
 
+    async def _open_now(self, run_id: str | None) -> None:
+        """B2b item 3 (14 Dec): the start in the boardroom was silent: the Advisor's opening ("Our objective: … Let's
+        hear from each of you.") came only with the finished run. Now, right after the introductions, she opens the
+        discussion while the team still works (the agreed team started on the owner's yes); the agenda then begins
+        with the findings (`_meeting_lines` leaves its own opening out). A run already finished keeps its agenda."""
+        if not (self.config.spec11 and self.config.meeting) or run_id is None:
+            return
+        run = self.manager.orchestrator.runs.get(run_id)
+        if run is None or not getattr(run, "agree", False) or run.plan is None or run.reuse:
+            return
+        if run.task is None or run.task.done() or run_id in self._opened:
+            return
+        floor = self.manager.session(self.session_id).floor
+        profile = self.meeting.profiles.load()
+        frame = getattr(run.plan, "frame", None)
+        line = boardroom.charter(run.message, run.plan, frame, floor.depth).opening(
+            getattr(profile, "first_name", "") or ""
+        )
+        self._opened.add(run_id)
+        await self._say("answer", line, run_id, self.current_turn, keep=True, script=True, kind="open")
+
     async def _meet_team(self, turn: TurnMetric | None) -> None:
         """ "Meet the team (again)": the full introduction of the team at the table, or of the first advisors when no
         decision is open."""
@@ -3160,6 +3186,8 @@ class VoiceSession:
                     topic=str(event.data.get("topic") or ""),
                     approval=event.data["kind"] == "approval",
                 )
+                if event.data.get("kind") == "team":
+                    await self._open_now(event.run_id)  # B2b item 3: the Advisor opens while the team works
                 if event.data.get("kind") == "team":
                     self._spawn(self._still_working(event.run_id))
                 continue

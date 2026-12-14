@@ -288,3 +288,66 @@ def test_item2_any_agents_answer_to_a_yes_no_question_leads_with_its_verdict() -
     out = ConversationManager.straight_answer(m, "s", DA, "Victor, is it worth it?", ["The plan leans on demand."])
     assert out == ["It depends. The plan leans on demand."]
     assert ConversationManager.straight_answer(m, "s", DA, "Victor, what worries you?", lead) == lead
+
+
+# --- item 3: the agents come prepared -------------------------------------------------------------------------------
+OPENING = "Let's hear from each of you."
+
+
+@pytest.mark.asyncio
+async def test_item3_thats_okay_agrees_the_team_by_rule_and_the_team_starts_at_once(finance: Any) -> None:
+    """14 Dec: "That's okay" to "Anyone else, or fewer?" was no yes by rule: the team waited for the understanding
+    call (on Groq, behind its token budget) before it could start. Now it is agreed on the owner's words: the run's
+    approval is set within the turn and the app moves to the boardroom."""
+    from tests.test_meeting_golden import DEEPER, DUBAI, golden, said_after
+    from tests.test_meeting_golden import say as typed
+
+    session, wire, manager, _ = golden(finance)
+    await session.start()
+    try:
+        await typed(session, DUBAI)
+        await said_after(wire, 0, lambda t: t.endswith(DEEPER), 15)
+        await typed(session, "Yes")
+        await said_after(wire, 0, lambda t: t.endswith("Anyone else, or fewer?"), 15)
+        run = manager.orchestrator.runs[manager.session(session.session_id).run_id]
+        assert not run.approval.is_set()
+        await typed(session, "That's okay.")
+        from tests.test_voice_round2 import wait_for
+
+        await wait_for(lambda: run.approval.is_set(), 5)
+        assert run.approved, "the team did not start on 'That's okay.'"
+        await said_after(wire, 0, lambda t: "boardroom" in t.lower(), 15)
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_item3_the_advisor_opens_right_after_the_introductions_while_the_team_works(finance: Any) -> None:
+    """14 Dec: after the introductions the room was silent until the whole run was done (the opening was part of the
+    finished run's agenda). Now, with the team's research still going (a slow team, fake models), the Advisor's
+    opening follows the introductions at once; the findings follow when ready; the opening is said once."""
+    from tests.test_meeting_golden import DEEPER, DUBAI, golden, said_after, texts
+    from tests.test_meeting_golden import say as typed
+    from tests.test_voice_round2 import wait_for
+
+    session, wire, manager, _ = golden(finance)
+    await session.start()
+    try:
+        assert manager.dev_team(3.0)
+        await typed(session, DUBAI)
+        await said_after(wire, 0, lambda t: t.endswith(DEEPER), 15)
+        await typed(session, "Yes")
+        await said_after(wire, 0, lambda t: t.endswith("Anyone else, or fewer?"), 15)
+        await typed(session, "That's okay.")
+        run = manager.orchestrator.runs[manager.session(session.session_id).run_id]
+        await wait_for(lambda: any(t.endswith(OPENING) for t in texts(wire)), 10)
+        assert run.task is not None and not run.task.done(), "the opening waited for the team's run"
+        lines = texts(wire)
+        opening = next(i for i, t in enumerate(lines) if t.endswith(OPENING))
+        intros = [i for i, t in enumerate(lines) if "I'll argue the other side" in t or t.startswith("Let me bring in")]
+        assert all(i < opening for i in intros), lines  # after the introductions, when there are any
+        await wait_for(lambda: any(t.endswith("what do we know?") for t in texts(wire)), 20)
+        assert sum(t.endswith(OPENING) for t in texts(wire)) == 1, texts(wire)
+    finally:
+        manager.dev_team(0)
+        await session.close()

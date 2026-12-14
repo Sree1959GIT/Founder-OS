@@ -716,6 +716,22 @@ SCRIPTS: dict[str, list[Step]] = {
         ),
         Step("Let's close this meeting.", "advisor", until=CLOSE_ASK, timeout=300),
     ],
+    # B2b (14 Dec, cloud Groq): the founder's exact lines. A slow team (its research takes 20 s, as on a throttled
+    # cloud model) agreed with "That's okay"; then the add phrasings, a hand from George's own findings, and the
+    # yes/no question to George about what the Prioritiser mentioned
+    "b2b_room": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("That's okay.", "advisor", until=CONCUR, timeout=900, before={"type": "dev_team", "delay_s": 20}),
+        Step("Can we get People & Ops in the meeting, Neera?", "people_ops", until="has joined."),
+        Step("I want to get Prioritiser into the boardroom.", "prioritiser", until="has joined."),
+        Step("What should be our priority now?", "prioritiser"),
+        Step(
+            "George, do we have enough money to start Dubai office or whatever Prioritiser mentioned now?",
+            "financial_analyst",
+        ),
+        Step("Let's close this meeting.", "advisor", until=CLOSE_ASK, timeout=300),
+    ],
     "f141_home_decision": [
         Step("Can I start a Dubai office?", "advisor", until="Is that right?", timeout=30),
         Step(
@@ -749,6 +765,7 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
             "b1d_room",
             "b1e_room",
             "b1f_room",
+            "b2b_room",
         )
     },
     "f141_home_decision": {
@@ -2046,6 +2063,24 @@ ROUND2 = {**ROUND2, **ROUNDB1, **ROUNDB1D, **ROUNDB1E, **ROUNDB1F}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------
+def prepared(m: Meeting) -> tuple[float | None, float | None, float | None]:
+    """B2b item 3: (boardroom open, the Advisor's opening, the first finding), seconds after the boardroom opened: from
+    "Let's go to the boardroom." to her "… Let's hear from each of you." and to the first agent's line after her
+    "<Agent>, what do we know?". None where it never came."""
+    heard = sorted(m.heard, key=lambda h: h.at)
+    opened = next((h.at for h in heard if h.speaker == "advisor" and "go to the boardroom" in h.text.lower()), None)
+    if opened is None:
+        opened = next((h.at for h in heard if h.text.startswith("Let me bring in the team")), None)
+    if opened is None:
+        return None, None, None
+    opening = next((h.at for h in heard if h.at >= opened and h.text.endswith("Let's hear from each of you.")), None)
+    call = next((h.at for h in heard if h.at >= opened and h.text.endswith("what do we know?")), None)
+    first = None
+    if call is not None:
+        first = next((h.at for h in heard if h.at >= call and h.speaker not in ("advisor", "Founder")), None)
+    return opened, None if opening is None else opening - opened, None if first is None else first - opened
+
+
 def transcript(m: Meeting) -> str:
     rows = ["| Time | Speaker | Line |", "|---|---|---|"]
     heard = [(h.at, h.speaker, h.text + (" *(cut, not heard)*" if h.cut else "")) for h in m.heard]
@@ -2097,6 +2132,16 @@ def report(meetings: list[Meeting], backend: str, out: Path, errors: list[str] |
         for key, items in counts.items():
             details += [f"- meeting {m.number} {key}: {item}" for item in items]
     lines += ["", "Totals: " + ", ".join(f"{k} {v}" for k, v in totals.items()), ""]
+    # B2b item 3: how soon the room speaks after the boardroom opens (reported, never a strict count)
+    timed = [(m, prepared(m)) for m in meetings]
+    timed = [(m, t) for m, t in timed if t[0] is not None]
+    if timed:
+        lines += ["## Boardroom open to the Advisor's opening and to the first finding (B2b item 3)", ""]
+        lines += ["| # | Script | Opening (s) | First finding (s) |", "|---|---|---|---|"]
+        for m, (_at, opening, first) in timed:
+            show = [f"{x:.1f}" if x is not None else "never" for x in (opening, first)]
+            lines.append(f"| {m.number} | {m.script} | {show[0]} | {show[1]} |")
+        lines.append("")
     details += [f"- backend log: {line}" for line in errors or []]
     if details:
         lines += ["## Details", "", *details, ""]
