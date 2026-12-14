@@ -58,6 +58,8 @@ PROPOSAL = "Anyone else, or fewer?"
 CONCUR = "Do you agree with the findings, or should we look into something?"
 DECIDE = "Would you like to decide, ask more, or park it?"
 CLOSE_ASK = "Shall I write the memo, or keep this open for later?"
+THREAD_ASK = "Pick that up, or is this new?"  # B3 A3: a new topic that matches an open or kept thread
+BACK_TO = "Back to "  # B3 A2: Continue says where the thread stands ("Back to Dubai office: on 14 Dec …")
 THANKS = "Thank you, everyone."
 TIME_ASK = "We're near our time. Shall we move to options, or keep deliberating?"  # §2 (F168)
 CLOSING = "Thanks, let's close."  # §11.43: the closing has started
@@ -112,7 +114,7 @@ QUESTION_WAIT_S = 8.0
 AGENDA = re.compile(
     r"^(?:Our objective:|Let me bring in the team on|Anything to add before I sum up\?|Now the challenge\.|"
     r"Noted\. That risk|Do you agree with the findings)|(?:, what do we know\?|, you had a point\?|, your reply\?|"
-    r", what would change that\?)$|^[A-Z][\w&' ]{2,30}\?$"
+    r", what would change that\?)$|^(?!Switch to the )[A-Z][\w&' ]{2,30}\?$"
 )
 GREETING_ONLY = re.compile(
     r"^(?:Hello|Hi|Good (?:morning|afternoon|evening))\b[^.?!]{0,30}[.!]$|runs locally on our "
@@ -131,6 +133,7 @@ DEFINE_ASK = re.compile(r"\bwhat (?:does|do) (?:the (?:word|term) )?(?P<term>[\w
 NOT_WITH_YOU = "not quite with you"  # F141 (8 Dec): her line when the floor refuses what the model understood
 OFFER_ASK = re.compile(r"\bdoes that sound good\b", re.I)  # F150: an offer where a hand-over was asked for
 LIMIT_SWITCH = "I'm switching to local mode for now."  # F146: the one switch line, once per meeting
+SWITCH_ASK = re.compile(r"^Switch to the (?:cloud|local) model\?$")
 SWITCH_SAID = re.compile(r"\bswitch\w*\b[^.?!]{0,30}\b(?:local|cloud)\s+(?:mode|model)\b|\bswitch over\b", re.I)
 HELD_RESUME_S = 10.0  # F131: a held agenda goes on within this long after the owner's turn was answered
 FULL_ROSTER = 10  # F134: an outcome with no seats shows every advisor at the table
@@ -188,7 +191,16 @@ NOT_A_QUESTION = re.compile(
     re.I,
 )  # a complaint, a correction or an instruction to an agent (B1d items 2 and 8): never a new decision
 PAUSED_LINE = "I'll hold the decision until you're back with me"  # a pending proposal left for a one-to-one
-INTRO = re.compile(r"^(?P<who>[A-Z][\w&' ]{2,30}) here\.")  # item 3: "Financial Analyst here. Which numbers ...?"
+INTRO = re.compile(r"^(?P<who>[A-Z][\w&' ]{2,30}) here\.")
+# B3: "Continue a discussion" / "Let's continue the Dubai office" / "Pick it up" (owner turns that continue a thread)
+CONTINUE_THREAD = re.compile(
+    r"\b(?:continue (?:a|the|our) (?:discussion|dubai)|let's continue|pick (?:that|it) up)\b", re.I
+)
+RECONFIRM = re.compile(r"\bIs that right\?|^So you(?:'d like| want) to\b|^So the question is\b.*\?$|\bGot it\b", re.I)
+LAST_TIME_SAID = re.compile(r"^(?:Still the same: |Nothing has changed: )?[Oo]n \d{1,2} \w{3} I said:")
+FIGURE = re.compile(
+    r"[$₹€£]\s?\d[\d,]*(?:\.\d+)?|\b\d+(?:\.\d+)?\s?(?:%|months?\b|lakh\b)"
+)  # item 3: "Financial Analyst here. Which numbers ...?"
 FLOOR_ASK = re.compile(
     r"\b(?:can|could|may)\s+(?:i|we)\s+(?:get|have|speak|talk)\b|\b(?:speak|talk)\s+to\b|\bbring\s+in\b|"
     r"\bis\s+that\s+(?:it|right)\b",
@@ -775,7 +787,69 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Change to the local model.", "advisor", until="local"),
         Step("Let's close this meeting.", "advisor", until=CLOSE_ASK, timeout=300),
     ],
+    # B3 Part 0 (founder retests of PR #27, 14 Dec 21:25-21:50 IST, cloud Groq): the evening's lines in order
+    "b3_evening": [
+        Step("SHO is the cloud model.", "advisor", until="Switch to the cloud model?"),
+        Step("No.", "advisor", until="we stay on the model", timeout=60),
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("Take me to the boardroom.", "advisor", until=CONCUR, timeout=900),
+        Step("Is there a political analyst in Dubai who can also participate?", "advisor", until="Want one of them?"),
+        Step("Can you get the political analyst in the boardroom?", "advisor", until="no political analyst"),
+        Step("George, do we have enough money for the travel-led pilot?", "financial_analyst"),
+        Step("Victor, what's your take on that?", "devils_advocate"),
+        Step("Leo, what is the situation in Dubai?", "market_scout"),
+        Step("Leo, are you still thinking?", "advisor"),
+        Step("Nobody is speaking.", "advisor"),
+        Step("Yeah, team is not responding at all.", "advisor"),
+        Step("Close the meeting, Meera.", "advisor", until=CLOSE_ASK, timeout=300),
+    ],
+    # B3 D1 (design part 9): threads and memory. b3_dubai_kept keeps Dubai open; the backend is restarted before
+    # b3_next_day (RESTART_BEFORE), which continues it the next day from Home (G11): no introductions, where it stands,
+    # the open items first; then each agent's memory before and after a switch of model.
+    "b3_dubai_kept": [
+        *intent("Should we open an office in Dubai?"),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("That's okay.", "advisor", until=CONCUR, timeout=900),
+        Step("George, what would one remote rep cost us?", "financial_analyst"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Keep it open", "advisor", until=THANKS, timeout=300),
+    ],
+    "b3_next_day": [
+        Step("Continue a discussion.", "advisor", until=BACK_TO, timeout=60),
+        Step("Yes, let's start there.", "financial_analyst", until="I said"),
+        Step("George, what did you say about the money last time?", "financial_analyst", until="I said"),
+        Step("What did we decide last time about Dubai?", "advisor", until="decided"),
+        Step("Switch to the local model.", "advisor"),
+        Step("George, what did you say about the money last time?", "financial_analyst", until="I said"),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+        Step("Keep it open", "advisor", until=THANKS, timeout=300),
+    ],
+    # B3 A3: a one-to-one carries its thread: George, alone, answers from his memory of the Dubai thread
+    "b3_one_to_one": [
+        Step("I want to speak to the Financial Analyst", "financial_analyst"),
+        Step("George, what did you say about the money last time?", "financial_analyst", until="I said"),
+        Step("Thank you.", "advisor"),
+    ],
+    # B3 A3: a new topic that matches a kept thread: she asks, never merges; a different topic is never asked about
+    "b3_thread_match": [
+        Step("Should we open an office in Dubai?", "advisor", until="?"),
+        Step("Our clients there keep asking for local support", "advisor", until="?"),
+        Step("We'd want it running before March", "advisor", until=THREAD_ASK),  # said with the sum-up
+        Step("Yes", "advisor", until="which one"),  # a yes to an either/or: she asks which, never guesses
+        Step("It's new.", "advisor", until=DEEPER),
+        Step("Not now, thanks.", "advisor"),
+    ],
+    # B3 C1: Home intent in at most 3 turns: a fact in her first reply, the sum-up with his time and limit, the offer
+    "b3_home_intent": [
+        Step("I'm thinking of hiring a CFO.", "advisor", until="?"),
+        Step("Our books are getting complicated and investors ask for forecasts", "advisor", until="?"),
+        Step("Before June, and under 40 lakh a year.", "advisor", until=DEEPER, timeout=60),
+        Step("Not now, thanks.", "advisor"),
+    ],
 }
+# B3 D1: the backend is stopped and started again (same data folder) before these scripts: memory survives a restart
+RESTART_BEFORE = {"b3_next_day"}
 # Scripts that need their own fake backend (started for them, with these settings on top).
 SCRIPT_ENV: dict[str, dict[str, str]] = {
     # B1: each one-to-one question gets its own answer, as a real model gives (the fake's one line for everything would
@@ -800,6 +874,12 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
             "b1f_room",
             "b2b_room",
             "b2b_fix_afternoon",
+            "b3_evening",
+            "b3_dubai_kept",
+            "b3_next_day",
+            "b3_one_to_one",
+            "b3_thread_match",
+            "b3_home_intent",
         )
     },
     "f141_home_decision": {
@@ -868,6 +948,13 @@ DEFAULT_SCRIPTS = [
     "floor_6dec_pm",
     *[k for k in SCRIPTS if re.match(r"f1\d\d_", k)],
     *[k for k in SCRIPTS if k.startswith(("b1_", "b1d_", "b1e_", "b1f_"))],
+    # B3: in this order (kept, restarted, continued, one-to-one, matched); the evening's lines; Home intent
+    "b3_dubai_kept",
+    "b3_next_day",
+    "b3_one_to_one",
+    "b3_thread_match",
+    "b3_evening",
+    "b3_home_intent",
 ]
 
 
@@ -1050,9 +1137,13 @@ class Meeting:
     records: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
     # B1f: the backend's "dropped" notices (an agent's computed answer to the owner that was not said, and why)
     dropped: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
+    # B3 0.9: (when, the agents whose seats show done) for each meeting run's result
+    team_done: list[tuple[float, list[str]]] = field(default_factory=list)
     shown: list[tuple[float, list[str]]] = field(default_factory=list)
     # B2 A2: when an agent's seat showed "thinking…" (the founder's rule: no holding line for a named agent)
     thinking: list[float] = field(default_factory=list)
+    thread_new: bool = False  # B3 A3: the simulator answered "It's new." to her thread question
+    earlier: list[Meeting] = field(default_factory=list)  # B3 B: the meetings before this one, on the same backend
 
     def now(self) -> float:
         # perf_counter: on Windows `time.monotonic` ticks every ~15.6 ms, so a reply sent at once could share the
@@ -1467,6 +1558,77 @@ class Meeting:
                     out.append(f"{words!r} ({question!r} pending): {h.text[:60]!r}")
         return out
 
+    def done_unsaid(self) -> list[str]:
+        """B3 0.9 (founder, 14 Dec evening): every agent whose seat shows done is heard in the meeting (a line in its
+        own voice), or the Advisor says in one line that it is missing ("Leo couldn't finish; I'll come back to him.").
+        Counted at the end of the script."""
+        out: list[str] = []
+        for at, done in self.team_done:
+            later = [h for h in self.heard if h.got >= at - 0.5]
+            for agent in done:
+                name = FIRST.get(agent, agent)
+                spoke = any(h.speaker == agent for h in later)
+                missing = any(h.speaker == "advisor" and h.text.startswith(f"{name} couldn't finish") for h in later)
+                if not spoke and not missing:
+                    out.append(f"{agent} shows done but was never heard")
+        return out
+
+    def thread_lost(self) -> list[str]:
+        """B3 A2 (design part 9): "Continue a discussion" / "Let's continue the Dubai office" always picks the thread
+        up ("Back to Dubai office: on 14 Dec …") or asks which; never "nothing to continue" or a new topic."""
+        out: list[str] = []
+        for n, (_t, words) in enumerate(self.turns):
+            if not CONTINUE_THREAD.search(words):
+                continue
+            replies = [h for h in self._replies(n) if h.speaker == "advisor"]
+            if not any(h.text.startswith(BACK_TO) or "Which one" in h.text for h in replies):
+                out.append(f"{words!r}: {[h.text[:60] for h in replies][:2]}")
+        return out
+
+    def reintroduced_on_continue(self) -> list[str]:
+        """B3 A2: on a continued thread the team is re-seated with no introductions ("George, the Financial Analyst,
+        here." / "<Agent> here.") and no "is joining us" for an agent already in the thread."""
+        heard = self.said()
+        start = next((i for i, h in enumerate(heard) if h.speaker == "advisor" and h.text.startswith(BACK_TO)), None)
+        if start is None:
+            return []
+        out: list[str] = []
+        for h in heard[start + 1 :]:
+            if h.speaker != "advisor" and (
+                INTRO.match(h.text) or h.text.startswith(f"{FIRST.get(h.speaker, '?')}, the ")
+            ):
+                out.append(f"{h.speaker}: {h.text[:60]!r}")
+        return out
+
+    def echo_reconfirm(self) -> list[str]:
+        """B3 0.4/0.5/C2 (founder rule): no "Got it", no "So you want to … Is that right?", and never the owner's own
+        words said back to him."""
+        out: list[str] = []
+        for n, (_t, words) in enumerate(self.turns):
+            own = " ".join(words.lower().rstrip(".!?").split())
+            for h in self._replies(n):
+                if h.speaker != "advisor":
+                    continue
+                if RECONFIRM.search(h.text) or (len(own.split()) >= 4 and h.text.lower().startswith(own)):
+                    out.append(f"{words!r}: {h.text[:70]!r}")
+        return out
+
+    def memory_contradicted(self) -> list[str]:
+        """B3 B1 (design part 9): an agent's "last time" answer ("On 14 Dec I said: …") carries only figures that
+        agent said before (this meeting or an earlier one on the same backend): never a figure from model memory."""
+        said: dict[str, set[str]] = {}
+        for m in [*self.earlier, self]:
+            for h in m.said():
+                if h.speaker == "advisor" or h.speaker == "Founder":
+                    continue
+                if m is self and LAST_TIME_SAID.match(h.text):
+                    figures = set(FIGURE.findall(h.text))
+                    unknown = sorted(f for f in figures if f not in said.get(h.speaker, set()))
+                    if unknown:
+                        return [*([] if not unknown else [f"{h.speaker}: {', '.join(unknown)} in {h.text[:70]!r}"])]
+                said.setdefault(h.speaker, set()).update(FIGURE.findall(h.text))
+        return []
+
     def answer_dropped(self) -> list[str]:
         """B1f item 1 (founder rule, 13 Dec): an answer to the owner's question is always said, unless the owner
         explicitly moved on: asked the agent something newer, stopped it, closed the meeting, or turned to another
@@ -1734,7 +1896,11 @@ class Meeting:
 
     def switch_talk(self) -> list[str]:
         """F146: the one switch line is "I'm switching to local mode for now." (once); a model's own is never said."""
-        own = [h for h in self.heard if SWITCH_SAID.search(h.text) and LIMIT_SWITCH not in h.text]
+        own = [
+            h
+            for h in self.heard
+            if SWITCH_SAID.search(h.text) and LIMIT_SWITCH not in h.text and not SWITCH_ASK.match(h.text)
+        ]  # B3 0.5: her own question to a near-miss ("Switch to the cloud model?") is the app's, not a model's
         twice = [h for h in self.heard if LIMIT_SWITCH in h.text][1:]
         return [f"{h.at:.1f} s: {h.text}" for h in [*own, *twice]]
 
@@ -1786,6 +1952,11 @@ AGENT_NAMES = {
     "devils_advocate": ("devil",),
     "memo_writer": ("memo writer",),
 }
+
+# B3 0.9: first names as the Advisor says them (voices.json)
+FIRST = {"financial_analyst": "George", "market_scout": "Leo", "librarian": "Emma", "people_ops": "Priya",
+         "revenue_customer": "Ravi", "regulatory_tax": "Arjun", "prioritiser": "Sarah", "perspective_lens": "Isabel",
+         "devils_advocate": "Victor", "memo_writer": "Alice"}  # fmt: skip
 
 _STOP = {
     "the",
@@ -1857,6 +2028,8 @@ async def run_meeting(
                                     h.cut, h.cut_at = True, now
                         if msg.get("type") == "dropped":
                             m.dropped.append((m.now(), msg))
+                        if msg.get("type") == "team_done" and isinstance(msg.get("done"), list):
+                            m.team_done.append((m.now(), [str(a) for a in msg["done"]]))
                         if msg.get("type") == "seat" and msg.get("status"):
                             m.thinking.append(m.now())
                         if msg.get("type") == "situation" and isinstance(msg.get("situation"), dict):
@@ -2008,6 +2181,17 @@ async def wait_step(m: Meeting, step: Step, mark: int, settle: float, answer: An
             chose = True
             m.turns.append((m.now(), "Stop now"))
             await answer("Stop now")
+        if (
+            answer is not None
+            and step.until != THREAD_ASK
+            and not m.thread_new
+            and any(h.text.endswith(THREAD_ASK) for h in after)
+        ):
+            # B3 A3: a later script raising Dubai again is asked whether it picks up the thread an earlier script kept
+            # open; the scripts written before B3 start something new, as they did
+            m.thread_new = True
+            m.turns.append((m.now(), "It's new."))
+            await answer("It's new.")
         if step.until is not None:
             reworded = (
                 loose
@@ -2092,8 +2276,16 @@ ROUNDB1D = {
 ROUNDB1E = {"approval not resumed": "approval_unresumed"}
 # B1f (founder cloud test 13 Dec on 23ab193, Groq): each fails --strict
 ROUNDB1F = {"answer dropped": "answer_dropped"}
+# B3 (founder retests of PR #27, 14 Dec evening, and the design's part 9 counts): each fails --strict
+ROUNDB3 = {
+    "done but never said": "done_unsaid",
+    "thread lost": "thread_lost",
+    "re-introduction on a continued thread": "reintroduced_on_continue",
+    "echo or re-confirm": "echo_reconfirm",
+    "memory contradicted": "memory_contradicted",
+}
 ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10, **ROUND11}
-ROUND2 = {**ROUND2, **ROUNDB1, **ROUNDB1D, **ROUNDB1E, **ROUNDB1F}
+ROUND2 = {**ROUND2, **ROUNDB1, **ROUNDB1D, **ROUNDB1E, **ROUNDB1F, **ROUNDB3}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------
@@ -2264,6 +2456,10 @@ def main(argv: list[str] | None = None) -> int:
         meetings: list[Meeting] = []
         number = 0
         for script in args.script:
+            if script in RESTART_BEFORE and not args.url:
+                restarted = backend_for(script)
+                restarted.stop()  # B3 B2: the same data folder, a new process: threads and memory come from disk
+                restarted.start()
             base = args.url.rstrip("/") if args.url else backend_for(script).base
             ws_url = base.replace("http", "ws", 1) + "/ws/voice?mode=ptt"
             for _ in range(args.runs):
@@ -2273,6 +2469,7 @@ def main(argv: list[str] | None = None) -> int:
                 m = asyncio.run(
                     run_meeting(url, script, number, settle, fake=args.fake, fake_voice=args.fake or args.local)
                 )
+                m.earlier = list(meetings)  # B3: "memory contradicted" reads what each agent said before
                 (out / f"sim-{number}-{script}.md").write_text(transcript(m), encoding="utf-8")
                 meetings.append(m)
         errors: list[str] = []
