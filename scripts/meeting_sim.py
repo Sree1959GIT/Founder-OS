@@ -54,6 +54,7 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 
 DEEPER = "Want a deeper look?"
+DEEPER_LINE = "Want a deeper look? I can have the team work on it."  # her whole offer line
 PROPOSAL = "Anyone else, or fewer?"
 CONCUR = "Do you agree with the findings, or should we look into something?"
 DECIDE = "Would you like to decide, ask more, or park it?"
@@ -745,12 +746,13 @@ SCRIPTS: dict[str, list[Step]] = {
         ),
         Step("Let's close this meeting.", "advisor", until=CLOSE_ASK, timeout=300),
     ],
+    # B3 C2: no re-confirm on the local path either; every turn that states a decision is summed up and offered
     "f141_home_decision": [
-        Step("Can I start a Dubai office?", "advisor", until="Is that right?", timeout=30),
+        Step("Can I start a Dubai office?", "advisor", until=DEEPER, timeout=30),
         Step(
             "I have a few customers in Dubai who require support. So I want to start an office over there.",
             "advisor",
-            until="Is that right?",
+            until="dig into that?",  # the offer again, in other words (never the same line twice)
             timeout=30,
         ),
         # B2b-fix item 2: an open decision ("planning to") is deliberated, never re-confirmed
@@ -1168,7 +1170,10 @@ class Meeting:
                 before = heard[seen[key]]
                 # §11.42: the owner spoke over it, so the line is said again from its start once the turn is answered
                 spoken_over = any(before.at <= t < before.ends for t, _ in self.turns)
-                if not spoken_over:
+                # B3 Part D: "Want a deeper look?" after a new sum-up offers a new decision (f141: Dubai, then Riyadh);
+                # it is a loop only after the same sum-up
+                new_offer = h.text == DEEPER_LINE and i and heard[i - 1].text != heard[seen[key] - 1].text
+                if not spoken_over and not new_offer:
                     out.append(f"said again: {h.text}")
             seen[key] = i
         return out

@@ -10,6 +10,7 @@ decision made.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 from pathlib import Path
 from typing import Any
@@ -160,3 +161,47 @@ def test_c3_the_founders_b3_phrasings_are_in_intent_eval() -> None:
 def test_c3_meeting_spec_has_the_intent_conversation() -> None:
     spec = (Path(__file__).parents[2] / "docs" / "design" / "MEETING_SPEC.md").read_text(encoding="utf-8")
     assert "## 13" in spec and "intent conversation" in spec.lower()
+
+
+F141 = (
+    "Can I start a Dubai office?",
+    "I have a few customers in Dubai who require support. So I want to start an office over there.",
+    "We are planning to open a branch in Riyadh.",
+)
+
+
+@pytest.mark.asyncio
+async def test_c2_the_local_model_with_no_decision_still_gets_a_sum_up_on_every_turn(finance: Any) -> None:
+    """Simulator f141_home_decision (local only; the understanding model says confirm_intent with no decision): turn 2
+    got "Sorry, I'm not quite with you." and turn 3 nothing at all (the same line, dropped as a loop). Each turn that
+    states a decision is summed up and offered; never re-confirmed."""
+    from app.conversation.intent import IntentRouter
+    from app.llm.fake import FakeProvider
+    from tests.test_meeting_golden import texts
+
+    session, wire, manager, _ = golden(finance, "always")
+    manager.converse = True
+    manager.orchestrator.router.stay_local = True
+    blank = json.dumps({"action": "confirm_intent", "decision": "", "reply": "", "confidence": 0.9})
+    provider = FakeProvider(default=lambda _m, _t, _s: blank)
+    manager.router = IntentRouter(lambda: provider, timeout_s=2.0)
+    await session.start()
+    heard: list[list[str]] = []
+    try:
+        for line in F141:
+            mark = len(texts(wire))
+            await typed(session, line)
+            for _ in range(60):
+                await asyncio.sleep(0.05)
+                if any(t.endswith("?") for t in texts(wire)[mark:]):
+                    break
+            await asyncio.sleep(0.2)
+            heard.append(texts(wire)[mark:])
+    finally:
+        await session.close()
+    for reply in heard:
+        assert not any(n in t for t in reply for n in (*NEVER, "not quite with you")), heard
+    assert any("whether to start an office in Dubai" in t for t in heard[1]), heard
+    assert any("whether to open a branch in Riyadh" in t for t in heard[2]), heard
+    offers = [t for reply in heard for t in reply if t.endswith("?")]
+    assert all(a != b for a, b in itertools.pairwise(offers)), offers  # never the same offer twice in a row

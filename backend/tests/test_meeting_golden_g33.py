@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from app.conversation.counsel import ECHO, LISTY, Counsel, natural, sentence_count
-from app.conversation.manager import DEEPER
+from app.conversation.manager import DEEPER, DEEPER_AGAIN
 from app.llm.base import Message
 from tests.test_m7g2b import finance as finance_fixture
 from tests.test_meeting_golden import golden, no_loops, responder, say, texts
@@ -140,7 +140,10 @@ async def test_g33_a_correction_is_confirmed_again(finance: Any, policy: str) ->
             await turn(session, wire, words, lambda t: t.endswith("?"))
         await turn(session, wire, CHAT[-1], lambda t: t == DEEPER)  # B2b-fix item 2: summed up, then the offer
         lines = await turn(
-            session, wire, "Not quite, I'm thinking of hiring two salespeople in Dubai", lambda t: DEEPER in t
+            session,
+            wire,
+            "Not quite, I'm thinking of hiring two salespeople in Dubai",
+            lambda t: DEEPER in t or DEEPER_AGAIN in t,  # B3 Part D: the offer again, in other words
         )
         assert any("whether to hire two salespeople" in t for t in lines), lines  # the newest decision, summed up
         assert not any("Is that it?" in t for t in texts(wire))

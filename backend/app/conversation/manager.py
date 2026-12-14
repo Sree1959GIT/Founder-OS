@@ -98,6 +98,7 @@ UNCLEAR = "I'm not sure what you'd like me to look at. Ask it as a question, or 
 # M7g-2a (brief item 4): no routine read-back ("Did you say …? Say yes to look into it").
 SAY_AGAIN = "Sorry, I missed that. Could you say it again?"
 DEEPER = "Want a deeper look? I can have the team work on it."  # §1.2: the team only on the owner's yes
+DEEPER_AGAIN = "Shall I have the team dig into that?"  # the offer again, while the first is unanswered
 RETURN_TO_PROPOSAL = "Anyway, shall I bring in the team?"  # §5: after a plain question asked during a proposal
 LEFT_THERE = "Okay, we'll leave it there."
 # §11.25 (F102): "You didn't take me to the boardroom" / "take me to the boardroom" always navigates.
@@ -2698,6 +2699,11 @@ class ConversationManager:
         her own words ("Sounds like the real question is whether to open an office in Dubai.") and the offer follows;
         never "So you want to … Is that right?", whatever the model wrote."""
         question = self._question_of(session, u, text)
+        if not question and (stated := meet.decision_in(text)):
+            # B3 Part D (simulator f141_home_decision, local model with no decision): the turn states one itself, also
+            # with a deeper look already on offer ("So I want to start an office over there.", "We are planning to
+            # open a branch in Riyadh."): summed up, never "not quite with you"
+            question = as_question(stated)
         if not question:
             return self._clarify(session, u, "no decision")
         counsel = session.counsel or Counsel(first=text)
@@ -5525,10 +5531,14 @@ class ConversationManager:
             session.deeper[run_id] = event
             line = session.agreeing.get(run_id) or meet.restate(self.orchestrator.runs[run_id].message).line
             offer = mode == "offer" or (self.spec11 and session.team_ran)  # §11.23: no "Anyway, …" after a meeting
-            text = f"{line} {DEEPER}" if offer else RETURN_TO_PROPOSAL
+            # B3 Part D (simulator f141_home_decision): the owner talked on past the offer; the next offer is said in
+            # other words, never the same line again (a loop)
+            offers = [said.text for said in session.situation.lines[-6:] if said.text.endswith((DEEPER, DEEPER_AGAIN))]
+            ask = DEEPER_AGAIN if offers and offers[-1].endswith(DEEPER) else DEEPER
+            text = f"{line} {ask}" if offer else RETURN_TO_PROPOSAL
             if run_id in session.confirmed:
-                text = DEEPER  # §11.31: the intent was confirmed in her own words; no restating it again
-            session.asked = Asked(kind="deeper", ref=run_id)
+                text = ask  # §11.31: the intent was confirmed in her own words; no restating it again
+            session.asked = Asked(kind="deeper", ref=run_id, text=ask)
             self._say(session, text, kind="deeper")
             return
         team = [str(i.get("type") or "") for i in event.data.get("team", [])]
