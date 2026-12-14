@@ -350,9 +350,9 @@ _ADD_MEMBER = re.compile(
 # B2b item 4 (14 Dec): "I want to get People & Ops into the boardroom.", "Get People & Ops into the room.", "Call
 # Priya in to the meeting.": get/bring/call X in/into the meeting/boardroom/room
 _ADD_INTO = re.compile(
-    _R_LEAD
-    + r"(?:(?:can|could|may)\s+(?:i|we|you)\s+(?:please\s+)?|i(?:'d| would)?\s+(?:just\s+|really\s+)?(?:want|like|need)\s+"
-    r"to\s+|(?:please\s+)?|let'?s\s+)(?:get|bring|call|have|add|invite)\s+(?:the\s+|our\s+|an?\s+)?(?P<who>[^.!?,]+?)"
+    _R_LEAD + r"(?:(?:can|could|may)\s+(?:i|we|you)\s+(?:please\s+)?|"
+    r"i(?:'d| would)?\s+(?:just\s+|really\s+)?(?:want|like|need)\s+to\s+|(?:please\s+)?|let'?s\s+)"
+    r"(?:get|bring|call|have|add|invite)\s+(?:the\s+|our\s+|an?\s+)?(?P<who>[^.!?,]+?)"
     r"\s+(?:in(?:to)?|in\s+to|to|at|for)\s+(?:this\s+|the\s+|our\s+)?" + _PLACE + r"[\s.!?]*$",
     re.I,
 )
@@ -513,7 +513,8 @@ def heard_first_names() -> dict[str, str]:
 
 def first_named(word: str) -> str | None:
     """B2 Part C: the agent a first name names ("sarah" -> prioritiser, "meera" -> advisor), from voices.json; exact
-    words only (never a fuzzy match: "victory" is not Victor). B2b: also as the recogniser hears it ("Neera", "Josh")."""
+    words only (never a fuzzy match: "victory" is not Victor). B2b: also as the recogniser hears it ("Neera",
+    "Josh")."""
     return heard_first_names().get(word.strip().lower())
 
 
