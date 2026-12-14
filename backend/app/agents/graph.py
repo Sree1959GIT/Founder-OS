@@ -386,6 +386,8 @@ class AgentOrchestrator:
             for inst in the_plan.team:
                 self.bus.emit("agent.spawned", run.run_id, inst.id, **inst.model_dump())
                 self.bus.emit("agent.status", run.run_id, inst.id, status="queued")
+        if agree and the_plan.team and self.dev_team_s > 0:
+            await asyncio.sleep(self.dev_team_s)  # B2b item 3 (dev only, fake models): the team's research is slow
         run.timings["agents_start"] = time.perf_counter()
         return {"plan": the_plan, "approved": True}
 
@@ -630,8 +632,6 @@ class AgentOrchestrator:
         self.bus.emit("run.started", run.run_id, message=run.message)
         try:
             slow = float(self.dev_agents.get(run.solo or "", {}).get("delay_s") or 0) if run.solo else 0.0
-            if run.agree and self.dev_team_s > 0:
-                slow = self.dev_team_s  # B2b item 3 (dev only, fake models): a team whose research is slow
             if slow > 0:
                 await asyncio.sleep(slow)  # dev only (fake models): a slow agent
             state = await self.graph.ainvoke({"run_id": run.run_id, "message": run.message, "results": []})

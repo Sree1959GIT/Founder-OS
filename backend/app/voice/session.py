@@ -3051,7 +3051,8 @@ class VoiceSession:
             getattr(profile, "first_name", "") or ""
         )
         self._opened.add(run_id)
-        await self._say("answer", line, run_id, self.current_turn, keep=True, script=True, kind="open")
+        # on the conversation lane, kept: an answer-lane line would drop the introductions still waiting to be said
+        await self._say("conversation", line, run_id, self.current_turn, keep=True, script=True, kind="open")
 
     async def _meet_team(self, turn: TurnMetric | None) -> None:
         """ "Meet the team (again)": the full introduction of the team at the table, or of the first advisors when no
