@@ -53,6 +53,11 @@
 - `meeting_sim --fake --strict --script all`: 36 meetings, every count 0. `b2b_fix_afternoon` alone: every count 0; boardroom open to opening 7.1 s, to first finding 10.0 s.
 - `intent_eval --fake-qwen`: 89/89 with the mends.
 - ruff check and format clean; frontend lint and tsc clean.
+- CI on a524d3a: 4/5 green. On Windows, 1 failed and 2796 passed: `test_b1f.py::test_item1d_guard…` (the owner taps the Advisor before the answer is ready). The guard held: the log says "financial_analyst's answer is not said (moved_on)". George's lines after the mark were the whole meeting said again, Home summary first.
+  - **Cause (test harness, not the app):** the fake voice's clock runs minutes ahead. At "I agree" the whole meeting counts as unheard, and `_hold_for_owner` holds it in `_agenda_held` to resume after that turn. On a slow runner it was still held at the next question and was resumed after it.
+  - `heard_all` (the owner has heard everything, as on the PC) cleared the playing list and the queue, but not the held agenda or the cut list.
+  - Reproduced here by leaving the meeting held (same failure, same mark 39).
+  - Fix: `tests/test_b1d.py::heard_all` drops held lines already said and the cut list. The app is unchanged: on a real PC the clock is the audio itself, so a line already heard is never held.
 
 ### B2b-fix: Windows checklist (on this PR's head; `run.bat`, voice hands-free, **cloud Groq**; say each line exactly)
 1. Home: "I'm thinking of starting Dubai office." **Expected:** a short question about it (why now, the outcome), never "So you'd like to … Is that right?". After two answers: "Sounds like the real question is whether to open an office in Dubai …" then "Want a deeper look?".

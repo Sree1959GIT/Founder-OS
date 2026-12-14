@@ -79,6 +79,11 @@ def heard_all(session: Any) -> None:
     for item in waiting:
         if item.text not in said:  # lines said already and queued again by the fast clock: not said twice
             session._says.put_nowait(item)
+    # B2b-fix (Windows CI, a524d3a): an earlier owner turn ("I agree") came while the fast clock still counted the
+    # whole meeting as unheard, so it was held to resume after that turn; on a slow runner it was still held at the
+    # next question and the meeting was said again. Lines already said are heard: none is held or resumed.
+    session._agenda_held = [s for s in session._agenda_held if s.text not in said]
+    session._cut = (0.0, [])
 
 
 def session_wire(session: Any) -> Any:
