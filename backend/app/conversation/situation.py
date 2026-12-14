@@ -83,7 +83,9 @@ class Thread:
     decision_run_id: str | None = None  # the last decision answered: what "that option" refers to
     decide_ask: str | None = None  # the run whose "decide, ask more, or park it?" was the last question
     options_given: str | None = None  # F168: the meeting run whose options and recommendation were given
-    last_record: Any = None  # F179: the most recent meeting's record, kept after it closes
+    thread_new: set[str] = field(default_factory=set)  # B3 A3: topics the owner said are new (asked once)
+    thread_id: str | None = None  # B3 (design part 4): this session's topic thread (was last_record)
+    quiet_said: int = 0  # B3 0.8: her answers to "Nobody is speaking." so far (each one says the state afresh)
     more: tuple[str, str, list[str]] | None = None  # founder W3: (run, the offer, what yes says)
     chose_asked: str | None = None  # founder Y2: the run whose either/or question a yes was asked about
     explored: str = ""  # the place or subject the founder explored last ("Dubai")

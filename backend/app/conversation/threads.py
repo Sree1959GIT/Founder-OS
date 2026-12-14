@@ -1,0 +1,352 @@
+"""B3 Parts A-B (design part 4, MEETING_SPEC §8, 11.47, 11.48): threads and the agents' memory across meetings.
+
+A thread is one topic over days, saved as `data/<ws>/threads/<id>.json`: its status (open, kept, decided, dropped),
+the decision line, the intent (what, why, limits), the team, who was introduced, the meetings and memos, the open
+items, where it stands, and each agent's own memory on it (what it found, what it said, what the owner asked it, what
+was decided), each entry dated. The last meeting's result and plan are kept as JSON so "Continue a discussion" works
+after a restart.
+
+Figures in memory are the engine's sentences as they were said; a model never re-computes them.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import uuid
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from loguru import logger
+from pydantic import BaseModel, Field
+
+Status = Literal["open", "kept", "decided", "dropped"]
+KEEP_PER_KIND = 12  # entries kept per agent and kind (newest)
+PROMPT_CHARS = 2400  # ~600 tokens of an agent's own memory in its prompt (inside the record's ~1,200-token budget)
+
+
+def today() -> str:
+    return date.today().isoformat()
+
+
+class Entry(BaseModel):
+    text: str
+    on: str = Field(default_factory=today, description="ISO date")
+
+
+class AgentMemory(BaseModel):
+    found: list[Entry] = Field(default_factory=list)
+    said: list[Entry] = Field(default_factory=list)
+    asked: list[Entry] = Field(default_factory=list)
+    decided: list[Entry] = Field(default_factory=list)
+
+    def add(self, kind: str, text: str, on: str | None = None) -> bool:
+        items: list[Entry] = getattr(self, kind)
+        text = " ".join(text.split())
+        if not text or any(e.text == text for e in items):
+            return False
+        items.append(Entry(text=text, on=on or today()))
+        del items[:-KEEP_PER_KIND]
+        return True
+
+
+class Intent(BaseModel):
+    what: str = ""
+    why: str = ""
+    limits: str = ""
+
+
+class MeetingRef(BaseModel):
+    run_id: str
+    on: str = Field(default_factory=today)
+    ended: str = ""  # closed | kept | decided | dropped | ""
+
+
+class TopicThread(BaseModel):
+    id: str = Field(default_factory=lambda: f"thr_{uuid.uuid4().hex[:10]}")
+    title: str
+    question: str = ""
+    status: Status = "open"
+    decision: str = ""  # the decision line once decided ("Start with a travel-led pilot.")
+    intent: Intent = Field(default_factory=Intent)
+    team: list[str] = Field(default_factory=list)
+    introduced: list[str] = Field(default_factory=list)
+    meetings: list[MeetingRef] = Field(default_factory=list)
+    memos: list[str] = Field(default_factory=list)
+    open_items: list[str] = Field(default_factory=list)
+    stands: str = ""  # where it stands, one sentence
+    created: str = Field(default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds"))
+    updated: str = Field(default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds"))
+    memory: dict[str, AgentMemory] = Field(default_factory=dict)
+    result: dict[str, Any] | None = None  # the last meeting's ChatResult (JSON), to continue after a restart
+    plan: dict[str, Any] | None = None  # …and its plan
+
+    # --- reading ---------------------------------------------------------------------------------------------------
+    def status_line(self) -> str:
+        """One line for the Home list: "Kept open on 14 Dec: the travel-led pilot leads." """
+        when = _day(self.updated)
+        how = {"open": "Open", "kept": "Kept open", "decided": "Decided", "dropped": "Dropped"}[self.status]
+        rest = self.decision if self.status == "decided" and self.decision else self.stands
+        return f"{how} on {when}" + (f": {rest.rstrip('.')}." if rest else ".")
+
+    def last_meeting(self) -> MeetingRef | None:
+        return self.meetings[-1] if self.meetings else None
+
+    def of(self, agent: str) -> AgentMemory:
+        return self.memory.setdefault(agent, AgentMemory())
+
+    def agent_block(self, agent: str) -> str:
+        """B1: the agent's own memory on this thread, for its prompt (compact, newest first)."""
+        mem = self.memory.get(agent)
+        if mem is None:
+            return ""
+        parts: list[str] = []
+        for kind, label in (("found", "You found"), ("said", "You said"), ("asked", "The owner asked you"),
+                            ("decided", "Decided")):  # fmt: skip
+            items = list(reversed(getattr(mem, kind)))[:4]
+            parts.extend(f"- {label} ({e.on}): {e.text}" for e in items)
+        decided = [] if mem.decided else [f"- Decided ({_day(self.updated)}): {self.decision}"] if self.decision else []
+        lines = [*parts, *decided]
+        if not lines:
+            return ""
+        head = f'Your memory of the thread "{self.title}" (from earlier meetings; figures as the engine gave them):'
+        block = "\n".join([head, *lines])
+        return block[:PROMPT_CHARS]
+
+    def words(self) -> set[str]:
+        return content_words(f"{self.title} {self.question} {self.intent.what}")
+
+
+# --- matching a new topic against the threads ----------------------------------------------------------------------
+_STOP = frozenset(
+    [
+        "the",
+        "a",
+        "an",
+        "to",
+        "of",
+        "in",
+        "on",
+        "for",
+        "and",
+        "or",
+        "we",
+        "our",
+        "us",
+        "i",
+        "my",
+        "is",
+        "are",
+        "be",
+        "should",
+        "would",
+        "could",
+        "can",
+        "do",
+        "does",
+        "with",
+        "at",
+        "by",
+        "it",
+        "this",
+        "that",
+        "what",
+        "how",
+        "why",
+        "when",
+        "where",
+        "which",
+        "open",
+        "start",
+        "get",
+        "have",
+        "make",
+        "new",
+        "more",
+        "about",
+        "there",
+        "their",
+        "them",
+        "they",
+        "you",
+        "your",
+        "from",
+        "into",
+        "whether",
+        "if",
+        "not",
+        "now",
+        "next",
+        "let",
+        "lets",
+        "let's",
+        "need",
+        "want",
+        "think",
+        "thinking",
+        "considering",
+        "exploring",
+    ]
+)
+
+
+def content_words(text: str) -> set[str]:
+    words = re.findall(r"[a-z][a-z'-]+", text.lower())
+    return {w.rstrip("s") if len(w) > 4 else w for w in words if w not in _STOP and len(w) > 2}
+
+
+def match(threads: list[TopicThread], question: str) -> TopicThread | None:
+    """A3: the open or kept thread this new topic is about (shares a place or most of its content words), or None.
+    Never a decided or dropped thread."""
+    asked = content_words(question)
+    if not asked:
+        return None
+    best: tuple[float, TopicThread] | None = None
+    for thread in threads:
+        if thread.status not in ("open", "kept"):
+            continue
+        have = thread.words()
+        if not have:
+            continue
+        shared = asked & have
+        places = {w for w in shared if w in _PLACES}
+        score = len(shared) / max(1, min(len(asked), len(have)))
+        if places:
+            score = max(score, 0.75)
+        if score >= 0.6 and (best is None or score > best[0]):
+            best = (score, thread)
+    return best[1] if best is not None else None
+
+
+# Places the workspace talks about; a shared place name is the same topic ("Dubai office" / "a Dubai pilot")
+_PLACES = frozenset(
+    [
+        "dubai",
+        "london",
+        "singapore",
+        "india",
+        "bangalore",
+        "bengaluru",
+        "mumbai",
+        "delhi",
+        "chennai",
+        "hyderabad",
+        "pune",
+        "berlin",
+        "paris",
+        "amsterdam",
+        "riyadh",
+        "doha",
+        "abudhabi",
+        "abu",
+        "dhabi",
+        "uae",
+        "usa",
+        "us",
+        "america",
+        "canada",
+        "toronto",
+        "sydney",
+        "melbourne",
+        "tokyo",
+        "jakarta",
+        "nairobi",
+        "lagos",
+        "europe",
+        "asia",
+        "africa",
+    ]
+)
+
+
+def short_title(question: str) -> str:
+    """ "Should we open an office in Dubai?" -> "Opening an office in Dubai" is too long for a list; keep the content:
+    "Dubai office"; falls back to the question cut to 6 words."""
+    words = [w for w in re.findall(r"[A-Za-z][\w'&-]*", question)]
+    places = [w for w in words if w.lower() in _PLACES]
+    nouns = [w for w in words if w.lower() not in _STOP and w.lower() not in _PLACES and len(w) > 2]
+    if places and nouns:
+        noun = next((n for n in nouns if n.lower() not in ("small", "full", "local", "remote")), nouns[0])
+        return f"{places[0]} {noun.lower()}"
+    out = " ".join(words[:6]).strip()
+    return out[:1].upper() + out[1:] if out else "A discussion"
+
+
+def _day(iso: str) -> str:
+    try:
+        d = datetime.fromisoformat(iso).date()
+    except ValueError:
+        try:
+            d = date.fromisoformat(iso[:10])
+        except ValueError:
+            return iso
+    return f"{d.day} {d.strftime('%b')}"
+
+
+def spoken_day(iso: str) -> str:
+    """ "14 Dec" """
+    return _day(iso)
+
+
+class ThreadStore:
+    """`directory` None: memory only (tests). Every write is atomic (a temp file, then replace)."""
+
+    def __init__(self, directory: Path | None = None) -> None:
+        self.directory = directory
+        self._lock = threading.Lock()
+        self._cache: dict[str, TopicThread] = {}
+
+    def _path(self, thread_id: str) -> Path | None:
+        if self.directory is None or not re.fullmatch(r"thr_[0-9a-f]{6,32}", thread_id):
+            return None
+        return self.directory / f"{thread_id}.json"
+
+    def save(self, thread: TopicThread) -> TopicThread:
+        thread.updated = datetime.now(UTC).isoformat(timespec="seconds")
+        self._cache[thread.id] = thread
+        path = self._path(thread.id)
+        if path is None:
+            return thread
+        try:
+            with self._lock:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(thread.model_dump_json(indent=1), encoding="utf-8")
+                os.replace(tmp, path)
+        except OSError as exc:  # a thread helps the next meeting; it never stops this one
+            logger.warning("Thread {} not saved: {}", thread.id, exc)
+        return thread
+
+    def get(self, thread_id: str | None) -> TopicThread | None:
+        if not thread_id:
+            return None
+        if thread_id in self._cache:
+            return self._cache[thread_id]
+        path = self._path(thread_id)
+        if path is None or not path.exists():
+            return None
+        try:
+            thread = TopicThread.model_validate(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError) as exc:
+            logger.warning("Thread {} not read: {}", thread_id, exc)
+            return None
+        self._cache[thread.id] = thread
+        return thread
+
+    def all(self) -> list[TopicThread]:
+        """Every thread, newest first."""
+        if self.directory is not None and self.directory.exists():
+            for path in self.directory.glob("thr_*.json"):
+                self.get(path.stem)
+        return sorted(self._cache.values(), key=lambda t: t.updated, reverse=True)
+
+    def by_run(self, run_id: str | None) -> TopicThread | None:
+        if not run_id:
+            return None
+        return next((t for t in self.all() if any(m.run_id == run_id for m in t.meetings)), None)
+
+    def create(self, question: str, team: list[str] | None = None) -> TopicThread:
+        return self.save(TopicThread(title=short_title(question), question=question, team=list(team or [])))

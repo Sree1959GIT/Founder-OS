@@ -1052,3 +1052,41 @@ def topic_words(question: str) -> str:
     if re.match(r"^(?:this|that|it)(?:\s+\w+)?$", text, re.I) or len(text) < 4:
         return ""
     return text if len(text) <= 70 else text[:67].rsplit(" ", 1)[0] + "…"
+
+
+# --- B3 0.9 (14 Dec evening): every agent whose seat shows done is heard, or the Advisor says it is missing ---------
+def missing_line(agent: str) -> str:
+    """ "Leo couldn't finish; I'll come back to him." (the pronoun from the agent's voice: Kokoro's af_/am_)."""
+    from app.voice.cast import first_name, load_cast
+
+    try:
+        voice = load_cast().voice(agent)
+    except Exception:
+        voice = ""
+    them = "him" if voice[1:2] == "m" else "her" if voice[1:2] == "f" else "them"
+    return f"{first_name(agent) or name_of(agent)} couldn't finish; I'll come back to {them}."
+
+
+def done_agents(result: Any, *, without_finding: bool = False) -> list[str]:
+    """The agents of a run whose seat shows done (status done), who report at the table, in seat order
+    (`without_finding`: only those with nothing to present)."""
+    done = [
+        a.type
+        for a in getattr(result, "agents", []) or []
+        if getattr(a, "status", "") == "done" and a.type not in SEATED_NOT_REPORTING
+        and not (without_finding and finding(a))
+    ]  # fmt: skip
+    done = list(dict.fromkeys(done))
+    order = role_cards.seat_order(done)
+    return sorted(done, key=lambda a: order.index(a) if a in order else len(order))
+
+
+def with_missing(lines: list[Line], result: Any) -> list[Line]:
+    """B3 0.9: the agenda with one Advisor line for each agent marked done that has no line of its own in it (before
+    "Anything to add before I sum up?", else at the end)."""
+    speakers = {line.speaker for line in lines}
+    missing = [Line(HOST, missing_line(a), "missing") for a in done_agents(result) if a not in speakers]
+    if not missing or not lines:
+        return lines
+    at = next((i for i, line in enumerate(lines) if line.kind == "phase" and line.text == ANYTHING_TO_ADD), len(lines))
+    return [*lines[:at], *missing, *lines[at:]]

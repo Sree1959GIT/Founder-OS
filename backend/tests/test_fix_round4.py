@@ -58,7 +58,10 @@ async def test_f135_go_on_resumes_the_held_agenda(finance: Any, policy: str) -> 
         await say(session, "I want to speak to the Devil's Advocate")
         await wait_for(lambda: session._agenda_held, 20)
         # The hold is set before the hand-over line goes out; on a slow runner (Windows CI) it lands later.
-        await wait_for(lambda: any("hand over" in t for t in texts(wire)), 20)
+        # B3 0.3: no hand-over line in the boardroom: the agent's own first line
+        await wait_for(
+            lambda: any(w == "devils_advocate" and not t.startswith(("I'll argue", "Hello")) for w, t in says(wire)), 20
+        )
         mark = len(texts(wire))
         await say(session, "Go on with the meeting")  # F163 (fix round 9): a plain "Go on" is for that agent
         await wait_for(lambda: boardroom.CONCUR_ASK in texts(wire)[mark:], 30)
@@ -176,7 +179,7 @@ async def test_f138_when_the_cloud_is_limited_understanding_uses_local_with_the_
     from app.llm.base import LLMUnavailable
     from app.llm.fake import FakeProvider
     from app.llm.model_list import ModelListData, ModelPool, ModelRow
-    from tests.test_spec12_golden import CONFIRM, DUBAI, JOURNEY
+    from tests.test_spec12_golden import DUBAI, JOURNEY
 
     _session, _wire, golden_manager, _voices = golden(finance, "always")
     orchestrator = golden_manager.orchestrator
@@ -192,7 +195,9 @@ async def test_f138_when_the_cloud_is_limited_understanding_uses_local_with_the_
                                   agree_team=True, converse=True)  # fmt: skip
     session = manager.session()
     outcome = await manager.turn(session.id, DUBAI)
-    assert outcome.reply == CONFIRM and LIMITED not in outcome.reply  # understood by Local, never the keywords
+    # understood by Local, never the keywords; B3 0.4: summed up, never "Is that right?"
+    assert outcome.reply == "Sounds like the real question is whether to open an office in Dubai."
+    assert LIMITED not in outcome.reply
     assert len(groq.calls) == 1 and len(local.fake.calls) == 1
     assert local.fake.calls[0]["messages"] == groq.calls[0]["messages"]  # the very same context
     assert router.pool.status(router.pool.rows[0]) == "cooling"

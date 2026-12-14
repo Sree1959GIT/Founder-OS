@@ -63,8 +63,9 @@ async def test_f141b_the_floor_takes_a_stated_decision_as_new_decision(finance: 
         _unmended(manager, {"action": "confirm_intent"})
         outcome = await manager.turn(session.session_id, text)
         assert NOT_WITH_YOU not in outcome.reply, outcome.reply
-        assert outcome.reply.endswith("Is that right?") and decision in outcome.reply, outcome.reply
-        assert manager.session(session.session_id).asked.kind == "intent"
+        # B3 0.4: summed up in one line, the deeper look offered next; never "Is that right?"
+        assert outcome.reply.startswith("Sounds like the real question is") and decision in outcome.reply, outcome.reply
+        assert "Is that right?" not in outcome.reply
     finally:
         await session.close()
 

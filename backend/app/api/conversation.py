@@ -42,6 +42,13 @@ async def turn(body: TurnRequest, manager: ManagerDep) -> TurnOutcome:
     return await manager.turn(body.session_id, body.text)
 
 
+@router.get("/threads")
+async def threads(manager: ManagerDep) -> dict[str, Any]:
+    """B3 A2/A4 (MEETING_SPEC §11.47): every discussion thread, newest first, with its status and one-line status.
+    Home offers the open and kept ones ("Continue a discussion"); Decisions lists them all."""
+    return {"threads": manager.threads_view(), "offer": manager.home_offer()}
+
+
 @router.get("/conversation/{session_id}")
 async def state(session_id: str, manager: ManagerDep) -> dict[str, Any]:
     found = manager.state(session_id)

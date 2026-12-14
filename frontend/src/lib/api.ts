@@ -982,6 +982,23 @@ export interface AgentVoice {
 export const fetchProfile = () => request<ProfileView>("/api/profile");
 export const putProfile = (update: { first_name?: string; say_as?: string }) =>
   send<ProfileView>("/api/profile", "PUT", update);
+/** B3 (MEETING_SPEC §11.47): a discussion thread, one topic over days (data/<ws>/threads/<id>.json). */
+export interface ThreadView {
+  id: string;
+  title: string;
+  question: string;
+  status: "open" | "kept" | "decided" | "dropped";
+  line: string; // "Kept open on 14 Dec: the team leaned towards Travel-led pilot."
+  decision: string;
+  memos: string[];
+  team: string[];
+  open_items: string[];
+  updated: string;
+  meetings: number;
+}
+export const fetchThreads = () =>
+  request<{ threads: ThreadView[]; offer: string }>("/api/threads");
+
 export const fetchOpening = (
   hour: number,
   place: "home" | "boardroom" = "home",

@@ -166,7 +166,7 @@ class TurnState:
 
 # Her open question, in the words the model needs: a bare kind ("deeper") was misread on the real model (12.9).
 ASKED = {
-    "intent": 'She stated the decision and asked "Is that right?" (yes -> offer_deeper_look).',
+    "intent": "She summed up the decision (yes -> offer_deeper_look).",
     "deeper": 'She asked "Want a deeper look?" (yes -> agree_team; no or not now -> chat).',
     "team": "She proposed a team and asked if it is okay (yes -> agree_team; names -> change_team).",
     "restart_team": "She proposed a team for the restarted meeting (yes -> agree_team; names -> change_team).",

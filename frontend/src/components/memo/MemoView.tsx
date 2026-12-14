@@ -5,6 +5,8 @@ import remarkGfm from "remark-gfm";
 
 import { EmptyNote, ErrorNote, LineageChip, Pill } from "@/components/common";
 import { PriorityMatrix } from "@/components/memo/PriorityMatrix";
+import { ThreadList } from "@/components/memo/Threads";
+import { useThreads } from "@/hooks/useThreads";
 import { Button } from "@/components/ui/button";
 import { fetchMemoVersion, fetchMemoVersions, fetchNote, fetchNotes, saveNote, type MemoVersion, type VaultNote, type VaultNoteInfo } from "@/lib/api";
 import { memoWhen, metricValue, prefillAsk, stripFrontmatter, syncTitle, withoutWikilinks } from "@/lib/format";
@@ -44,6 +46,7 @@ export function MemoView({ path: wanted }: { path?: string }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const threads = useThreads(runMemo?.path ?? null); // B3 A4: the discussions, a decided one linking its memo
 
   useEffect(() => {
     fetchNotes("decisions")
@@ -120,7 +123,14 @@ export function MemoView({ path: wanted }: { path?: string }) {
 
   return (
     <main className="grid min-w-0 flex-1 grid-cols-1 gap-4 px-6 py-5 xl:grid-cols-[minmax(380px,460px)_1fr]">
-      <div className="print-hide min-w-0">
+      <div className="print-hide flex min-w-0 flex-col gap-4">
+        <ThreadList
+          threads={threads}
+          onMemo={(p) => {
+            setEditing(false);
+            setPath(p);
+          }}
+        />
         <PriorityMatrix />
       </div>
       <div className="flex min-w-0 flex-col gap-3">

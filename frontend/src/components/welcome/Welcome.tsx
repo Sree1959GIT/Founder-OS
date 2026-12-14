@@ -10,6 +10,8 @@ import {
 } from "@/components/boardroom/faces";
 import { KpiRow } from "@/components/canvas/Canvas";
 import { MicButton } from "@/components/chat/VoiceControls";
+import { ContinueDiscussion } from "@/components/memo/Threads";
+import { useThreads } from "@/hooks/useThreads";
 import { Button } from "@/components/ui/button";
 import { useCatalog } from "@/hooks/useCatalog";
 import type { HealthState } from "@/hooks/useHealth";
@@ -303,6 +305,12 @@ export function Welcome({ health }: { health: HealthState }) {
   const { send, state, decisionRun } = useWorkspace();
   const voice = useVoice();
   const [text, setText] = useState("");
+  const threads = useThreads(voice.kept); // B3 A2: the discussions waiting (refetched when a meeting is kept)
+  const say = (words: string) => {
+    unlockAudio();
+    // B3 A2: the buttons say what the owner would say (aloud with voice on, typed otherwise)
+    if (!voice.sendText(words)) void send(words);
+  };
   const [notNow, setNotNow] = useState(false); // §11.46: "Not now" hides the card for this visit
   const { depth, setDepth } = voice; // MEETING_SPEC §2: the time box of the next meeting
 
@@ -372,6 +380,16 @@ export function Welcome({ health }: { health: HealthState }) {
           )}
           <KeyChip health={health} />
         </div>
+        {voice.kept ? null : (
+          <ContinueDiscussion
+            threads={threads}
+            onContinue={(thread) => say(`Let's continue ${thread.title}`)}
+            onNew={() => {
+              say("Start something new");
+              document.getElementById("welcome-ask")?.focus();
+            }}
+          />
+        )}
 
         <section
           className="rise flex flex-col gap-6"

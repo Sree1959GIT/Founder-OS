@@ -361,6 +361,9 @@ def clean(text: str, *, replying: bool = True, caveat_said: bool = False, model_
     out = "".join(kept).strip()
     out = re.sub(r"[ \t]{2,}", " ", out)
     out = re.sub(r"\s+([.,!?;:])", r"\1", out)
+    out = no_reconfirm(out)
+    # B3 0.5: "Got it." is never said, not even mid-line
+    out = re.sub(r"[ \t]{2,}", " ", _GOT_IT_MID.sub(" ", out)).strip()
     if GOT_IT_LEAD.match(out):
         rest = GOT_IT_LEAD.sub("", out, count=1).strip()
         out = (rest[:1].upper() + rest[1:]) if rest else ("Okay." if replying else "")
@@ -368,6 +371,51 @@ def clean(text: str, *, replying: bool = True, caveat_said: bool = False, model_
         out = ACK_LEAD.sub("", out, count=1).strip()
         out = out[:1].upper() + out[1:] if out else out
     return out
+
+
+# B3 0.4 / C2 (founder rule, every path, cloud and local): no re-confirm. "So you want to open an office in Dubai. Is
+# that right?" and "So the question is whether … Is that right?" become her sum-up ("Sounds like the real question is
+# whether to open an office in Dubai."); the offer that follows is the caller's.
+_RECONFIRM_ASK = re.compile(
+    r"\s*(?:is\s+that\s+(?:right|it|correct|what\s+you\s+mean(?:t)?)|did\s+i\s+get\s+that\s+right|have\s+i\s+got\s+"
+    r"that\s+right|right|correct|am\s+i\s+right)\s*\?\s*$",
+    re.I,
+)
+_RESTATED = re.compile(
+    r"^(?P<lead>(?:okay[,.]?\s+|alright[,.]?\s+)?so\s+(?:you(?:'d|\s+would)?\s+(?:like|want)\s+to|you'?re\s+(?:thinking|"
+    r"looking|planning)\s+(?:of|about|to)|the\s+question\s+is:?(?:\s+whether(?:\s+to)?)?|the\s+decision\s+is:?"
+    r"(?:\s+whether(?:\s+to)?)?))\s+(?P<what>[^?]+?)[.,]?\s*$",
+    re.I,
+)
+_GOT_IT_MID = re.compile(r"(?<=[.!?])\s+got\s+it[.!]?(?=\s|$)", re.I)
+
+
+def reconfirm(text: str) -> bool:
+    """B3 D2: the line restates the owner's words and asks whether that is right."""
+    said = text.strip().replace("\u2019", "'")
+    if not _RECONFIRM_ASK.search(said):
+        return False
+    head = _RECONFIRM_ASK.sub("", said).strip()
+    last = re.split(r"(?<=[.!?])\s+", head)[-1] if head else ""
+    return bool(_RESTATED.match(last)) or bool(re.match(r"^\W*so\b", last, re.I))
+
+
+def no_reconfirm(text: str) -> str:
+    """The line without its re-confirm: the restatement becomes her sum-up, the "Is that right?" goes."""
+    if not reconfirm(text):
+        return text
+    said = text.strip().replace("\u2019", "'")
+    head = _RECONFIRM_ASK.sub("", said).strip()
+    parts = re.split(r"(?<=[.!?])\s+", head)
+    found = _RESTATED.match(parts[-1])
+    if found is not None:
+        what = found["what"].strip().rstrip(".")
+        what = re.sub(r"^(?:whether\s+(?:to\s+)?|to\s+)", "", what, flags=re.I)
+        what = what if re.match(r"^(?:we|i|you|they)\b", what, re.I) else f"whether to {what}"
+        parts[-1] = f"Sounds like the real question is {what}."
+    else:
+        parts = parts[:-1]
+    return " ".join(p for p in parts if p).strip()
 
 
 def line(text: str, *, replying: bool = True) -> str:
@@ -477,9 +525,22 @@ _VERDICT = re.compile(
 )
 
 
+# B3 0.6 (14 Dec evening): a question about the agent itself ("Leo, are you still thinking?", "Can you hear me?") is
+# no yes/no decision question: never "It depends." in front of its answer.
+_ABOUT_THE_AGENT = re.compile(
+    r"\b(?:are|were|is)\s+(?:you|he|she|they)\s+(?:still\s+)?(?:thinking|there|working|done|ready|finished|with\s+us|"
+    r"listening|awake|on\s+it|busy)\b|\bcan\s+you\s+hear\b|\bdid\s+you\s+(?:hear|get|catch)\b|"
+    r"\bstill\s+(?:thinking|working)\b",
+    re.I,
+)
+
+
 def yes_no_question(text: str) -> bool:
-    """B2b item 2: the owner asked a direct yes/no question ("do we have …", "can we …", "is it …")."""
+    """B2b item 2: the owner asked a direct yes/no question ("do we have …", "can we …", "is it …"). B3 0.6: only a
+    decision's question, never one about the agent itself ("are you still thinking?")."""
     said = text.strip().replace("\u2019", "'")
+    if _ABOUT_THE_AGENT.search(said):
+        return False
     lead = re.match(r"^\W*(?:\w+,\s*)?(?:do|does|can|could|should|is|are|have|has)\s+(?:we|i|it|our)\b", said, re.I)
     return (bool(_YES_NO.search(said)) and "?" in said) or bool(lead)
 

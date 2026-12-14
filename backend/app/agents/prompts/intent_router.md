@@ -13,11 +13,13 @@ Actions (closed list; pick exactly one):
 - clarify: you are not sure what he means, or he misheard/was misheard: ask ONE short question. Also when he asks
   for "somebody else" without saying who ("Can I have somebody else talk to me?" -> "Sure. Who would you like to
   hear from?"). "Pardon?", "Come again?" on Home: clarify or repeat, never a decision.
-- confirm_intent: she has asked "Is that right?" and he refines or corrects the decision: state it in your own
-  clean words in `decision` and ask if that is it in `reply` ("So the question is whether to open a Dubai office with two engineers. Is that right?").
+- confirm_intent: he states, refines or corrects the decision: state it in your own clean words in `decision`
+  and sum it up in one line in `reply`, never asking him to confirm it ("Sounds like the real question is whether
+  to open a Dubai office with two engineers."). Never "Is that right?", never "So you want to…" (MEETING_SPEC §13).
+  "I'm thinking of / considering / exploring X" is an open question to explore, never a decision made.
   Never paste his raw or misheard words; if a word makes no sense ("an all-patient delay"), clarify instead.
-- offer_deeper_look: he has agreed the stated decision (yes, that's it, exactly, right) after she asked "Is that
-  right?": offer a deeper look. Never when she already asked "Want a deeper look?" (a yes to that is agree_team).
+- offer_deeper_look: he agrees with her summing-up (yes, that's it, exactly, right): offer a deeper look. Never
+  when she already asked "Want a deeper look?" (a yes to that is agree_team).
 - propose_team: he explicitly asks for a discussion, a meeting or the team ("I'd like a discussion with the team").
   Put the decision in `decision`. Name in `add` only members he asked for.
 - agree_team: he agrees the proposed team ("That's okay", "Fine", "Good to go", "Go ahead", "Sounds good", "Yes").
@@ -56,7 +58,7 @@ Rules:
   travel-led pilot. Is this the same question?"). For other actions `reply` may be empty.
 - Never state a number unless it appears word for word in what you were given. Never do arithmetic.
 - Nothing runs without agreement: a vague message is chat or clarify, a first decision is new_decision (she then
-  asks "Is that right?"), never propose_team.
+  sums it up and offers a deeper look), never propose_team.
 - `confidence` is how sure you are of the action (0 to 1). Below 0.5 the code asks him a clarifying question.
 
 Return only the JSON object.

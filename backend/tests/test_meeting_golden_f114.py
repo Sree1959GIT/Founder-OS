@@ -18,7 +18,7 @@ from app.llm.fake import FakeProvider
 from app.voice import boardroom
 from app.voice.cast import HOST
 from tests.test_m7g2b import finance as finance_fixture
-from tests.test_meeting_golden import golden, meeting, no_loops, said_after, say, says, texts
+from tests.test_meeting_golden import floor_to, golden, meeting, no_loops, said_after, say, says, texts
 from tests.test_voice_round2 import wait_for
 
 finance = finance_fixture
@@ -63,7 +63,7 @@ async def test_g43_the_first_limit_is_announced_once_and_the_meeting_stays_local
         before = len(tried)
         mark = len(texts(wire))
         await say(session, "I want to speak to the Market Scout")
-        await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("market_scout"), 15)
+        await floor_to(wire, mark, "market_scout", 15)
         await say(session, "What about the rival firms?")
         await wait_for(lambda: any(who == "market_scout" for who, _ in says(wire)[mark:][1:]), 20)
         await asyncio.sleep(0.3)
@@ -88,7 +88,7 @@ async def test_g43_once_the_limit_has_cleared_the_team_goes_back_quietly(finance
         manager.limit_clear_s = 0.0  # a minute has passed
         mark = len(texts(wire))
         await say(session, "I want to speak to the Market Scout")
-        await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("market_scout"), 15)
+        await floor_to(wire, mark, "market_scout", 15)
         await say(session, "What about the rival firms?")
         await wait_for(lambda: not manager.orchestrator.router.stay_local, 20)
         await asyncio.sleep(0.5)

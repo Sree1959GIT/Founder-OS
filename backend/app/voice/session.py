@@ -198,8 +198,12 @@ def stock_phrase(
     one-to-one "Thank you." ends it, so a short one at the owner's level is a turn; only quiet audio is dropped."""
     if not STOCK_PHRASE.match(text or ""):
         return False
+    if one_to_one:
+        # B3 0.7 (14 Dec evening): a soft closing "Thank you." is under half the owner's learnt level; in a one-to-one
+        # only near silence is Whisper's habit
+        return level < STOCK_QUIET_RMS
     quiet = level < STOCK_QUIET_RMS or (voice_level is not None and level < 0.5 * voice_level)
-    return quiet if one_to_one else speech_ms < STOCK_MAX_MS or quiet
+    return speech_ms < STOCK_MAX_MS or quiet
 
 
 _PLAIN_ANSWER = re.compile(r"^(yes|yeah|yep|yup|no|nope|nah|stop|cancel|okay|ok|sure|restart)$", re.I)
@@ -605,6 +609,10 @@ class VoiceSession:
                 bool(message.get("fail")),
                 str(message["disagree"]) if isinstance(message.get("disagree"), str) else None,  # B2 Part B: ✋
             )
+        elif kind == "dev_restart":
+            # B3 (browser tests only, fake models): what an app restart forgets (the meeting kept in memory); the
+            # threads and the agents' memory are on disk and stay
+            self.manager.dev_restart()
         elif kind == "dev_team":
             delay = message.get("delay_s")  # B2b item 3 (simulator and tests only, fake models): a slow team
             self.manager.dev_team(float(delay) if isinstance(delay, int | float) else 0.0)
@@ -950,7 +958,8 @@ class VoiceSession:
                 "confidence": heard.confidence,
             }
         )
-        one_to_one = self.manager.session(self.session_id).floor.talking_to is not None
+        state = self.manager.session(self.session_id)
+        one_to_one = state.floor.talking_to is not None or state.situation.place == "one_to_one"
         if stock_phrase(heard.text, speech_ms, rms(samples), self._voice_level, one_to_one=one_to_one):
             # F164 (fix round 9): "Thank you." made out of silence or a breath is never a turn. F160: what she was
             # saying goes on, and listening starts again.
@@ -1496,6 +1505,9 @@ class VoiceSession:
                 )
             elif not outcome.started_run and not (outcome.seated_already and not outcome.opening):
                 await self._talk_opening(outcome.talking_to, turn, outcome.opening)
+        elif outcome.opening and outcome.talking_to and not outcome.started_run and not outcome.joined:
+            # B3 0.3: a seated agent asked for in the boardroom: no hand-over line; the agent opens, in its own voice
+            await self._talk_opening(outcome.talking_to, turn, outcome.opening)
         elif (
             outcome.kind == "backchannel"
             and self.offers.more
@@ -2407,6 +2419,9 @@ class VoiceSession:
         # answers in its own voice from its findings and the record, never the Advisor in its place
         own = solo and not run.solo
         table = [] if own else self._meeting_lines(run, result)
+        if self.config.spec11 and getattr(run, "agree", False) and not run.reuse and not solo:
+            # B3 0.9: whose seat shows done (the simulator checks each is heard, or said to be missing)
+            await self._emit({"type": "team_done", "run_id": run_id, "done": boardroom.done_agents(result)})
         if table:
             await self._emit(
                 {
@@ -2456,6 +2471,13 @@ class VoiceSession:
                 line = gate.no_self_intro(line, cast_name(voice_of))  # B1e item 8: never re-introduced in an answer
             if line and line != said_early:
                 await self._say("answer", line, run_id, turn, speaker=voice_of)
+        if self.config.spec11 and not table and not solo and getattr(run, "agree", False) and not run.reuse:
+            # B3 0.9: a meeting with no findings round (fewer than two reported): every agent whose seat shows done is
+            # heard in the summary's voice, or the Advisor says it is missing
+            for missing in boardroom.done_agents(result, without_finding=True):
+                if missing != voice_of:
+                    line = boardroom.missing_line(missing)
+                    await self._say("answer", line, run_id, turn, speaker=HOST, kind="missing")
         if solo and agent:
             self._moderate(agent)
             if self.config.spec11 and not table:
@@ -2511,7 +2533,7 @@ class VoiceSession:
         )
         if lines and any(x.kind == "challenge" for x in lines):
             self._challenged.add(topic)
-        return lines
+        return boardroom.with_missing(lines, result) if self.config.spec11 else lines
 
     def _charter(self, run: Any, result: Any) -> boardroom.Charter:
         floor = self.manager.session(self.session_id).floor
