@@ -30,7 +30,7 @@ from app.agents.events import AgentEvent, EventBus, EventType
 from app.agents.graph import AgentOrchestrator, RunContext, TeamEdit
 from app.agents.registry import REGISTRY
 from app.agents.runtime import Plan, _instance, provider_label, single_metric
-from app.agents.verifier import extract_figures, split_sentences
+from app.agents.verifier import extract_figures, format_money, split_sentences
 from app.conversation import agree as meet
 from app.conversation import gate, glossary
 from app.conversation.classifier import (
@@ -357,6 +357,13 @@ def _said_already(sentence: str, heard: list[str]) -> bool:
     return bool(figures) and figures <= {v for line in heard for v in boardroom._values(line)}
 
 
+# B2b item 2: "whatever Prioritiser mentioned", "what the Financial Analyst said", and "enough" (money)
+_MENTIONED = re.compile(
+    r"\bwhat(?:ever)?\s+(?:the\s+)?(?P<who>[\w&' ]{3,30}?)\s+(?:just\s+)?(?:mentioned|said|suggested|proposed|"
+    r"brought\s+up|talked\s+about|spoke\s+(?:about|of))\b",
+    re.I,
+)
+_ENOUGH = re.compile(r"\benough\b|\bafford\b|\bfunds?\b|\bpay\s+for\b", re.I)
 _MONEY_ASKED = re.compile(r"\b(?:money|cost|costs|afford|spend|budget|cash|runway|price|expensive|cheap)\b", re.I)
 # §11.40 (F115): "Can I get the Prioritiser for this meeting?", "Add the Prioritiser", "Bring in the Prioritiser",
 # "Bring the Prioritiser in", "I want the Prioritiser in this meeting".
@@ -731,7 +738,10 @@ NOT_DROPPED = "Okay, I'll keep it open."
 LIMIT_CLEAR_S = 60.0  # a per-minute limit has cleared after about a minute
 MEETING_TURN = (
     "This is your turn in the meeting, said aloud to the owner: answer in 1 to 3 short natural sentences. No headings, "
-    "labels, lists, emoji or memo sections. Give a figure only if it comes from the numbers above, and say it plainly."
+    "labels, lists, emoji or memo sections. Give a figure only if it comes from the numbers above, and say it plainly. "
+    "A yes/no question (do we / can we / is it / should we) gets its answer first, in one sentence: yes, no, or only "
+    "if …; then the one or two figures from the record behind it (runway, the option's runway change, the goal "
+    "check); then stop. Never open with a status report."
 )
 
 
@@ -3691,7 +3701,11 @@ class ConversationManager:
         # §11.20: inside a meeting this is a turn of the meeting, never a new run with its own context: the agent reads
         # the meeting record (charter, findings, challenge, options, the last turns of talk).
         meeting = self._record_block(session, agent)
-        found = self.named_option(session, text) if self.spec11 else None
+        # B2b item 2: "… or whatever Prioritiser mentioned" names that agent's last point
+        referent = self.mentioned_point(session, text) if self.spec11 else ""
+        found = None
+        if self.spec11:
+            found = (self.named_option(session, referent) if referent else None) or self.named_option(session, text)
         if found is not None:
             # B1f item 2: the question names an option: its engine figures, to answer the question as asked
             meeting = (
@@ -5282,6 +5296,89 @@ class ConversationManager:
         trade = option.trade_off.strip().rstrip(".") if not extract_figures(option.trade_off) else ""
         trade_off = f" The trade-off: {trade}." if trade else ""
         return f"{option.name}{start} would cost {cost}.{trade_off}"
+
+    # --- B2b item 2: a straight answer to a yes/no question -------------------------------------------------------
+    def mentioned_point(self, session: Session, question: str) -> str:
+        """B2b item 2: "… or whatever Prioritiser mentioned now" -> that agent's last point in the meeting (its last
+        line of talk that is a point, not a greeting). "": the question refers to no agent's words."""
+        found = _MENTIONED.search(question.replace("\u2019", "'"))
+        if found is None:
+            return ""
+        who = self.agent_named(found["who"]) or named_in(found["who"])
+        record = self.meeting_record(session.id) or session.record
+        if who is None or record is None:
+            return ""
+        said = [t.text for t in record.talk if t.speaker == who and _point(t.text)]
+        return _substance(said[-1]) if said else ""
+
+    def straight_answer(self, session_id: str, agent: str, question: str, lead: list[str]) -> list[str]:
+        """B2b item 2 (founder rule, every agent): a direct yes/no or "can we / do we have" question is answered first
+        in one sentence (yes / no / only if …), then the one or two figures behind it from the record, then it stops.
+        Money asked about an option (named, or "whatever <agent> mentioned"): code's verdict from the engine's figures
+        (runway now and after, the goal check, the Monte Carlo chance of running out). Otherwise the agent's own answer,
+        its verdict sentence first (the gate's check, `gate.verdict_first`), cut to three sentences. `lead` as it was
+        for any other question."""
+        if not gate.yes_no_question(question):
+            return lead
+        session = self.session(session_id)
+        if _MONEY_ASKED.search(question) or _ENOUGH.search(question):
+            verdict = self._money_verdict(session, question)
+            if verdict:
+                logger.info("A yes/no money question: {}'s answer is the record's verdict", agent)
+                return verdict
+        sentences = [x.strip() for line in lead for x in re.split(r"(?<=[.!?])\s+", line.strip()) if x.strip()]
+        if not sentences:
+            return lead
+        first = next((x for x in sentences if gate.verdict_first(x)), None)
+        if first is None:
+            logger.info("{}'s answer to a yes/no question has no verdict: 'It depends' leads it", agent)
+            return [" ".join(["It depends.", *sentences[:2]])]
+        rest = [x for x in sentences if x is not first]
+        return [" ".join([first, *rest[:2]])]
+
+    def _money_verdict(self, session: Session, question: str) -> list[str]:
+        """B2b item 2: "do we have enough money for X?" from the engine's figures. Yes when X moves runway by a month or
+        less and no goal moves away; no when runway would fall under six months or most simulated futures run out of
+        cash; else "only if" we accept the shorter runway (or moving away from a goal). Code's words; every figure is
+        the engine's (the options, the cost model, the Monte Carlo check). []: no option or cost model to go on."""
+        decision = self.orchestrator.runs.get(session.floor.meeting or "") or self._open_decision(session)
+        result = decision.result if decision is not None else None
+        frame = getattr(result, "decision_frame", None)
+        if frame is None:
+            return []
+        currency = boardroom._currency(result)
+        referent = self.mentioned_point(session, question)
+        found = (self.named_option(session, referent) if referent else None) or self.named_option(session, question)
+        model = frame.cost_model
+        base = model.case("base") if model is not None else None
+        before = base.base_runway_months if base is not None else None
+        if found is not None and found[0].modelled:
+            option = found[0]
+            name, change = option.name, option.runway_change_months
+            cost = boardroom.option_line(option, currency).split(": ", 1)[-1]
+        elif base is not None and re.search(r"\boffice\b", f"{question} {referent}", re.I):
+            name, change = "the full office", base.runway_change_months
+            cost = f"{format_money(base.one_off, currency)} up front and {format_money(base.monthly, currency)} a month"
+        else:
+            return []
+        away = next((g.goal for g in frame.goals if g.status == "moves_away"), "")
+        risk = getattr(result, "cash_risk", None)
+        chance = ""
+        if risk is not None:
+            chance = f" In {risk.percent:.0f} % of {risk.runs:,} simulated futures, cash runs out within 12 months."
+        if change is None or before is None:
+            return [f"Yes: {name} does not make us run out of cash in the model.{chance}".strip()]
+        after = before + change
+        moved = f"runway goes from {before:.2f} to {after:.2f} months ({change:+.2f})"
+        if after < 6 or (risk is not None and risk.probability >= 0.5):
+            line = f"No: {name} costs {cost}, and {moved}."
+        elif change >= -1.0 and not away:
+            line = f"Yes, we have the money for {name}: {moved}."
+        elif away:
+            line = f"Only if you accept moving away from your goal: {name} costs {cost}, and {moved}."
+        else:
+            line = f"Only if we accept a shorter runway: {name} costs {cost}, and {moved}."
+        return [f"{line}{chance}"]
 
     def own_answer(self, session_id: str, agent: str, question: str) -> str:
         """F128: an agent asked directly whose answer came back as a word or two ("OK.") answers from what it found

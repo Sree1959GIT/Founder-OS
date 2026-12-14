@@ -204,3 +204,87 @@ def test_item1_the_point_is_read_from_the_findings() -> None:
     assert not _said_already(NOBODY, ["My worry is that nobody owns the launch."])  # a short answer inside the point
     assert _NOT_A_POINT.search("To find: market size and growth; main competitors; demand; local costs.")
     assert boardroom._content(RISING) & boardroom._content(answer)
+
+
+# --- item 2: straight answers to a yes/no question -------------------------------------------------------------------
+FOUNDERS_Q = "George, do we have enough money to start Dubai office or whatever Prioritiser mentioned now?"
+STATUS = "As of October 2026, our cash position is steady and the books are closed."
+SARAH = "I'd start with one remote rep; it tests the demand for the least money."
+
+
+def _straight(monkeypatch: Any) -> None:
+    import tests.test_meeting_golden as golden
+
+    findings = {**golden.FINDINGS, "Prioritiser": SARAH}
+    answers = {**golden.ANSWERS, "Financial Analyst": [("enough money", STATUS)]}
+    monkeypatch.setattr(golden, "FINDINGS", findings)
+    monkeypatch.setattr(golden, "ANSWERS", answers)
+
+
+@pytest.mark.asyncio
+async def test_item2_the_founders_question_gets_a_verdict_first_about_what_sarah_mentioned(
+    finance: Any, monkeypatch: Any
+) -> None:
+    """14 Dec: "George, do we have enough money to start Dubai office or whatever Prioritiser mentioned now?" got the
+    October 2026 status. Now George answers first (yes / no / only if …) about Sarah's last point (one remote rep),
+    then the runway figures from the record, then stops."""
+    from app.conversation.gate import verdict_first
+    from tests.test_meeting_golden import says
+    from tests.test_voice_round2 import wait_for
+
+    _straight(monkeypatch)
+    session, wire, _manager, _ = await at_the_table(finance)
+    try:
+        await say(session, wire, "Can I get Sarah?")
+        mark = len(says(wire))
+        await say(session, wire, "Sarah, what should we do first?")
+        await wait_for(lambda: any(s == "prioritiser" and "remote rep" in t for s, t in says(wire)[mark:]), 20)
+        mark = len(says(wire))
+        await say(session, wire, FOUNDERS_Q)
+        await wait_for(lambda: any(s == FA for s, _t in says(wire)[mark:]), 20)
+        george = [t for s, t in says(wire)[mark:] if s == FA]
+        assert george and verdict_first(george[0]), george
+        assert "One remote rep" in george[0] and "runway" in george[0], george
+        assert "October 2026" not in " ".join(george), george
+        assert len(george) == 1 and len(george[0].split(". ")) <= 3, george  # then it stops
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize(
+    ("question", "yes_no"),
+    [(FOUNDERS_Q, True), ("Can we afford a remote rep?", True), ("Victor, is it worth the risk?", True),
+     ("Should we wait until March?", True), ("What is our runway?", False), ("What should be our priority now?", False),
+     ("Victor, what worries you most?", False)],
+)  # fmt: skip
+def test_item2_yes_no_questions_are_known(question: str, yes_no: bool) -> None:
+    from app.conversation.gate import yes_no_question
+
+    assert yes_no_question(question) is yes_no
+
+
+@pytest.mark.parametrize(
+    ("answer", "verdict"),
+    [("Yes, we have the money for One remote rep.", True), ("No: runway falls to 4 months.", True),
+     ("Only if we accept a shorter runway.", True), ("We can, but only just.", True), (STATUS, False),
+     ("The plan leans on demand we have not seen.", False)],
+)  # fmt: skip
+def test_item2_the_gate_checks_a_verdict_comes_first(answer: str, verdict: bool) -> None:
+    from app.conversation.gate import verdict_first
+
+    assert verdict_first(answer) is verdict
+
+
+def test_item2_any_agents_answer_to_a_yes_no_question_leads_with_its_verdict() -> None:
+    """Every agent, not only money: the agent's own verdict sentence goes first and the answer stops after the one or
+    two sentences behind it; with no verdict at all, "It depends." leads it. Any other question is left as it was."""
+    from app.conversation.manager import ConversationManager
+
+    m = ConversationManager.__new__(ConversationManager)
+    m.session = lambda _sid: None  # type: ignore[method-assign,assignment,return-value]
+    lead = ["The plan leans on demand we have not seen. No, I would not do it yet. A partner could test it. More."]
+    out = ConversationManager.straight_answer(m, "s", DA, "Victor, should we do it now?", lead)
+    assert out == ["No, I would not do it yet. The plan leans on demand we have not seen. A partner could test it."]
+    out = ConversationManager.straight_answer(m, "s", DA, "Victor, is it worth it?", ["The plan leans on demand."])
+    assert out == ["It depends. The plan leans on demand."]
+    assert ConversationManager.straight_answer(m, "s", DA, "Victor, what worries you?", lead) == lead

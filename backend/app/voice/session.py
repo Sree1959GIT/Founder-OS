@@ -2431,6 +2431,9 @@ class VoiceSession:
             # F128: an agent asked directly never answers just "OK.": it answers from its findings and brain, or
             # says what it would need.
             lead = [self.manager.own_answer(self.session_id, agent, run.message)]
+        if solo and not table and lead:
+            # B2b item 2: a yes/no question gets its verdict first, then the figures behind it, then it stops
+            lead = self.manager.straight_answer(self.session_id, agent, str(run.message or ""), lead)
         if solo and not table and lead and turn is not None:
             # F178: never silence; B1c item 4: "covered earlier" only for the same question asked again
             lead[0] = self.manager.session(self.session_id).floor.asked_again(lead[0], str(run.message or ""))
