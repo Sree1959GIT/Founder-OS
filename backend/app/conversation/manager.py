@@ -565,6 +565,19 @@ def _finding(text: str) -> str:
     return words.split(": ", 1)[-1].strip()
 
 
+_COMMON_LEAD = frozenset(
+    ("one", "two", "three", "four", "a", "an", "the", "full", "small", "smaller", "partner", "remote", "local",
+     "travel", "travel-led", "pilot", "hire", "hiring", "wait", "delay", "no", "do", "keep", "stay", "open", "start")
+)  # fmt: skip
+
+
+def _in_a_sentence(name: str) -> str:
+    """An option's name inside a sentence: "One remote rep" -> "one remote rep"; a proper name ("Dubai office") as
+    it is."""
+    first = name.split(" ", 1)[0]
+    return f"{name[:1].lower()}{name[1:]}" if first.lower() in _COMMON_LEAD and not first.isupper() else name
+
+
 def _past_finding(text: str, question: str) -> str:
     """B2b item 5: a brain entry said the way every spoken finding is: tables as prose, People & Ops' labelled fields
     ("Owner: You Trade-off: … First steps: 1. …") as natural sentences (`field_sentences`), through the output gate and
@@ -5386,8 +5399,12 @@ class ConversationManager:
         before = base.base_runway_months if base is not None else None
         if found is not None and found[0].modelled:
             option = found[0]
-            name, change = option.name, option.runway_change_months
+            when = _WHEN.search(question)  # B1f item 2: "in January, 2027?" is answered as asked
+            name = _in_a_sentence(option.name)  # "the money for one remote rep", never "for One remote rep"
+            name = f"{name} from {when.group(0).replace(',', '')}" if when else name
+            change = option.runway_change_months
             cost = boardroom.option_line(option, currency).split(": ", 1)[-1]
+            cost = re.split(r",\s*runway\b", cost, maxsplit=1)[0]  # the runway is said once, from → to, below
         elif base is not None and re.search(r"\boffice\b", f"{question} {referent}", re.I):
             name, change = "the full office", base.runway_change_months
             cost = f"{format_money(base.one_off, currency)} up front and {format_money(base.monthly, currency)} a month"

@@ -244,9 +244,30 @@ async def test_item2_the_founders_question_gets_a_verdict_first_about_what_sarah
         await wait_for(lambda: any(s == FA for s, _t in says(wire)[mark:]), 20)
         george = [t for s, t in says(wire)[mark:] if s == FA]
         assert george and verdict_first(george[0]), george
-        assert "One remote rep" in george[0] and "runway" in george[0], george
+        assert "one remote rep" in george[0].lower() and "runway" in george[0], george
         assert "October 2026" not in " ".join(george), george
         assert len(george) == 1 and len(george[0].split(". ")) <= 3, george  # then it stops
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_item2_a_named_option_with_a_date_keeps_the_date_and_says_the_runway_once(finance: Any) -> None:
+    """B1f item 2 kept: "… a remote rep in Dubai in January, 2027?" is answered as asked ("One remote rep from January
+    2027"), and the verdict says the runway once (from → to), not also the option's "runway down 0.8 months"."""
+    from app.conversation.gate import verdict_first
+    from tests.test_meeting_golden import says
+    from tests.test_voice_round2 import wait_for
+
+    session, wire, _manager, _ = await at_the_table(finance)
+    try:
+        mark = len(says(wire))
+        await say(session, wire, "George, do we have the money to appoint a remote rep in Dubai in January, 2027?")
+        await wait_for(lambda: any(s == FA for s, _t in says(wire)[mark:]), 20)
+        george = [t for s, t in says(wire)[mark:] if s == FA]
+        assert george and verdict_first(george[0]), george
+        assert "the money for one remote rep from january 2027" in george[0].lower(), george
+        assert george[0].count("runway") == 1, george
     finally:
         await session.close()
 
