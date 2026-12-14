@@ -5,6 +5,36 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
+## B2b-fix: the money verdict and the founder's Windows test (14 Dec 15:01-15:15 IST, cloud Groq, on 5479f5f), same branch and PR #27
+**Status: causes written (below); fixes in progress.** Fake providers only, no real key, `.env` not read.
+
+### B2b-fix: causes (read from the code against the founder's log; written before any fix)
+1. **Money verdict** (`manager._money_verdict`):
+   - It said "No" whenever `result.cash_risk.probability >= 0.5`. `cash_risk` is the Monte Carlo of the business as it is (no change), so with the founder's 81 % every option got "No", the $3,000/month pilot included.
+   - It took "moves away from a goal" from `frame.goals`, which is the full office's goal check, and applied it to whichever option was asked, so no option could get "Yes".
+2. **"I'm thinking of starting Dubai office." got "So you'd like to start an office in Dubai. Is that right?"**
+   - On Home with a model, `_turn` calls the understanding step (`_route`) before the Home counsel.
+   - Groq read the turn as `confirm_intent`, and `_confirm_intent` spoke the model's own question because it ended in "?". No echo or re-confirm check runs on that path.
+   - The rule path (`classifier.thinking_of` → counsel) never ran. That path also ended in a re-confirm of its own: the counsel's `confirm_line()` ("Sounds like the real question is … Is that it?").
+   - `_THINKING` did not cover "wondering about", "exploring" or "not sure whether".
+3. **A raised hand lost to "continue".**
+   - The turn step's `continue` rule (`_continue_target`/`_continue_agent`) gives the floor back to `talking_to` (George) or the named agent without looking at `floor.hands`: "Continue: financial_analyst goes on".
+   - "Keep hashing out things." was a follow-up to George, the agent the hand answered (`point_topic`), so the hand stayed up but no quiet pause came. It came down unsaid at `HAND_WAIT_S`.
+   - No rule knew the owner pointing at a hand ("X had a point", "X raised his hand", "let X speak"), so that turn went to the model and got nothing.
+4. **Victor's point was "Mitigation: pre-negotiate contractor agreements…".**
+   - `boardroom.statements` splits a risk card into its labelled pieces ("Risk: …", "Likelihood: medium.", "Impact: high.", "Mitigation: …").
+   - `spoken.field_sentences` only turns People & Ops labels (Owner, Trade-off, Key person, First steps) into prose, so `_point_of` could take a labelled field as the point.
+   - Nothing checked that a mitigation answers the topic.
+5. **Bringing People & Ops in failed four times.**
+   - "People & Scout" / "people and scout" names two agents. `agent_named` returned None, so even "Meera, can you get People & Scout in the boardroom?", which `add_words` parses, was no add request. The turn fell to `held`, and Victor, who held the floor, answered it.
+   - `_ADD_INTO`/`_ADD_MEMBER` had no "inside", no "to be part of this discussion", and no "I want Meera to get X in …" (the Advisor named mid-sentence). Those turns went to the model, which answered "a new question" or with a focus line.
+   - In the turn step, `cost_wait` comes before `add`, so an add request while the spend check-in waited got the check-in again.
+6. **"LLM groq failed, falling back to groq: the owner chose to finish this meeting on the local model".**
+   - The call was an agent's boardroom call already waiting at the cost gate when the check-in was asked. Its router chain was worked out before the switch, so it was [groq, groq, local].
+   - `_cost_answered` sets the gate's event before `_go_local` sets `router.stay_local`. The waiting call woke, and the gate raised `LLMUnavailable`.
+   - The router took that as a Groq failure: it logged the fallback, recorded a Groq error and moved on to the next cloud entry (through the gate again) before it reached local.
+   - No request reached Groq's servers, because the gate runs before `provider.complete`. But the call still walked the cloud chain and Groq was recorded as failing. Once local is chosen, a waiting call must go straight to the local model.
+
 ## B2b: founder's B2 test findings (14 Dec, cloud Groq) (branch `claude/friendly-lamport-x5zez3`, from main de62cdd)
 **Session start 04:10 UTC 14 Dec. Status: items 1-5 done with tests that fail on main; PR [Sree1959GIT/Founder-OS#27](https://github.com/Sree1959GIT/Founder-OS/pull/27) open; **CI 5/5 green on 12c99b0**. Next: the founder's Windows checklist (below).** PR #26 (B2) is merged. Fake providers only, no real key, `.env` not read.
 
