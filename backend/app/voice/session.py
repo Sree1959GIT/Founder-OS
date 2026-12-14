@@ -608,6 +608,13 @@ class VoiceSession:
         elif kind == "dev_team":
             delay = message.get("delay_s")  # B2b item 3 (simulator and tests only, fake models): a slow team
             self.manager.dev_team(float(delay) if isinstance(delay, int | float) else 0.0)
+        elif kind == "dev_hand_pause":
+            # B2b-fix item 3 (browser tests only, fake models): no pause long enough to give a raised hand, so only the
+            # owner's words ("Yes, let's continue.") can give it the floor
+            seconds = message.get("seconds")
+            fake = getattr(self.manager.orchestrator.router.local, "name", "") == "fake"
+            if fake and isinstance(seconds, int | float):
+                self.hand_pause_s = max(0.0, min(float(seconds), 600.0))
         elif kind == "dev_fail_turn":
             self.manager.dev_fail_turn()  # fix round 3 (simulator only, fake models): the next owner turn fails inside
         elif kind == "dev_usage_limit":
@@ -1462,7 +1469,10 @@ class VoiceSession:
                 )
         elif outcome.reply and outcome.point_by:
             # B2 Part B: "Go ahead, Victor.": the raised hand's point, in that agent's own voice
-            await self._say("conversation", outcome.reply, None, turn, keep=True, first=True, speaker=outcome.point_by)
+            if outcome.give_line:  # B2b-fix item 3: "Yes, let's continue." with a hand up: she gives it the floor first
+                await self._say("conversation", outcome.give_line, None, turn, keep=True, first=True)
+            first = not outcome.give_line  # after her line, never in front of it
+            await self._say("conversation", outcome.reply, None, turn, keep=True, first=first, speaker=outcome.point_by)
         elif outcome.reply and outcome.spoken:
             # M7g-2b (F50): the closing summary. Its figures are code's, from the decision frame, said the spoken way.
             await self._say("answer", outcome.reply, None, turn, keep=True, first=True, spoken=outcome.spoken)
@@ -1559,7 +1569,7 @@ class VoiceSession:
                 quiet_since = None
             elif quiet_since is None:
                 quiet_since = now
-            elif now - quiet_since >= HAND_PAUSE_S:
+            elif now - quiet_since >= getattr(self, "hand_pause_s", HAND_PAUSE_S):
                 given = self.manager.give_point(self.session_id, agent)
                 if given is None:
                     break
@@ -1569,7 +1579,7 @@ class VoiceSession:
                 return
             await asyncio.sleep(0.05)
         if agent in floor.hands:
-            floor.give_hand(agent)  # never given in time: it comes down unsaid
+            floor.hand_down_unsaid(agent)  # never given in time: it comes down unsaid (its point kept, B2b-fix 3)
             await self._emit_hands()
 
     async def _hands_after_turn(self, outcome: Any) -> None:

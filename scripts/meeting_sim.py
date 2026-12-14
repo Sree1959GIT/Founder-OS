@@ -207,6 +207,7 @@ LOCAL_TURN = re.compile(r"\blocal\s+(?:model|mode)\b|\b(?:switch|change|move|go)
 KEEP_WITH_TASK = "I want to deliberate bit more. I want regulatory and tax to counter Devil's Advocate's inputs."
 LICENCES = "What are the specific licenses that we need to apply for?"
 LOCAL_ASK = "Continue. You can change over to the local model."
+DA_POINT = "A partner could test the demand there first, for a fraction of the office's cost."  # B2b-fix item 3
 HOME_TURNS = [
     "So we are discussing about opening an office in Dubai. What are your inputs on that?",
     "Now I want Devil's Advocate to give me an input on that.",
@@ -244,8 +245,8 @@ def intent(first: str) -> list[Step]:
     return [
         Step(first, "advisor", until="?"),
         Step("Our clients there keep asking for local support", "advisor", until="?"),
-        Step("We'd want it running before March", "advisor", until="Is that it?"),
-        Step("Yes, that's it", "advisor", until=DEEPER),
+        # B2b-fix item 2 (founder rule, 14 Dec): no "Is that it?": she sums it up and offers the deeper look
+        Step("We'd want it running before March", "advisor", until=DEEPER),
     ]
 
 
@@ -740,7 +741,39 @@ SCRIPTS: dict[str, list[Step]] = {
             until="Is that right?",
             timeout=30,
         ),
-        Step("We are planning to open a branch in Riyadh.", "advisor", until="Is that right?", timeout=30),
+        # B2b-fix item 2: an open decision ("planning to") is deliberated, never re-confirmed
+        Step("We are planning to open a branch in Riyadh.", "advisor", until="?", timeout=30),
+    ],
+    # B2b-fix (founder Windows test 14 Dec 15:01-15:15 IST, cloud Groq, on 5479f5f): the founder's lines, in order. An
+    # open decision on Home (no re-confirm), a raised hand that waits while the owner says "continue", the owner
+    # pointing at it, the money verdict on Sarah's option, the four ways of bringing People & Ops in (one while the
+    # spend check-in waits), and the switch to local with a call waiting at the gate.
+    "b2b_fix_afternoon": [
+        Step("I'm thinking of starting Dubai office.", "advisor", until="?"),
+        Step("Our clients there keep asking for local support", "advisor", until="?"),
+        Step("We'd want it running before March", "advisor", until=DEEPER),
+        Step("Yes", "advisor", until=PROPOSAL),
+        Step("That's okay.", "advisor", until=CONCUR, timeout=900),
+        Step("I want to get Prioritiser into the boardroom.", "prioritiser", until="has joined."),
+        Step("Sarah, what should we do first?", "prioritiser"),
+        Step(
+            "George, do you have enough money with us to whatever Sarah said?",
+            "financial_analyst",
+            before={"type": "dev_agent", "agent": "devils_advocate", "disagree": DA_POINT},
+        ),
+        Step("Keep hashing out things.", until=DA_POINT),
+        Step("Yes, let's continue."),
+        Step("I think Devil's Advocate had a point. He had raised his hands."),
+        Step("Can we get people and scout inside the boardroom?", "advisor", until="has joined."),
+        Step("Meera, can you get People & Scout in the boardroom?", "advisor"),
+        Step(
+            "I wanted the People & Scout to be part of this discussion.",
+            "advisor",
+            before={"type": "dev_cost_check"},
+        ),
+        Step("Now I want Meera to get People & Scout in the boardroom.", "advisor"),
+        Step("Change to the local model.", "advisor", until="local"),
+        Step("Let's close this meeting.", "advisor", until=CLOSE_ASK, timeout=300),
     ],
 }
 # Scripts that need their own fake backend (started for them, with these settings on top).
@@ -766,6 +799,7 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
             "b1e_room",
             "b1f_room",
             "b2b_room",
+            "b2b_fix_afternoon",
         )
     },
     "f141_home_decision": {

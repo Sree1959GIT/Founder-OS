@@ -61,6 +61,7 @@ from app.conversation.situation import THREAD_FIELDS, Situation, Waiting
 from app.conversation.speech import Speech, numbers
 from app.conversation.topic import is_decision_question
 from app.conversation.turn_step import (
+    GO_AHEAD,
     Rule,
     TurnStep,
     complaint_rest,
@@ -72,14 +73,14 @@ from app.conversation.turn_step import (
     without_separate,
 )
 from app.knowledge.layers import AdvisorBrain
-from app.llm.base import LLMError, LLMProvider, LLMUnavailable, Message, Usage
+from app.llm.base import LLMError, LLMProvider, LLMUnavailable, LocalChosen, Message, Usage
 from app.llm.model_list import OWNER_TURN
 from app.llm.router import fallback_reason
 from app.llm.spend import symbol
 from app.voice import boardroom
 from app.voice.cast import called, first_name, first_names
 from app.voice.domain import count_reading
-from app.voice.spoken import summarise
+from app.voice.spoken import MITIGATION_LEAD, summarise
 
 MAX_SESSIONS = 100
 ASSUMPTION_QUESTION = 'While the team works on "{request}": which assumption would change your mind if it were wrong?'
@@ -363,6 +364,10 @@ _MENTIONED = re.compile(
     r"brought\s+up|talked\s+about|spoke\s+(?:about|of))\b",
     re.I,
 )
+# B2b-fix item 1: "Keep runway above 12 months" -> 12 (the goal's own figure, as the goal check reads it)
+_RUNWAY_TARGET = re.compile(
+    r"runway\b.*?\b(?:past|above|over|beyond|to|at least|more than)\s+(\d+(?:\.\d+)?)\s*months", re.I
+)
 _ENOUGH = re.compile(r"\benough\b|\bafford\b|\bfunds?\b|\bpay\s+for\b", re.I)
 _MONEY_ASKED = re.compile(r"\b(?:money|cost|costs|afford|spend|budget|cash|runway|price|expensive|cheap)\b", re.I)
 # §11.40 (F115): "Can I get the Prioritiser for this meeting?", "Add the Prioritiser", "Bring in the Prioritiser",
@@ -372,7 +377,7 @@ _ADD_MEMBER = re.compile(
     _R_LEAD + r"(?:(?:can|could|may)\s+(?:i|we|you)\s+(?:please\s+)?(?:get|have|bring\s+in|add|invite|call\s+in)|"
     r"(?:please\s+)?(?:add|bring\s+in|invite|call\s+in|get\s+in)|i(?:'d| would)?\s+(?:just\s+|really\s+)?"
     r"(?:want|like|need)|let'?s\s+(?:get|have|add|bring\s+in))\s+(?:the\s+|our\s+|an?\s+)?(?P<who>.+?)"
-    r"(?:\s+(?:in|into|to|for|at|on|join(?:ing)?)(?:\s+(?:this|the|our))?\s+"
+    r"(?:\s+(?:in|into|inside|to|for|at|on|join(?:ing)?)(?:\s+(?:this|the|our))?\s+"
     + _PLACE
     + r"|\s+(?:to\s+)?join(?:\s+us)?)"
     r"[\s.!?]*$",
@@ -384,7 +389,18 @@ _ADD_INTO = re.compile(
     _R_LEAD + r"(?:(?:can|could|may)\s+(?:i|we|you)\s+(?:please\s+)?|"
     r"i(?:'d| would)?\s+(?:just\s+|really\s+)?(?:want|like|need)\s+to\s+|(?:please\s+)?|let'?s\s+)"
     r"(?:get|bring|call|have|add|invite)\s+(?:the\s+|our\s+|an?\s+)?(?P<who>[^.!?,]+?)"
-    r"\s+(?:in(?:to)?|in\s+to|to|at|for)\s+(?:this\s+|the\s+|our\s+)?" + _PLACE + r"[\s.!?]*$",
+    r"\s+(?:in(?:to)?|in\s+to|inside|to|at|for)\s+(?:this\s+|the\s+|our\s+)?" + _PLACE + r"[\s.!?]*$",
+    re.I,
+)
+# B2b-fix item 5 (14 Dec): "I wanted the People & Scout to be part of this discussion.", "Can we have Priya join this
+# meeting?": X to be part of / join / sit in on the discussion
+_ADD_PART = re.compile(
+    _R_LEAD
+    + r"(?:(?:can|could|may)\s+(?:i|we|you)\s+(?:please\s+)?(?:have|get)\s+|i(?:'d| would)?\s+(?:just\s+|really\s+)?"
+    r"(?:want(?:ed)?|like|need(?:ed)?)\s+)(?:the\s+|our\s+|an?\s+)?(?P<who>[^.!?,]+?)\s+(?:to\s+)?"
+    r"(?:be\s+(?:a\s+)?part\s+of|join|be\s+in(?:cluded\s+in)?|sit\s+in\s+on)\s+(?:this\s+|the\s+|our\s+)?"
+    + _PLACE
+    + r"[\s.!?]*$",
     re.I,
 )
 _ADD_BARE = re.compile(
@@ -479,10 +495,20 @@ def _vocative_off(text: str) -> str:
     return re.sub(rf"\s*,\s*{names}\s*(?=[.!?]*$)", "", t, flags=re.I)
 
 
+def _advisor_asked(text: str) -> str:
+    """B2b-fix item 5: the Advisor named inside the request ("I want Meera to get …", "Can you ask Meera to bring …")
+    is who is asked, not part of who is added: "I want to get …"."""
+    names = [w for w, a in heard_first_names().items() if a == "advisor"] + ["advisor", "adviser", "the advisor"]
+    who = "(?:" + "|".join(sorted(map(re.escape, names), key=len, reverse=True)) + ")"
+    lead = r"(?:i\s+want|i'?d\s+like|i\s+would\s+like|(?:can|could)\s+(?:you|we)\s+ask|please\s+ask|let)"
+    return re.sub(rf"\b{lead}\s+{who}\s+(?:to\s+)?", "I want to ", text, count=1, flags=re.I)
+
+
 def add_words(text: str) -> str | None:
     """§11.40: the member an add request names ("the Prioritiser for this meeting" -> "Prioritiser"), or None."""
     t = _vocative_off(text.strip().replace("\u2019", "'"))
-    into = _ADD_INTO.match(t)
+    t = _advisor_asked(t)  # B2b-fix item 5: "Now I want Meera to get X in the boardroom." -> "Now I want to get X …"
+    into = _ADD_INTO.match(t) or _ADD_PART.match(t)
     if into is not None:
         return into["who"].strip(" ,")
     match = _ADD_MEMBER.match(t)
@@ -706,6 +732,21 @@ CONTINUE_WORDS = re.compile(
     r"\b(?:continue|go on|carry on|keep going|finish(?: (?:your|the) (?:point|answer|thought))?)\b", re.I
 )
 CONTINUE_ASK = "Please go on with what you were saying."
+# B2b-fix item 3 (14 Dec): while a hand waits, these give it the floor ("Keep hashing out things.", "Yes, let's
+# continue."); and the owner pointing at the hand: "Devil's Advocate had a point. He had raised his hands."
+HAND_CONTINUE = re.compile(
+    r"\b(?:continue|go\s+on|carry\s+on|keep\s+going|keep\s+(?:hashing|thrashing|talking|discussing|at\s+it)|"
+    r"hash\w*\s+(?:it|this|things)\s+out|move\s+on)\b",
+    re.I,
+)
+HAND_POINTED = re.compile(
+    r"\b(?:had|has|have|got)\s+a\s+point\b|\braised\s+(?:his|her|their|a|the|its)\s+hands?\b|"
+    r"\bhands?\s+(?:is\s+|was\s+|are\s+|were\s+)?(?:up|raised)\b|"
+    r"\blet\s+(?:the\s+)?[\w'& ]{3,30}?\s+(?:speak|talk|say\s+(?:it|that|something)|"
+    r"make\s+(?:his|her|their|the)\s+point)\b|"
+    r"\bwant(?:s|ed)?\s+to\s+say\s+something\b",
+    re.I,
+)
 # B1c item 3: a bare request to speak to an agent ("I want to speak to Prioritiser.", "Can I talk to the Prioritiser?")
 BARE_TALK = re.compile(
     r"^\W*(?:(?:i'?m\s+sorry|sorry|ok(?:ay)?|so|now|and|right|please)[,.!\s]+)*(?:i\s+(?:just\s+)?(?:want|would\s+like|'d\s+"
@@ -892,6 +933,9 @@ class TurnOutcome(BaseModel):
         description='This turn answered an offer on screen: {"what": "amendment" | "queue", "id": ..., "accept": ...}',
     )
     go_to: str | None = Field(default=None, description='M7g-2a: "boardroom" once a discussion is agreed')
+    give_line: str = Field(
+        default="", description='B2b-fix item 3: the Advisor\'s "Victor has a point. Victor?" said before the point'
+    )
     talking_to: str | None = Field(
         default=None, description='M7g-2a: the agent the founder asked for alone ("advisor": back to the Advisor)'
     )
@@ -1904,13 +1948,17 @@ class ConversationManager:
             return await self._complaint_rule(session, text, spoken, bare=UNDERSTOOD)
         if name == "later":
             return self._later_rule(session)
+        if name == "add" and "|" in agent:
+            first, second = agent.split("|", 1)
+            return self.add_either(session, (first, second))
         if name == "add":
+            session.asked = None if session.asked is not None and session.asked.kind == "add_which" else session.asked
             return self.add_anywhere(session, agent)
         if name == "rerun":
             # the meeting's own re-run of one member (its findings again), else that agent answers again
             return self._rerun(session, text) or self._rerun_agent(session, agent)
         if name == "hand":
-            return self._hand_turn(session, agent)
+            return self._hand_turn(session, agent, chair=GO_AHEAD.search(text) is None)
         if name == "talk_to":
             return self._respond(session, text) or self._talk_to(session, text, agent)
         if name == "continue":
@@ -2172,6 +2220,12 @@ class ConversationManager:
         return await self._turn(session, text, spoken, routed=True)
 
     async def _turn(self, session: Session, text: str, spoken: bool, *, routed: bool = False) -> TurnOutcome:
+        if self.router is not None and not routed and self._open_decision_at_home(session, text):
+            # B2b-fix item 2 (14 Dec): "I'm thinking of starting Dubai office." is an open decision: she deliberates
+            # it (one question at a time), never "So you'd like to … Is that right?" from the understanding step
+            counselled = await self._counsel(session, text, "decision")
+            if counselled is not None:
+                return counselled
         if self.router is not None and not routed:
             understood = await self._route(session, text, spoken)
             if understood is not None:
@@ -3008,6 +3062,59 @@ class ConversationManager:
         if agent is None or agent == "advisor":
             return None
         return agent, ref, comment
+
+    def add_pair(self, text: str) -> tuple[str, str] | None:
+        """B2b-fix item 5: an add request whose name is two agents at once, as heard ("People & Scout", "people and
+        scout": People & Ops or Market Scout). The two agents, or None."""
+        who = add_words(text)
+        if not who or self.agent_named(who) is not None:
+            return None
+        parts = [w for w in re.split(r"\s*(?:&|\band\b|\bor\b|/)\s*", who.lower()) if w.strip()]
+        if len(parts) != 2:
+            return None
+        found: list[str] = []
+        for part in parts:
+            word = re.sub(r"^(?:the|our)\s+", "", part.strip())
+            hits = [
+                a for a, names in AGENT_ALIASES.items() if any(re.search(rf"\b{re.escape(word)}\b", n) for n in names)
+            ]
+            hits = [a for a in dict.fromkeys(hits) if a in REGISTRY and REGISTRY[a].spawnable and a != "advisor"]
+            if len(hits) != 1:
+                return None
+            found.append(hits[0])
+        return (found[0], found[1]) if found[0] != found[1] else None
+
+    def add_either(self, session: Session, pair: tuple[str, str]) -> TurnOutcome | None:
+        """B2b-fix item 5: "Can we get people and scout inside the boardroom?": one of them already at the table brings
+        the other ("Market Scout is here; bringing in People & Ops."), then the B2 hand-in; neither seated, one short
+        question ("People & Ops or Market Scout?")."""
+        floor = session.floor
+        seats = set(floor.seats() or []) | ({floor.talking_to} if floor.talking_to else set())
+        here = [a for a in pair if a in seats]
+        rules = Classified(kind="answerable_now", by="rules")
+        if len(here) == 1:
+            other = next(a for a in pair if a not in seats)
+            added = self.add_anywhere(session, other)
+            line = f"{meet.name_of(here[0])} is here; bringing in {meet.name_of(other)}."
+            if added is None:
+                return None
+            return added.model_copy(update={"reply": line})
+        if len(here) == 2:
+            return self._reply(
+                session, rules, f"{meet.name_of(pair[0])} and {meet.name_of(pair[1])} are both here.", session.run_id
+            )
+        session.asked = Asked(kind="add_which", text="|".join(pair))
+        return self._reply(session, rules, f"{meet.name_of(pair[0])} or {meet.name_of(pair[1])}?", session.run_id)
+
+    def add_which(self, session: Session, text: str) -> str | None:
+        """B2b-fix item 5: the answer to "People & Ops or Market Scout?": the one named, or None."""
+        asked = session.asked
+        if asked is None or asked.kind != "add_which":
+            return None
+        pair = (asked.text or "").split("|")
+        said = re.sub(r"\b(?:the|please|just|one|i mean|yes|ok(?:ay)?)\b", " ", text, flags=re.I).strip(" ,.!?")
+        named = self.agent_named(said) or next((a for a in named_agents(text) if a in pair), None)
+        return named if named in pair else None
 
     def add_request(self, text: str) -> str | None:
         """§11.40 (F115): the member an add request names ("Can I get the Prioritiser for this meeting?"), or None."""
@@ -4162,6 +4269,11 @@ class ConversationManager:
             negated = bool(words & boardroom._NEGATED) != bool(about & boardroom._NEGATED)
             contradicts = len(shared) >= 3 and negated
             risk = bool(_POINT_RISK.search(sentence)) and (len(shared) >= 2 or len(words & asked) >= 2)
+            if sentence.startswith(MITIGATION_LEAD):
+                # B2b-fix item 4: a mitigation is a point only when it answers the topic (its own words, not the lead's)
+                own = words - boardroom._content(MITIGATION_LEAD)
+                corrects = contradicts = False
+                risk = len(own & about) >= 2 or len(own & asked) >= 2
             if corrects or contradicts or risk:
                 self._hand_points.setdefault(session.id, set()).add(sentence)  # never the same point twice
                 why = "corrects a figure" if corrects else "contradicts" if contradicts else "a related risk"
@@ -4196,13 +4308,53 @@ class ConversationManager:
         floor.talk_to(agent)
         return agent, point
 
-    def _hand_turn(self, session: Session, agent: str) -> TurnOutcome:
-        """B2 Part B: "Go ahead, Victor.": the raised hand's point, said by that agent (it then holds the floor)."""
+    def _hand_turn(self, session: Session, agent: str, chair: bool = False) -> TurnOutcome:
+        """B2 Part B: "Go ahead, Victor.": the raised hand's point, said by that agent (it then holds the floor).
+        B2b-fix item 3 (`chair`): "Yes, let's continue." while the hand waits, or "Devil's Advocate had a point": the
+        Advisor gives it the floor ("Victor has a point. Victor?") and it says its point; a hand that came down unsaid
+        is given too. The agent that was answering never goes on while a hand waits."""
         rules = Classified(kind="answerable_now", by="rules")
+        floor = session.floor
         given = self.give_point(session.id, agent)
+        if given is None and agent in floor.unsaid:
+            given = agent, floor.unsaid.pop(agent)
+            floor.talk_to(agent)
         if given is None:
             return self._reply(session, rules, "", session.run_id)
-        return self._reply(session, rules, given[1], session.run_id).model_copy(update={"point_by": given[0]})
+        session.asked = None
+        logger.info("Raised hand: {} is given the floor", agent)
+        outcome = self._reply(session, rules, given[1], session.run_id).model_copy(update={"point_by": given[0]})
+        return outcome.model_copy(update={"give_line": self.give_line(agent)}) if chair else outcome
+
+    def pointed_hand(self, session: Session, text: str) -> str | None:
+        """B2b-fix item 3 (14 Dec): the raised hand this turn gives the floor to. While a hand waits, "continue / go on
+        / carry on / let's continue / keep going / keep hashing it out" is for that hand, never the agent that was
+        answering; "Devil's Advocate had a point", "Victor raised his hand", "let Victor speak" is for that agent's
+        hand (or its point that came down unsaid). None: not such a turn."""
+        floor = session.floor
+        if not floor.in_meeting or len(text.split()) > 20:
+            return None
+        said = text.strip().replace("\u2019", "'")
+        waiting = [a for a in floor.hands if a in floor.points]
+        named = self._hand_named(said)
+        if HAND_POINTED.search(said):
+            if named is not None:
+                return named if named in waiting or named in floor.unsaid else None
+            known = waiting or list(floor.unsaid)
+            return known[0] if len(known) == 1 else None
+        if waiting and (HAND_CONTINUE.search(said) or self._continue_target(session, said) is not None):
+            if named is not None and named not in waiting:
+                return None  # "Continue, George." is the owner's choice: George goes on
+            return named or waiting[0]
+        return None
+
+    def _hand_named(self, said: str) -> str | None:
+        """The one agent named in the turn, by role ("Devil's Advocate") or first name ("Victor"), else None."""
+        named = [a for a in named_agents(said) if a in REGISTRY and REGISTRY[a].spawnable]
+        firsts = {n.lower(): a for a, n in first_names().items()}
+        named += [firsts[w.lower()] for w in re.findall(r"[A-Za-z]+", said) if w.lower() in firsts]
+        named = list(dict.fromkeys(named))
+        return named[0] if len(named) == 1 else None
 
     def lower_hands(self, session_id: str) -> bool:
         """B2 Part B: the topic moved on: raised hands come down unsaid. True: a hand was up."""
@@ -4816,6 +4968,14 @@ class ConversationManager:
         self._say(session, f"Team: {names}.", kind="team", team=team, topic=topic)
 
     # --- §11.31: the Advisor converses on Home before any team ------------------------------------------------------
+    def _open_decision_at_home(self, session: Session, text: str) -> bool:
+        """B2b-fix item 2: "thinking of / considering / wondering about / exploring / not sure whether" X, on Home with
+        nothing asked: an open decision for her exploring conversation (§11.31)."""
+        home = not session.talking_to and not session.floor.in_meeting and session.asked is None
+        if not (self.converse and self.spec11 and self.agree_team and home) or talk_target(text) is not None:
+            return False
+        return thinking_of(text) is not None and self.add_request(text) is None
+
     async def _counsel(self, session: Session, text: str, intent: str | None) -> TurnOutcome | None:
         """One turn of the exploring conversation, or None when the turn is not part of it (a plain question is
         answered as itself; the conversation waits)."""
@@ -4833,9 +4993,7 @@ class ConversationManager:
         # After "What's the decision you're weighing, then?" his answer is the decision, whatever its shape.
         counsel.hear(text, decision or "decision" in counsel.asked, session.explored)
         if counsel.ready() or ("decision" in counsel.asked and counsel.question):
-            counsel.confirming = True
-            session.asked = Asked(kind="intent")
-            return self._reply(session, rules, counsel.confirm_line(), session.run_id)
+            return self._sum_up(session, counsel, text)
         aspect = counsel.next_aspect()
         if aspect is not None:
             counsel.asked.append(aspect)
@@ -4843,6 +5001,20 @@ class ConversationManager:
             counsel.asked.append("decision")
         line = await self._counsel_line(session, counsel, text, aspect)
         return self._reply(session, rules, line, session.run_id)
+
+    def _sum_up(self, session: Session, counsel: Counsel, text: str) -> TurnOutcome:
+        """B2b-fix item 2 (founder rule, 14 Dec): no re-confirm question. She sums the real decision up in one line
+        ("Sounds like the real question is whether to open an office in Dubai."), and the deeper look is offered as soon
+        as the plan is made ("Want a deeper look? I can have the team work on it."): only a yes brings in the team."""
+        session.counsel = None
+        line = counsel.confirm_line()
+        question = f"Should we {counsel.whether().removeprefix('whether to ')}?" if counsel.question else text
+        outcome = self._agree(session, question)
+        if outcome.run_id:
+            session.confirmed.add(outcome.run_id)  # the decision is said once; the offer follows on its own
+        rules = Classified(kind="answerable_now", by="rules")
+        said = self._reply(session, rules, line, session.run_id)
+        return outcome.model_copy(update={"reply": said.reply})
 
     async def _counsel_line(self, session: Session, counsel: Counsel, text: str, aspect: str | None) -> str:
         """The model's words for her next turn (checked by `natural`), else her own."""
@@ -4898,8 +5070,7 @@ class ConversationManager:
         if decision or thinking_of(corrected) is not None:
             counsel.question, counsel.when = "", ""
             counsel.hear(corrected, True, session.explored)
-            session.asked = Asked(kind="intent")
-            return self._reply(session, rules, counsel.confirm_line(), session.run_id)
+            return self._sum_up(session, counsel, corrected)
         if yes is False:
             counsel.question, counsel.confirming = "", False
             return self._reply(session, rules, "Okay. What's the real question, then?", session.run_id)
@@ -5047,7 +5218,7 @@ class ConversationManager:
         if not self.spec11 or cost.run_id is None or cost.go:
             return
         if cost.local:
-            raise LLMUnavailable("the owner chose to finish this meeting on the local model")
+            raise LocalChosen("the owner chose to finish this meeting on the local model")
         spent = self.orchestrator.router.spent_usd - cost.start
         if spent < cost.high:
             return
@@ -5062,7 +5233,7 @@ class ConversationManager:
             self._say(session, f"We've used about {sign}{amount} so far. Shall I continue?", kind="cost_check")
         await cost.event.wait()
         if cost.local:
-            raise LLMUnavailable("the owner chose to finish this meeting on the local model")
+            raise LocalChosen("the owner chose to finish this meeting on the local model")
 
     def cost_waiting(self, session: Session) -> bool:
         """B1e item 2: the spend check-in has been asked in this session and a cloud call waits at the gate for the
@@ -5147,6 +5318,8 @@ class ConversationManager:
             session.asked = asked  # still the open question; nothing goes to the cloud until it is answered
             return None
         self.cost.go, self.cost.local = yes, not yes or local
+        if yes and local:
+            self.orchestrator.router.stay_local = True  # B2b-fix item 6: before the waiting calls wake, never after
         self.cost.event.set()
         self.orchestrator.router.gate_local = False  # B1e: the simulator's gate on the fake model is answered
         rules = Classified(kind="answerable_now", by="rules")
@@ -5382,10 +5555,13 @@ class ConversationManager:
         return [" ".join([first, *rest[:2]])]
 
     def _money_verdict(self, session: Session, question: str) -> list[str]:
-        """B2b item 2: "do we have enough money for X?" from the engine's figures. Yes when X moves runway by a month or
-        less and no goal moves away; no when runway would fall under six months or most simulated futures run out of
-        cash; else "only if" we accept the shorter runway (or moving away from a goal). Code's words; every figure is
-        the engine's (the options, the cost model, the Monte Carlo check). []: no option or cost model to go on."""
+        """B2b item 2, B2b-fix item 1: "do we have enough money for X?" from X's own effect in the engine's figures (its
+        cost, its runway change, the runway after it against the 6-month floor and the owner's runway goal). No when
+        runway would fall under six months; "only if" when it moves runway by more than a month, or takes it below (or
+        further from) the runway goal; else yes. The Monte Carlo chance of running out is the business as it is (no
+        change), so it is context only ("Even without this, …"), never the reason for a no. A goal from the frame's
+        goal check (the full office's) counts only for the full office. Code's words; every figure is the engine's.
+        []: no option or cost model to go on."""
         decision = self.orchestrator.runs.get(session.floor.meeting or "") or self._open_decision(session)
         result = decision.result if decision is not None else None
         frame = getattr(result, "decision_frame", None)
@@ -5402,31 +5578,40 @@ class ConversationManager:
             when = _WHEN.search(question)  # B1f item 2: "in January, 2027?" is answered as asked
             name = _in_a_sentence(option.name)  # "the money for one remote rep", never "for One remote rep"
             name = f"{name} from {when.group(0).replace(',', '')}" if when else name
-            change = option.runway_change_months
+            change, full = option.runway_change_months, option.is_full
             cost = boardroom.option_line(option, currency).split(": ", 1)[-1]
             cost = re.split(r",\s*runway\b", cost, maxsplit=1)[0]  # the runway is said once, from → to, below
         elif base is not None and re.search(r"\boffice\b", f"{question} {referent}", re.I):
-            name, change = "the full office", base.runway_change_months
+            name, change, full = "the full office", base.runway_change_months, True
             cost = f"{format_money(base.one_off, currency)} up front and {format_money(base.monthly, currency)} a month"
         else:
             return []
-        away = next((g.goal for g in frame.goals if g.status == "moves_away"), "")
         risk = getattr(result, "cash_risk", None)
         chance = ""
-        if risk is not None:
-            chance = f" In {risk.percent:.0f} % of {risk.runs:,} simulated futures, cash runs out within 12 months."
+        if risk is not None:  # the business as it is: context, never the verdict's reason
+            chance = f" Even without this, in {risk.percent:.0f} % of simulated futures cash runs out within 12 months."
         if change is None or before is None:
-            return [f"Yes: {name} does not make us run out of cash in the model.{chance}".strip()]
+            return [f"Yes: {name} does not make us run out of cash in the model.{chance}"]
         after = before + change
         moved = f"runway goes from {before:.2f} to {after:.2f} months ({change:+.2f})"
-        if after < 6 or (risk is not None and risk.probability >= 0.5):
-            line = f"No: {name} costs {cost}, and {moved}."
-        elif change >= -1.0 and not away:
-            line = f"Yes, we have the money for {name}: {moved}."
+        target = next((float(m.group(1)) for g in frame.goals if (m := _RUNWAY_TARGET.search(g.goal))), None)
+        away = next(
+            (g.goal for g in frame.goals if full and g.status == "moves_away" and not _RUNWAY_TARGET.search(g.goal)), ""
+        )
+        costs = f"{name} costs {cost}, and {moved}"
+        if after < 6:
+            line = f"No: {costs}, under the six months we need."
+        elif target is not None and change < -1.0 and after < target:
+            further = "further from" if before < target else "below"
+            line = f"Only if you accept moving {further} your {target:g}-month runway goal: {costs}."
+        elif target is not None and change < 0 and before >= target > after:
+            line = f"Only if you accept going below your {target:g}-month runway goal: {costs}."
         elif away:
-            line = f"Only if you accept moving away from your goal: {name} costs {cost}, and {moved}."
+            line = f"Only if you accept moving away from your goal: {costs}."
+        elif change < -1.0:
+            line = f"Only if we accept a shorter runway: {costs}."
         else:
-            line = f"Only if we accept a shorter runway: {name} costs {cost}, and {moved}."
+            line = f"Yes, we have the money for {name}: {moved}."
         return [f"{line}{chance}"]
 
     def own_answer(self, session_id: str, agent: str, question: str) -> str:

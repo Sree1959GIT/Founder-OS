@@ -224,3 +224,49 @@ test("B2b item 1: George raises a hand from his own findings after another agent
   expect(lines.findIndex((l) => l.speaker === "devils_advocate")).toBeLessThan(lines.findIndex((l) => l.text === given.text));
   await expect(seat(page, "financial_analyst").getByTestId("raised-hand")).toHaveCount(0, { timeout: 15_000 });
 });
+
+// B2b-fix (founder Windows test 14 Dec 15:01-15:15 IST, cloud Groq, on 5479f5f). Victor's findings are a risk card
+// (tests/e2e_app.py DA_CARD); George's answer on contractors makes Victor raise a hand.
+const LABEL = /\b(Risk|Likelihood|Impact|Mitigation)\s*:/;
+
+test("B2b-fix item 3: 'Yes, let's continue.' with Victor's hand up gives Victor the floor, not George", async ({ page }) => {
+  test.setTimeout(180_000);
+  const wire = await voiceOn(page);
+  await atTheTable(wire);
+  await agendaHeard(wire);
+  await send(wire, { type: "dev_hand_pause", seconds: 120 }); // no quiet pause gives the hand: only the owner's words
+  await read(wire);
+  let mark = wire.lines.length;
+  await say(wire, "George, what will the contractors in Dubai cost us?");
+  await heard(wire, answerBy("financial_analyst"), mark, 45_000);
+  await expect(seat(page, "devils_advocate").getByTestId("raised-hand")).toBeVisible({ timeout: 45_000 });
+  await page.waitForTimeout(2500);
+  await read(wire);
+  mark = wire.lines.length;
+  await say(wire, "Yes, let's continue.");
+  const given = await heard(wire, (l) => l.text === "Victor has a point. Victor?", mark, 30_000);
+  expect(given.speaker).toBe("advisor");
+  const point = await heard(wire, (l) => l.speaker === "devils_advocate", mark, 30_000);
+  expect(point.text).not.toMatch(LABEL);
+  await page.waitForTimeout(1500);
+  await read(wire);
+  expect(wire.lines.slice(mark).filter((l) => l.speaker === "financial_analyst")).toEqual([]); // George never goes on
+  await expect(seat(page, "devils_advocate").getByTestId("raised-hand")).toHaveCount(0, { timeout: 15_000 });
+  await send(wire, { type: "dev_hand_pause", seconds: 1.2 });
+});
+
+test("B2b-fix item 4: Victor's raised hand says a sentence from his risk card, never 'Mitigation: …'", async ({ page }) => {
+  test.setTimeout(180_000);
+  const wire = await voiceOn(page);
+  await atTheTable(wire);
+  await agendaHeard(wire);
+  await read(wire);
+  const mark = wire.lines.length;
+  await say(wire, "George, what will the contractors in Dubai cost us?");
+  await heard(wire, (l) => l.text === "Victor has a point. Victor?", mark, 45_000);
+  const point = await heard(wire, (l) => l.speaker === "devils_advocate", mark, 30_000);
+  expect(point.text).toBe("Contractor costs in Dubai could rise well above the plan.");
+  await expect(page.getByTestId("caption-bar")).toContainText("Contractor costs in Dubai", { timeout: 30_000 });
+  await read(wire);
+  expect(wire.lines.filter((l) => LABEL.test(l.text))).toEqual([]);
+});

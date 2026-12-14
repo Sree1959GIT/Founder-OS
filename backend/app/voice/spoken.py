@@ -602,6 +602,67 @@ def _clause(value: str) -> str:
     return value[:1].lower() + value[1:] if value[:2] != value[:2].upper() else value
 
 
+# B2b-fix item 4 (14 Dec): a risk card ("Risk: … Likelihood: medium. Impact: high. Mitigation: …") is said as natural
+# sentences, never its labels: the risk as a sentence, likelihood and impact dropped, the mitigation as "To reduce
+# that risk, we could …" (MITIGATION_LEAD: how a raised hand knows a mitigation from a risk).
+MITIGATION_LEAD = "To reduce that risk, we could"
+_RISK_LABEL = re.compile(
+    r"\**\s*(?P<label>risk|likelihood|probability|impact|severity|mitigation|mitigations)\s*\**\s*:\s*\**\s*", re.I
+)
+_RATING = re.compile(
+    r"^(?:very\s+)?(?:low|medium|moderate|high|critical|unlikely|likely|possible)\b[^.;\n]*[.;]?\s*", re.I
+)
+_DETERMINER = frozenset(("a", "an", "the", "some", "more", "fewer", "fixed", "clear", "one", "two", "three"))
+
+
+def _mitigation(value: str) -> str:
+    what = value.strip().rstrip(".").strip()
+    if not what:
+        return ""
+    first = what.split()[0].lower()
+    lead = what[:1].lower() + what[1:]
+    if first in _DETERMINER or ("-" in first and not first.startswith(("pre-", "re-", "co-"))):
+        return f"{MITIGATION_LEAD} look at {lead}."
+    if first.endswith("ing"):
+        return f"{MITIGATION_LEAD} do that by {lead}."
+    return f"{MITIGATION_LEAD} {lead}."
+
+
+def risk_prose(text: str) -> str:
+    """B2b-fix item 4: the text with every risk card said as sentences ("Risk: contractor costs run above plan.
+    Likelihood: medium. Impact: high. Mitigation: pre-negotiate fixed rates." -> "Contractor costs run above plan. To
+    reduce that risk, we could pre-negotiate fixed rates."). Text with no risk card comes back as it was."""
+    if not re.search(r"\b(?:risk|mitigation)\s*\**\s*:", text or "", re.I):
+        return text
+    out: list[str] = []
+    for line in text.splitlines():
+        found = list(_RISK_LABEL.finditer(line))
+        if not found:
+            out.append(line)
+            continue
+        said: list[str] = []
+        head = line[: found[0].start()].strip(" -*•\t")
+        if head:
+            said.append(head)
+        for i, match in enumerate(found):
+            end = found[i + 1].start() if i + 1 < len(found) else len(line)
+            value = " ".join(line[match.end() : end].replace("**", "").split())
+            label = match["label"].lower()
+            if label in ("likelihood", "probability", "impact", "severity"):
+                rest = _RATING.sub("", value, count=1).strip()
+                if rest:
+                    said.append(rest)
+                continue
+            if label.startswith("mitigation"):
+                said.append(_mitigation(value))
+                continue
+            value = value.strip().rstrip(".")
+            if value:
+                said.append(f"{value[:1].upper()}{value[1:]}.")
+        out.append(" ".join(x for x in said if x))
+    return "\n".join(out)
+
+
 def field_sentences(text: str) -> list[str]:
     """F153: the fields as natural sentences ("You would own this.", "The trade-off is that …", "The first step
     would be to …"), whole: never a raw label, never a list cut after "1."."""
