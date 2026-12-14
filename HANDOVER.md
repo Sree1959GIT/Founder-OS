@@ -6,7 +6,7 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B3: threads, memory and intent (Major, milestone gate) (branch `claude/happy-einstein-cipd3q`, from main 629a9e0)
-**Session start 14 Dec (UTC). Status (21:05 UTC): Parts 0-E done and pushed (last code commit c532338); every check green here (below); the draft PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) waits for the founder's Windows checklist (cloud Groq and local qwen3:8b) and ACCEPTED in the Gate log. Session stopped after Part E, as asked: no other feature started.** The 18:25 UTC check-in has fired.
+**Session start 14 Dec (UTC). Status (21:05 UTC): Parts 0-E done and pushed (last code commit c532338); every check green here and CI 5/5 (below); the draft PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) waits for the founder's Windows checklist (cloud Groq and local qwen3:8b) and ACCEPTED in the Gate log. Session stopped after Part E, as asked: no other feature started.** The 18:25 UTC check-in has fired.
 
 ### B3: plan (tick each part when committed with its tests passing; a resumed session continues from the first unticked box)
 - [x] **Part 0** (70b17ef, committed with A-C: they share manager.py) founder findings from the PR #27 retests (14 Dec 21:25-21:50 IST, cloud Groq): 0.1 a role that does not exist; 0.2 the boardroom with no agreed team / "no meeting open"; 0.3 the old hand-over line; 0.4 the re-confirm on the local path; 0.5 "SHO is the cloud model." echo; 0.6 the yes/no gate on non yes/no questions; 0.7 "Thank you." dropped in a one-to-one; 0.8 a complaint about silence is no new topic; 0.9 done but never said (+ strict simulator count). Causes first (below), failing-first tests.
@@ -75,7 +75,7 @@
 - `intent_eval.py --fake-qwen`: 99/99 with the mends (64/99 without; unchanged).
 - Playwright (all specs, real frontend, fake models): **40 passed**.
 - Tests that fail on main: 29 of the 56 new tests in Parts 0, A and B (the rest are unit tests of new modules and guards), and the new local-path test of Part C (checked by reverting the fix).
-- CI on the PR head: see the PR checks (Frontend and Smoke green on c532338; the backend jobs on Ubuntu, Windows and arm64 run about 20 min).
+- CI: **5/5 green on 39d5f05** (Backend Ubuntu, Windows, arm64; Frontend; Smoke). The Windows job on main's merge of PR #27 (629a9e0) failed only because its hosted runner lost contact.
 
 ### B3: Windows checklist (on this PR's head; PowerShell in the repo, `run.bat`, voice hands-free; first on **cloud Groq**, then again on **local qwen3:8b** (Settings, Model in use, Local only); say each line exactly)
 1. **The 14 Dec evening lines (Part 0).**
