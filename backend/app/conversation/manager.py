@@ -565,6 +565,30 @@ def _finding(text: str) -> str:
     return words.split(": ", 1)[-1].strip()
 
 
+def _past_finding(text: str, question: str) -> str:
+    """B2b item 5: a brain entry said the way every spoken finding is: tables as prose, People & Ops' labelled fields
+    ("Owner: You Trade-off: … First steps: 1. …") as natural sentences (`field_sentences`), through the output gate and
+    the word limit. The sentence that best fits the question (with the next one when it is a short "You would own
+    this."), whole: never a label, never cut mid-word. "": nothing sayable."""
+    from app.voice.spoken import field_sentences
+
+    raw = gate.prose(_finding(text))
+    pieces = field_sentences(raw) or [p.strip() for p in split_sentences(raw) if p.strip()]
+    sentences = [gate.clean(p.strip()) for p in pieces]
+    sentences = [
+        s for s in sentences if len(s) >= 12 and not s.endswith(("?", ":")) and len(s.split()) <= boardroom.MAX_WORDS
+    ]
+    if not sentences:
+        return ""
+    want = set(re.findall(r"[a-z]{4,}", question.lower()))
+    best = max(range(len(sentences)), key=lambda i: len(want & set(re.findall(r"[a-z]{4,}", sentences[i].lower()))))
+    said = [sentences[best]]
+    if len(said[0].split()) < 6 and best + 1 < len(sentences):
+        said.append(sentences[best + 1])
+    out = " ".join(said)
+    return out if re.search(r"[.!]$", out) else f"{out}."
+
+
 def unnamed_talk(text: str) -> bool:
     """§11.44 (F126): a talk-to request that names nobody ("I want to speak to the", "Can I talk to someone")."""
     who = talk_target(text.strip().replace("\u2019", "'"))
@@ -5435,9 +5459,10 @@ class ConversationManager:
                 found = AgentBrain(root, agent).relevant(question, k=3)
                 # an earlier one-word answer ("OK.") saved in its brain is not a finding to repeat
                 kept = [f for f in found if len(re.findall(r"[a-z]+", _finding(f.text).lower())) >= 3]
-                if kept:
+                past = _past_finding(kept[0].text, question) if kept else ""
+                if past:
                     when = f" on {kept[0].date}" if kept[0].date else ""
-                    return f"Last time{when} I found this: {_finding(kept[0].text)[:200]}"
+                    return f"Last time{when} I found this: {past}"
         nothing = boardroom.NOTHING_BECAUSE.get(agent, boardroom.NOTHING_DEFAULT)
         record = self.meeting_record(session.id)
         if record is not None and any(t.speaker == agent and t.text == nothing for t in record.talk):

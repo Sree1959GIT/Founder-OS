@@ -351,3 +351,34 @@ async def test_item3_the_advisor_opens_right_after_the_introductions_while_the_t
     finally:
         manager.dev_team(0)
         await session.close()
+
+
+# --- Item 5: People & Ops' "Last time … I found this: Owner: You Trade-off: …" dump ----------------------------------
+PEOPLE_FOUND = (
+    "Owner: You (People & Ops) Trade-off: you would pause the product roadmap for about two months while you hire "
+    "locally and train the new team on the support playbook Key person: the sales lead, who holds every client "
+    "relationship today First steps: 1. Write the support role. 2. Post it in Dubai. 3. Interview in two weeks."
+)
+
+
+def test_item5_a_past_finding_is_said_as_natural_sentences_never_labels(finance: Any, tmp_path: Any) -> None:
+    from datetime import date
+    from types import SimpleNamespace
+
+    from app.conversation import gate
+    from app.knowledge.brains import AgentBrain
+    from app.voice import boardroom
+    from tests.test_meeting_golden import golden
+
+    _session, _wire, manager, _voices = golden(finance, "always")
+    sid = manager.session(None).id
+    AgentBrain(tmp_path, "people_ops").add_found("Should we open a Dubai office?", PEOPLE_FOUND, [], date(2026, 12, 6))
+    manager.brain = SimpleNamespace(vault_root=tmp_path)
+    said = manager.own_answer(sid, "people_ops", "Who would run the hiring for the Dubai team?")
+    assert said.startswith("Last time on 2026-12-06 I found"), said
+    for label in ("Owner:", "Trade-off:", "Key person:", "First steps:", "1.", "(People & Ops)"):
+        assert label not in said, said
+    assert said.endswith("."), said  # whole sentences, never cut mid-word
+    body = said.split(":", 1)[-1] if ":" in said[:45] else said
+    assert len(body.split()) <= boardroom.MAX_WORDS + 8, said
+    assert gate.clean(said) == said
