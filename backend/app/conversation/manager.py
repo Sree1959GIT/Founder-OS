@@ -4801,6 +4801,16 @@ class ConversationManager:
             yes = not meet.is_plain_no(text) and meet.team_answer(text, self.agent_named).action != "hold"
         rules = Classified(kind="answerable_now", by="rules")
         pending = session.floor.pending
+        corrected = _CORRECTION.sub("", text).strip()
+        if yes is None and asked.kind == "deeper" and corrected != text.strip() and thinking_of(corrected):
+            # B2b-fix item 2: "Not quite, I'm thinking of hiring two salespeople in Dubai" after the offer: the newest
+            # decision, summed up and offered again (never a re-confirm question)
+            run = self.orchestrator.runs.get(asked.ref)
+            if run is not None and self._pending_agreement(run):
+                self._drop_proposal(session, run)
+            counsel = Counsel(first=corrected)
+            counsel.hear(corrected, True, session.explored)
+            return self._sum_up(session, counsel, corrected)
         if yes is None:
             if is_noise(text) or self._aside(text) or talk_target(text) is not None:
                 session.asked = asked  # still the open question: a talk request or a plain question pauses it

@@ -136,9 +136,9 @@ async def test_g33_a_correction_is_confirmed_again(finance: Any, policy: str) ->
     await session.start()
     try:
         await asyncio.sleep(0.05)
-        for words in CHAT:
+        for words in CHAT[:-1]:
             await turn(session, wire, words, lambda t: t.endswith("?"))
-        await wait_for(lambda: DEEPER in texts(wire), 15)
+        await turn(session, wire, CHAT[-1], lambda t: t == DEEPER)  # B2b-fix item 2: summed up, then the offer
         lines = await turn(
             session, wire, "Not quite, I'm thinking of hiring two salespeople in Dubai", lambda t: DEEPER in t
         )

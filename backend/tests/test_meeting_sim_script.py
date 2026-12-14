@@ -73,13 +73,13 @@ def test_the_fake_simulator_seeds_a_record_written_by_the_current_code(tmp_path:
 def test_the_scripts_use_the_founders_phrases() -> None:
     m = sim()
     said = [s.say for s in m.SCRIPTS["dubai_5dec"]]
-    assert said[:4] == [  # §11.31: she explores and confirms the intent before the deeper look
+    assert said[:4] == [  # §11.31, B2b-fix item 2: she explores, sums it up and offers the deeper look (no re-confirm)
         "Should we open an office in Dubai?",
         "Our clients there keep asking for local support",
         "We'd want it running before March",
-        "Yes, that's it",
+        "Yes",
     ]
-    assert said[7:12] == [
+    assert said[6:11] == [
         "I want to speak to Devil's Advocate",
         "Repeat what you said",
         "I want to speak to the Financial Analyst",

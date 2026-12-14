@@ -6,7 +6,7 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B2b-fix: the money verdict and the founder's Windows test (14 Dec 15:01-15:15 IST, cloud Groq, on 5479f5f), same branch and PR #27
-**Status: items 1-6 fixed with tests that fail on 5479f5f/d5f38e2 and pass after (commit bc54407); wrap-up checks below.** Fake providers only, no real key, `.env` not read.
+**Status: items 1-6 fixed; all 27 new backend tests and both new browser tests fail on d5f38e2 (the code as tested) and pass after. Checks below; CI on PR #27.** Fake providers only, no real key, `.env` not read.
 
 ### B2b-fix: what changed
 1. **Money verdict** (`manager._money_verdict`): decided from the asked option's own effect.
@@ -45,6 +45,14 @@
 - `frontend/e2e/b2b.spec.ts`: "B2b-fix item 3" ("Yes, let's continue." with Victor's hand up) and "B2b-fix item 4" (his point from a risk card). Both fail on d5f38e2: item 4 says "Risk: contractor costs in Dubai could rise well above the plan.".
 - G33 (`test_meeting_golden_g33.py`) now expects the summing-up line and the offer, never "Is that it?".
 - Simulator: script `b2b_fix_afternoon` (the founder's afternoon lines in order). `intent()` and `f141_home_decision` now wait for the offer or a question, not "Is that it?" / "Is that right?".
+
+### B2b-fix: checks (this container)
+- Backend full suite: 2793 passed, 1 skipped, and 4 failed on ecd0fd6 (the F141 row count, two G33 correction tests, the simulator's founder phrases). All 4 pinned the old re-confirm flow and are fixed (a correction after the offer is now summed up and offered again, `_deeper_answered`). The targeted re-run passes: 92 passed.
+- On d5f38e2 all 27 `test_b2b_fix.py` tests fail. Item 6 shows the founder's line: "LLM groq failed, falling back to fake: the owner chose to finish this meeting on the local model".
+- Playwright: 39/39 passed. The two B2b-fix browser tests fail on d5f38e2; item 4 says "Risk: contractor costs in Dubai could rise well above the plan.".
+- `meeting_sim --fake --strict --script all`: 36 meetings, every count 0. `b2b_fix_afternoon` alone: every count 0; boardroom open to opening 7.1 s, to first finding 10.0 s.
+- `intent_eval --fake-qwen`: 89/89 with the mends.
+- ruff check and format clean; frontend lint and tsc clean.
 
 ### B2b-fix: Windows checklist (on this PR's head; `run.bat`, voice hands-free, **cloud Groq**; say each line exactly)
 1. Home: "I'm thinking of starting Dubai office." **Expected:** a short question about it (why now, the outcome), never "So you'd like to … Is that right?". After two answers: "Sounds like the real question is whether to open an office in Dubai …" then "Want a deeper look?".

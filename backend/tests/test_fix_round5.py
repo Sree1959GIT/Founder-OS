@@ -82,7 +82,8 @@ async def test_f141b_a_turn_with_no_decision_still_gets_asked(finance: Any) -> N
 async def test_f141_intent_eval_shows_the_old_mistake_and_the_fix() -> None:
     rows = load()
     f141 = [r for r in rows if r.get("f141")]
-    assert len(f141) == 8 and {r["text"] for r in f141} >= {t for t, _ in FOUNDER}
+    # B2b-fix item 2 (14 Dec): + 5 open decisions ("thinking of / considering / wondering about / exploring / not sure")
+    assert len(f141) == 13 and {r["text"] for r in f141} >= {t for t, _ in FOUNDER}
     fake = fake_qwen(rows)
     old = await evaluate(IntentRouter(lambda: fake), rows)  # the model's answers as the floor takes them
     missed = {text for text, _want, got in old.misses if "no decision" in got}
