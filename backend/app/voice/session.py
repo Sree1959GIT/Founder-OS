@@ -1520,10 +1520,11 @@ class VoiceSession:
         hands = list(self.manager.session(self.session_id).floor.hands)
         await self._emit({"type": "hands", "hands": hands})
 
-    async def _raise_after(self, answered: str) -> None:
+    async def _raise_after(self, answered: str, answer: str = "", question: str = "") -> None:
         """B2 Part B (founder rule): after an agent's answer, another agent at the table with something to add raises
-        a hand (✋ on its seat) and waits: agents never take the floor. The Advisor gives it at the next pause."""
-        raised = self.manager.point_after(self.session_id, answered)
+        a hand (✋ on its seat) and waits: agents never take the floor. The Advisor gives it at the next pause. B2b
+        item 1: "something to add" is read from its own findings against this answer and the meeting record."""
+        raised = self.manager.point_after(self.session_id, answered, answer, question)
         if raised is None:
             return
         await self._emit_hands()
@@ -2441,7 +2442,8 @@ class VoiceSession:
         if solo and agent:
             self._moderate(agent)
             if self.config.spec11 and not table:
-                await self._raise_after(agent)  # B2 Part B: an agent at the table with something to add: ✋
+                # B2 Part B: an agent at the table with something to add: ✋ (B2b item 1: judged on this answer)
+                await self._raise_after(agent, " ".join(lead), str(run.message or ""))
         if run_id != self.manager.session(self.session_id).run_id:
             return  # the founder has moved on to another run: its summary owns the offers
         self.offers.more = spoken.more

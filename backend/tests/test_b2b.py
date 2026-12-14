@@ -90,3 +90,117 @@ async def test_item4_the_founders_lines_bring_people_and_ops_in(finance: Any, wo
         assert any("has joined" in t or "joining" in t or "People & Ops" in t for t in hers), lines
     finally:
         await session.close()
+
+
+# --- item 1: natural raised hands, from the agents' own findings and the record ------------------------------------
+FA = "financial_analyst"
+DA = "devils_advocate"
+# Each agent's findings as its fake model writes them. The first two of each are presented in the findings round and
+# the third is the agent's "anything to add" point; the Financial Analyst holds two more it never got to say.
+RISING = "Free-zone rents rise at every renewal, which the plan leaves out."
+NOBODY = "Nobody owns the launch budget either, so the spending could drift past the plan."
+FINDINGS_B2B = {
+    "Financial Analyst": (
+        "A small office fits our cash at today's local rents. Hiring locally is the biggest cost. "
+        "Our books close every month on time. " + RISING + " " + NOBODY
+    ),
+    "Market Scout": "Dubai has three local rivals in our space. Demand for our product there is still unproven.",
+    "Librarian": "Our notes show we parked Dubai last spring. The reason then was the visa process.",
+    "Regulatory & Tax": "A free-zone licence keeps the tax simple. It limits who we can sell to locally.",
+    "Devil's Advocate": "The plan leans on demand we have not seen. A partner could test the market first.",
+}
+ANSWERS_B2B = {
+    "Devil's Advocate": [("rents", "Office rents there keep rising, and the plan assumes they stay flat."),
+                         ("worr", "My worry is that nobody owns the launch."),
+                         ("weather", "The weather is not part of my challenge.")],
+}  # fmt: skip
+
+
+def _natural(monkeypatch: Any) -> None:
+    import app.voice.session as voice
+    import tests.test_meeting_golden as golden
+
+    monkeypatch.setattr(golden, "FINDINGS", FINDINGS_B2B)
+    monkeypatch.setattr(golden, "ANSWERS", ANSWERS_B2B)
+    monkeypatch.setattr(voice, "HAND_PAUSE_S", 0.3)
+
+
+def _hands(wire: Any, start: int = 0) -> list[list[str]]:
+    return [list(m.get("hands") or []) for m in wire.messages[start:] if m.get("type") == "hands"]
+
+
+@pytest.mark.asyncio
+async def test_item1_george_raises_a_hand_from_his_own_findings_each_time_he_has_something(
+    finance: Any, monkeypatch: Any
+) -> None:
+    """14 Dec: hands in the findings round, but in free discussion George did not raise a hand the second time he had
+    something to add (no hand from anything but `dev_agent`). Now: after Victor's answer on rents George's own unsaid
+    finding on rising rents raises ✋ and Meera gives him the floor at the pause; after Victor's answer on the launch
+    owner, his other unsaid finding raises it again. Agents never speak unasked."""
+    from tests.test_meeting_golden import says
+    from tests.test_voice_round2 import wait_for
+
+    _natural(monkeypatch)
+    session, wire, manager, _ = await at_the_table(finance)
+    try:
+        state = manager.session(session.session_id)
+        assert FA in (state.floor.seats() or []) and not manager.dev_points
+        heard = [t for _s, t in says(wire)]
+        assert RISING not in heard and NOBODY not in heard  # never said in the findings round
+        shown = len(wire.messages)
+        mark = len(says(wire))
+        await say(session, wire, "Victor, what about the office rents?")
+        await wait_for(lambda: (FA, RISING) in says(wire)[mark:], 20)
+        lines = says(wire)[mark:]
+        victor = next(i for i, (s, _t) in enumerate(lines) if s == DA)
+        give = lines.index((HOST, "George has a point. George?"))
+        assert victor < give < lines.index((FA, RISING)), lines
+        assert [FA] in _hands(wire, shown), _hands(wire, shown)
+        # the second time
+        mark = len(says(wire))
+        await say(session, wire, "Victor, what worries you most?")
+        await wait_for(lambda: (FA, NOBODY) in says(wire)[mark:], 20)
+        lines = says(wire)[mark:]
+        assert lines.index((HOST, "George has a point. George?")) < lines.index((FA, NOBODY)), lines
+        assert [t for s, t in says(wire) if s == FA].count(RISING) == 1  # each point once
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_item1_no_hand_for_an_unrelated_answer_or_a_point_already_said(finance: Any, monkeypatch: Any) -> None:
+    """Guard and rule: an answer nobody's findings bear on raises no hand; a point already said at the table (George's
+    point given once) is never raised again for the same answer."""
+    from tests.test_meeting_golden import says
+    from tests.test_voice_round2 import wait_for
+
+    _natural(monkeypatch)
+    session, wire, manager, _ = await at_the_table(finance)
+    try:
+        shown = len(wire.messages)
+        await say(session, wire, "Victor, what about the weather?")
+        await wait_for(lambda: any(s == DA for s, _t in says(wire)[-3:]), 20)
+        assert manager.session(session.session_id).floor.hands == [] and not [h for h in _hands(wire, shown) if h]
+        mark = len(says(wire))
+        await say(session, wire, "Victor, what about the office rents?")
+        await wait_for(lambda: (FA, RISING) in says(wire)[mark:], 20)
+        mark, shown = len(says(wire)), len(wire.messages)
+        await say(session, wire, "Victor, tell me about the rents once more.")
+        lines = says(wire)[mark:]
+        assert (FA, RISING) not in lines and not [h for h in _hands(wire, shown) if FA in h], lines
+    finally:
+        await session.close()
+
+
+def test_item1_the_point_is_read_from_the_findings() -> None:
+    """The reading itself: a related risk, a corrected figure and a contradiction raise a hand; an unrelated line or a
+    point already heard does not."""
+    from app.voice import boardroom
+
+    answer = "Office rents there keep rising, and the plan assumes they stay flat."
+    from app.conversation.manager import _NOT_A_POINT, _said_already
+
+    assert not _said_already(RISING, [answer]) and _said_already(RISING, [answer, RISING])
+    assert not _said_already(NOBODY, ["My worry is that nobody owns the launch."])  # a short answer inside the point
+    assert _NOT_A_POINT.search("To find: market size and growth; main competitors; demand; local costs.")
+    assert boardroom._content(RISING) & boardroom._content(answer)

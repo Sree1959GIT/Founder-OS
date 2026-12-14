@@ -333,6 +333,30 @@ _WHEN = re.compile(
     r"|\bq[1-4](?:\s+(?:19|20)\d\d)?\b|\b(?:19|20)\d\d\b",
     re.I,
 )
+# B2b item 1: what makes a finding a related risk to an answer, and words too common to say two lines share a subject
+_POINT_RISK = re.compile(
+    r"\b(?:risk\w*|worr\w+|unproven|uncertain\w*|danger\w*|exposure|downside|catch|delay\w*|slow\w*|limit\w*|"
+    r"rising|rise[sn]?|more than planned|takes about|takes? (?:a|about|up to)|unless|only if|depends? on|but\b|however|"
+    r"nobody|no one|not yet|before any)\b",
+    re.I,
+)
+_POINT_FILLER = frozenset(("would", "could", "should", "about", "there", "their", "what", "which", "have", "has",
+                           "will", "need", "one", "two", "first", "start", "think", "say"))  # fmt: skip
+_NOT_A_POINT = re.compile(r"^(?:to find|to check|sources?|note)\b|(?:;[^;]*){2,}", re.I)  # a to-do list is no point
+
+
+def _said_already(sentence: str, heard: list[str]) -> bool:
+    """B2b item 1: a point already made at the table: the same words, most of ITS content words in one line heard
+    (a short answer inside a longer point does not make the point said), or only figures someone already gave."""
+    key = boardroom._content(sentence)
+    for line in heard:
+        theirs = boardroom._content(line)
+        if line == sentence or (key and len(key & theirs) / len(key) >= 0.75):
+            return True
+    figures = boardroom._values(sentence)
+    return bool(figures) and figures <= {v for line in heard for v in boardroom._values(line)}
+
+
 _MONEY_ASKED = re.compile(r"\b(?:money|cost|costs|afford|spend|budget|cash|runway|price|expensive|cheap)\b", re.I)
 # §11.40 (F115): "Can I get the Prioritiser for this meeting?", "Add the Prioritiser", "Bring in the Prioritiser",
 # "Bring the Prioritiser in", "I want the Prioritiser in this meeting".
@@ -1166,6 +1190,7 @@ class ConversationManager:
         # B1 (design part 2): ONE turn step takes every owner turn and app event, and writes the situation record
         self.turn_step = TurnStep(self)
         self.dev_points: dict[str, str] = {}  # B2 Part B: agent -> what it raises a hand to say (fake models only)
+        self._hand_points: dict[str, set[str]] = {}  # B2b item 1: points raised, per session
         # §11.24: data/<workspace>/meetings, where each meeting's record and transcript are written (None: memory only)
         self.meetings_dir: Path | None = None
         self.dropped: set[str] = set()  # §11.46: decision runs the owner dropped (never offered again)
@@ -4020,7 +4045,7 @@ class ConversationManager:
         return True
 
     # --- B2 Part B: raised hands in the discussion ------------------------------------------------------------------
-    def point_after(self, session_id: str, answered: str) -> str | None:
+    def point_after(self, session_id: str, answered: str, answer: str = "", question: str = "") -> str | None:
         """B2 Part B (founder rule): after `answered`'s answer, an agent at the table with something relevant to add
         (it disagrees, corrects a figure, has a related finding) raises a hand: ✋ on its seat. It never takes the
         floor: the Advisor gives it at the next pause (`give_point`) or the owner says "go ahead <name>". One hand at a
@@ -4034,17 +4059,56 @@ class ConversationManager:
         for agent in self.turn_step.seats(session):
             if agent in (answered, HOST_AGENT) or agent not in REGISTRY:
                 continue
-            point = self._point_of(agent)
+            point = self.dev_points.get(agent, "") or self._point_of(session, agent, answer, question)
             if point and floor.raise_point(agent, point, answered):
                 self.dev_points.pop(agent, None)  # said once
                 logger.info("Raised hand: {} has a point on {}'s answer", agent, answered)
                 return agent
         return None
 
-    def _point_of(self, agent: str) -> str:
-        """What `agent` has to add. Today: the disagreement a test forces (`dev_agent(disagree=…)`, fake models only).
-        The seam for an agent's own findings (a figure it holds that differs, a related finding) is here."""
-        return self.dev_points.get(agent, "")
+    def _point_of(self, session: Session, agent: str, answer: str, question: str = "") -> str:
+        """B2b item 1 (founder rule): what `agent` has to add to the answer just given, from its own findings in this
+        meeting and the meeting record. A finding of its own that was never said at the table (`boardroom.new_point`
+        against every line of the record's talk), not a disclaimer and not another agent's figure, that
+        - corrects a figure: it gives a different figure on the same subject as the answer;
+        - contradicts it: the same subject with the opposite sense ("no"/"not" on one side only); or
+        - adds a directly related risk: a risk or condition word and the answer's (or the question's) subject.
+        "": nothing to add (the hand stays down). Code's reading of checked sentences; no model call, no new figure."""
+        if not answer.strip():
+            return ""
+        decision = self.orchestrator.runs.get(session.floor.meeting or "") or self._open_decision(session)
+        result = decision.result if decision is not None else None
+        people = boardroom.reporters(result) if result is not None else []
+        mine = next((a for a in getattr(result, "agents", []) or [] if a.type == agent and a.status == "done"), None)
+        if mine is None:
+            return ""
+        record = self.meeting_record(session.id)
+        heard = [t.text for t in record.talk] if record is not None else []
+        heard += [answer, *self._hand_points.get(session.id, set())]
+        about = boardroom._content(answer) - _POINT_FILLER
+        asked = boardroom._content(question) - _POINT_FILLER
+        for sentence in boardroom.statements(mine):
+            if (
+                boardroom._DISCLAIMER.search(sentence)
+                or _NOT_A_POINT.search(sentence)
+                or _said_already(sentence, heard)
+            ):
+                continue
+            if people and boardroom.borrowed_point(sentence, mine, people):
+                continue
+            words = boardroom._content(sentence) - _POINT_FILLER
+            shared = words & about
+            figures, theirs = boardroom._values(sentence), boardroom._values(answer)
+            corrects = bool(shared and figures and theirs and not figures & theirs)
+            negated = bool(words & boardroom._NEGATED) != bool(about & boardroom._NEGATED)
+            contradicts = len(shared) >= 3 and negated
+            risk = bool(_POINT_RISK.search(sentence)) and (len(shared) >= 2 or len(words & asked) >= 2)
+            if corrects or contradicts or risk:
+                self._hand_points.setdefault(session.id, set()).add(sentence)  # never the same point twice
+                why = "corrects a figure" if corrects else "contradicts" if contradicts else "a related risk"
+                logger.info("{} has a point on the answer ({}): {}", agent, why, sentence)
+                return sentence
+        return ""
 
     def give_line(self, agent: str) -> str:
         """B2 Part B: the Advisor gives a raised hand the floor: "Victor has a point. Victor?" (the role, without a
