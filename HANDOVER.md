@@ -5,6 +5,18 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
+## B3: threads, memory and intent (Major, milestone gate) (branch `claude/happy-einstein-cipd3q`, from main 629a9e0)
+**Session start 14 Dec (UTC). Status: plan written; Part 0 next.** PR #27 (B2b and fixes) is merged. Fake providers only, no real key, `.env` not read. Design: `docs/design/CONTEXT_DELIBERATION.md` parts 4, 5, 8 (e), 9, 10 (B3 row); MEETING_SPEC §8, 11.47, 11.48.
+
+### B3: plan (tick each part when committed with its tests passing; a resumed session continues from the first unticked box)
+- [ ] **Part 0** founder findings from the PR #27 retests (14 Dec 21:25-21:50 IST, cloud Groq): 0.1 a role that does not exist; 0.2 the boardroom with no agreed team / "no meeting open"; 0.3 the old hand-over line; 0.4 the re-confirm on the local path; 0.5 "SHO is the cloud model." echo; 0.6 the yes/no gate on non yes/no questions; 0.7 "Thank you." dropped in a one-to-one; 0.8 a complaint about silence is no new topic; 0.9 done but never said (+ strict simulator count). Causes first (below), failing-first tests.
+- [ ] Draft PR opened after Part 0 (CI early); push after each part.
+- [ ] **Part A** threads: A1 `data/<ws>/threads/<id>.json`; A2 Home "Continue a discussion" / "Start something new"; A3 she knows the thread (asks, never merges silently), `last_record` removed; A4 Decisions page lists threads.
+- [ ] **Part B** agent memory per thread: B1 found/said/asked/decided in the thread, in the agent's prompt; B2 survives a model switch and a restart; B3 "What did we decide last time…" / "George, what did you say … last time?" from the thread with the date.
+- [ ] **Part C** intent conversation: C1 react, one fact, one gap question, sum up + offer within 3 turns; C2 no re-confirm on any path (cloud and local); C3 MEETING_SPEC §13 + intent_eval rows.
+- [ ] **Part D** acceptance: new simulator scripts and strict counts (thread lost, re-introduction, echo or re-confirm, memory contradicted, done but never said); `--fake --strict --script all` 0; intent_eval; full pytest; Playwright; CI 5/5.
+- [ ] **Part E** Windows checklist and the Gate log row (Major; the founder writes ACCEPTED).
+
 ## B2b-fix: the money verdict and the founder's Windows test (14 Dec 15:01-15:15 IST, cloud Groq, on 5479f5f), same branch and PR #27
 **Status: items 1-6 fixed; all 27 new backend tests and both new browser tests fail on d5f38e2 (the code as tested) and pass after. Checks below; CI 5/5 green on 9f6c4db (PR #27, no conflicts, not merged).** Fake providers only, no real key, `.env` not read.
 
