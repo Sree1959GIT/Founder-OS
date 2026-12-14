@@ -613,6 +613,8 @@ class VoiceSession:
             # B3 (browser tests only, fake models): what an app restart forgets (the meeting kept in memory); the
             # threads and the agents' memory are on disk and stay
             self.manager.dev_restart()
+        elif kind == "dev_drop_threads":
+            self.manager.dev_drop_threads()  # B3 (browser tests only, fake models): a spec's threads, dropped
         elif kind == "dev_team":
             delay = message.get("delay_s")  # B2b item 3 (simulator and tests only, fake models): a slow team
             self.manager.dev_team(float(delay) if isinstance(delay, int | float) else 0.0)

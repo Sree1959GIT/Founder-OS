@@ -4754,6 +4754,18 @@ class ConversationManager:
         self.kept_meeting = None
         return True
 
+    def dev_drop_threads(self) -> bool:
+        """B3 (browser tests, fake models only): a spec that kept a thread open drops it when it ends, so the specs
+        after it in the same backend are not asked "Pick that up, or is this new?"."""
+        if getattr(self.orchestrator.router.local, "name", "") != "fake":
+            return False
+        for thread in self.threads.all():
+            if thread.status in ("open", "kept"):
+                thread.status = "dropped"
+                self.threads.save(thread)
+        self.kept_meeting = None
+        return True
+
     def dev_team(self, delay_s: float) -> bool:
         """B2b item 3 (the simulator and tests, fake models only): the next agreed team's research takes `delay_s`, as
         a team on a throttled cloud model does. 0 clears it."""

@@ -146,4 +146,23 @@ test("B3 A1-A4: a Dubai meeting kept open is listed on Decisions and continued f
   const after = wire.lines.slice(mark);
   expect(after.filter((l) => l.speaker !== "advisor" && INTRODUCTION.test(l.text))).toEqual([]);
   expect(after.filter((l) => /Is that right\?|Got it/.test(l.text))).toEqual([]);
+
+  // the meeting is closed, then this spec's threads are dropped: the specs after it share this backend
+  await read(wire);
+  mark = wire.lines.length;
+  await say(wire, "Close the meeting");
+  await heard(wire, has("keep this open for later?"), mark, 60_000);
+  await page.waitForTimeout(1000);
+  await read(wire);
+  mark = wire.lines.length;
+  await say(wire, "Keep it open");
+  await heard(wire, has("Thank you, everyone."), mark, 60_000);
+  await send(wire, { type: "dev_drop_threads" });
+  await page.waitForTimeout(500);
+});
+
+// Best effort if the test failed part-way: the threads it kept are dropped (fake models only).
+test.afterEach(async ({ page }) => {
+  await page.evaluate(() => window.__voice?.send(JSON.stringify({ type: "dev_drop_threads" }))).catch(() => undefined);
+  await page.waitForTimeout(300);
 });
