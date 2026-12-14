@@ -22,10 +22,19 @@ from app.main import create_app
 INVENTED = "The Gulf market is worth $150 billion [notes/economic-overview.md]."
 
 
-def _reply(_messages: list[Any], _tools: list[Any] | None, schema: dict[str, Any] | None) -> str:
+# B2b item 1 (e2e/b2b.spec.ts): the Financial Analyst's own findings hold two more points than the others'. The first
+# is its "anything to add" in the findings round; the second is never said there, and it bears on any other agent's
+# answer ("Confirm the budget before you commit."): George raises a hand ✋ for it in the discussion.
+FA_MORE = "Hiring locally is the biggest cost."
+FA_POINT = "Nobody owns the budget yet, so nobody can confirm the spending stays inside the plan."
+
+
+def _reply(messages: list[Any], _tools: list[Any] | None, schema: dict[str, Any] | None) -> str:
     if schema is not None:
         return json.dumps(schema_example(schema))
-    return f"{INVENTED} Confirm the budget before you commit."
+    system = str(messages[0].content) if messages else ""
+    more = f" {FA_MORE} {FA_POINT}" if "You are the Financial Analyst" in system else ""
+    return f"{INVENTED} Confirm the budget before you commit.{more}"
 
 
 def create_e2e_app() -> FastAPI:
