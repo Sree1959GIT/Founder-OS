@@ -3100,9 +3100,12 @@ class ConversationManager:
                 return None
             return added.model_copy(update={"reply": line})
         if len(here) == 2:
-            return self._reply(
-                session, rules, f"{meet.name_of(pair[0])} and {meet.name_of(pair[1])} are both here.", session.run_id
-            )
+            line = f"{meet.name_of(pair[0])} and {meet.name_of(pair[1])} are both here."
+            if any(said.text == line for said in session.situation.lines[-6:]):
+                line = f"Both are at the table already: {meet.name_of(pair[0])} and {meet.name_of(pair[1])}."
+            if any(said.text == line for said in session.situation.lines[-6:]):
+                line = "They're both with us. Who would you like to hear from?"
+            return self._reply(session, rules, line, session.run_id)
         session.asked = Asked(kind="add_which", text="|".join(pair))
         return self._reply(session, rules, f"{meet.name_of(pair[0])} or {meet.name_of(pair[1])}?", session.run_id)
 

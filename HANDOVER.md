@@ -6,7 +6,54 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B2b-fix: the money verdict and the founder's Windows test (14 Dec 15:01-15:15 IST, cloud Groq, on 5479f5f), same branch and PR #27
-**Status: causes written (below); fixes in progress.** Fake providers only, no real key, `.env` not read.
+**Status: items 1-6 fixed with tests that fail on 5479f5f/d5f38e2 and pass after (commit bc54407); wrap-up checks below.** Fake providers only, no real key, `.env` not read.
+
+### B2b-fix: what changed
+1. **Money verdict** (`manager._money_verdict`): decided from the asked option's own effect.
+   - Runway under 6 months: "No".
+   - Takes runway below, or more than a month further from, the runway goal: "Only if you accept moving further from your 12-month runway goal: …".
+   - More than a month shorter: "Only if we accept a shorter runway".
+   - Otherwise: "Yes, we have the money for travel-led pilot: runway goes from 11.23 to 11.02 months (-0.21)."
+   - A non-runway goal check counts only for the full office.
+   - The Monte Carlo is context: "Even without this, in 81 % of simulated futures cash runs out within 12 months."
+2. **Open decisions** (`classifier._THINKING`: + wondering, exploring, not sure whether/if, "I've been thinking"):
+   - On Home they go to the counsel by rule (`_open_decision_at_home`), before the understanding step.
+   - The counsel never asks "Is that it?". `_sum_up` says "Sounds like the real question is whether to open an office in Dubai before March." and the deeper look follows ("Want a deeper look? I can have the team work on it.").
+   - `agree.restate`: "starting Dubai office" → "open an office in Dubai".
+   - intent_eval has 5 new rows (89 in all).
+3. **Raised hands** (`manager.pointed_hand`, turn step rule `hand`):
+   - While a hand waits, continue / go on / carry on / keep going / keep hashing it out gives that hand the floor: "Victor has a point. Victor?", then his point (`TurnOutcome.give_line`, said first by the voice).
+   - "X had a point", "X raised his hand" and "let X speak" give X the floor, including a hand that came down unsaid (`floor.unsaid`, `floor.hand_down_unsaid`).
+   - New dev control `dev_hand_pause`, fake models only, for the browser test.
+4. **Risk cards** (`spoken.risk_prose`, used by `boardroom.statements`):
+   - The risk is said as a sentence and the likelihood and impact are dropped.
+   - The mitigation becomes "To reduce that risk, we could …".
+   - In `_point_of` a mitigation is a point only when it shares at least 2 content words with the answer or the question.
+5. **Bringing an agent in:**
+   - `_ADD_INTO`/`_ADD_MEMBER` accept "inside".
+   - New `_ADD_PART` covers "to be part of this discussion" and "join / sit in on".
+   - `_advisor_asked` handles the Advisor named mid-sentence ("I want Meera to get …").
+   - `add_pair`/`add_either` handle two-agent names. If one is seated, the other is brought in ("Market Scout is here; bringing in People & Ops."); otherwise she asks "People & Ops or Market Scout?" (`Asked(kind="add_which")`).
+   - The turn step checks an add before `cost_wait`.
+6. **Local means local:**
+   - `_cost_answered` sets `router.stay_local` before it wakes the waiting calls.
+   - The gate raises `LocalChosen`.
+   - The router (`complete`/`stream`) skips every cloud entry, with no fallback log and no failure record, once local is chosen or the gate says so.
+
+### B2b-fix: tests
+- `backend/tests/test_b2b_fix.py` (27 tests): items 1-6, with the founder's figures and lines.
+- `frontend/e2e/b2b.spec.ts`: "B2b-fix item 3" ("Yes, let's continue." with Victor's hand up) and "B2b-fix item 4" (his point from a risk card). Both fail on d5f38e2: item 4 says "Risk: contractor costs in Dubai could rise well above the plan.".
+- G33 (`test_meeting_golden_g33.py`) now expects the summing-up line and the offer, never "Is that it?".
+- Simulator: script `b2b_fix_afternoon` (the founder's afternoon lines in order). `intent()` and `f141_home_decision` now wait for the offer or a question, not "Is that it?" / "Is that right?".
+
+### B2b-fix: Windows checklist (on this PR's head; `run.bat`, voice hands-free, **cloud Groq**; say each line exactly)
+1. Home: "I'm thinking of starting Dubai office." **Expected:** a short question about it (why now, the outcome), never "So you'd like to … Is that right?". After two answers: "Sounds like the real question is whether to open an office in Dubai …" then "Want a deeper look?".
+2. In the boardroom: "George, do you have enough money with us to whatever Sarah said?" (after Sarah has spoken). **Expected:** a verdict about Sarah's option first. A small option (travel-led pilot, partner) gets "Yes…", never "No" only because of the 81 %. The full office gets "Only if…" or "No…". "Even without this, in 81 % of simulated futures …" comes as context.
+3. When Victor's ✋ is up after George answers: "Keep hashing out things." then "Yes, let's continue." **Expected:** "Victor has a point. Victor?" and Victor's point; George does not carry on. Backend log: "Raised hand: devils_advocate is given the floor", never "Continue: financial_analyst goes on" while the hand is up.
+4. "I think Devil's Advocate had a point. He had raised his hands." **Expected:** Victor is given the floor and says his point, even if his hand already came down.
+5. Victor's point is a sentence: never "Risk:", "Mitigation:", "Likelihood:" or "Impact:".
+6. With Market Scout at the table, each of: "Can we get people and scout inside the boardroom?", "I wanted the People & Scout to be part of this discussion.", "Meera, can you get People & Scout in the boardroom?", "Now I want Meera to get People & Scout in the boardroom." **Expected:** "Market Scout is here; bringing in People & Ops." then "Priya, People & Ops, has joined." (after that: "People & Ops is here."). Never "That's a new question", "Let's stay focused", Victor answering, or the spend check-in in its place.
+7. At the spend check-in: "Change to the local model." **Expected:** the switch line and the Local badge. Backend log: no "LLM groq failed, falling back to groq" and no Groq call after it.
 
 ### B2b-fix: causes (read from the code against the founder's log; written before any fix)
 1. **Money verdict** (`manager._money_verdict`):
