@@ -6,7 +6,7 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B3-fix: founder's Windows test (15 Dec, cloud Groq then local qwen3:8b), same branch and PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) (from head 2249911)
-**Session start 15 Dec (UTC). Status: items 1-14 committed with tests (backend `tests/test_b3_fix.py`, Playwright `e2e/b3.spec.ts`, simulator "card read out"); items 15-20 next.**  Fake providers only, no real key, `.env` not read.
+**Session start 15 Dec (UTC). Status (11:30 UTC): items 1-20 done and pushed, each with a test that fails on 2249911 (backend `tests/test_b3_fix.py`, Playwright `e2e/b3.spec.ts`, simulator scripts and counts); every check green here (below). PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) waits for the founder's "B3-fix: Windows checklist" (cloud Groq, then local qwen3:8b) and ACCEPTED in the Gate log.**
 
 ### B3-fix: Founder feedback (tick when committed with its test)
 Voice and the room
@@ -58,6 +58,14 @@ Local simulator (qwen3:8b, 15 Dec 07:33 UTC; every count must be 0)
 18. **One Advisor call per turn.** Causes: §12.12 Speech and the counsel line each made their own understanding-model call after the turn's understanding call. Fix: both use the rule-based line when the turn has already called the Advisor's model.
 19. **Silences over 3 s.** The second model call was the slow step; with item 18 it is gone. Intent lines get a rule-based reaction first.
 20. **b3_one_to_one "never".** Does not apply: a one-to-one has no team opening ("Our objective: …") and no findings round, so the simulator no longer measures opening or first finding there (`prepared()` returns none).
+
+### B3-fix: checks (this container, on e7e763f; fake providers only)
+- Backend `pytest -q -n 6`: **2922 passed**, 1 skipped. `ruff check ..` and `ruff format --check ..`: clean.
+- Frontend lint, `tsc --noEmit`, build, vitest (**223**): pass. Playwright, all specs: **40 passed** (on f589f9f; e7e763f changed only a backend line).
+- `meeting_sim.py --fake --strict --script all`: **46 meetings, every count 0** (new: `b3fix_threads`, `b3fix_cfo` and their qwen-style twins). Item 20: the one-to-one is no longer timed as a meeting opening.
+- `intent_eval.py --fake-qwen`: 99/99 (unchanged).
+- Each fix has a test that fails on 2249911 (checked by running the new test against a 2249911 worktree where it could fail on its own, for example the qwen loop test, which reproduces the founder's repeated "Can you tell me more…?").
+- Not run here: anything on Windows, the real voice, real models (`--local`); those are the founder's checklist.
 
 ### B3-fix: Windows checklist (only the steps that failed; on this PR's head; PowerShell in the repo, `run.bat`, voice hands-free; first **cloud Groq**, then **local qwen3:8b**; say each line exactly; the step numbers are those of "B3: Windows checklist" below)
 1. **Block 1, room lines** (in the Dubai meeting, speakers on, no headset):
@@ -1772,4 +1780,4 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | Context & deliberation (design) | [Sree1959GIT/Founder-OS#23](https://github.com/Sree1959GIT/Founder-OS/pull/23) (draft) | n/a (design only; build B1 **Major**, B2 Medium, B3 **Major**) | DECISIONS ANSWERED 2026-12-10 (all 5 yes; B1 raised to Major). Awaiting merge, then B1 |
 | Context & deliberation B2 (founder B1f findings, raised hands, names) | [Sree1959GIT/Founder-OS#26](https://github.com/Sree1959GIT/Founder-OS/pull/26) | Medium | OPEN (13 Dec): Parts 0, A, B, C done; D next session; awaiting CI and the founder's Windows checklist (HANDOVER B2). PR #25 (names) superseded: can be closed |
 | Context & deliberation B2b (founder B2 findings: natural hands, straight answers, agents prepared, bringing agents in, past findings) | [Sree1959GIT/Founder-OS#27](https://github.com/Sree1959GIT/Founder-OS/pull/27) | Medium | OPEN (14 Dec): items 1-5 done with tests that fail on main; CI 5/5 green on 12c99b0; awaiting the founder's Windows checklist (HANDOVER B2b). B2 (PR #26) merged |
-| Context & deliberation B3 (threads, memory and intent; founder 14 Dec evening findings) | [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) | **Major** (milestone gate) | OPEN (14 Dec): Parts 0-E done with tests that fail on main; simulator `--script all` 0, Playwright 40/40; awaiting the founder's Windows checklist (HANDOVER "B3: Windows checklist", cloud Groq and local qwen3:8b). The founder writes ACCEPTED here |
+| Context & deliberation B3 (threads, memory and intent; founder 14 Dec evening findings) | [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) | **Major** (milestone gate) | OPEN (15 Dec): Parts 0-E done; the founder's 15 Dec Windows test found 20 items, all fixed in B3-fix with tests that fail on 2249911; simulator `--script all` 46 meetings 0, Playwright 40/40, backend 2922 passed; awaiting the founder's re-test (HANDOVER "B3-fix: Windows checklist", cloud Groq and local qwen3:8b). The founder writes ACCEPTED here |
