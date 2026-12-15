@@ -1288,12 +1288,16 @@ class Meeting:
                         out.append(f"{x.speaker}: {x.text}")
         return out
 
-    @staticmethod
-    def _called(heard: list[Heard], i: int) -> bool:
-        """Is line i an agent's finding in the round (said right after the Advisor called on it)?"""
+    def _called(self, heard: list[Heard], i: int) -> bool:
+        """Is line i an agent's finding in the round (said right after the Advisor called on it)? Not when the owner
+        named that agent in between (Windows CI, messy_6dec: "speed to Prioritiser" just after "Let's hear from each of
+        you." is answered by the Prioritiser, who was asked by him, never called by the agenda)."""
         before = heard[i - 1] if i else None
         call = before is not None and before.speaker == "advisor" and bool(AGENDA.search(before.text))
-        return heard[i].speaker != "advisor" and call
+        if not call or heard[i].speaker == "advisor":
+            return False
+        asked = (w for t, w in self.turns if before.got <= t <= heard[i].got)
+        return not any(_agent_of(w) == heard[i].speaker for w in asked)
 
     def old_findings(self) -> list[str]:
         """§11.43: a meeting's close summary is about the findings presented in THAT meeting. Counted: a summary that
@@ -1334,8 +1338,6 @@ class Meeting:
                     continue  # the line being heard ends at its sentence boundary (one sent after the turn never is)
                 agenda = h.speaker == "advisor" and bool(AGENDA.search(h.text))
                 i = heard.index(h)
-                if h.got >= t and h.speaker != "advisor" and _agent_of(words) == h.speaker:
-                    break  # the agent the owner named answers him (said after the agenda's line, never called by it)
                 if agenda or self._called(heard, i):
                     out.append(f"{words!r}: the agenda went on first ({h.text[:60]!r})")
                     continue
