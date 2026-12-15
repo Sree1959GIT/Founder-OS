@@ -52,6 +52,10 @@ def sse(event: str, data: Any, event_id: int | None = None) -> str:
 
 async def _chat_stream(run: RunContext, bus: EventBus) -> AsyncIterator[str]:
     yield sse("run", {"run_id": run.run_id})
+    if run.task is None and run.result is not None:
+        # B3-fix item 13: a meeting continued after a restart is rebuilt from its thread, finished: its result at once
+        yield sse("done", run.result.model_dump(mode="json"))
+        return
     merged: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
 
     async def pump_events() -> None:

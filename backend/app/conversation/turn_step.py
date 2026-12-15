@@ -584,7 +584,7 @@ class TurnStep:
         if m.spec11 and room.silence_complaint(said):
             return Rule("quiet")
         back = room.last_time(said) if m.spec11 else None
-        if back is not None and m.last_time_ready(session, back[0], back[2]):
+        if back is not None and m.last_time_ready(session, back[0], back[2], back[1]):
             return Rule("last_time", "|".join(back))
         still = self.still(session, said) if m.spec11 else None
         if still is not None:

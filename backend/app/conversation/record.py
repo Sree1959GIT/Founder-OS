@@ -35,6 +35,8 @@ _FILLER = re.compile(r"^(?:let me look at that|sure, i'll hand over|okay|thank y
 
 def _substance(text: str) -> bool:
     """A line worth repeating: not an acknowledgement, a hand-over, a greeting question or an earlier repeat."""
+    if re.match(r"^[\w&' ]{2,40} here\.", text):
+        return False  # its opening ("Devil's Advocate here. I'll argue the other side …", B3-fix item 6)
     return not _FILLER.match(text) and not text.rstrip().endswith("?") and len(text.split()) > 3
 
 

@@ -6,26 +6,26 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B3-fix: founder's Windows test (15 Dec, cloud Groq then local qwen3:8b), same branch and PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) (from head 2249911)
-**Session start 15 Dec (UTC). Status: started; items below are fixed in order, each with a test that fails on 2249911 and passes after.** Fake providers only, no real key, `.env` not read.
+**Session start 15 Dec (UTC). Status: items 1-14 committed with tests (backend `tests/test_b3_fix.py`, Playwright `e2e/b3.spec.ts`, simulator "card read out"); items 15-20 next.**  Fake providers only, no real key, `.env` not read.
 
 ### B3-fix: Founder feedback (tick when committed with its test)
 Voice and the room
-- [ ] 1. **Echo.** The app's own speech is heard by the mic and posted as the founder's turn ("I'm sorry Meera, I interrupted without raising my hand" as a founder bubble while Victor spoke). While the app speaks, drop heard text that matches what is being said or was said in the last ~10 s; echoCancellation/noiseSuppression constraints; real barge-in still works.
-- [ ] 2. **Missing agent answers.** After "Priya, what's your take on what Victor mentioned?", "Victor, what do you advise?", "Leo, what's your suggestion?", "Okay team, what should we conclude?" no agent reply in the transcript (5 founder turns in a row). Find whether they didn't answer or weren't written; every line said aloud is in the transcript and every founder line addressed to an agent gets that agent's answer.
-- [ ] 3. **Never a raised hand.** After "Continue" he had to press Raise hand before George heard him. A founder line naming an agent always reaches that agent.
-- [ ] 4. "Meera, can we get People & Ops?" got "Sorry, I didn't follow that." Accept "can we get / bring in / get me / call in <role or name>"; heard names "Vira", "Miro" for Meera.
-- [ ] 5. "Nobody is speaking." got "Let's carry on." It must state the team's state (B3 Part 0).
-- [ ] 6. Remove Victor's "Devil's Advocate here. What would you like me to challenge?". In an open meeting an agent answers the pending question; never opens with its own question.
-- [ ] 7. Meera spoke over Victor once. The Advisor never speaks while an agent holds the floor, unless addressed.
-- [ ] 8. **The leading option, not the full office**: "Let's stay focused on the full Dubai office" and the close summary led with the full office while the leading option was the travel-led pilot. Lead with the leading option's figures; the full office only as the costliest.
-- [ ] 9. No "Fair enough." before "So the real question is…".
-- [ ] 10. **Closing with a question pending.** "George, what would one remote rep cost us?" then "Close the meeting": no answer. The close includes the pending answer (or waits), saved to his thread memory.
+- [x] 1. **Echo.** The app's own speech is heard by the mic and posted as the founder's turn ("I'm sorry Meera, I interrupted without raising my hand" as a founder bubble while Victor spoke). While the app speaks, drop heard text that matches what is being said or was said in the last ~10 s; echoCancellation/noiseSuppression constraints; real barge-in still works.
+- [x] 2. **Missing agent answers.** After "Priya, what's your take on what Victor mentioned?", "Victor, what do you advise?", "Leo, what's your suggestion?", "Okay team, what should we conclude?" no agent reply in the transcript (5 founder turns in a row). Find whether they didn't answer or weren't written; every line said aloud is in the transcript and every founder line addressed to an agent gets that agent's answer.
+- [x] 3. **Never a raised hand.** After "Continue" he had to press Raise hand before George heard him. A founder line naming an agent always reaches that agent.
+- [x] 4. "Meera, can we get People & Ops?" got "Sorry, I didn't follow that." Accept "can we get / bring in / get me / call in <role or name>"; heard names "Vira", "Miro" for Meera.
+- [x] 5. "Nobody is speaking." got "Let's carry on." It must state the team's state (B3 Part 0).
+- [x] 6. Remove Victor's "Devil's Advocate here. What would you like me to challenge?". In an open meeting an agent answers the pending question; never opens with its own question.
+- [x] 7. Meera spoke over Victor once. The Advisor never speaks while an agent holds the floor, unless addressed.
+- [x] 8. **The leading option, not the full office**: "Let's stay focused on the full Dubai office" and the close summary led with the full office while the leading option was the travel-led pilot. Lead with the leading option's figures; the full office only as the costliest.
+- [x] 9. No "Fair enough." before "So the real question is…".
+- [x] 10. **Closing with a question pending.** "George, what would one remote rep cost us?" then "Close the meeting": no answer. The close includes the pending answer (or waits), saved to his thread memory.
 
 Continue and memory
-- [ ] 11. After Continue, "Still open" was "runway drops below 9 months", yet "Yes, let's start there." got George's full-office figures. The owner of the open item answers about that item.
-- [ ] 12. Memory answers read the card out word for word, 3 times. A spoken memory answer: date, verdict, rounded figures, one or two sentences. The "card read out" check covers memory answers.
-- [ ] 13. After restart + Continue the table header said "Your next decision" (not "Dubai office") and "Options so far" was empty. Restore title and options from the thread.
-- [ ] 14. "George, what did we decide last time?" was answered by Meera. The addressed agent answers (may quote Emma's record).
+- [x] 11. After Continue, "Still open" was "runway drops below 9 months", yet "Yes, let's start there." got George's full-office figures. The owner of the open item answers about that item.
+- [x] 12. Memory answers read the card out word for word, 3 times. A spoken memory answer: date, verdict, rounded figures, one or two sentences. The "card read out" check covers memory answers.
+- [x] 13. After restart + Continue the table header said "Your next decision" (not "Dubai office") and "Options so far" was empty. Restore title and options from the thread.
+- [x] 14. "George, what did we decide last time?" was answered by Meera. The addressed agent answers (may quote Emma's record).
 
 Home and threads
 - [ ] 15. Step 7b Emma looped; step 7c "It's new." / "Pick it up." did not work; step 8 CFO intent chat went badly. Reproduce in the simulator (fake and qwen-style fake), then fix (HANDOVER "B3: Windows checklist" steps 7, 8).

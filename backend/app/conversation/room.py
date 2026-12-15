@@ -182,6 +182,10 @@ _YOU_SAID = re.compile(
     re.I,
 )
 
+_DECIDED_WHO = re.compile(
+    r"^\W*(?:(?:so|and|okay|ok|hey|yeah)[,\s]+)*(?P<who>[\w&']{2,20}(?:\s+[\w&']{2,20})?)\s*[,:]\s*what\s", re.I
+)
+
 
 def last_time(text: str) -> tuple[str, str, str] | None:
     """B3: ("decided", "", topic) for "What did we decide last time about Dubai?"; ("said", name, topic) for "George,
@@ -192,7 +196,8 @@ def last_time(text: str) -> tuple[str, str, str] | None:
         return None
     if _WE_DECIDED.search(said):
         topic = _TOPIC.search(said)
-        return ("decided", "", topic["topic"].strip() if topic else "")
+        lead = _DECIDED_WHO.match(said)  # B3-fix item 14: "George, what did we decide last time?" is George's
+        return ("decided", lead["who"].strip() if lead else "", topic["topic"].strip() if topic else "")
     found = _YOU_SAID.match(said)
     if found is not None:
         who = (found["who"] or found["who2"] or found["who3"] or "").strip()

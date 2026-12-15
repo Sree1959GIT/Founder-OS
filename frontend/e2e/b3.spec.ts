@@ -112,6 +112,12 @@ test("B3 A1-A4: a Dubai meeting kept open is listed on Decisions and continued f
   await page.waitForTimeout(1500);
   await read(wire);
   let mark = wire.lines.length;
+  // checklist step 2 (B3-fix item 13): a one-to-one question before the meeting is kept open
+  await say(wire, "George, what would one remote rep cost us?");
+  await heard(wire, (l) => l.speaker === "financial_analyst", mark, 60_000);
+  await page.waitForTimeout(1500);
+  await read(wire);
+  mark = wire.lines.length;
   await say(wire, "Close the meeting");
   await heard(wire, has("keep this open for later?"), mark, 60_000);
   await page.waitForTimeout(1000);
@@ -121,6 +127,8 @@ test("B3 A1-A4: a Dubai meeting kept open is listed on Decisions and continued f
   await heard(wire, has("Thank you, everyone."), mark, 60_000);
   await send(wire, { type: "dev_restart" });
   await page.waitForTimeout(500);
+  // B3-fix item 13: a restarted app opens with nothing kept in the browser (F43 clears it once the backend restarted)
+  await page.addInitScript(() => window.localStorage.removeItem("founderos.workspace.v1"));
 
   // A4: the Decisions page lists the thread with its status
   await page.goto("/#/memo");
@@ -128,7 +136,9 @@ test("B3 A1-A4: a Dubai meeting kept open is listed on Decisions and continued f
   await expect(list).toContainText("Dubai", { timeout: 15_000 });
   await expect(list).toContainText("Kept open");
 
-  // A2: Home offers "Continue a discussion"; Continue re-seats the team, says where it stands, no introductions
+  // A2: Home offers "Continue a discussion"; Continue re-seats the team, says where it stands, no introductions.
+  // B3-fix item 13: an app restart opens a fresh window too (nothing kept in the browser): the table's title and
+  // the options come back from the thread, never "Your next decision" over an empty "Options so far".
   await page.goto("/");
   const offer = page.getByTestId("continue-discussion");
   await expect(offer).toContainText("Continue a discussion", { timeout: 15_000 });
@@ -137,10 +147,14 @@ test("B3 A1-A4: a Dubai meeting kept open is listed on Decisions and continued f
   wire = await talk(page);
   await read(wire);
   mark = wire.lines.length;
-  await offer.getByTestId("thread-continue").first().click();
+  // B3-fix item 13: said, as the founder did ("Continue a discussion."), not clicked
+  await say(wire, "Continue a discussion.");
   const back = await heard(wire, (l) => l.speaker === "advisor" && /^Back to .*Dubai/.test(l.text), mark, 30_000);
   expect(back.text.endsWith("?")).toBe(true); // where it stands, then the open item to start from
   await expect(page).toHaveURL(/#\/boardroom$/, { timeout: 15_000 });
+  await expect(page.getByTestId("boardroom-table").getByTestId("table-topic")).toContainText("Dubai", { timeout: 15_000 });
+  await expect(page.getByTestId("boardroom-table").getByTestId("table-topic")).not.toContainText("Your next decision");
+  await expect(page.getByTestId("options-panel").getByTestId("option-leading")).toBeVisible({ timeout: 15_000 });
   await page.waitForTimeout(3000);
   await read(wire);
   const after = wire.lines.slice(mark);

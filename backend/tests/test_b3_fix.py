@@ -5,6 +5,8 @@ real key. Each test fails on 2249911 unless it is marked as a guard. Items in HA
 from __future__ import annotations
 
 import asyncio
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -320,5 +322,103 @@ async def test_item2_each_agent_named_answers_in_its_own_voice(finance: Any, lin
     try:
         said = await say(session, wire, line)
         assert any(s == who for s, _t in said), said
+    finally:
+        await session.close()
+
+
+# --- items 11, 12, 14: Continue and memory ---------------------------------------------------------------------------
+RAW_FIGURE = re.compile(r"[$₹€£]\s?\d[\d,]*\.\d\d|(?<![\w.])-?\d+\.\d{2}\b|\(assumption", re.I)
+
+
+def _sentences(text: str) -> list[str]:
+    return [s for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
+
+
+async def _next_day(finance: Any, tmp_path: Path, open_item: str = "") -> tuple[Any, Any, Any]:
+    from app.conversation.threads import ThreadStore
+    from tests.test_b3_threads import _kept_dubai, _restarted
+
+    await _kept_dubai(finance, tmp_path)
+    if open_item:
+        store = ThreadStore(tmp_path)
+        [thread] = store.all()
+        thread.open_items = [open_item, *thread.open_items]
+        store.save(thread)
+    return await _restarted(finance, tmp_path)
+
+
+async def test_item11_yes_lets_start_there_is_the_open_items_owner_on_that_item(finance: Any, tmp_path: Path) -> None:
+    """The founder's run: "Still open: runway drops below 9 months. Shall we start there?" -> "Yes, let's start
+    there." George, who owns the runway, answers about it: the leading option's figures first, the full office only
+    as the costliest (it was George's full-office card line, read out)."""
+    from app.conversation.threads import spoken_day, today
+    from tests.test_b3_threads import _turn
+    from tests.test_meeting_golden import says
+
+    session, wire, _manager = await _next_day(finance, tmp_path, "runway drops below 9 months")
+    try:
+        back = await _turn(session, wire, "Continue a discussion")
+        assert any("Still open: runway drops below 9 months. Shall we start there?" in t for t in back), back
+        mark = len(says(wire))
+        await _turn(session, wire, "Yes, let's start there.")
+        george = [t for who, t in says(wire)[mark:] if who == "financial_analyst"]
+        assert george, says(wire)[mark:]
+        line = george[0]
+        assert line.startswith(f"On {spoken_day(today())} I said the leading option, Travel-led pilot"), line
+        assert "runway" in line and line.index("Travel-led pilot") < line.index("costliest"), line
+    finally:
+        await session.close()
+
+
+async def test_item12_a_memory_answer_is_spoken_never_the_card_read_out(finance: Any, tmp_path: Path) -> None:
+    """ "George, what did you say about the money last time?" three times (with a switch of model): each answer is
+    date, verdict and rounded figures in one or two sentences; never "$32,347.24 … (assumption, confirm) … -1.06"."""
+    from tests.test_b3_threads import _turn
+    from tests.test_meeting_golden import says
+
+    session, wire, _manager = await _next_day(finance, tmp_path)
+    try:
+        await _turn(session, wire, "Continue a discussion")
+        answers: list[str] = []
+        for _ in range(3):
+            mark = len(says(wire))
+            await _turn(session, wire, "George, what did you say about the money last time?")
+            answers += [t for who, t in says(wire)[mark:] if who == "financial_analyst"][:1]
+        assert len(answers) == 3 and len(set(answers)) == 3, answers  # never the same line twice
+        for line in answers:
+            assert " I said " in line and not RAW_FIGURE.search(line), line
+            assert len(_sentences(line)) <= 2, line
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize(
+    ("words", "meant"),
+    [
+        ("George, what did we decide last time?", ("decided", "George", "")),
+        ("What did we decide last time about Dubai?", ("decided", "", "Dubai")),  # guard: nobody named
+    ],
+)
+def test_item14_the_agent_named_in_a_decided_question_is_known(words: str, meant: tuple[str, str, str]) -> None:
+    from app.conversation import room
+
+    assert room.last_time(words) == meant
+
+
+async def test_item14_george_what_did_we_decide_is_answered_by_george(finance: Any, tmp_path: Path) -> None:
+    """The founder's run: "George, what did we decide last time?" was answered by Meera. George answers, quoting
+    Emma's record of the thread."""
+    from tests.test_b3_threads import _turn
+    from tests.test_meeting_golden import says
+
+    session, wire, _manager = await _next_day(finance, tmp_path)
+    try:
+        await _turn(session, wire, "Continue a discussion")
+        mark = len(says(wire))
+        await _turn(session, wire, "George, what did we decide last time?")
+        said = says(wire)[mark:]
+        assert said and said[0][0] == "financial_analyst", said
+        assert said[0][1].startswith("Emma's record says: we haven't decided yet."), said
+        assert not any(who == "advisor" for who, _t in said[:1]), said
     finally:
         await session.close()

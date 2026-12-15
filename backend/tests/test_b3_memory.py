@@ -93,8 +93,8 @@ async def test_b3_george_says_what_he_said_about_the_money_with_the_date(finance
         await _turn(session, wire, "George, what did you say about the money last time?")
         lines = says(wire)[mark:]
         george = [t for who, t in lines if who == "financial_analyst"]
-        assert george and george[0].startswith(f"On {TODAY} I said: "), lines
-        assert "$" in george[0]  # a figure, as the engine gave it
+        assert george and george[0].startswith(f"On {TODAY} I said "), lines
+        assert "thousand dollars" in george[0] and "$" not in george[0]  # B3-fix item 12: the figure said, rounded
     finally:
         await session.close()
 

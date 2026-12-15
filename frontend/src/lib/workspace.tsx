@@ -601,8 +601,12 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       const run = state.runs[action.runId] ?? emptyRun(action.runId, action.result.message, new Date().toISOString());
       const { result } = action;
       const status: RunView["status"] = result.status === "rejected" ? "rejected" : "done";
+      // B3-fix item 13: a meeting continued after a restart was followed under the words that continued it
+      // ("Continue a discussion."); its result names the decision it is about, the table's title and options
+      const message = !isDecisionQuestion(run.message) && isDecisionQuestion(result.message) ? result.message : run.message;
       const updated: RunView = {
         ...run,
+        message,
         answer: result.answer,
         result,
         status,

@@ -84,7 +84,7 @@ from app.llm.spend import symbol
 from app.voice import boardroom
 from app.voice.cast import called, first_name, first_names
 from app.voice.domain import count_reading
-from app.voice.spoken import MITIGATION_LEAD, summarise
+from app.voice.spoken import MITIGATION_LEAD, spoken_text, summarise
 
 MAX_SESSIONS = 100
 ASSUMPTION_QUESTION = 'While the team works on "{request}": which assumption would change your mind if it were wrong?'
@@ -746,6 +746,42 @@ _YES_BY_KIND["offer"] = re.compile(
 )
 _YES_BY_KIND["open_item"] = _YES_BY_KIND["offer"]
 _NO_BY_KIND = {"queue": re.compile(r"^(?:drop|skip) it[\s.!]*$", re.I)}
+# B3-fix items 11, 12: a memory answer is spoken, never the card read out: the date, the figures rounded, the verdict
+_MEMORY_SAID = re.compile(r"^(?:(?:still the same|nothing has changed)\s*:\s*)?on \d{1,2} \w+ I said\b", re.I)
+
+
+def _memory_entry(entries: list[Any], topic: str, item: str = "") -> Any:
+    """The remembered line that answers: about the open item asked for (its words), else the newest figure for a
+    money question, else the newest line about the topic."""
+    if item:
+        asked = content_words(item)
+        scored = [(len(asked & content_words(e.text)), room.has_figure(e.text), n) for n, e in enumerate(entries)]
+        best = max(scored, default=None)
+        if best is not None and best[0] > 0:
+            return entries[best[2]]
+        topic = topic or item
+    figures = [e for e in reversed(entries) if room.has_figure(e.text)] if room.money_topic(topic) else []
+    return next(iter(figures), None) or next((e for e in reversed(entries) if room.about(topic, e.text)), None)
+
+
+def _memory_words(text: str) -> str:
+    """ "A full Dubai office is modelled at $30,000.00 up front … (assumption, confirm), moving runway from 11.23 to
+    9.16 months (-2.07 months); from -1.06 months in the low case…" -> its first clause, the figures said rounded."""
+    words = re.sub(r"\s*\([^)]*\)", "", text).split(";")[0].strip()
+    first = re.split(r"(?<=[.!?])\s+", words)[0].rstrip(" .!?:")
+    first = spoken_text(first)
+    first = first[:1].lower() + first[1:] if first[1:2].islower() or re.match(r"(?:A|An|The) ", first) else first
+    return f"{first}."
+
+
+def _verdict(thread: TopicThread) -> str:
+    """Where the thread stands, in one sentence ("The team leaned towards Travel-led pilot.")."""
+    if thread.decision:
+        return f"We decided: {thread.decision.rstrip('.')}."
+    stands = thread.stands.split(";")[0].strip().rstrip(".")
+    return f"{stands[:1].upper()}{stands[1:]}." if stands else ""
+
+
 FAST_SYSTEM = (
     "You are the quick voice of FounderOS, speaking while a team of agents works. Reply in one short sentence, to "
     '"you", the founder. Use only what you are given. Never state a number, amount or date.'
@@ -2892,7 +2928,8 @@ class ConversationManager:
             if not yes:
                 line = "Okay. Where would you like to start?"
                 return self._reply(session, Classified(kind="answerable_now", by="rules"), line, session.run_id)
-            return self.last_time_turn(session, "said", asked.ref, asked.text)
+            # B3-fix item 11: the open item's owner answers about that item, from its memory
+            return self.last_time_turn(session, "said", asked.ref, asked.text, item=asked.text)
         if asked.kind == "offer":
             return self._offer_answered(session, asked, text)
         if asked.kind == "open":
@@ -3505,6 +3542,10 @@ class ConversationManager:
         if self.spec11 and agent == session.floor.talking_to and not question:
             # F178: "Now I want Devil's Advocate to give me an input on that." while talking to it: it answers the turn
             question = text if not talk_target(text) else CONTINUE_ASK
+        if self.spec11 and not question and not apart and session.floor.in_meeting and self.turn_step.name_alone(text):
+            # B3-fix item 6 (15 Dec): "Victor." alone in an open meeting: he answers the question that is open (the
+            # owner's own pending one is taken first in `_talk_to_agent`), never with a question of his own
+            question = self.turn_step.pending_question(session) or self._open_question(session)
         return self.talk_to(session.id, agent, question=question, apart=apart)
 
     def _listening(self, session: Session, agent: str) -> TurnOutcome:
@@ -3588,10 +3629,6 @@ class ConversationManager:
             # B1d item 3: given the floor with the owner's question pending, the agent answers it (never "<Agent> here.
             # Which numbers shall we look at?")
             question = self.turn_step.pending_question(session)
-        if self.spec11 and not question and not apart and session.floor.in_meeting and session.begun is not None:
-            # B3-fix item 6 (15 Dec): in an open meeting an agent given the floor answers the question that is open,
-            # never with a question of its own ("Devil's Advocate here. What would you like me to challenge?")
-            question = self._open_question(session)
         coming = self._answer_coming(agent) if self.spec11 and not apart else None
         if coming is not None and own_question and _words(own_question) != _words(str(coming.message or "")):
             coming = None  # a new question of the owner's: asked as itself
@@ -3996,15 +4033,22 @@ class ConversationManager:
                 return named
         return self.thread_of(session) or (threads[0] if threads else None)
 
-    def last_time_ready(self, session: Session, kind: str, topic: str) -> bool:
-        """Whether a "last time" question is hers to answer from a thread: an earlier meeting exists on it, and "What
-        did we decide…" asked of an agent in a one-to-one stays that agent's (its prompt carries its memory)."""
-        if kind == "decided" and session.floor.talking_to not in (None, "advisor") and not session.floor.in_meeting:
+    def last_time_ready(self, session: Session, kind: str, topic: str, who: str = "") -> bool:
+        """Whether a "last time" question is answered from a thread: an earlier meeting exists on it, and "What did
+        we decide…" asked in a one-to-one with nobody named stays that agent's (its prompt carries its memory). An
+        agent named ("George, what did we decide last time?") answers from the record (B3-fix item 14)."""
+        named = self._decided_by(who)
+        if (
+            kind == "decided"
+            and named is None
+            and session.floor.talking_to not in (None, "advisor")
+            and not session.floor.in_meeting
+        ):
             return False  # a one-to-one apart from a meeting; at the table the chair answers it
         thread = self._thread_about(session, topic if kind == "decided" else "")
         return thread is not None and any(m.ended for m in thread.meetings)
 
-    def last_time_turn(self, session: Session, kind: str, who: str, topic: str) -> TurnOutcome:
+    def last_time_turn(self, session: Session, kind: str, who: str, topic: str, item: str = "") -> TurnOutcome:
         """B3 Part B: "What did we decide last time about Dubai?" and "George, what did you say about the money last
         time?" are answered from the thread, with the date; never from a model's memory."""
         rules = Classified(kind="answerable_now", by="rules")
@@ -4026,18 +4070,32 @@ class ConversationManager:
                 how = "kept" if self._kept_last(thread) else "left"
                 stands = f" {thread.stands[:1].upper()}{thread.stands[1:]}." if thread.stands else ""
                 line = f"We haven't decided yet. On {day} we {how} {thread.title} open.{stands}"
-            return self._reply(session, rules, line, session.run_id)
+            named = self._decided_by(who)
+            if named is None:
+                return self._reply(session, rules, line, session.run_id)
+            # B3-fix item 14: the agent asked answers, quoting Emma's record of the thread
+            self._thread_note(session, named, "asked", "what we decided last time")
+            outcome = self._reply(session, rules, f"Emma's record says: {line[:1].lower()}{line[1:]}", session.run_id)
+            return outcome.model_copy(update={"point_by": named})
         agent = (who if who in REGISTRY else self.agent_named(who) if who else None) or session.floor.talking_to
         if not agent or agent in ("advisor", HOST_AGENT) or agent not in REGISTRY:
             return self._reply(session, rules, "Who would you like to hear that from?", session.run_id)
         memory = thread.memory.get(agent)
-        entries = [*(memory.said if memory else []), *(memory.found if memory else [])]
-        figures = [e for e in reversed(entries) if room.has_figure(e.text)] if room.money_topic(topic) else []
-        chosen = next(iter(figures), None) or next((e for e in reversed(entries) if room.about(topic, e.text)), None)
+        everything = [*(memory.said if memory else []), *(memory.found if memory else [])]
+        entries = [e for e in everything if not _MEMORY_SAID.match(e.text)]  # its own "On 15 Dec I said…" is no memory
+        chosen = _memory_entry(entries, topic, item)
         if chosen is None:
             line = f"I didn't say anything about that on {thread.title}."
         else:
-            said_on = f"on {spoken_day(chosen.on)} I said: {chosen.text}"
+            # B3-fix item 12: date, verdict, rounded figures: one or two sentences, never the card read out. Figures
+            # lead with the leading option (item 8); the full office is said only as the costliest.
+            figures = self._memory_figures(thread) if room.has_figure(chosen.text) else ""
+            if figures:
+                said_on = f"on {spoken_day(chosen.on)} I said {figures}"
+            else:
+                said_on = f"on {spoken_day(chosen.on)} I said {_memory_words(chosen.text)}"
+                verdict = _verdict(thread)
+                said_on += f" {verdict}" if verdict and verdict.lower() not in said_on.lower() else ""
             recent = {said.text for said in session.situation.lines[-20:]}
             # asked again (after a switch of model too): the same figure and date, never the same line (a loop)
             variants = [f"O{said_on[1:]}", f"Still the same: {said_on}", f"Nothing has changed: {said_on}"]
@@ -4045,6 +4103,16 @@ class ConversationManager:
         self._thread_note(session, agent, "asked", f"what it said last time{f' about {topic}' if topic else ''}")
         outcome = self._reply(session, rules, line, session.run_id)
         return outcome.model_copy(update={"point_by": agent})
+
+    def _memory_figures(self, thread: TopicThread) -> str:
+        """The thread's costed options, said for a memory answer (`boardroom.memory_figures`); "" when none."""
+        run = self._thread_run(thread)
+        return boardroom.memory_figures(run.result) if run is not None and run.result is not None else ""
+
+    def _decided_by(self, who: str) -> str | None:
+        """The agent named in "George, what did we decide last time?" (None: nobody, or the Advisor herself)."""
+        agent = who if who in REGISTRY else self.agent_named(who) if who else None
+        return agent if agent and agent not in ("advisor", HOST_AGENT) and agent in REGISTRY else None
 
     def silence_turn(self, session: Session) -> TurnOutcome:
         """0.8: "Nobody is speaking." is about the room, never a new topic: she answers the state (who is still
@@ -4550,8 +4618,9 @@ class ConversationManager:
                 # a yes: that agent answers from its own thread memory, with the date (B1), never a model's guess
                 session.asked = Asked(kind="open_item", ref=owner, text=first)
         outcome = self._reply(session, rules, line, run.run_id)
-        outcome = outcome.model_copy(update={"go_to": "boardroom", "meeting": "open", "kind": "continue"})
-        return self._seated(session, outcome)
+        # B3-fix item 13: the table's title is the thread's ("Dubai office"), after a restart too
+        update = {"go_to": "boardroom", "meeting": "open", "kind": "continue", "topic": thread.title}
+        return self._seated(session, outcome.model_copy(update=update))
 
     def meeting_record(self, session_id: str) -> MeetingRecord | None:
         """The record of the meeting at the table in this session (None: no meeting). Just closed, it still takes the
@@ -4824,6 +4893,11 @@ class ConversationManager:
         if getattr(self.orchestrator.router.local, "name", "") != "fake":
             return False
         self.kept_meeting = None
+        # B3-fix item 13: the runs of earlier meetings and their events are gone too
+        gone = {m.run_id for thread in self.threads.all() for m in thread.meetings}
+        for run_id in gone:
+            self.orchestrator.runs.pop(run_id, None)
+        self.bus.forget(gone)
         return True
 
     def dev_drop_threads(self) -> bool:

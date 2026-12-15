@@ -758,6 +758,22 @@ def closing_summary(result: Any) -> list[str]:
     return [*lines[:3], next_actions(result)]
 
 
+def memory_figures(result: Any) -> str:
+    """B3-fix items 11, 12: the figures of a memory answer, the leading option first and the full office only as the
+    costliest: "the leading option, Travel-led pilot, would cost about 3 thousand dollars a month, which shortens your
+    runway by about a week. The full office is the costliest, at …." ("" when no option is costed)."""
+    leading = leading_option(result)
+    if leading is None or not getattr(leading, "modelled", True):
+        return ""
+    currency = _currency(result)
+    months = getattr(leading, "runway_change_months", None)
+    text = f"the leading option, {leading.name}, would cost {_cost_words(leading, currency)}{_runway_words(months)}."
+    costliest = _costliest(result, leading)
+    if costliest is not None:
+        text += f" {_the(costliest.name)} is the costliest, at {_cost_words(costliest, currency)}."
+    return text
+
+
 def _option_words(option: Any, currency: str) -> str:
     """B3-fix item 8: ": about 3 thousand dollars a month, which shortens your runway by about a week" (code's figures,
     said the spoken way), or "" when the option is not modelled."""

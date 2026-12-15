@@ -143,6 +143,9 @@ ARRIVAL = re.compile(r"^[\w&' ]{2,30} here\.$|^Hi\. I'll ")  # "Prioritiser here
 # given ("…, you had a point?"), the challenge and the owner's reply are no presentation and carry no card (F165)
 ROUND_CALL = re.compile(r", what do we know\?$|^(?!Now the challenge)[A-Z][\w&' ]{2,30}\?$")
 SHORT_ANSWER_WORDS = 4  # F128: an agent asked directly answers in a real sentence
+# B3-fix item 12: a memory answer, and a figure as the engine wrote it (cents, a decimal, the costs-only aside)
+MEMORY_ANSWER = re.compile(r"\bI said\b|\bwe decided\b|\brecord says\b", re.I)
+RAW_FIGURE = re.compile(r"[$₹€£]\s?\d[\d,]*\.\d\d|(?<![\w.])-?\d+\.\d{2}\b|\(assumption", re.I)
 CARD_RUN = 6  # §11.41: a run of 6+ words of a card line spoken word for word
 COSTS_ONLY = "Costs only: no new revenue from this decision is assumed."  # app.agents.decision_frame.COSTS_ONLY
 CONTINUE_TURN = re.compile(r"\b(?:continue|go on|carry on|keep going)\b", re.I)  # F163
@@ -1336,6 +1339,14 @@ class Meeting:
                     continue  # the app's own caveat (F120), shown and said once, is no card read out
                 if line and " ".join(_tokens(str(line))) in spoken:
                     out.append(f"{h.speaker}: {line!r}")
+        for h in self.said():
+            # B3-fix item 12: a memory answer ("On 15 Dec I said …") is spoken: rounded figures, one or two
+            # sentences; never the remembered card line read out with its cents, asides and low/high cases
+            if h.speaker == "founder" or not MEMORY_ANSWER.search(h.text):
+                continue
+            sentences = [s for s in re.split(r"(?<=[.!?])\s+", h.text) if s.strip()]
+            if RAW_FIGURE.search(h.text) or len(sentences) > 2:
+                out.append(f"{h.speaker} (memory): {h.text[:90]!r}")
         return out
 
     def card_missing(self) -> list[str]:

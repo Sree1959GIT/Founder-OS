@@ -144,7 +144,7 @@ async def test_a2_continue_a_discussion_after_a_restart(finance: Any, tmp_path: 
         said = await _turn(session, wire, "Yes, let's start there.")
         george = [m["text"] for m in wire.of("say")[mark:] if m.get("speaker") == "financial_analyst"]
         assert george and not any("missed that" in t for t in said), said
-        assert george[0].startswith("On ") and " I said: " in george[0], george  # from his memory, with the date
+        assert george[0].startswith("On ") and " I said " in george[0], george  # from his memory, with the date
         said = await _turn(session, wire, "What did we decide last time about Dubai?")
         assert any(t.startswith("We haven't decided yet. On ") for t in said), said  # the chair answers at the table
     finally:
