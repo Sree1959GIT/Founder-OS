@@ -232,6 +232,23 @@ async def test_item6_victor_named_in_the_meeting_answers_never_asks(finance: Any
         await session.close()
 
 
+@pytest.mark.parametrize("words", ["I want to speak to the Librarian.", "speech to the Librarian"])
+async def test_item6_a_speak_to_request_in_the_meeting_answers_never_asks(finance: Any, words: str) -> None:
+    """Item 6 for every agent (CI on Windows, messy_6dec): "speed to Prioritiser" in an open meeting got "Prioritiser
+    here. What shall I help you rank?", a question of its own; a seated agent asked for answers the question open in
+    the meeting."""
+    from tests.test_b1e import say
+    from tests.test_fix_round11 import at_the_table
+
+    session, wire, _manager, _ = await at_the_table(finance)
+    try:
+        said = await say(session, wire, words)
+        lines = [t for s, t in said if s == "librarian"]
+        assert lines and not any(t.endswith("?") or "Librarian here" in t for t in lines), said
+    finally:
+        await session.close()
+
+
 # --- item 7: the Advisor never speaks while an agent holds the floor --------------------------------------------------
 async def test_item7_her_line_waits_for_the_answer_of_the_agent_with_the_floor(finance: Any) -> None:
     """15 Dec: Meera spoke over Victor. A line of hers that answers no owner turn (a notice, the agenda) while Victor

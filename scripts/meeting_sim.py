@@ -1334,6 +1334,8 @@ class Meeting:
                     continue  # the line being heard ends at its sentence boundary (one sent after the turn never is)
                 agenda = h.speaker == "advisor" and bool(AGENDA.search(h.text))
                 i = heard.index(h)
+                if h.got >= t and h.speaker != "advisor" and _agent_of(words) == h.speaker:
+                    break  # the agent the owner named answers him (said after the agenda's line, never called by it)
                 if agenda or self._called(heard, i):
                     out.append(f"{words!r}: the agenda went on first ({h.text[:60]!r})")
                     continue

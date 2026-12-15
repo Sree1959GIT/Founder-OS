@@ -3581,9 +3581,11 @@ class ConversationManager:
         if self.spec11 and agent == session.floor.talking_to and not question:
             # F178: "Now I want Devil's Advocate to give me an input on that." while talking to it: it answers the turn
             question = text if not talk_target(text) else CONTINUE_ASK
-        if self.spec11 and not question and not apart and session.floor.in_meeting and self.turn_step.name_alone(text):
-            # B3-fix item 6 (15 Dec): "Victor." alone in an open meeting: he answers the question that is open (the
-            # owner's own pending one is taken first in `_talk_to_agent`), never with a question of his own
+        alone = same or self.turn_step.name_alone(text)
+        if self.spec11 and not question and not apart and session.floor.in_meeting and alone:
+            # B3-fix item 6 (15 Dec): "Victor." alone, or "speed to Prioritiser", in an open meeting: the agent answers
+            # the question that is open (the owner's own pending one is taken first in `_talk_to_agent`), never with a
+            # question of its own ("Prioritiser here. What shall I help you rank?")
             question = self.turn_step.pending_question(session) or self._open_question(session)
         return self.talk_to(session.id, agent, question=question, apart=apart)
 
