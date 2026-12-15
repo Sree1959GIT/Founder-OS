@@ -27,7 +27,7 @@ from tests.test_voice_round2 import wait_for
 finance = finance_fixture
 
 HAND_OVER = "Sure, I'll hand over to"
-INTRO = "here. What would you like"  # "Devil's Advocate here. What would you like me to challenge?"
+INTRO = "Advocate here."  # "Devil's Advocate here. …": its opening line (B3-fix item 6: no longer a question)
 
 
 # --- helpers --------------------------------------------------------------------------------------------------------

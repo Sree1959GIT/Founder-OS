@@ -177,6 +177,7 @@ MAX_ONSET_AGE_S = 2.0  # speech is noticed about 0.1 s after it starts: an older
 # it plays, or this soon after (the loudspeaker's tail, and the client playing a little behind this clock), and whose
 # words are words it has just said, is its own echo.
 ECHO_TAIL_S = 1.0
+ADVISOR_WAIT_S = 30.0  # B3-fix item 7: her line waits at most this long for the answer of the agent with the floor
 OWN_WORDS_S = 12.0  # how long a line it said stays "just said", from the end of its audio (B3-fix item 1: ~10 s)
 ECHO_SHARE = 0.8  # B3-fix item 1: this share of the words heard, in runs of 2+ words of one line it said, is its echo
 ECHO_MIN_WORDS = 4  # shorter turns are an echo only word for word
@@ -269,8 +270,9 @@ class VoiceConfig:
     # While FounderOS is playing audio, a frame counts as speech only if it is at least this share of the founder's
     # own usual level (learnt from what they say while it is silent). What is left of its own voice after the
     # browser's echo cancelling is far quieter than the founder, so it no longer pauses itself or hears words in its
-    # own echo. 0 turns the gate off.
-    echo_gate: float = 0.3
+    # own echo. 0 turns the gate off. B3-fix item 3: 0.15 (was 0.3): the echo measured at 8 % of the playback level is
+    # still gated, and the founder, whose voice the browser's echo cancelling also lowers while it plays, is heard.
+    echo_gate: float = 0.15
     # Founder decision R4: after the opening turn the voice is silent while the team works, except for one short
     # line if the run is still going after this long. 0: never.
     still_working_s: float = 30.0
@@ -430,6 +432,8 @@ class VoiceSession:
         self._stopped: set[str] = set()
         # Founder re-test S3: what was said lately and when the audio last ended, to know its own echo.
         self._own_words: deque[tuple[float, str]] = deque(maxlen=12)
+        self._answers_heard: set[str] = set()  # B3-fix item 7: runs whose answer has begun to be said
+        self._advisor_held: dict[int, float] = {}  # B3-fix item 7: her lines waiting for an agent's answer, since
         self._audio_end = 0.0
         self._overlapped = False  # the utterance being heard began while FounderOS was speaking, or just after
         # Founder re-test T3: the changes whose offer has been said aloud. One change, one offer.
@@ -2654,6 +2658,20 @@ class VoiceSession:
                     self._says.put_nowait(s)
                 await asyncio.sleep(0.05)
                 continue
+            if self.config.spec11 and self._advisor_waits(item):
+                # B3-fix item 7 (15 Dec): the Advisor never speaks while an agent holds the floor and its answer is
+                # still being made: her line waits; anything else queued (the agent's answer) goes first
+                waiting = [item, *_drain(self._says)]
+                ready = next((s for s in waiting if not self._advisor_waits(s)), None)
+                for s in waiting:
+                    if s is not ready:
+                        self._says.put_nowait(s)
+                if ready is None:
+                    await asyncio.sleep(0.05)
+                    continue
+                item = ready
+                if item.epoch != self.epoch or self.quiet or self._dropped(item) or self._stale(item):
+                    continue
             if self._before_reply(item):
                 # §11.42 (Windows CI): an agenda line queued once the owner's turn had begun (or resumed before the
                 # reply was said) waits with the held agenda until the owner has been answered.
@@ -2718,6 +2736,33 @@ class VoiceSession:
                 await self._speak(item, spoken)
             finally:
                 self._current = None
+
+    def _advisor_waits(self, item: _Say) -> bool:
+        """B3-fix item 7: a line of hers that is no reply to the owner, while the agent holding the floor is still
+        making its answer to him. At most `ADVISOR_WAIT_S`: then she may speak (the room is never silent for ever)."""
+        if item.speaker != HOST or item.intro:
+            return False
+        session = self.manager.session(self.session_id)
+        agent = session.floor.talking_to
+        if agent in (None, HOST) or not self._agent_answer_unsaid(agent):
+            self._advisor_held.clear()
+            return False
+        if item.turn is not None and item.turn is self.current_turn and not item.hold:
+            return False  # her reply to what the owner just said to her
+        since = self._advisor_held.setdefault(id(item), self.clock())
+        return self.clock() - since < ADVISOR_WAIT_S
+
+    def _agent_answer_unsaid(self, agent: str) -> bool:
+        """B3-fix item 7: the answer of the agent holding the floor to the owner is still being made, or made and not
+        yet begun to be said."""
+        if self._agent_answer_coming(agent):
+            return True
+        session = self.manager.session(self.session_id)
+        runs = [r for r in self.manager.orchestrator.runs.values() if _asked(r) == agent and r.message]
+        latest = runs[-1] if runs else None
+        if latest is None or latest.run_id in self._answers_heard or latest.run_id in session.superseded:
+            return False
+        return latest.run_id in self.offers.voiced_runs and not getattr(latest, "cancel_requested", False)
 
     def _hand_check(self, item: _Say) -> bool:
         """F147 (9 Dec): "<Agent>, you had a point?" is said only when that agent's hand actually went up (the line
@@ -2796,6 +2841,8 @@ class VoiceSession:
         if item.change is not None:
             self._changes_said.add(item.change)
         self._own_words.append((now, item.spoken or item.text))
+        if item.lane == "answer" and item.run_id is not None:
+            self._answers_heard.add(item.run_id)  # B3-fix item 7
         self._last_played = item
         turn = item.turn
         if turn is not None:

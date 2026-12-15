@@ -214,7 +214,9 @@ class Settings(BaseSettings):
     voice_barge_in_ms: int = Field(default=1000, ge=100, le=5000)
     voice_partial_interval_ms: int = Field(default=0, ge=0, le=5000)
     # While FounderOS speaks, sound below this share of the founder's own speech level is its own echo (0: off).
-    voice_echo_gate: float = Field(default=0.3, ge=0, le=1)
+    # B3-fix item 3: a new name, so an old .env's VOICE_ECHO_GATE=0.3 (too high: the founder was not heard over its
+    # speech until he raised his hand) no longer applies
+    voice_echo_gate_level: float = Field(default=0.15, ge=0, le=1)
     # Founder re-test R6: tell Whisper the words it is likely to hear (agent and metric names, "Dubai", "hires").
     voice_stt_vocabulary: bool = True
     # A spoken turn Whisper is less sure of than this (0 to 1) is read back before it is acted on. 0: never ask.

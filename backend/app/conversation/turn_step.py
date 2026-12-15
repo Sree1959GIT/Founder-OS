@@ -41,6 +41,13 @@ if TYPE_CHECKING:
 # from voices.json), so "Sarah, what should we do first?" keeps its question; this table stays empty.
 FIRST_NAMES: dict[str, str] = {}
 
+# B3-fix item 3: an agent's name (or role) said alone, with at most a soft word around it
+_NAME_ALONE = re.compile(
+    r"\W*(?:(?:ok(?:ay)?|so|and|now|yes|yeah|please|right)[,\s]+)*(?:the\s+)?(?P<who>[A-Za-z'&]+(?:\s+[A-Za-z'&]+){0,2}?)"
+    r"(?:[,\s]+(?:please|then|now))?[\s.!?,]*",
+    re.I,
+)
+
 # B2 Part B: the owner gives a raised hand the floor: "Go ahead, Victor.", "Victor, go ahead.", "Yes, go ahead."
 GO_AHEAD = re.compile(r"\b(?:go\s+ahead|what(?:'s|\s+is)\s+your\s+point|let'?s\s+hear\s+(?:it|you))\b", re.I)
 _GO_FILLER = re.compile(r"\b(?:yes|yeah|ok(?:ay)?|sure|please|then|so)\b", re.I)
@@ -604,7 +611,7 @@ class TurnStep:
         again = m.agent_named(rerun["who"]) if rerun is not None else None
         if again not in (None, "advisor") and again in REGISTRY:
             return Rule("rerun", again)
-        named = self.first_name(said)
+        named = self.first_name(said) or self.name_alone(said)
         if named is not None:
             return Rule("talk_to", named)
         for sentence in [said, *sentences] if len(sentences) > 1 else [said]:
@@ -717,6 +724,20 @@ class TurnStep:
         if lead is None:
             return None
         return next((a for a, n in FIRST_NAMES.items() if n.lower() == lead[1].lower()), None)
+
+    def name_alone(self, text: str) -> str | None:
+        """B3-fix item 3: "Victor.", "George?", "Okay, Leo." (an agent's first name, or its role, said alone) gives that
+        agent the floor: a line naming an agent always reaches it (never an answer to an offer of hers)."""
+        from app.conversation.manager import _PLAIN_WORDS, first_named
+
+        bare = _NAME_ALONE.fullmatch(text.strip())
+        if bare is None or bare["who"].lower() in _PLAIN_WORDS:
+            return None  # "Tax." or "People." alone is a word, not a name
+        who = bare["who"]
+        agent = first_named(who) if " " not in who else None
+        if agent is None:
+            agent = self.manager.agent_named(who)
+        return agent if agent and agent != "advisor" and agent in REGISTRY and REGISTRY[agent].spawnable else None
 
     def held(self, session: Session, text: str) -> str | None:
         """Part 2.3 (was `manager._held_by`, F178): the agent of the open one-to-one, when this turn is for it. Every

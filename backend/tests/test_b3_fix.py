@@ -133,3 +133,192 @@ async def test_item8_focus_is_on_the_topic_never_the_full_option(topic: str, sai
     from app.voice import boardroom
 
     assert boardroom.focus_line(topic, None).startswith(said)
+
+
+# --- item 4: "can we get / bring in / get me / call in <role or name>", and Meera heard as "Vira" or "Miro" -----------
+@pytest.mark.parametrize(
+    ("words", "agent"),
+    [
+        ("Meera, can we get People & Ops?", "people_ops"),
+        ("Vira, can we get People & Ops?", "people_ops"),
+        ("Miro, could you bring in Priya?", "people_ops"),
+        ("Can we call in the Market Scout?", "market_scout"),
+        ("Can you get me Leo?", "market_scout"),
+        ("Can we get the numbers?", None),  # guard: not a member
+        ("Can we get Leo's view on this?", None),  # guard: his view, not an add
+    ],
+)
+async def test_item4_the_add_phrasings_name_the_member(words: str, agent: str | None) -> None:
+    from app.conversation.manager import ConversationManager, add_words
+
+    who = add_words(words)
+    assert (ConversationManager.agent_named(who) if who else None) == agent
+
+
+async def test_item4_meera_can_we_get_people_and_ops_brings_priya_in(finance: Any) -> None:
+    """15 Dec: "Meera, can we get People & Ops?" got "Sorry, I didn't follow that." Now Priya joins the table."""
+    from tests.test_b1e import say
+    from tests.test_fix_round11 import at_the_table
+
+    session, wire, manager, _ = await at_the_table(finance)
+    try:
+        said = [t for _s, t in await say(session, wire, "Meera, can we get People & Ops?")]
+        assert any("People & Ops" in t and ("joining" in t or "joined" in t) for t in said), said
+        assert not any("didn't follow" in t or "decision behind this" in t for t in said), said
+        assert "people_ops" in (manager.session(session.session_id).floor.seats() or [])
+    finally:
+        await session.close()
+
+
+# --- item 5: "Nobody is speaking." states the team's state, never only "Let's carry on." ----------------------------
+async def test_item5_nobody_is_speaking_says_the_state_with_an_agent_on_the_floor(finance: Any) -> None:
+    from tests.test_b1e import say
+    from tests.test_fix_round11 import at_the_table
+
+    session, wire, _manager, _ = await at_the_table(finance)
+    try:
+        await say(session, wire, "Leo, what's your suggestion?")
+        said = [t for _s, t in await say(session, wire, "Nobody is speaking.")]
+        assert said and said[0] != "Let's carry on.", said
+        assert "Leo has answered" in said[0] and "nobody is working" in said[0].lower(), said
+    finally:
+        await session.close()
+
+
+# --- item 3: the founder never needs to raise a hand ----------------------------------------------------------------
+async def test_item3_his_voice_over_its_speech_is_heard_without_a_raised_hand(finance: Any) -> None:
+    """15 Dec, after "Continue": George did not hear him until he pressed Raise hand. Cause: the echo gate. While it
+    plays, sound under 0.3 of his learnt level was taken for its own echo, and the browser's echo cancelling lowers his
+    voice while it plays (a raised hand pauses the audio, which turns the gate off). Now the gate is 0.15 (its echo,
+    measured at 8 % of the playback level, is still gated) and its own words are dropped by what they say (item 1)."""
+    from app.config import Settings
+    from app.voice.audio import float_to_pcm16, pcm16_to_float
+    from tests.test_voice_round2 import AnyVoice
+
+    assert Settings(_env_file=None).voice_echo_gate_level == 0.15  # type: ignore[call-arg]
+    session, wire, *_ = make(
+        finance, ["What is our runway?", "George, what would one remote rep cost us?"], mode="duplex"
+    )
+    session.vad = AnyVoice()
+    await session.start()
+    try:
+        await stream(session, wav_bytes("runway"))  # his level is learnt while nothing plays
+        await wait_for(lambda: bool(wire.of("turn")), 10)
+        session.speaking_until = session.clock() + 30  # an agent is speaking
+        softer = float_to_pcm16(pcm16_to_float(wav_bytes("dubai")) * 0.2)  # his voice, lowered by echo cancelling
+        await stream(session, softer)
+        await wait_for(lambda: len(wire.of("turn")) == 2, 10)
+        assert wire.of("turn")[1]["outcome"]["talking_to"] == "financial_analyst"
+    finally:
+        await session.close()
+
+
+# --- item 6: in an open meeting an agent answers; it never opens with a question of its own --------------------------
+async def test_item6_victor_named_in_the_meeting_answers_never_asks(finance: Any) -> None:
+    from app.conversation.agree import talk_opening
+    from tests.test_b1e import say
+    from tests.test_fix_round11 import at_the_table
+
+    assert not talk_opening("devils_advocate").endswith("?")
+    session, wire, _manager, _ = await at_the_table(finance)
+    try:
+        said = await say(session, wire, "Victor.")
+        victor = [t for s, t in said if s == "devils_advocate"]
+        assert victor and not any(t.endswith("?") or "Advocate here" in t for t in victor), said
+    finally:
+        await session.close()
+
+
+# --- item 7: the Advisor never speaks while an agent holds the floor --------------------------------------------------
+async def test_item7_her_line_waits_for_the_answer_of_the_agent_with_the_floor(finance: Any) -> None:
+    """15 Dec: Meera spoke over Victor. A line of hers that answers no owner turn (a notice, the agenda) while Victor
+    has the floor and is still making his answer waits until his answer has been said."""
+    from tests.test_b1e import say, says
+    from tests.test_fix_round11 import at_the_table, settled, spoken
+
+    session, wire, manager, _ = await at_the_table(finance)
+    try:
+        await say(session, wire, "Victor, go ahead.")
+        assert manager.dev_agent("devils_advocate", delay_s=2.0)
+        mark = len(says(wire))
+        task = asyncio.ensure_future(spoken(session, "Victor, what do you advise?"))
+        await wait_for(lambda: session._agent_answer_coming("devils_advocate"), 10)
+        await session._say("conversation", "We have about fifteen minutes left.", None, None, keep=True)
+        await task
+        await wait_for(lambda: any(s == "devils_advocate" for s, _t in says(wire)[mark:]), 20)
+        await settled(wire, session, quiet_s=1.0)
+        lines = says(wire)[mark:]
+        hers = next((i for i, (s, t) in enumerate(lines) if s == "advisor" and "fifteen" in t), None)
+        assert hers is not None, lines
+        his = [i for i, (s, _t) in enumerate(lines) if s == "devils_advocate"]
+        assert his and his[0] < hers, lines
+    finally:
+        manager.dev_agent("devils_advocate", 0)
+        await session.close()
+
+
+# --- item 10: closing with a question pending -----------------------------------------------------------------------
+async def test_item10_the_close_includes_the_pending_answer_and_it_is_on_his_thread(finance: Any) -> None:
+    """15 Dec: "George, what would one remote rep cost us?" then "Close the meeting": George never answered (the close
+    stopped his answer). Now the close waits for it, says it first, and it is in his thread memory."""
+    from tests.test_b1e import says
+    from tests.test_fix_round11 import at_the_table, settled, spoken
+
+    session, wire, manager, _ = await at_the_table(finance)
+    try:
+        state = manager.session(session.session_id)
+        assert manager.dev_agent("financial_analyst", delay_s=1.5)
+        mark = len(says(wire))
+        await spoken(session, "George, what would one remote rep cost us?")
+        assert manager._answer_coming("financial_analyst") is not None
+        await spoken(session, "Close the meeting")
+        await wait_for(lambda: any(t.startswith("Thanks, let's close.") for _s, t in says(wire)[mark:]), 20)
+        await settled(wire, session)
+        close = next(t for _s, t in says(wire)[mark:] if t.startswith("Thanks, let's close."))
+        assert "First, George's answer." in close, close
+        thread = manager.thread_of(state)
+        assert thread is not None
+        said = [e.text for e in thread.of("financial_analyst").said]
+        assert any(x in close for x in said), (said, close)
+    finally:
+        manager.dev_agent("financial_analyst", 0)
+        await session.close()
+
+
+# --- item 2: every founder line addressed to an agent (or the team) gets its answer -----------------------------------
+async def test_item2_team_what_should_we_conclude_is_answered_by_the_chair(finance: Any) -> None:
+    """15 Dec: "Okay team, what should we conclude?" got no reply in the transcript (on the fake, Leo, who held the
+    floor, said his finding again). It is for the chair: she gives the recommendation and asks for a decision."""
+    from tests.test_b1e import say
+    from tests.test_fix_round11 import at_the_table
+
+    session, wire, _manager, _ = await at_the_table(finance)
+    try:
+        await say(session, wire, "Leo, what's your suggestion?")
+        said = await say(session, wire, "Okay team, what should we conclude?")
+        assert said and said[0][0] == "advisor", said
+        assert not any(s == "market_scout" for s, _t in said), said
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Priya, what's your take on what Victor mentioned?",
+        "Victor, what do you advise?",
+        "Leo, what's your suggestion?",
+    ],
+)
+async def test_item2_each_agent_named_answers_in_its_own_voice(finance: Any, line: str) -> None:
+    """The founder's lines in order: each named agent answers (Priya, not seated, joins first)."""
+    from tests.test_b1e import say
+    from tests.test_fix_round11 import at_the_table
+
+    who = {"Priya": "people_ops", "Victor": "devils_advocate", "Leo": "market_scout"}[line.split(",")[0]]
+    session, wire, _manager, _ = await at_the_table(finance)
+    try:
+        said = await say(session, wire, line)
+        assert any(s == who for s, _t in said), said
+    finally:
+        await session.close()
