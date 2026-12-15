@@ -2356,6 +2356,12 @@ class VoiceSession:
             if busy or self._turns_running or self._hearing or self.ptt_active or self.quiet:
                 quiet_since = self.clock()
                 continue
+            asked = session.asked is not None or self._closing_choice is not None or self._moderating is not None
+            if asked or session.floor.state.value in ("closing", "closed") or session.paused:
+                # a question of hers waits for the owner (simulator f125_close_restart: "Shall I write the memo, or
+                # keep this open for later?" then "The team is still working"): his answer comes first
+                quiet_since = self.clock()
+                continue
             now = self.clock()
             if now - quiet_since < HOLD_FOLLOW_S or now - said_at < every_s:
                 continue

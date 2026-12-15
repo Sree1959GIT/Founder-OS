@@ -1177,6 +1177,40 @@ class Backend:
                 self.proc.kill()
 
 
+def engine_figures(base: str, run_ids: set[str]) -> list[tuple[float, str]]:
+    """B3-fix2 item 15: the figures the engine computed for the meeting's runs (the decision frame, the impact, the cash
+    risk, the metrics and the agents' checked answers), read from `/api/runs/<id>` as the app's own check reads them
+    (`ConversationManager.engine_values`). Each with its kind: months, money, percent or unknown."""
+    sys.path.insert(0, str(ROOT / "backend"))
+    from app.agents.verifier import extract_figures, facts_from_fields
+    from app.conversation import spoken_figures
+
+    def written(text: str) -> list[tuple[float, str]]:
+        out = [(q.value / spoken_figures.WEEKS_A_MONTH, "months") if q.unit == "weeks" else (q.value, q.unit)
+               for q in spoken_figures.quantities(text)]  # fmt: skip
+        return out + [(f.value, "money" if f.currency else "percent" if f.percent else "unknown")
+                      for f in extract_figures(text)]  # fmt: skip
+
+    values: list[tuple[float, str]] = []
+    for run_id in sorted(run_ids):
+        try:
+            data = httpx.get(f"{base}/api/runs/{run_id}", timeout=10).json()
+        except (httpx.HTTPError, ValueError):
+            continue
+        values.extend(written(str(data.get("message") or "")))
+        result = data.get("result") or {}
+        for part in (data.get("decision_frame"), result.get("decision_frame"), result.get("decision_impact"),
+                     result.get("cash_risk")):  # fmt: skip
+            if isinstance(part, dict):
+                values.extend((f.value, f.kind) for f in facts_from_fields(part))
+        for metric in result.get("metrics") or []:
+            if isinstance(metric.get("value"), int | float):
+                values.append((float(metric["value"]), "unknown"))
+        for agent in result.get("agents") or []:
+            values.extend(written(str(agent.get("text") or "")))
+    return values
+
+
 def wait_for_health(base: str, proc: subprocess.Popen[bytes] | None = None, log: Path | None = None) -> None:
     deadline = time.time() + 180
     while time.time() < deadline:
@@ -1232,6 +1266,8 @@ class Meeting:
     thinking: list[float] = field(default_factory=list)
     thread_new: bool = False  # B3 A3: the simulator answered "It's new." to her thread question
     earlier: list[Meeting] = field(default_factory=list)  # B3 B: the meetings before this one, on the same backend
+    run_ids: set[str] = field(default_factory=set)  # B3-fix2 item 15: every run the meeting's messages named
+    engine: list[tuple[float, str]] = field(default_factory=list)  # B3-fix2 item 15: the figures those runs computed
 
     def now(self) -> float:
         # perf_counter: on Windows `time.monotonic` ticks every ~15.6 ms, so a reply sent at once could share the
@@ -1692,13 +1728,14 @@ class Meeting:
 
     def unbacked_figures(self) -> list[str]:
         """B3-fix2 item 15 (15 Dec: George on the local model, "about one and a half months … about two weeks"; his card
-        said -0.79 months): every figure an agent says, in digits or in words, matches a figure the engine showed on a
-        card in this meeting (or an earlier one on the same backend). With no card shown there is nothing to check."""
+        said -0.79 months): every figure an agent says, in digits or in words, matches a figure the engine computed for
+        the meeting's runs (`engine_figures`, as the app's own check reads them) or showed on a card, in this meeting
+        or an earlier one on the same backend. With nothing computed there is nothing to check."""
         sys.path.insert(0, str(ROOT / "backend"))
         from app.agents.verifier import extract_figures
         from app.conversation import spoken_figures
 
-        known: list[tuple[float, str]] = []
+        known: list[tuple[float, str]] = [v for m in [*self.earlier, self] for v in m.engine]
         for m in [*self.earlier, self]:
             for h in m.heard:
                 card = h.card or {}
@@ -2239,8 +2276,12 @@ async def run_meeting(
                         if msg.get("type") == "say" and isinstance(msg.get("seats"), list):
                             starts = float(msg.get("starts_in_ms") or 0) / 1000
                             m.shown.append((m.now() + starts, [str(a) for a in msg["seats"]]))
+                        if msg.get("run_id"):
+                            m.run_ids.add(str(msg["run_id"]))  # B3-fix2 item 15: the runs whose figures may be said
                         if msg.get("type") == "turn" and isinstance(msg.get("outcome"), dict):
                             outcome = msg["outcome"]
+                            if outcome.get("run_id"):
+                                m.run_ids.add(str(outcome["run_id"]))
                             seats = outcome.get("seats")
                             if isinstance(seats, list):
                                 m.shown.append((m.now(), [str(a) for a in seats]))
@@ -2690,6 +2731,7 @@ def main(argv: list[str] | None = None) -> int:
                     run_meeting(url, script, number, settle, fake=args.fake, fake_voice=args.fake or args.local)
                 )
                 m.earlier = list(meetings)  # B3: "memory contradicted" reads what each agent said before
+                m.engine = engine_figures(base, m.run_ids)  # B3-fix2 item 15: before a restart forgets the runs
                 (out / f"sim-{number}-{script}.md").write_text(transcript(m), encoding="utf-8")
                 meetings.append(m)
         errors: list[str] = []
