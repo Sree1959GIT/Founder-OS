@@ -42,7 +42,7 @@ D. Screen and settings
 - [x] 24. After a restart, localhost:3000/#/boardroom shows the whole team seated. Empty until Meera brings a team in or he continues a discussion.
 
 E. Still to verify (from B3-fix)
-- [ ] 25. After restart + Continue: header shows the thread title, "Options so far" filled, no hand needed, "Yes, let's start there." goes to the open item's owner, memory answers spoken short. Keep these tests green.
+- [x] 25. After restart + Continue: header shows the thread title, "Options so far" filled, no hand needed, "Yes, let's start there." goes to the open item's owner, memory answers spoken short. Keep these tests green.
 
 ### B3-fix2: causes (from the code and a reproduction with fake providers; written before each fix)
 Tests: `backend/tests/test_b3_fix2.py` (each fails on 06487b6 unless marked "guard"); simulator `b3fix2_tpm` (a fake Groq that refuses over 8,000 tokens a minute, `LLM_FAKE_CLOUD_TPM`).
@@ -81,6 +81,24 @@ Tests: `backend/tests/test_b3_fix2.py` (each fails on 06487b6 unless marked "gua
 - **Screen and settings (22-24):** `router.cloud_capped`, header "Local · … · cloud limit reached this month", `CAP_LOCAL` said once; `/api/settings` `overrides` + "set in Settings (overrides .env: …)"; the room at rest is Meera alone (`turn_step.seats`, `rosterSeats`).
 - **Simulator counts (strict):** "one moment with no follow-up", "repeated question", "spoken figure not from the engine", "slow first words", "silence over 8 s".
 - **Tests:** `backend/tests/test_b3_fix2.py`, `frontend/src/components/b3fix2.test.tsx`; old pins updated where the founder's rule changed them (B3-fix item 9's "Fair enough" reaction, four vitest full-roster pins, `test_b1f` 3c/3e).
+
+### B3-fix2: Windows checklist (on this PR's head; PowerShell in the repo, `run.bat`, voice hands-free; first **cloud Groq**, then **local qwen3:8b**; say each line exactly)
+1. **Full-team cloud meeting.** Home: "Should we open an office in Dubai?", yes to the deeper look, then "Add People & Ops and Regulatory & Tax." (six agents). **Expected:** her first words within about 2 s of each of your lines; no "One moment." without a real line within 8 s; no silence over 8 s; no question asked twice; the header may say "… on local" for agents while the per-minute limit is near, never for Meera. Ask "Meera, how long will the team take?" **Expected:** who is still working, from the run.
+2. **Findings round.** **Expected:** introductions as "George, the Financial Analyst." (none if you said "jump straight into the analysis"); George leads with the travel pilot in round figures ("around 3 thousand dollars a month, about a week of runway"), the full office only as the full model; no "anything else?" before "Do you agree with the findings…"; never "Fair enough."; "<agent>, what would change that?" is answered in words, never a cost row.
+3. **Repeat and who is where.** "George, please repeat." then "So what did you find?" **Expected:** George repeats his point in one or two sentences, never "I covered that earlier". "Where is Priya? I want to speak to her." **Expected:** "Priya is here; you spoke with her a few minutes ago. Go ahead." "Priya, do you remember what Victor mentioned?" **Expected:** Priya: "Victor said: …", no "It depends". "Can Financial Analyst George give us an update?" **Expected:** George answers.
+4. **Keep open.** "Close the meeting" then "Keep the meeting open." **Expected:** "Okay, I'll keep it open…" and then only "Thank you, everyone."; the summary is not said again.
+5. **Write the memo** (in a meeting on another topic, or continue Dubai and close with "Write the memo."). **Expected:** "Shall I mark Travel-led pilot as decided?"; the Decisions page shows the thread **Proposed** until you say yes.
+6. **Restart** (close the window, `run.bat`), open `localhost:3000/#/boardroom`. **Expected:** only Meera at the table. Home shows "Continue a discussion" only (no "You have an open decision" banner).
+7. **Continue** (B3 checklist steps 4-5b): Dubai office → header shows the thread title, "Options so far" filled, no hand needed; "Yes, let's start there." goes to the open item's owner; memory answers short.
+8. **Cap badge.** Settings: set the monthly cap below this month's spend. **Expected:** the top bar says "Local · qwen3:8b · cloud limit reached this month" and Meera says once "You've reached this month's cloud limit, so I'm on the local model."; under the cap field "set in Settings (overrides .env: …)" when it differs from `.env`. Set the cap back.
+9. **Local model warm.** Leave the app idle 10 minutes, then speak. **Expected:** no "loading it first" in the log.
+10. **Local simulator** (Ollama qwen3:8b, no keys):
+
+```bash
+.venv\Scripts\python.exe scripts/meeting_sim.py --local --strict --script b3fix2_tpm b3_dubai_kept b3_next_day
+```
+
+   **Expected:** every count 0 in `data/meeting_sim/<time>/report.md` (including "one moment with no follow-up", "repeated question", "spoken figure not from the engine"). With `--local` the fake per-minute Groq is not used: `b3fix2_tpm` then runs the six-agent meeting on qwen3:8b (its timing counts need the fake; read them as information on a local model).
 
 ## B3-fix: founder's Windows test (15 Dec, cloud Groq then local qwen3:8b), same branch and PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) (from head 2249911)
 **Session start 15 Dec (UTC). Status (11:30 UTC): items 1-20 done and pushed, each with a test that fails on 2249911 (backend `tests/test_b3_fix.py`, Playwright `e2e/b3.spec.ts`, simulator scripts and counts); every check green here (below). PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) waits for the founder's "B3-fix: Windows checklist" (cloud Groq, then local qwen3:8b) and ACCEPTED in the Gate log.**
