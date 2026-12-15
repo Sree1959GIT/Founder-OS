@@ -88,6 +88,7 @@ Tests: `backend/tests/test_b3_fix2.py` (each fails on 06487b6 unless marked "gua
 - `intent_eval.py --fake-qwen`: 99/99.
 - Frontend: lint, `tsc --noEmit`, vitest 224 passed, build. Playwright 40/40 (here: `PW_CHROMIUM_PATH=/opt/pw-browsers/chromium`, the venv's Python on PATH).
 - Failing-first: 44 of the 46 new backend tests fail on 06487b6 (item 10 is a guard; item 12 asserts the new gate).
+- CI 5/5 on bf204f0 (Backend Ubuntu, Windows and arm64, Frontend, Smoke).
 
 ### B3-fix2: Windows checklist (on this PR's head; PowerShell in the repo, `run.bat`, voice hands-free; first **cloud Groq**, then **local qwen3:8b**; say each line exactly)
 1. **Full-team cloud meeting.** Home: "Should we open an office in Dubai?", yes to the deeper look, then "Add People & Ops and Regulatory & Tax." (six agents). **Expected:** her first words within about 2 s of each of your lines; no "One moment." without a real line within 8 s; no silence over 8 s; no question asked twice; the header may say "… on local" for agents while the per-minute limit is near, never for Meera. Ask "Meera, how long will the team take?" **Expected:** who is still working, from the run.
