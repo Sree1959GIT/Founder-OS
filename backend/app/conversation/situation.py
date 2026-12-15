@@ -85,6 +85,8 @@ class Thread:
     options_given: str | None = None  # F168: the meeting run whose options and recommendation were given
     thread_new: set[str] = field(default_factory=set)  # B3 A3: topics the owner said are new (asked once)
     counsel_rounds: int = 0  # B3-fix item 15: exploring conversations on Home so far (her first line varies)
+    left_there_said: int = 0  # B3-fix item 15: "we'll leave it there" lines so far (a second one is worded afresh)
+    thread_asked: int = 0  # B3-fix item 15: "Pick that up, or is this new?" questions so far (worded afresh)
     thread_id: str | None = None  # B3 (design part 4): this session's topic thread (was last_record)
     quiet_said: int = 0  # B3 0.8: her answers to "Nobody is speaking." so far (each one says the state afresh)
     more: tuple[str, str, list[str]] | None = None  # founder W3: (run, the offer, what yes says)

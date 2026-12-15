@@ -683,3 +683,30 @@ async def test_item15_step8_with_a_qwen_style_understanding_step(finance: Any) -
     assert not any(QWEN_CHAT in r for r in replies), replies
     assert replies[0].endswith("?") and replies[1] == "Okay, we'll leave it there.", replies
     assert replies[4] == "Sounds like the real question is whether to hire a CFO before June, under 40 lakh a year."
+
+
+async def test_item15_never_the_same_line_twice_on_a_qwen_style_understanding_step(finance: Any) -> None:
+    """Simulator b3fix_threads_qwen: qwen3:8b's own chat line ("Can you tell me more…?") answered line after line,
+    the voice dropped each repeat and he heard nothing; a second "Not now, thanks." got the same words again (a
+    loop). Every turn has a reply, and no reply is the same as an earlier one."""
+    import json
+
+    from app.conversation.contexts import GlobalContext
+    from app.conversation.intent import IntentRouter
+    from app.conversation.manager import named_in
+    from app.llm.fake import FakeProvider
+    from tests.test_meeting_golden import golden
+
+    _session, _wire, manager, _ = golden(finance)
+    qwen = FakeProvider(intent_json=json.dumps({"action": "chat", "reply": QWEN_CHAT, "confidence": 0.9}))
+    manager.router = IntentRouter(lambda: qwen, 4.0, find=named_in)
+    manager.converse = True
+    manager.global_context = lambda: GlobalContext(latest_month="2026-11", first_month="2025-01")
+    sid = None
+    replies = []
+    for line in ("Should we hire a CFO?", "Not now, thanks.", "Should we hire a CFO?", "Not now, thanks."):
+        outcome = await manager.turn(sid, line)
+        sid = outcome.session_id
+        replies.append(outcome.reply)
+    assert all(replies) and len(set(replies)) == len(replies), replies
+    assert replies[1] == "Okay, we'll leave it there." and replies[3] != replies[1], replies

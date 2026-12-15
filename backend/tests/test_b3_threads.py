@@ -73,7 +73,7 @@ def test_a3_a_decided_or_dropped_thread_is_never_matched() -> None:
 
 def test_a1_short_titles() -> None:
     assert short_title("Should we open an office in Dubai?") == "Dubai office"
-    assert short_title("Should we hire a CFO?") == "Should we hire a CFO"
+    assert short_title("Should we hire a CFO?") == "Hire a CFO"  # B3-fix item 15: no asking words
 
 
 # --- the journey ----------------------------------------------------------------------------------------------------

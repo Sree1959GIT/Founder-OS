@@ -881,6 +881,9 @@ SCRIPTS: dict[str, list[Step]] = {
 }
 SCRIPTS["b3fix_threads_qwen"] = SCRIPTS["b3fix_threads"]
 SCRIPTS["b3fix_cfo_qwen"] = SCRIPTS["b3fix_cfo"]
+# B3-fix item 15: these start on their own backend (SCRIPT_ENV) with the kept threads and meeting records of the
+# first backend copied in (the Dubai office kept open by b3_dubai_kept, run before them), as after an app restart
+KEPT_THREADS_FROM_FIRST = {"b3fix_threads_qwen"}
 # B3 D1: the backend is stopped and started again (same data folder) before these scripts: memory survives a restart
 RESTART_BEFORE = {"b3_next_day"}
 # Scripts that need their own fake backend (started for them, with these settings on top).
@@ -2498,6 +2501,12 @@ def main(argv: list[str] | None = None) -> int:
             started = Backend(data, log, fake=args.fake, approval=args.approval, extra=dict(extra), local=args.local)
             if args.fake:
                 seed_records(data)
+                first = next(iter(backends.values()), None)
+                if script in KEPT_THREADS_FROM_FIRST and first is not None:
+                    for part in ("threads", "meetings"):
+                        source = first.data_dir / WORKSPACE / part
+                        if source.is_dir():
+                            shutil.copytree(source, data / WORKSPACE / part, dirs_exist_ok=True)
             started.start()
             backends[extra] = started
         return backends[extra]

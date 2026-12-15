@@ -102,6 +102,8 @@ DEEPER = "Want a deeper look? I can have the team work on it."  # §1.2: the tea
 DEEPER_AGAIN = "Shall I have the team dig into that?"  # the offer again, while the first is unanswered
 RETURN_TO_PROPOSAL = "Anyway, shall I bring in the team?"  # §5: after a plain question asked during a proposal
 LEFT_THERE = "Okay, we'll leave it there."
+# B3-fix item 15: a second or third decline is worded afresh (the voice drops a line said word for word again)
+LEFT_THERE_AGAIN = ("Alright, we'll set it aside for now.", "Fine, I'll leave that for now.")
 # B3-fix item 15: the owner ends her exploring questions on Home
 _COUNSEL_DECLINE = re.compile(
     r"^(?:(?:no|nah|ok(?:ay)?|actually|well)[,.!\s]+)*(?:not now|no,? thanks?(?: you)?|not today|never ?mind|forget it|"
@@ -2155,7 +2157,7 @@ class ConversationManager:
                 self.turn_step.tables.pop(session.id, None)
                 self.turn_step.intros.pop(session.id, None)
                 session.asked = None
-                outcome = self._reply(session, rules, LEFT_THERE, session.run_id)
+                outcome = self._reply(session, rules, self._left_there(session), session.run_id)
                 return outcome.model_copy(update={"talking_to": "advisor"})
             outcome = self._reply(session, rules, NO_MEETING_OPEN, session.run_id)
             return outcome.model_copy(update={"talking_to": "advisor"}) if session.floor.talking_to else outcome
@@ -2695,6 +2697,12 @@ class ConversationManager:
                 line = "Sorry, I'm not quite with you. Could you put that another way?"
         return self._reply(session, rules, speakable_reply(line), session.run_id)
 
+    @staticmethod
+    def _said_before(session: Session, u: Understood) -> bool:
+        """B3-fix item 15: the understanding step's chat line is one she already said in this conversation."""
+        line = gate.line(speakable_reply(without_switch_talk(u.reply))).strip()
+        return bool(line) and any(t.role == "lane" and t.text.strip() == line for t in session.local.recent())
+
     def _generated(self, line: str) -> str:
         """A line the understanding step already wrote in her words (§12.12): spoken as it is, not generated twice."""
         said = speakable_reply(gate.line(without_switch_talk(line)))  # F146: no switch line of a model's own
@@ -2722,6 +2730,11 @@ class ConversationManager:
             case "chat":
                 if single_metric(text) or intent_of(text) == "fact" or not without_switch_talk(u.reply).strip():
                     return await say(text)  # §12.6: a figure the owner asks for comes from the engine
+                if _COUNSEL_DECLINE.match(text.strip()) or is_decision_question(text) or self._said_before(session, u):
+                    # B3-fix item 15 (local qwen3:8b): its own chat line ("Can you tell me more…?") took every line,
+                    # the voice dropped the repeat and he heard nothing. A decline, a new decision question or a chat
+                    # line she already said go to the rules instead.
+                    return await say(text)
                 outcome = self._reply(session, rules, self._generated(u.reply), session.run_id)
                 self._her_question(session, u.reply, text)
                 return outcome
@@ -4555,6 +4568,13 @@ class ConversationManager:
         last = thread.last_meeting()
         return thread.status == "kept" or (last is not None and last.ended == "kept")
 
+    @staticmethod
+    def _left_there(session: Session) -> str:
+        """B3-fix item 15: "Okay, we'll leave it there." once; later declines are worded afresh."""
+        said = session.left_there_said
+        session.left_there_said = said + 1
+        return LEFT_THERE if not said else LEFT_THERE_AGAIN[(said - 1) % len(LEFT_THERE_AGAIN)]
+
     def _thread_check(self, session: Session, question: str, *, accepted: bool = False) -> TurnOutcome | None:
         """A3 (MEETING_SPEC §11.48): before a team is proposed, the topic is matched against the open and kept
         threads. A match is asked about once ("We've been discussing Dubai office and you kept it open. Pick that up,
@@ -4566,7 +4586,15 @@ class ConversationManager:
         if thread is None:
             return None
         how = "kept it open" if self._kept_last(thread) else "left it open"
-        line = f"We've been discussing {thread.title} and you {how}. Pick that up, or is this new?"
+        lead = (
+            f"We've been discussing {thread.title} and you {how}."
+            if not session.thread_asked
+            else f"{thread.title[:1].upper()}{thread.title[1:]} is still open from before."
+            if session.thread_asked % 2
+            else f"You {how} {thread.title}, as before."
+        )
+        session.thread_asked += 1  # B3-fix item 15: asked again later, it is worded afresh (never said twice)
+        line = f"{lead} Pick that up, or is this new?"
         session.asked = Asked(kind="thread", ref=f"{thread.id}|{'accepted' if accepted else ''}", text=question)
         return self._reply(session, Classified(kind="answerable_now", by="rules"), line, session.run_id)
 
@@ -5585,7 +5613,7 @@ class ConversationManager:
                 self._drop_proposal(session, run)
             session.floor.pending = None
             session.thread_new.clear()  # B3-fix item 15 (7c): raised again later, she asks about the thread again
-            return self._reply(session, rules, LEFT_THERE, session.run_id)
+            return self._reply(session, rules, self._left_there(session), session.run_id)
         if asked.kind == "resume":
             question = asked.text or (pending.question if pending is not None else "")
             return self._agree(session, question, accepted=True)
@@ -5763,10 +5791,7 @@ class ConversationManager:
         home = not session.talking_to and not session.floor.in_meeting and session.asked is None
         if not (self.converse and self.spec11 and self.agree_team and home) or talk_target(text) is not None:
             return False
-        # B3-fix item 15 (checklist 7): "Should we hire a CFO?" too: a decision question on Home starts her questions
-        # by rule (qwen3:8b's chat reply took it, and her questions never came)
-        opened = thinking_of(text) is not None or is_decision_question(text)
-        return opened and self.add_request(text) is None
+        return thinking_of(text) is not None and self.add_request(text) is None
 
     def _counsel_open(self, session: Session, text: str) -> bool:
         """B3-fix item 15 (checklist 8): her exploring conversation is open on Home and no rule took the turn: his
@@ -5786,7 +5811,7 @@ class ConversationManager:
             # B3-fix item 15: "Not now, thanks." while she explores: the conversation ends there (never her next
             # question, "What would a good result look like for you?")
             session.counsel = None
-            return self._reply(session, rules, LEFT_THERE, session.run_id)
+            return self._reply(session, rules, self._left_there(session), session.run_id)
         before: Counsel | None = None
         if counsel is not None and counsel.question and is_decision_question(text):
             asked = content_words(text) - content_words(counsel.question)
