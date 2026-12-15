@@ -312,7 +312,7 @@ async def test_f125_a_second_meeting_closed_while_its_team_works(finance: Any, p
         await say(session, "Close the meeting")
         await said_after(wire, 0, lambda t: t.endswith(boardroom.CLOSE_ASK), 15)
         first_summary = next(t for t in texts(wire) if t.endswith(boardroom.CLOSE_ASK))
-        assert "The team found" in first_summary
+        assert "The leading option is" in first_summary  # B3-fix item 8
         await say(session, "Keep it open")
         await said_after(wire, 0, lambda t: t.endswith(boardroom.THANKS), 15)
         slow = asyncio.Event()
@@ -339,7 +339,9 @@ async def test_f125_a_second_meeting_closed_while_its_team_works(finance: Any, p
         await say(session, "Close the meeting")
         await said_after(wire, mark, lambda t: t.endswith(boardroom.CLOSE_ASK), 15)
         summary = [t for t in texts(wire)[mark:] if t.endswith(boardroom.CLOSE_ASK)][-1]
-        assert "The team found" not in summary, summary  # never the first meeting's findings
+        assert "The team found" not in summary and "The leading option is" not in summary, (
+            summary
+        )  # never the first meeting's findings
         await say(session, "Write the memo")
         await said_after(wire, mark, lambda t: t.endswith(boardroom.THANKS), 15)
         assert not [t for t in texts(wire)[mark:] if t.startswith("Writing the memo")]  # no memo of the first one

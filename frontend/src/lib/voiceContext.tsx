@@ -227,6 +227,8 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       },
       onSay: (_lane, text, line?: VoiceLine) => {
         setSaying(text);
+        // B3-fix item 2: the line is in the transcript as it is heard, with the name of the agent who said it
+        dispatch({ type: "said", text, who: line && line.speaker !== "advisor" ? line.name : undefined });
         setNote("");
         if (text.startsWith("As I was saying")) restoreMode(); // Join in with nothing said: she carries on
         setSpeaker({ id: line?.speaker ?? "advisor", name: line?.name ?? "Advisor" });

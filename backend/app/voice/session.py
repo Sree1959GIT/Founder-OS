@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import difflib
 import re
 import time
 from collections import deque
@@ -176,7 +177,9 @@ MAX_ONSET_AGE_S = 2.0  # speech is noticed about 0.1 s after it starts: an older
 # it plays, or this soon after (the loudspeaker's tail, and the client playing a little behind this clock), and whose
 # words are words it has just said, is its own echo.
 ECHO_TAIL_S = 1.0
-OWN_WORDS_S = 20.0  # how long a line it said stays "just said"
+OWN_WORDS_S = 12.0  # how long a line it said stays "just said", from the end of its audio (B3-fix item 1: ~10 s)
+ECHO_SHARE = 0.8  # B3-fix item 1: this share of the words heard, in runs of 2+ words of one line it said, is its echo
+ECHO_MIN_WORDS = 4  # shorter turns are an echo only word for word
 GATE_TAIL_S = 0.3  # the echo gate stays on this long after the last audio
 # One word that is an answer in its own right is never taken for an echo ("yes" over the end of "Say yes to stop.").
 # F164 (fix round 9): what Whisper writes for silence or a breath. Only this, from short or quiet audio, is no turn.
@@ -924,12 +927,8 @@ class VoiceSession:
             # Founder re-test U1: "Assume three hires." said again over its own read-back ("Did you say: Assume
             # three hires? …") is the founder confirming it, not the read-back heard back.
             return False
-        now, n = self.clock(), len(words)
-        for at, line in self._own_words:
-            said = _words(line)
-            if now - at <= OWN_WORDS_S and any(said[i : i + n] == words for i in range(len(said) - n + 1)):
-                return True
-        return False
+        now = self.clock()
+        return any(now - at <= OWN_WORDS_S and echo_of(words, _words(line)) for at, line in self._own_words)
 
     async def _utterance(
         self,
@@ -2769,6 +2768,10 @@ class VoiceSession:
         """Records a chunk that went out. Only lines already heard are forgotten: a fixed-size list dropped the
         line still playing once many chunks were sent ahead, and the app lost who was mid-point."""
         self._playing.append((self.speaking_until, item))
+        line = item.spoken or item.text
+        if self._own_words and self._own_words[-1][1] == line:
+            # B3-fix item 1: "just said" counts from the end of the line's audio, so a long line stays its own echo
+            self._own_words[-1] = (max(self._own_words[-1][0], self.speaking_until), line)
         now = self.clock()
         while len(self._playing) > PLAYING_KEEP and self._playing[0][0] <= now:
             self._playing.popleft()
@@ -3315,6 +3318,22 @@ _CONTRACTIONS = {
     "that's": "that is",
     "won't": "will not",
 }
+
+
+def echo_of(heard: list[str], said: list[str]) -> bool:
+    """B3-fix item 1: are the words heard a line it said, as the recogniser wrote it? Word for word ("Okay, I will
+    leave it as it is."), or, for 4 words or more, at least 80 % of them in runs of 2+ words of that line, in order: the
+    founder heard "I'm sorry Mira, I interrupted without raising my hand." over "I'm sorry, Meera, I interrupted …".
+    A founder's barge-in that quotes a few of its words ("Wait, the travel-led pilot costs what?") stays his."""
+    n = len(heard)
+    if not n or not said:
+        return False
+    if any(said[i : i + n] == heard for i in range(len(said) - n + 1)):
+        return True
+    if n < ECHO_MIN_WORDS:
+        return False
+    blocks = difflib.SequenceMatcher(None, heard, said, autojunk=False).get_matching_blocks()
+    return sum(b.size for b in blocks if b.size >= 2) >= ECHO_SHARE * n
 
 
 def _words(text: str) -> list[str]:

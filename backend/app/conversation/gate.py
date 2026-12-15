@@ -362,6 +362,7 @@ def clean(text: str, *, replying: bool = True, caveat_said: bool = False, model_
     out = re.sub(r"[ \t]{2,}", " ", out)
     out = re.sub(r"\s+([.,!?;:])", r"\1", out)
     out = no_reconfirm(out)
+    out = no_ack_before_sum_up(out)
     # B3 0.5: "Got it." is never said, not even mid-line
     out = re.sub(r"[ \t]{2,}", " ", _GOT_IT_MID.sub(" ", out)).strip()
     if GOT_IT_LEAD.match(out):
@@ -388,6 +389,20 @@ _RESTATED = re.compile(
     re.I,
 )
 _GOT_IT_MID = re.compile(r"(?<=[.!?])\s+got\s+it[.!]?(?=\s|$)", re.I)
+
+
+# B3-fix item 9: "Fair enough. So the real question is …": no acknowledgement in front of her sum-up
+SUM_UP = re.compile(r"^(?:so|sounds\s+like|it\s+sounds\s+like)\b[^.?!]{0,40}?\b(?:real\s+)?question\b", re.I)
+
+
+def no_ack_before_sum_up(text: str) -> str:
+    """B3-fix item 9: the sum-up line ("So the real question is …", "Sounds like the real question is …") is said
+    with nothing in front of it: a leading "Fair enough." / "Okay." / "Right." goes."""
+    said = text.strip()
+    rest = ACK_LEAD.sub("", said, count=1).strip()
+    if rest != said and SUM_UP.match(rest):
+        return rest[:1].upper() + rest[1:]
+    return text
 
 
 def reconfirm(text: str) -> bool:

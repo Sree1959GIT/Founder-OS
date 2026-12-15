@@ -148,7 +148,9 @@ async def test_f133_the_leading_option_is_the_same_everywhere(finance: Any, poli
         )  # fmt: skip
         spoken = " ".join(texts(wire))
         recommended = spoken.split("My recommendation is ", 1)[1].split(",", 1)[0]
-        summed = spoken.split("The leading option is ", 1)[1].split(".", 1)[0]
+        summed = (
+            spoken.split("The leading option is ", 1)[1].split(".", 1)[0].split(":", 1)[0]
+        )  # B3-fix item 8: then its figures
         frame = memo_run.plan.frame  # the frame the memo is written from
         assert frame is not None
         # The Memo Writer (the local model) picks another option of its own: the memo still proposes the meeting's.

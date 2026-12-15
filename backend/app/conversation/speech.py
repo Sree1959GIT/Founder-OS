@@ -94,7 +94,11 @@ VARIANTS: dict[str, tuple[str, ...]] = {
         "Sorry, I lost you there. Could you say that another way?"),
 }  # fmt: skip
 # B2b item 4: a line that apologises or asks again never gets an acknowledgement in front ("Fair enough. Sorry, …")
-_NO_ACK = re.compile(r"^(?:sorry|i'm not sure|i missed|i didn't)\b", re.I)
+# B3-fix item 9: nor does her sum-up ("Fair enough. So the real question is …")
+_NO_ACK = re.compile(
+    r"^(?:sorry|i'm not sure|i missed|i didn't|(?:so|sounds\s+like|it\s+sounds\s+like)\b[^.?!]{0,40}?\bquestion\b)",
+    re.I,
+)
 
 
 def _key(text: str) -> str:
@@ -214,7 +218,7 @@ class Speech:
             self.fallbacks += 1
         else:
             self.generated += 1
-        out = self._sparing_name(self.no_second_greeting(out))
+        out = self._sparing_name(self.no_second_greeting(gate.no_ack_before_sum_up(out)))  # B3-fix item 9
         self.note(out)
         if hand_on:
             self.rendered.append(out)

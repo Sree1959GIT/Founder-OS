@@ -260,7 +260,7 @@ async def test_g18_close_then_total_silence(finance: Any, policy: str) -> None:
         await say(session, "Thanks, let's close the meeting")
         await said_after(wire, mark, lambda t: t.endswith(boardroom.CLOSE_ASK), 15)
         summary = next(t for t in texts(wire)[mark:] if t.endswith(boardroom.CLOSE_ASK))
-        assert summary.startswith(boardroom.CLOSE_OPEN) and "The team found" in summary
+        assert summary.startswith(boardroom.CLOSE_OPEN) and "The leading option is" in summary  # B3-fix item 8
         assert "Next:" not in summary  # the next actions come after "memo or keep open"
         await say(session, "Keep it open")
         await said_after(wire, mark, lambda t: t.endswith(boardroom.THANKS), 15)

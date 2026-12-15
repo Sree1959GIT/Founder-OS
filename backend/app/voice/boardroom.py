@@ -22,7 +22,15 @@ from app.agents.decision_frame import cost_phrase
 from app.agents.verifier import extract_figures, format_money, split_sentences, verify_numbers
 from app.conversation import gate
 from app.voice.cast import HOST, name_of
-from app.voice.spoken import field_points, field_sentences, risk_prose, spoken_text, summarise
+from app.voice.spoken import (
+    _cost_words,
+    _runway_words,
+    field_points,
+    field_sentences,
+    risk_prose,
+    spoken_text,
+    summarise,
+)
 
 # Who reports at the table: everyone the founder met, except the ones whose work is not a finding of their own.
 NOT_REPORTING = {HOST, "planner", "verifier", "memo_writer", "devils_advocate"}
@@ -729,12 +737,16 @@ def closing_summary(result: Any) -> list[str]:
         and len(_words(s)) >= 4  # F125: a bare "OK." from the model is not a finding to sum up
     ]
     lines: list[str] = []
-    if findings:
-        lines.append(f"The team found that {findings[0][0].lower()}{findings[0][1:]}")
     leading = leading_option(result)
+    costliest = _costliest(result, leading)
     if leading is not None:
-        lines.append(f"The leading option is {leading.name}.")
-    elif proposal:
+        # B3-fix item 8: the leading option first, with its own figures; the full office only as the costliest
+        lines.append(f"The leading option is {leading.name}{_option_words(leading, _currency(result))}.")
+        if costliest is not None:
+            lines.append(f"{_the(costliest.name)} is the costliest, at {_cost_words(costliest, _currency(result))}.")
+    if findings and costliest is None and not _full_finding(findings[0], result):
+        lines.insert(0, f"The team found that {findings[0][0].lower()}{findings[0][1:]}")
+    if leading is None and proposal:
         lines.append(proposal)
     state = getattr(getattr(result, "verification", None), "state", "verified")
     if state == "not_verified":
@@ -744,6 +756,37 @@ def closing_summary(result: Any) -> list[str]:
     else:
         lines.append(STILL_OPEN_NOTHING)
     return [*lines[:3], next_actions(result)]
+
+
+def _option_words(option: Any, currency: str) -> str:
+    """B3-fix item 8: ": about 3 thousand dollars a month, which shortens your runway by about a week" (code's figures,
+    said the spoken way), or "" when the option is not modelled."""
+    if not getattr(option, "modelled", True):
+        return ""
+    months = getattr(option, "runway_change_months", None)
+    return f": {_cost_words(option, currency)}{_runway_words(months)}"
+
+
+def _costliest(result: Any, leading: Any) -> Any | None:
+    """B3-fix item 8: the full option (or else the dearest modelled one), when it is not the leading option."""
+    options = [o for o in _options(getattr(result, "decision_frame", None)) if getattr(o, "modelled", True)]
+    if leading is None or len(options) < 2:
+        return None
+    full = next((o for o in options if getattr(o, "is_full", False)), None)
+    if full is None:
+        full = max(options, key=lambda o: float(o.one_off or 0) + 12 * float(o.monthly or 0))
+    return None if full.name == leading.name else full
+
+
+def _full_finding(sentence: str, result: Any) -> bool:
+    leading = leading_option(result)
+    full = _costliest(result, leading)
+    return full is not None and full.name.lower() in sentence.lower()
+
+
+def _the(name: str) -> str:
+    """ "Full office" is said as "The full office"; any other name as it is written."""
+    return f"The {name[0].lower()}{name[1:]}" if name.startswith("Full ") else name
 
 
 def next_actions(result: Any) -> str:
@@ -763,6 +806,8 @@ def focus_line(topic: str, agent: str | None) -> str:
     """After about four one-to-one turns, or an off-topic turn (brief item 2)."""
     who = f"the {name_of(agent)}" if agent and "advocate" not in agent else name_of(agent) if agent else "the team"
     subject = topic.strip().rstrip(".?") or "the decision"
+    # B3-fix item 8: the topic, never one option of it ("the full Dubai office" while the pilot leads)
+    subject = re.sub(r"(?i)^(?:(?:the|a|an)\s+)?full\s+", "the ", subject)
     if re.match(r"(?i)^(a|an)\s", subject):
         subject = "the " + subject.split(" ", 1)[1]
     return f"Let's stay focused on {subject}. Anything else you'd like to ask {who} before we move on?"

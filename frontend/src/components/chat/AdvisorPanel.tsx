@@ -33,7 +33,10 @@ function LaneTurn({ turn }: { turn: Exclude<Turn, { role: "you" } | { role: "adv
     const { brief, more } = briefAnswer(turn.text);
     return (
       <div className="border-l-2 border-border-strong pl-2.5 text-[13px] leading-relaxed text-muted-foreground" data-testid="narration">
-        <p>{more ? brief : turn.text}</p>
+        <p>
+          {turn.who ? <span className="font-medium text-foreground">{turn.who}: </span> : null}
+          {more ? brief : turn.text}
+        </p>
         {more ? (
           <details>
             <summary className="cursor-pointer">More</summary>
