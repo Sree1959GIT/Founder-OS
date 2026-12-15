@@ -77,7 +77,7 @@ async def test_b3_what_did_we_decide_last_time_is_answered_from_the_thread(finan
     session, wire, _manager = await _restarted(finance, tmp_path)
     try:
         said = await _turn(session, wire, "What did we decide last time about Dubai?")
-        line = f"We haven't decided yet. On {TODAY} we kept Dubai office open. The team leaned towards Travel-led pilot"
+        line = f"We haven't decided yet: on {TODAY} we kept Dubai office open. The team leaned towards Travel-led pilot"
         assert any(t.startswith(line) for t in said), said
         assert not any("Is that right?" in t or "Want a deeper look?" in t for t in said), said
     finally:

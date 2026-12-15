@@ -419,7 +419,7 @@ async def test_item14_george_what_did_we_decide_is_answered_by_george(finance: A
         await _turn(session, wire, "George, what did we decide last time?")
         said = says(wire)[mark:]
         assert said and said[0][0] == "financial_analyst", said
-        assert said[0][1].startswith("Emma's record says: we haven't decided yet."), said
+        assert said[0][1].startswith("Emma's record says we haven't decided yet: on "), said
         assert not any(who == "advisor" for who, _t in said[:1]), said
     finally:
         await session.close()

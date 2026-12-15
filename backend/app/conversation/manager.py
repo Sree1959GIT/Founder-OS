@@ -4108,13 +4108,14 @@ class ConversationManager:
             else:
                 how = "kept" if self._kept_last(thread) else "left"
                 stands = f" {thread.stands[:1].upper()}{thread.stands[1:]}." if thread.stands else ""
-                line = f"We haven't decided yet. On {day} we {how} {thread.title} open.{stands}"
+                # B3-fix item 12: one or two sentences (the date and verdict, then where it stands)
+                line = f"We haven't decided yet: on {day} we {how} {thread.title} open.{stands}"
             named = self._decided_by(who)
             if named is None:
                 return self._reply(session, rules, line, session.run_id)
             # B3-fix item 14: the agent asked answers, quoting Emma's record of the thread
             self._thread_note(session, named, "asked", "what we decided last time")
-            outcome = self._reply(session, rules, f"Emma's record says: {line[:1].lower()}{line[1:]}", session.run_id)
+            outcome = self._reply(session, rules, f"Emma's record says {line[:1].lower()}{line[1:]}", session.run_id)
             return outcome.model_copy(update={"point_by": named})
         agent = (who if who in REGISTRY else self.agent_named(who) if who else None) or session.floor.talking_to
         if not agent or agent in ("advisor", HOST_AGENT) or agent not in REGISTRY:
