@@ -5,6 +5,48 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
+## B3-fix2: founder's Windows re-test (15 Dec evening), same branch and PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) (from head 06487b6)
+**Session start 15 Dec (UTC). Status: causes being written; no fix pushed yet. Work goes group by group (A to E); each group is committed and pushed with its boxes ticked, so a resumed session continues from the first unticked group. Fake providers only, never a real key; `.env` not read.**
+
+### B3-fix2: Founder feedback (tick when committed with its failing-first test)
+A. Silence and the Groq per-minute limit (blockers)
+- [ ] 1. Groq free tier is 8,000 tokens a minute (log 22:39:30 "groq is at its per-minute limit: answers wait for it"). A team run (5-6 agents at once) uses the whole minute and Meera's own turn waits behind it. Meera keeps her budget priority (B2); agents' cloud calls are paced within the limit, never all at once; near the limit agents fall back to local for their own work, Meera keeps cloud.
+- [ ] 2. "One moment." then silence (log 22:39:48 "Understanding: no cloud model answered (); the local model takes the turn"). Every "One moment." / "Just a moment." is followed by a real line within 8 s; with nothing ready she says what is happening ("The team is still working; Leo is nearly done.").
+- [ ] 3. First round silent: "Yes." to the old "You have an open decision: Dubai office. Continue" banner started run_d77605f854, which showed nothing and said nothing; seats said "thinking…" for minutes. A run started from voice is visible and narrated, or it does not start.
+- [ ] 4. Ollama unloads qwen3:8b after idle (log 22:39:22 "Ollama has not loaded qwen3:8b; loading it first"). Keep it loaded while the app is open (keep_alive) and warm it at startup.
+- [ ] 5. Duplicate turns on Home: "Do you want to meet the team first, or jump straight into the analysis?" ×4 in different words; "Sounds like the real question is…" ×2; "One moment." ×2; "The cloud model is busy" and "We're near our time" ×2 each. A question already asked and unanswered is not asked again; a notice is said once per meeting.
+
+B. Records and status
+- [ ] 6. "Write the memo." marked Dubai "Decided on 15 Dec: Go with Travel-led pilot" while the memo says "proposed … You have not decided yet". A memo does not decide: Proposed unless he decides or accepts an option ("Shall I mark Travel-led pilot as decided?").
+- [ ] 7. Home showed the old banner "You have an open decision: Dubai office. Continue / Not now / Drop it" while the thread was Decided. Remove the old banner path (last_record); Home shows threads only ("Continue a discussion").
+- [ ] 8. The memo's Context still describes the full office ("reduces runway by 2.07 months"); the Librarian says "It involves a full Dubai office". Both describe the proposed option; the full office only as the full model.
+- [ ] 9. The opening says "It's a one-way door" while the charter says "two-way door". One value.
+- [ ] 10. After "Keep the meeting open." → "Okay, I'll keep it open…", the whole close summary was spoken again. After the keep-open line only "Thank you, everyone."
+
+C. The room
+- [ ] 11. Opening introductions in the old style ("Financial Analyst here." / "Librarian here."). Use the B2 names ("George, the Financial Analyst"), or skip them when he said "jump straight into the analysis".
+- [ ] 12. "Still working on it." then "Alright, anything else you want to go over on this?" before any finding. No "anything else" until the findings round is done.
+- [ ] 13. George read his card out word for word ("$30,000.00 … $32,347.24 a month (assumption, confirm) … -1.06 months …"). Spoken lines: rounded figures, the proposed option first; the card keeps the exact figures ("$11,923.62" → "about 12 thousand dollars a month").
+- [ ] 14. "Market Scout, what would change that?" → "Rent or desk (assumption, confirm): $5,000.00." An agent answers the question or says what is missing.
+- [ ] 15. George on local made up numbers ("from about nine and a half months to about eight", "one remote rep … about two weeks"; the card says -0.79 months, about 3½ weeks). Spoken figures come from the engine only; gate check: every number an agent speaks matches a figure in the run's results.
+- [ ] 16. George refused to repeat ("I covered that earlier." / "Nothing new from me beyond what I said earlier." to "So what did you find?" / "Please repeat."). Asked, an agent repeats its point in one or two sentences.
+- [ ] 17. "Where is Priya? I want to speak to her." got "Let me check the numbers." / "On it. …" / "Is there a decision behind this…?", later "the team hasn't tracked her location". For someone seated: "Priya is here; you spoke with her a few minutes ago. Go ahead." Never "is joining us" for someone seated.
+- [ ] 18. "Priya, do you remember what Victor mentioned?" → "It depends. I don't know about Victor's mention". Agents see the other agents' points in this meeting and earlier meetings of the thread; no "It depends" before a non-yes/no question.
+- [ ] 19. "Can Financial Analyst George give us an update…" was answered by Emma. The named agent answers.
+- [ ] 20. "Fair enough." still appears ("Fair enough. Anything else you'd like to discuss on this?"). Remove it everywhere.
+- [ ] 21. Speech-to-text heard "Judge" for George; add it (with Mira/Neera/Vira/Miro for Meera).
+
+D. Screen and settings
+- [ ] 22. Top bar "Cloud: Groq" and "I'm using your Groq key, which is paid" while every cloud call was skipped ("this month's cloud spend $25.06 reached the $25.00 cap"). When the cap stops cloud: badge Local, and once "You've reached this month's cloud limit, so I'm on the local model."
+- [ ] 23. The Settings cap overrides .env silently (CLOUD_MONTHLY_CAP_USD=30 in .env, nothing changed). Settings shows "set in Settings (overrides .env)" next to any value that overrides .env.
+- [ ] 24. After a restart, localhost:3000/#/boardroom shows the whole team seated. Empty until Meera brings a team in or he continues a discussion.
+
+E. Still to verify (from B3-fix)
+- [ ] 25. After restart + Continue: header shows the thread title, "Options so far" filled, no hand needed, "Yes, let's start there." goes to the open item's owner, memory answers spoken short. Keep these tests green.
+
+### B3-fix2: causes (from the code and a reproduction with fake providers; written before each fix)
+(being written)
+
 ## B3-fix: founder's Windows test (15 Dec, cloud Groq then local qwen3:8b), same branch and PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) (from head 2249911)
 **Session start 15 Dec (UTC). Status (11:30 UTC): items 1-20 done and pushed, each with a test that fails on 2249911 (backend `tests/test_b3_fix.py`, Playwright `e2e/b3.spec.ts`, simulator scripts and counts); every check green here (below). PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) waits for the founder's "B3-fix: Windows checklist" (cloud Groq, then local qwen3:8b) and ACCEPTED in the Gate log.**
 
