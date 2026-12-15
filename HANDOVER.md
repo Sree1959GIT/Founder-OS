@@ -5,6 +5,38 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
+## B3-fix: founder's Windows test (15 Dec, cloud Groq then local qwen3:8b), same branch and PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) (from head 2249911)
+**Session start 15 Dec (UTC). Status: started; items below are fixed in order, each with a test that fails on 2249911 and passes after.** Fake providers only, no real key, `.env` not read.
+
+### B3-fix: Founder feedback (tick when committed with its test)
+Voice and the room
+- [ ] 1. **Echo.** The app's own speech is heard by the mic and posted as the founder's turn ("I'm sorry Meera, I interrupted without raising my hand" as a founder bubble while Victor spoke). While the app speaks, drop heard text that matches what is being said or was said in the last ~10 s; echoCancellation/noiseSuppression constraints; real barge-in still works.
+- [ ] 2. **Missing agent answers.** After "Priya, what's your take on what Victor mentioned?", "Victor, what do you advise?", "Leo, what's your suggestion?", "Okay team, what should we conclude?" no agent reply in the transcript (5 founder turns in a row). Find whether they didn't answer or weren't written; every line said aloud is in the transcript and every founder line addressed to an agent gets that agent's answer.
+- [ ] 3. **Never a raised hand.** After "Continue" he had to press Raise hand before George heard him. A founder line naming an agent always reaches that agent.
+- [ ] 4. "Meera, can we get People & Ops?" got "Sorry, I didn't follow that." Accept "can we get / bring in / get me / call in <role or name>"; heard names "Vira", "Miro" for Meera.
+- [ ] 5. "Nobody is speaking." got "Let's carry on." It must state the team's state (B3 Part 0).
+- [ ] 6. Remove Victor's "Devil's Advocate here. What would you like me to challenge?". In an open meeting an agent answers the pending question; never opens with its own question.
+- [ ] 7. Meera spoke over Victor once. The Advisor never speaks while an agent holds the floor, unless addressed.
+- [ ] 8. **The leading option, not the full office**: "Let's stay focused on the full Dubai office" and the close summary led with the full office while the leading option was the travel-led pilot. Lead with the leading option's figures; the full office only as the costliest.
+- [ ] 9. No "Fair enough." before "So the real question is…".
+- [ ] 10. **Closing with a question pending.** "George, what would one remote rep cost us?" then "Close the meeting": no answer. The close includes the pending answer (or waits), saved to his thread memory.
+
+Continue and memory
+- [ ] 11. After Continue, "Still open" was "runway drops below 9 months", yet "Yes, let's start there." got George's full-office figures. The owner of the open item answers about that item.
+- [ ] 12. Memory answers read the card out word for word, 3 times. A spoken memory answer: date, verdict, rounded figures, one or two sentences. The "card read out" check covers memory answers.
+- [ ] 13. After restart + Continue the table header said "Your next decision" (not "Dubai office") and "Options so far" was empty. Restore title and options from the thread.
+- [ ] 14. "George, what did we decide last time?" was answered by Meera. The addressed agent answers (may quote Emma's record).
+
+Home and threads
+- [ ] 15. Step 7b Emma looped; step 7c "It's new." / "Pick it up." did not work; step 8 CFO intent chat went badly. Reproduce in the simulator (fake and qwen-style fake), then fix (HANDOVER "B3: Windows checklist" steps 7, 8).
+- [ ] 16. Meera greets again on the Decisions page. Greet once per app start, on Home only.
+
+Local simulator (qwen3:8b, 15 Dec 07:33 UTC; every count must be 0)
+- [ ] 17. b3_next_day: "Yes, let's start there." gave advisor "Sorry, I didn't catch that." (misroute + timeout).
+- [ ] 18. "More than one Advisor call in a turn" ×7. One Advisor call per turn.
+- [ ] 19. 9 silences over 3 s (3.2–5.1 s after intent lines, "That's okay.", "It's new."). A short rule-based reaction before any slow step.
+- [ ] 20. b3_one_to_one: the opening and first finding are "never". Fix, or explain why it doesn't apply to a one-to-one.
+
 ## B3: threads, memory and intent (Major, milestone gate) (branch `claude/happy-einstein-cipd3q`, from main 629a9e0)
 **Session start 14 Dec (UTC). Status (21:05 UTC): Parts 0-E done and pushed (last code commit c532338); every check green here and CI 5/5 (below); the draft PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) waits for the founder's Windows checklist (cloud Groq and local qwen3:8b) and ACCEPTED in the Gate log. Session stopped after Part E, as asked: no other feature started.** The 18:25 UTC check-in has fired.
 
