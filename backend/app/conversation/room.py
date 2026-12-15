@@ -121,6 +121,45 @@ def still_thinking(text: str) -> str | None:
     return (found["who"] or found["who2"] or found["who3"] or "").strip()
 
 
+# --- B3-fix2: a question to her about the team's own work ----------------------------------------------------------
+_PROGRESS = re.compile(
+    r"\b(?:how\s+(?:long|much\s+longer)\s+(?:will|does|is|are|would)\s+(?:the\s+team|they|it|everyone)"
+    r"|when\s+will\s+(?:the\s+team|they)\s+(?:be\s+)?(?:done|ready|finish(?:ed)?)"
+    r"|(?:is|are)\s+(?:the\s+team|they|everyone)\s+(?:done|ready|finished)"
+    r"|what\s+(?:are|is)\s+(?:the\s+team|they|everyone)\s+(?:looking\s+at|working\s+on|doing|checking)"
+    r"|where\s+(?:is|are)\s+the\s+team\s+(?:up\s+)?(?:to|with\s+it))\b",
+    re.I,
+)
+
+
+def team_progress(text: str) -> bool:
+    """B3-fix2 (simulator, and the founder's "Let me check the numbers." on 15 Dec): "Meera, how long will the team
+    take?", "What are they looking at first?", "Is the team done?": a question to her about the team's own work,
+    answered from the run and the agenda, never a lookup of the numbers."""
+    return bool(_PROGRESS.search(text.strip().replace("\u2019", "'")))
+
+
+# --- B3-fix2 item 17: "Where is Priya?" ------------------------------------------------------------------------------
+_WHERE = re.compile(
+    r"\b(?i:where(?:'s|\s+is)|is)\s+(?P<who>[A-Z][\w&']*(?:\s+[A-Z][\w&']*){0,2})"
+    r"(?i:\s+(?:here|there|still\s+here|with\s+us|in\s+the\s+(?:meeting|room|boardroom)|at\s+the\s+table))?\s*\?",
+)
+
+
+def where_is(text: str) -> str | None:
+    """B3-fix2 item 17 (15 Dec: "Where is Priya? I want to speak to her." got "Let me check the numbers."): the name in
+    "Where is Priya?" / "Where's George?" / "Is Leo here?", or None."""
+    said = text.strip().replace("\u2019", "'")
+    found = _WHERE.search(said)
+    if found is None:
+        return None
+    if found.group(0).lower().startswith("is ") and not re.search(
+        r"\b(?:here|there|with\s+us|in\s+the|at\s+the\s+table)\b", found.group(0), re.I
+    ):
+        return None  # "Is Dubai expensive?" is not a question about who is here
+    return found["who"].strip()
+
+
 # --- 0.5 a near-miss switch ----------------------------------------------------------------------------------------
 _MODEL_NAMED = re.compile(r"\b(?P<which>cloud|local)\s+(?:model|llm|mode|ai)\b", re.I)
 

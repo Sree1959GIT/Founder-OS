@@ -23,7 +23,7 @@ from typing import Any, Literal
 from loguru import logger
 from pydantic import BaseModel, Field
 
-Status = Literal["open", "kept", "decided", "dropped"]
+Status = Literal["open", "kept", "proposed", "decided", "dropped"]  # B3-fix2 item 6: a memo proposes
 KEEP_PER_KIND = 12  # entries kept per agent and kind (newest)
 PROMPT_CHARS = 2400  # ~600 tokens of an agent's own memory in its prompt (inside the record's ~1,200-token budget)
 
@@ -71,6 +71,7 @@ class TopicThread(BaseModel):
     question: str = ""
     status: Status = "open"
     decision: str = ""  # the decision line once decided ("Start with a travel-led pilot.")
+    proposed: str = ""  # B3-fix2 item 6: the option a memo proposes ("Travel-led pilot"), until he decides
     intent: Intent = Field(default_factory=Intent)
     team: list[str] = Field(default_factory=list)
     introduced: list[str] = Field(default_factory=list)
@@ -88,8 +89,12 @@ class TopicThread(BaseModel):
     def status_line(self) -> str:
         """One line for the Home list: "Kept open on 14 Dec: the travel-led pilot leads." """
         when = _day(self.updated)
-        how = {"open": "Open", "kept": "Kept open", "decided": "Decided", "dropped": "Dropped"}[self.status]
+        how = {"open": "Open", "kept": "Kept open", "proposed": "Proposed", "decided": "Decided", "dropped": "Dropped"}[
+            self.status
+        ]
         rest = self.decision if self.status == "decided" and self.decision else self.stands
+        if self.status == "proposed" and self.proposed:
+            rest = f"the memo proposes {self.proposed}; not decided yet"
         return f"{how} on {when}" + (f": {rest.rstrip('.')}." if rest else ".")
 
     def last_meeting(self) -> MeetingRef | None:
@@ -100,9 +105,7 @@ class TopicThread(BaseModel):
 
     def agent_block(self, agent: str) -> str:
         """B1: the agent's own memory on this thread, for its prompt (compact, newest first)."""
-        mem = self.memory.get(agent)
-        if mem is None:
-            return ""
+        mem = self.memory.get(agent) or AgentMemory()
         parts: list[str] = []
         for kind, label in (("found", "You found"), ("said", "You said"), ("asked", "The owner asked you"),
                             ("decided", "Decided")):  # fmt: skip
@@ -110,6 +113,14 @@ class TopicThread(BaseModel):
             parts.extend(f"- {label} ({e.on}): {e.text}" for e in items)
         decided = [] if mem.decided else [f"- Decided ({_day(self.updated)}): {self.decision}"] if self.decision else []
         lines = [*parts, *decided]
+        # B3-fix2 item 18: what the other agents found and said in earlier meetings of this thread (their last point)
+        from app.conversation.record import called
+
+        for other, theirs in self.memory.items():
+            if other == agent:
+                continue
+            last = [*theirs.found, *theirs.said][-1:] if (theirs.found or theirs.said) else []
+            lines.extend(f"- {called(other)} said ({e.on}): {e.text}" for e in last)
         if not lines:
             return ""
         head = f'Your memory of the thread "{self.title}" (from earlier meetings; figures as the engine gave them):'
@@ -206,7 +217,7 @@ def match(threads: list[TopicThread], question: str) -> TopicThread | None:
         return None
     best: tuple[float, TopicThread] | None = None
     for thread in threads:
-        if thread.status not in ("open", "kept"):
+        if thread.status not in ("open", "kept", "proposed"):
             continue
         have = thread.words()
         if not have:

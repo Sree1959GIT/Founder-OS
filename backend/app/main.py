@@ -136,6 +136,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if settings.ollama_warmup and isinstance(orchestrator.router.local, OllamaProvider)
             else None
         )
+        # B3-fix2 item 4: the local model(s) stay loaded while the app is open, and are released when it closes
+        local_models = [
+            p
+            for p in (orchestrator.router.local, getattr(app.state.conversation, "fast", None))
+            if isinstance(p, OllamaProvider)
+        ]
+        keep_warm = [
+            asyncio.create_task(p.keep_warm(settings.ollama_keep_warm_s))
+            for p in local_models
+            if settings.ollama_warmup and settings.ollama_keep_warm_s > 0
+        ]
         logger.info(
             "FounderOS backend {} started (workspace={}, data={})",
             __version__,
@@ -147,6 +158,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             if warmup is not None:
                 warmup.cancel()
+            for task in keep_warm:
+                task.cancel()
+            if keep_warm:
+                await asyncio.gather(*(p.release() for p in local_models), return_exceptions=True)
             recheck = getattr(app.state, "model_recheck", None)
             if recheck is not None:
                 recheck.cancel()

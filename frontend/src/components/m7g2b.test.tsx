@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BoardroomStage, CLOSE_WORDS } from "@/components/boardroom/Boardroom";
 import { ResizeHandle } from "@/components/layout/ResizeHandle";
-import { FULL_ROSTER, figureClass } from "@/lib/boardroom";
+import { figureClass } from "@/lib/boardroom";
 import { BOOT_KEY, STORAGE_KEY } from "@/lib/persist";
 import { spread } from "@/lib/priorities";
 import { onBoot } from "@/lib/restart";
@@ -102,10 +102,10 @@ describe("F50: closing the meeting", () => {
     expect(ws.send).toHaveBeenCalledWith(CLOSE_WORDS);
   });
 
-  it("once closed, the meeting's team leaves the table: the full roster shows again (§11.15)", () => {
+  it("once closed, the meeting's team leaves the table: Meera alone (B3-fix2 item 24)", () => {
     ws.closed = true;
     render(<BoardroomStage>{null}</BoardroomStage>);
-    expect(seatTypes()).toEqual(["advisor", ...FULL_ROSTER]);
+    expect(seatTypes()).toEqual(["advisor"]);
     expect(screen.queryByTestId("close-meeting")).not.toBeInTheDocument();
   });
 });

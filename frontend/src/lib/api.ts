@@ -390,6 +390,8 @@ export interface SettingsView {
     over_cap?: boolean;
   };
   privacy_note: string;
+  /** B3-fix2 item 23: settings saved here that differ from .env, with the .env value each overrides. */
+  overrides?: Record<string, unknown>;
   /** F6: the verified AI model card choice in use for the deep-work agents, or null (Qwen / .env). */
   ai_model?: AIModelInUse | null;
   /** F4: a key that can be used exists (a verified AI model key, or a .env key). Cloud can only be ticked on then. */
@@ -987,7 +989,7 @@ export interface ThreadView {
   id: string;
   title: string;
   question: string;
-  status: "open" | "kept" | "decided" | "dropped";
+  status: "open" | "kept" | "proposed" | "decided" | "dropped"; // B3-fix2 item 6: a memo proposes, he decides
   line: string; // "Kept open on 14 Dec: the team leaned towards Travel-led pilot."
   decision: string;
   memos: string[];

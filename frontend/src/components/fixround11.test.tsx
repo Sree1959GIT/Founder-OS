@@ -102,10 +102,10 @@ describe("F169: the memo after the close keeps the agreed team and the Memo Writ
     for (const never of ["people_ops", "revenue_customer", "prioritiser", "perspective_lens"]) expect(seatTypes()).not.toContain(never);
   });
 
-  it("a plain close (no memo table) still empties the table to the full roster, as before", () => {
+  it("a plain close (no memo table) empties the table: Meera alone (B3-fix2 item 24)", () => {
     Object.assign(ws, { closed: true, seats: null });
     render(<BoardroomStage>{null}</BoardroomStage>);
-    expect(table()).toHaveAttribute("data-seats", "11");
+    expect(table()).toHaveAttribute("data-seats", "1");
   });
 });
 

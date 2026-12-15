@@ -13,6 +13,18 @@ import { fetchSettings, putSettings, type SettingsView } from "@/lib/api";
 import { CURRENCIES, moneyText } from "@/lib/currency";
 import { useLite } from "@/lib/lite";
 
+/** B3-fix2 item 23: a value saved here that differs from .env says so (the .env value no longer applies). */
+function Overrides({ view, name }: { view: SettingsView; name: keyof SettingsView }) {
+  const overrides = view.overrides ?? {};
+  if (!(name in overrides)) return null;
+  const env = overrides[name];
+  return (
+    <p className="text-xs text-muted-foreground" data-testid={`override-${name}`}>
+      set in Settings (overrides .env{env === null || env === undefined ? "" : `: ${String(env)}`})
+    </p>
+  );
+}
+
 const selectClass = "h-10 rounded-lg border border-border-strong bg-background px-2 text-sm disabled:opacity-60";
 
 function NumberField({
@@ -367,6 +379,7 @@ export function SettingsPanel() {
               step={1}
               onCommit={(v) => change({ cloud_monthly_cap_usd: Math.round((v / fx.rate) * 1e6) / 1e6 })}
             />
+            <Overrides view={view} name="cloud_monthly_cap_usd" />
             <p className="text-xs text-muted-foreground" data-testid="month-spend">
               Spent this month: <span className="num">{spentText}</span>. Over the cap, cloud agents fall back to local.
               {fx.asked === fx.currency ? "" : ` No ${fx.asked} rate today, so amounts are in US dollars.`}
@@ -392,6 +405,7 @@ export function SettingsPanel() {
                 <option value="never">Never</option>
               </select>
             </div>
+            <Overrides view={view} name="team_approval" />
             <NumberField
               id="local-slots"
               label="Local agents at once"
@@ -401,6 +415,7 @@ export function SettingsPanel() {
               step={1}
               onCommit={(v) => change({ max_local_agents: v })}
             />
+            <Overrides view={view} name="max_local_agents" />
             {view.cloud_allowed ? (
               <NumberField
                 id="cloud-slots"
@@ -412,6 +427,7 @@ export function SettingsPanel() {
                 onCommit={(v) => change({ max_cloud_agents: v })}
               />
             ) : null}
+            {view.cloud_allowed ? <Overrides view={view} name="max_cloud_agents" /> : null}
           </div>
         </Section>
       </div>

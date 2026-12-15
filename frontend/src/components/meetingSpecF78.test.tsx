@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BoardroomStage } from "@/components/boardroom/Boardroom";
-import { FULL_ROSTER, rosterSeats } from "@/lib/boardroom";
+import { rosterSeats } from "@/lib/boardroom";
 import { presenterCard, VoiceClient, type PresenterCard, type VoiceLine } from "@/lib/voice";
 import type { AgentEvent } from "@/lib/api";
 import { initialState, reducer, seatsIn, type RunView } from "@/lib/workspace";
@@ -133,12 +133,12 @@ describe("G23 (§11.15, F79): seats come from the floor's roster, never from the
     expect(seatTypes()).toEqual(["advisor", ...TEAM]);
   });
 
-  it("outside a meeting the boardroom shows the full roster", () => {
+  it("outside a meeting, with no record yet, the boardroom is empty but for Meera (B3-fix2 item 24)", () => {
     ws.seats = null;
     ws.current = solo("market_scout", "Market Scout");
     render(<BoardroomStage>{null}</BoardroomStage>);
-    expect(seatTypes()).toEqual(["advisor", ...FULL_ROSTER]);
-    expect(rosterSeats(undefined)).toEqual(FULL_ROSTER);
+    expect(seatTypes()).toEqual(["advisor"]);
+    expect(rosterSeats(undefined)).toEqual([]);
   });
 
   it("the seats follow every lane event and every outcome (the reducer)", () => {

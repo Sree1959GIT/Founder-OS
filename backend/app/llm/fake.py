@@ -130,3 +130,58 @@ class FakeProvider(LLMProvider):
         from app.engine.embeddings import FakeEmbedder
 
         return FakeEmbedder().embed_documents(texts)
+
+
+class TpmFakeCloud(FakeProvider):
+    """B3-fix2 item 1 (tests and the meeting simulator, fake models only): a fake cloud model that enforces a
+    tokens-per-minute limit the way Groq's free tier does (8,000 a minute): a call that would go over it is refused
+    with Groq's own 429 text ("Limit 8000, Used …, Requested …. Please try again in 3.2s."). Each call takes
+    `latency_s` plus a little per thousand tokens, as a real model does."""
+
+    def __init__(
+        self,
+        tpm: int = 8000,
+        *,
+        latency_s: float = 0.3,
+        clock: Callable[[], float] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        kwargs.setdefault("name", "groq")
+        kwargs.setdefault("model", "openai/gpt-oss-120b")
+        super().__init__(is_cloud=True, **kwargs)
+        import time as _time
+
+        self.tpm = tpm
+        self.latency_s = latency_s
+        self.clock = clock or _time.monotonic
+        self.window: list[tuple[float, int]] = []
+        self.refused = 0
+        self.served: list[int] = []  # tokens of each call answered
+
+    async def _complete(
+        self, messages: list[Message], tools: list[ToolSpec] | None, json_schema: dict[str, Any] | None
+    ) -> Completion:
+        import asyncio
+
+        from app.llm.base import LLMError
+        from app.llm.budget import estimate_tokens
+
+        now = self.clock()
+        self.window = [(t, n) for t, n in self.window if now - t < 60.0]
+        used = sum(n for _t, n in self.window)
+        tokens = estimate_tokens(messages, tools)
+        if used + tokens > self.tpm:
+            self.refused += 1
+            frees = self.window[0][0] + 60.0 - now if self.window else 1.0
+            detail = (
+                f"Rate limit reached for model `{self.model}` on tokens per minute (TPM): Limit {self.tpm}, "
+                f"Used {used}, Requested {tokens}. Please try again in {max(frees, 0.1):.3f}s."
+            )
+            raise LLMError("HTTP 429", status=429, detail=detail)
+        self.window.append((now, tokens))
+        await asyncio.sleep(self.latency_s + tokens / 20_000)
+        completion = await super()._complete(messages, tools, json_schema)
+        self.served.append(tokens)
+        return completion.model_copy(
+            update={"usage": Usage(input_tokens=tokens - 400, output_tokens=400), "provider": self.name}
+        )

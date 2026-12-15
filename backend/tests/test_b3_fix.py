@@ -85,7 +85,8 @@ async def test_item1_the_echo_over_its_speech_is_never_a_turn_and_a_real_barge_i
             "Okay, sounds like the real question is whether to open in Dubai.",
             "Sounds like the real question is whether to open in Dubai.",
         ),
-        ("Fair enough. What's prompting this now?", "Fair enough. What's prompting this now?"),  # guard: a reaction
+        # B3-fix2 item 20: "Fair enough." is never said, even as a reaction (it was kept here before)
+        ("Fair enough. What's prompting this now?", "What's prompting this now?"),
     ],
 )
 async def test_item9_no_acknowledgement_before_the_sum_up(line: str, said: str) -> None:

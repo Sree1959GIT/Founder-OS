@@ -33,7 +33,7 @@ from app.agents.registry import REGISTRY
 from app.agents.runtime import Plan, _instance, provider_label, single_metric
 from app.agents.verifier import extract_figures, format_money, split_sentences
 from app.conversation import agree as meet
-from app.conversation import gate, glossary, room
+from app.conversation import gate, glossary, room, spoken_figures
 from app.conversation.classifier import (
     Classified,
     TurnClassifier,
@@ -83,7 +83,7 @@ from app.llm.model_list import OWNER_TURN
 from app.llm.router import fallback_reason
 from app.llm.spend import symbol
 from app.voice import boardroom
-from app.voice.cast import called, first_name, first_names
+from app.voice.cast import called, first_name, first_names, load_cast
 from app.voice.domain import count_reading
 from app.voice.spoken import MITIGATION_LEAD, spoken_text, summarise
 
@@ -598,7 +598,7 @@ AGENT_ALIASES: dict[str, tuple[str, ...]] = {
 # B2b item 4 (14 Dec): how the recogniser hears some first names. Exact words only, as for the names themselves.
 HEARD_AS: dict[str, tuple[str, ...]] = {
     "advisor": ("mira", "neera", "meara", "mera", "meerah", "vira", "miro"),  # B3-fix item 4: "Vira", "Miro"
-    "financial_analyst": ("josh", "georg", "jorge", "georgie"),
+    "financial_analyst": ("josh", "georg", "jorge", "georgie", "judge"),  # B3-fix2 item 21: "Judge"
 }
 
 
@@ -814,6 +814,8 @@ RESUME = re.compile(
     r"discussing|please|now|then|on|it|where|we|left|off|were|from|there|talking))*[\s.!?]*$",
     re.I,
 )
+# B3-fix2 item 3: understanding actions that start a team run (never from a bare "Yes." with nothing asked)
+_RUN_ACTIONS = ("propose_team", "offer_deeper_look", "agree_team", "new_decision", "confirm_intent", "go_to_boardroom")
 BARE_YES = re.compile(r"^(?:yes|yep|yeah|yup|ok(?:ay)?|sure|right|alright|fine|go|go ahead)[\s.!]*$", re.I)
 WHAT_WERE_WE = re.compile(
     r"\bwhat (?:were|was|are) (?:we|you|i) (?:discussing|talking about|on|doing|saying|looking at)\b"
@@ -857,6 +859,8 @@ LOCAL_AGENT_S = 120.0  # F166: how long the header names an agent that fell to t
 # F146: a move to the next row (same provider or another) is shown, never said: a badge by the Advisor's face (~4 s)
 SWITCHING_TO = "Switching to {to}"
 CLOUD_BUSY = gate.app_line("The cloud model is busy; answers may be slower.")  # B1f item 3, once per meeting
+# B3-fix2 item 5: notices said at most once per meeting (once on Home), whichever path sends them
+ONCE_A_MEETING = frozenset({CLOUD_BUSY, TIME_OFFER, LIMIT_SWITCH})
 SWITCH_BADGE_S = 4.0
 # §11.39 (F121): "How is it going?" in a meeting with no team at work is answered, never taken as a new question.
 MEETING_GOING = "Going well. The team has reported on {topic}; would you like to decide, ask more, or park it?"
@@ -1203,6 +1207,74 @@ def as_question(decision: str) -> str:
         r"^(?:the question is\s+)?(?:whether\s+(?:or not\s+)?(?:to|we should|we|i should)\s+)", "", d, flags=re.I
     )
     return f"Should we {d[:1].lower()}{d[1:]}?"
+
+
+_Q_STOP = frozenset(
+    [
+        "a",
+        "an",
+        "and",
+        "the",
+        "or",
+        "to",
+        "of",
+        "in",
+        "on",
+        "for",
+        "with",
+        "you",
+        "your",
+        "we",
+        "our",
+        "i",
+        "me",
+        "my",
+        "do",
+        "does",
+        "did",
+        "would",
+        "could",
+        "should",
+        "shall",
+        "will",
+        "can",
+        "want",
+        "like",
+        "first",
+        "now",
+        "just",
+        "get",
+        "go",
+        "into",
+        "this",
+        "that",
+        "it",
+        "is",
+        "are",
+        "be",
+        "there",
+        "here",
+        "what",
+        "which",
+        "how",
+        "so",
+    ]
+)
+
+
+def _question_words(line: str) -> set[str]:
+    asked = " ".join(q for q in split_sentences(line) if q.strip().endswith("?"))
+    return {w for w in re.findall(r"[a-z']+", asked.lower()) if w not in _Q_STOP and len(w) > 2}
+
+
+def same_question(line: str, earlier: str) -> bool:
+    """B3-fix2 item 5: does `line` ask the question `earlier` already asked, in other words? (At least three content
+    words of its question shared, and half of the smaller question's.)"""
+    a, b = _question_words(line), _question_words(earlier)
+    if not a or not b:
+        return False
+    shared = len(a & b)
+    return shared >= 3 and shared * 2 >= min(len(a), len(b))
 
 
 def keeps_figures(reply: str, known: str) -> bool:
@@ -2055,6 +2127,11 @@ class ConversationManager:
             return self.no_such_member(session, agent)
         if name == "still":
             return self.still_turn(session, agent)
+        if name == "where_is":
+            return self.where_turn(session, agent)
+        if name == "progress":
+            rules = Classified(kind="answerable_now", by="rules")
+            return self._reply(session, rules, self.progress_line(session, text), session.run_id)
         if name == "quiet":
             return self.silence_turn(session)
         if name == "switch_ask":
@@ -2701,7 +2778,12 @@ class ConversationManager:
     def _said_before(session: Session, u: Understood) -> bool:
         """B3-fix item 15: the understanding step's chat line is one she already said in this conversation."""
         line = gate.line(speakable_reply(without_switch_talk(u.reply))).strip()
-        return bool(line) and any(t.role == "lane" and t.text.strip() == line for t in session.local.recent())
+        if not line:
+            return False
+        recent = [t.text.strip() for t in session.local.recent() if t.role == "lane"]
+        # B3-fix2 item 5 (15 Dec evening): "Do you want to meet the team first, or jump straight into the analysis?"
+        # was asked 4 times in different words: a question she already asked is not asked again, however worded
+        return line in recent or any(same_question(line, earlier) for earlier in recent[-6:])
 
     def _generated(self, line: str) -> str:
         """A line the understanding step already wrote in her words (§12.12): spoken as it is, not generated twice."""
@@ -2726,6 +2808,8 @@ class ConversationManager:
             u = u.model_copy(update={"reply": ""})  # PRD §3: a figure she was not given is never said
         agent = self.agent_named(u.agent) if u.agent else None
         name = meet.the(meet.name_of(agent)) if agent and agent != "advisor" else ""
+        if u.action in _RUN_ACTIONS and self._yes_to_nothing(session, text):
+            return self._yes_nothing_asked(session)
         match u.action:
             case "chat":
                 if single_metric(text) or intent_of(text) == "fact" or not without_switch_talk(u.reply).strip():
@@ -2806,6 +2890,27 @@ class ConversationManager:
             case "repeat":
                 return await say(f"What did {name} say?" if name else "Repeat what you said.")
         return await say(text)  # pragma: no cover - every action is matched above
+
+    def _yes_to_nothing(self, session: Session, text: str) -> bool:
+        """B3-fix2 item 3: a bare "Yes." on Home with nothing asked, no team proposed and no counsel under way."""
+        if not BARE_YES.match(plain(text).strip() or text.strip()):
+            return False
+        if session.asked is not None or session.floor.in_meeting or session.counsel is not None:
+            return False
+        return self._running(session) is None
+
+    def _yes_nothing_asked(self, session: Session) -> TurnOutcome:
+        """B3-fix2 item 3 (15 Dec evening): "Yes." to the old Home banner was read by the model as "start the team" and
+        began a run nobody saw or heard (seats "thinking…" for minutes). A run started by voice is seen and said, or
+        it does not start: a bare yes with nothing asked starts nothing; with a discussion kept open she asks once
+        whether to pick it up ("yes" then continues it, visibly, "Back to …"), else "Yes to what?"."""
+        rules = Classified(kind="answerable_now", by="rules")
+        live = [t for t in self.threads.all() if t.status in ("open", "kept", "proposed")]
+        if live:
+            thread = live[0]
+            session.asked = Asked(kind="pick_thread", ref=thread.id, text=thread.title)
+            return self._reply(session, rules, f"Shall we pick up {thread.title} where we left it?", session.run_id)
+        return self._reply(session, rules, YES_TO_WHAT, session.run_id)
 
     def _question_of(self, session: Session, u: Understood, text: str) -> str:
         """The decision as a question, in clean words: the model's own wording, else what was confirmed."""
@@ -2960,6 +3065,18 @@ class ConversationManager:
             return await self._switch_to_answered(session, asked, text, spoken)
         if asked.kind == "thread":
             return self._thread_answered(session, asked, text)
+        if asked.kind == "mark_decided":  # B3-fix2 item 6
+            return self._mark_decided_answered(session, asked, text)
+        if asked.kind == "pick_thread":  # B3-fix2 item 3
+            yes = self._yes_no(asked, text)
+            if yes is None:
+                session.asked = None
+                return None
+            session.asked = None
+            if yes:
+                return self.thread_turn(session, "continue", asked.ref or "")
+            return self._reply(session, Classified(kind="answerable_now", by="rules"), "Sure. What's on your mind?",
+                               session.run_id)  # fmt: skip
         if asked.kind == "open_item":
             yes = self._yes_no(asked, text)
             if yes is None:
@@ -4167,24 +4284,101 @@ class ConversationManager:
         agent = who if who in REGISTRY else self.agent_named(who) if who else None
         return agent if agent and agent not in ("advisor", HOST_AGENT) and agent in REGISTRY else None
 
+    def work_state(self, session: Session) -> str:
+        """0.8 / B3-fix2 item 2: who is still working, as one line ("The team is still working; Leo is nearly done.",
+        "George is still working on your question."), or "" when nobody is."""
+        running = self._running(session)
+        if running is not None and not self._pending_agreement(running):
+            busy = self.working_agents(running)
+            if busy:
+                verb = "is" if len(busy) == 1 else "are"
+                return f"The team is still working; {room.names(busy[:3])} {verb} nearly done."
+            return "The team is still working; nearly done."
+        holder = session.floor.talking_to
+        if holder and holder in REGISTRY and self._answer_coming(holder) is not None:
+            return f"{first_name(holder) or meet.name_of(holder)} is still working on your question."
+        return ""
+
+    def where_turn(self, session: Session, agent: str) -> TurnOutcome:
+        """B3-fix2 item 17 (15 Dec: "Where is Priya? I want to speak to her." got "Let me check the numbers." and much
+        later "the team hasn't tracked her location"): someone seated is here, and the floor is theirs at once. Never
+        "is joining us" for someone already at the table."""
+        rules = Classified(kind="answerable_now", by="rules")
+        name = first_name(agent) or meet.name_of(agent)
+        record = session.record
+        spoke = record is not None and any(s.speaker == agent for s in record.talk)
+        spoke = spoke or (record is not None and agent in record.findings)
+        accent = str(getattr(load_cast().get(agent), "accent", "") or "").lower()
+        them = "her" if "female" in accent else "him" if "male" in accent else name
+        line = (
+            f"{name} is here; you spoke with {them} a few minutes ago. Go ahead."
+            if spoke
+            else f"{name} is here, at the table. Go ahead."
+        )
+        self.talk_to(session.id, agent)
+        outcome = self._reply(session, rules, line, session.run_id)
+        # her "Go ahead." gives the owner the floor with that agent: no opening line of the agent's own after it
+        return outcome.model_copy(update={"talking_to": agent, "seated_already": True, "opening": ""})
+
+    def progress_line(self, session: Session, text: str = "") -> str:
+        """B3-fix2: her answer to "How long will the team take?" / "What are they looking at first?": who is still
+        working and what they start with (the agreed team's order), or where the meeting is once they are done. ""
+        when no team is at work and no meeting is open (the turn is then taken as itself)."""
+        running = self._running(session)
+        working = running is not None and not self._pending_agreement(running)
+        if not working and not session.floor.in_meeting:
+            return ""
+        run = running if working else self.orchestrator.runs.get(session.floor.meeting or "")
+        team = [i.type for i in run.plan.team] if run is not None and run.plan is not None else []
+        team = [a for a in dict.fromkeys(team) if a in REGISTRY and a not in ("planner", "verifier", "memo_writer")]
+        cast = load_cast()
+
+        def who(agent: str) -> str:
+            return f"{first_name(agent) or meet.name_of(agent)} {cast.get(agent).role}".strip()
+
+        order = (
+            f"They start with {who(team[0])}" + (f", then {who(team[1])}." if len(team) > 1 else ".") if team else ""
+        )
+        what = bool(re.search(r"\b(?:looking at|working on|doing|checking|first)\b", text, re.I))
+        if working:
+            parts = (order, self.work_state(session)) if what else (self.work_state(session), order)
+            line = " ".join(x for x in parts if x)
+        else:
+            line = "They've finished their research; we're going through the findings now, one by one."
+        recent = [said.text for said in session.situation.lines[-6:]]
+        if line in recent or any(same_question(line, x) for x in recent):
+            line = f"As I said a moment ago: {line[0].lower()}{line[1:]}"  # asked again: answered again, never dropped
+        return line
+
+    def hold_follow(self, session: Session) -> str:
+        """B3-fix2 item 2 (15 Dec evening: "One moment." and then silence): `HOLD_FOLLOW_S` after her holding line, with
+        still no answer, she says what is happening: the team's state, or why her own answer is slow. Said once per
+        turn, never the same line as just said."""
+        line = self.work_state(session)
+        if not line:
+            local = session.situation.model.mode == "local" or not self._cloud_for_understanding()
+            line = (
+                "I'm working that out on the local model; it needs a few more seconds."
+                if local
+                else "The cloud model is slow right now; I'll have it for you in a few seconds."
+            )
+        if line in {said.text for said in session.situation.lines[-4:]}:
+            line = "Still on it; almost there."
+        if not session.quiet:
+            self._emit(session, "narration", text=line, kind="hold_follow")
+            session.situation.say("advisor", line)
+        return line
+
     def silence_turn(self, session: Session) -> TurnOutcome:
         """0.8: "Nobody is speaking." is about the room, never a new topic: she answers the state (who is still
         working, whose answer is coming), or the meeting goes on with what is ready."""
         rules = Classified(kind="answerable_now", by="rules")
         session.asked = None
         running = self._running(session)
-        busy = self.working_agents(running)
-        if running is not None and not self._pending_agreement(running):
-            if busy:
-                verb = "is" if len(busy) == 1 else "are"
-                line = f"The team is still working; {room.names(busy[:3])} {verb} nearly done."
-            else:
-                line = "The team is still working; nearly done."
-            return self._reply(session, rules, line, running.run_id)
+        working = self.work_state(session)
+        if working:
+            return self._reply(session, rules, working, running.run_id if running is not None else session.run_id)
         holder = session.floor.talking_to
-        if holder and self._answer_coming(holder) is not None:
-            line = f"{first_name(holder) or meet.name_of(holder)} is still working on your question."
-            return self._reply(session, rules, line, session.run_id)
         again = session.quiet_said > 0
         session.quiet_said += 1
         if session.floor.in_meeting and session.decide_ask:
@@ -4492,16 +4686,45 @@ class ConversationManager:
             return
         if memo.path not in thread.memos:
             thread.memos.append(memo.path)
-        thread.status = "decided"
         chosen = str(getattr(memo, "chosen", "") or "")
-        thread.decision = thread.decision or (f"Go with {chosen}." if chosen else str(memo.title))
+        if thread.status != "decided":
+            # B3-fix2 item 6 (15 Dec evening): "Write the memo." marked Dubai "Decided" while the memo itself says
+            # "proposed … You have not decided yet". A memo proposes; only he decides ("I agree" at decide/ask/park, or
+            # yes to her question): she asks once whether to mark the proposed option as decided.
+            thread.status = "proposed"
+            thread.proposed = chosen or str(memo.title)
+            if chosen and session.asked is None:
+                session.asked = Asked(kind="mark_decided", ref=thread.id, text=chosen)
+                self._say(session, f"Shall I mark {chosen} as decided?", kind="ask_decided")
         self.threads.save(thread)
+
+    def _mark_decided_answered(self, session: Session, asked: Asked, text: str) -> TurnOutcome | None:
+        """B3-fix2 item 6: "Shall I mark Travel-led pilot as decided?": yes decides the thread, no keeps it proposed."""
+        yes = self._yes_no(asked, text)
+        if yes is None:
+            session.asked = None
+            return None
+        session.asked = None
+        rules = Classified(kind="answerable_now", by="rules")
+        thread = self.threads.get(asked.ref)
+        if thread is None:
+            return self._reply(session, rules, "Okay.", session.run_id)
+        if not yes:
+            return self._reply(session, rules, f"Okay, {asked.text} stays proposed; you haven't decided yet.",
+                               session.run_id)  # fmt: skip
+        thread.status = "decided"
+        thread.decision = f"Go with {asked.text}."
+        for agent in thread.team:
+            thread.of(agent).add("decided", thread.decision)
+        self.threads.save(thread)
+        logger.info("The owner decided {} on thread {}", asked.text, thread.id)
+        return self._reply(session, rules, f"Done: {asked.text} is marked as decided.", session.run_id)
 
     # --- B3 A2-A3: continue a discussion; she knows the thread ---------------------------------------------------
     def home_offer(self) -> str:
         """A2: on Home with threads waiting: "Continue a discussion, or start something new? We kept Dubai office open
         on 14 Dec." ("" when there is none)."""
-        waiting = [x for x in self.threads.all() if x.status in ("open", "kept")]
+        waiting = [x for x in self.threads.all() if x.status in ("open", "kept", "proposed")]
         if not waiting:
             return ""
         newest = waiting[0]
@@ -4541,7 +4764,7 @@ class ConversationManager:
         found = None if CONTINUE_MEETING.match(plain(said)) else CONTINUE_THREAD.match(said)  # §11.13 keeps its own
         if found is None:
             return None
-        waiting = [x for x in self.threads.all() if x.status in ("open", "kept")]
+        waiting = [x for x in self.threads.all() if x.status in ("open", "kept", "proposed")]
         if not waiting:
             return None
         what = found["what"]
@@ -4752,6 +4975,9 @@ class ConversationManager:
         rules = Classified(kind="answerable_now", by="rules")
         if who == HOST_AGENT:
             return self._reply(session, rules, words, session.run_id)
+        words = spoken_text(words)  # B3-fix2 item 16: said in round figures (the card keeps the exact ones)
+        if who != session.floor.talking_to and who in REGISTRY:
+            self.talk_to(session.id, who)
         self._say(session, words, kind="record", speaker=who)
         if not session.voiced:
             record.note(who, words, floor=session.floor.holder_state())
@@ -4900,7 +5126,7 @@ class ConversationManager:
         (or once outside one) she says "The cloud model is busy; answers may be slower." at the next pause."""
         sessions = [s for s in self.sessions.values() if s.floor.in_meeting] or list(self.sessions.values())[-1:]
         for session in sessions:
-            key = session.floor.meeting or session.id
+            key = session.id  # B3-fix2 item 5: once (it was said on Home and again in the meeting)
             if key in self.busy_announced:
                 continue
             self.busy_announced.add(key)
@@ -4976,7 +5202,7 @@ class ConversationManager:
         if getattr(self.orchestrator.router.local, "name", "") != "fake":
             return False
         for thread in self.threads.all():
-            if thread.status in ("open", "kept"):
+            if thread.status in ("open", "kept", "proposed"):
                 thread.status = "dropped"
                 self.threads.save(thread)
         self.kept_meeting = None
@@ -5482,7 +5708,7 @@ class ConversationManager:
         kept = self.kept_meeting
         run = self.orchestrator.runs.get(kept[0]) if kept else None
         if kept is None or run is None or run.result is None:
-            waiting = [x for x in self.threads.all() if x.status in ("open", "kept")]
+            waiting = [x for x in self.threads.all() if x.status in ("open", "kept", "proposed")]
             if waiting:
                 return self.continue_thread(session, waiting[0])  # B3 A2: the newest thread, also after a restart
             return self._reply(session, rules, NOTHING_KEPT, session.run_id)
@@ -5886,6 +6112,9 @@ class ConversationManager:
             # lost behind it (simulator b3_thread_match: a later "Yes" picked the thread up unasked)
             line = f"{line} {outcome.reply}"
             session.asked = session.asked.model_copy(update={"ref": f"{session.asked.ref}|summed"})
+        if any(t.role == "lane" and t.text.strip() == line for t in session.local.recent()):
+            # B3-fix2 item 5: "Sounds like the real question is…" was said twice: the second time only the offer
+            line = "Shall I have the team dig into that?"
         said = self._reply(session, rules, line, session.run_id)
         return outcome.model_copy(update={"reply": said.reply})
 
@@ -6550,6 +6779,42 @@ class ConversationManager:
         if record is not None and any(t.speaker == agent and t.text == nothing for t in record.talk):
             return boardroom.NOTHING_NEW  # it said why in the round: never the same line again
         return nothing
+
+    def engine_values(self, session_id: str, run_id: str | None = None) -> list[tuple[float, str]]:
+        """B3-fix2 item 15: every figure the engine computed for this meeting (the decision run's facts, metrics, cost
+        model and options, and its agents' checked findings) and for the run `run_id` answered (a one-to-one or
+        follow-up), plus the founder's own figures in that run's question. [] when there is no run to check against
+        (nothing is then held back)."""
+        from app.agents.verifier import extract_figures, facts_from_fields
+
+        def written(text: str) -> list[tuple[float, str]]:
+            said = [(q.value / (spoken_figures.WEEKS_A_MONTH if q.unit == "weeks" else 1), q.unit)
+                    for q in spoken_figures.quantities(text)]  # fmt: skip
+            return [(v, "months" if u == "weeks" else u) for v, u in said] + [
+                (f.value, "money" if f.currency else "percent" if f.percent else "unknown")
+                for f in extract_figures(text)
+            ]
+
+        session = self.session(session_id)
+        runs = [self.orchestrator.runs.get(r) for r in (session.floor.meeting, session.decision_run_id, run_id) if r]
+        values: list[tuple[float, str]] = []
+        seen: set[int] = set()
+        for run in runs:
+            if run is None or id(run) in seen:
+                continue
+            seen.add(id(run))
+            result = run.result
+            values.extend(written(run.message))  # the founder's own figures may be said back
+            if result is None:
+                continue
+            for agent in result.agents:
+                values.extend((f.value, f.kind) for f in [*agent.facts, *agent.inherited, *agent.record_facts])
+                values.extend(written(agent.text))
+            values.extend((m.value, "unknown") for m in result.metrics if isinstance(m.value, int | float))
+            for part in (result.decision_frame, result.decision_impact, result.cash_risk):
+                if part is not None:
+                    values.extend((f.value, f.kind) for f in facts_from_fields(part.model_dump()))
+        return values
 
     def _open_decision(self, session: Session) -> RunContext | None:
         """The last decision this session got an answer to, even if a metric was looked up since: what "that

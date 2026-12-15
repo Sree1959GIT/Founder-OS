@@ -55,7 +55,10 @@ class Settings(BaseSettings):
     # Qwen3 "thinking": off for fast replies and clean JSON / tool calls.
     ollama_think: bool = False
     # How long Ollama keeps the chat model in VRAM after a call ("" = Ollama's default, 5 minutes).
-    ollama_keep_alive: str = "30m"
+    # B3-fix2 item 4: "-1" keeps the model loaded until the app closes (the app also touches it every
+    # `ollama_keep_warm_s` and releases it on exit, so an older .env value of "30m" no longer lets it go cold)
+    ollama_keep_alive: str = "-1"
+    ollama_keep_warm_s: float = 240.0
     ollama_num_ctx: int | None = Field(default=8192, ge=2048, le=131072)
     # Load the chat model into VRAM in the background at startup (a cold load can take minutes on a slow disk).
     ollama_warmup: bool = True
@@ -65,6 +68,9 @@ class Settings(BaseSettings):
     llm_fake_text: str = ""
     # The meeting simulator only (F141): the JSON the fake model gives the understanding step (default: none).
     llm_fake_intent: str = ""
+    # B3-fix2 item 1, the meeting simulator only (fake models): a fake cloud model ("groq") that refuses calls over
+    # this many tokens a minute, as Groq's free tier does (0: no fake cloud)
+    llm_fake_cloud_tpm: int = 0
     llm_timeout_s: float = Field(default=180.0, gt=0, le=1800)
 
     # Agents (M3a)

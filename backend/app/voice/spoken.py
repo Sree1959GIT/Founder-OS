@@ -210,6 +210,8 @@ def spoken_text(text: str, currency: str = "USD") -> str:
 
     out = _SIGNED_ASIDE.sub("", text.replace(chr(0x2212), "-"))  # a typeset minus sign reads as a hyphen
     out = re.sub(r"\[[^\]]*\]", "", out)
+    # B3-fix2 item 13: the card's tags are for the screen ("(assumption, confirm)"); said, they read the card out
+    out = re.sub(r"\s*\((?:an?\s+)?assumptions?(?:,\s*(?:to\s+)?confirm)?\)", "", out, flags=re.I)
     out = _MONEY.sub(money, out)
     out = _MONEY_CODE.sub(money_code, out)
     out = _PERCENT.sub(percent, out)

@@ -148,6 +148,18 @@ def _known(agent: Any) -> list[Any]:
     return [*list(getattr(agent, "facts", []) or []), *list(getattr(agent, "inherited", []) or [])]
 
 
+# B3-fix2 item 8 (15 Dec evening, the Librarian: "It involves a full Dubai office" while the pilot was proposed): a line
+# that says what the decision is about names the decision, never its full option ("It involves a Dubai office")
+_ABOUT_FULL = re.compile(
+    r"\b(?P<verb>involves|is about|concerns|covers|means|is whether to open)\s+(?P<art>a|an|the)\s+full(?:-scale)?\s+",
+    re.I,
+)
+
+
+def about_the_decision(sentence: str) -> str:
+    return _ABOUT_FULL.sub(lambda m: f"{m['verb']} {'a' if m['art'].lower() == 'an' else m['art']} ", sentence)
+
+
 def statements(agent: Any) -> list[str]:
     """The agent's own checked sentences that can be said: statements (no questions), short, and with a figure only
     when every figure is one the engine gave it."""
@@ -164,7 +176,7 @@ def statements(agent: Any) -> list[str]:
     for sentence in plain:
         # Fix round 8: through the one output gate first (no citation marks, no model talk about switching, models,
         # keys or limits, the app's "no new revenue" caveat once and never restated).
-        sentence = gate.clean(sentence.strip(), caveat_said=caveat_said)
+        sentence = about_the_decision(gate.clean(sentence.strip(), caveat_said=caveat_said))
         caveat_said = caveat_said or gate.caveat(sentence)
         if len(sentence) < 12 or sentence.endswith("?") or sentence.endswith(":"):
             continue
@@ -538,10 +550,16 @@ class Charter:
         }
 
 
-def door(reversibility: str | None, decision_type: str | None) -> str:
-    """One-way or two-way door: the planner's reversibility, else the decision type (an office, a hire, a raise)."""
+def door(reversibility: str | None, decision_type: str | None, objective: str = "") -> str:
+    """One-way or two-way door: the planner's reversibility, else the decision type (an office, a hire, a raise).
+    B3-fix2 item 9 (15 Dec evening: "It's a one-way door" said, "two-way door" on the charter): with no frame yet the
+    type is read from the question itself, as the frame reads it, so the opening and the charter always agree."""
     if reversibility in ("one_way", "two_way"):
         return "one-way door" if reversibility == "one_way" else "two-way door"
+    if not decision_type and objective.strip():
+        from app.agents.decision_frame import classify_decision
+
+        decision_type = classify_decision(objective)
     return "one-way door" if decision_type in _ONE_WAY_TYPES else "two-way door"
 
 
@@ -550,7 +568,7 @@ def charter(objective: str, plan: Any = None, frame: Any = None, depth: str = "q
     goals = [str(getattr(g, "goal", g)) for g in (getattr(frame, "goals", None) or [])]
     return Charter(
         objective=objective.strip() or "the decision",
-        decision_type=door(getattr(plan, "reversibility", None), getattr(frame, "type", None)),
+        decision_type=door(getattr(plan, "reversibility", None), getattr(frame, "type", None), objective),
         done_when=DONE_WHEN,
         time_box=DEPTHS[depth],
         depth=depth,
@@ -774,6 +792,29 @@ def memory_figures(result: Any) -> str:
     return text
 
 
+def spoken_options(result: Any) -> str:
+    """B3-fix2 item 13: the Financial Analyst's finding as said: "The travel-led pilot is about 3 thousand dollars a
+    month, which shortens your runway by about a week; the full office is 30 thousand dollars up front and around 32
+    thousand dollars a month." (code's figures, rounded; "" when no option is costed)."""
+    leading = leading_option(result)
+    if leading is None or not getattr(leading, "modelled", True):
+        return ""
+    currency = _currency(result)
+    months = getattr(leading, "runway_change_months", None)
+    name = leading.name if leading.name[:1].isupper() and not leading.name.startswith("Full ") else _the(leading.name)
+    text = f"{_lead_name(name)} is {_cost_words(leading, currency)}{_runway_words(months)}"
+    costliest = _costliest(result, leading)
+    if costliest is not None:
+        full = _the(costliest.name)
+        text += f"; {full[0].lower()}{full[1:]} is {_cost_words(costliest, currency)}"
+    return text + "."
+
+
+def _lead_name(name: str) -> str:
+    """ "Travel-led pilot" said as "The travel-led pilot" (an option's name reads as a thing, not a title)."""
+    return f"The {name[0].lower()}{name[1:]}" if not name.startswith("The ") else name
+
+
 def _option_words(option: Any, currency: str) -> str:
     """B3-fix item 8: ": about 3 thousand dollars a month, which shortens your runway by about a week" (code's figures,
     said the spoken way), or "" when the option is not modelled."""
@@ -837,6 +878,20 @@ def hand_over(agent: str) -> str:
 
 # --- MEETING_SPEC §11: dialogue, raised hands, concurrence before conclusions --------------------------------------
 _FOLLOW_HINT = re.compile(r"\b(if|unless|depends?|assum\w+|provided)\b", re.I)
+_LABEL = re.compile(r"\((?:assumption, confirm|[^)]*\bassum\w*[^)]*)\)", re.I)
+_FIGURE_ROW = re.compile(r"^[^:]{1,60}:\s*[-\u2212]?[$\u20ac\u00a3]?\s*[\d,.]+(?:\s*\w+){0,3}\W*$")
+
+
+def what_would_change(sentence: str) -> bool:
+    """B3-fix2 item 14 (15 Dec: "Market Scout, what would change that?" -> "Rent or desk (assumption, confirm):
+    $5,000.00."): the answer to her follow-up says what would change the finding, in words: never a figure row of the
+    card, and an "(assumption, confirm)" label is no "assume"."""
+    words = _LABEL.sub("", sentence).strip()
+    if _FIGURE_ROW.match(words) or len(re.findall(r"[A-Za-z]{2,}", words)) < 5:
+        return False
+    return bool(_FOLLOW_HINT.search(words))
+
+
 _DISCLAIMER = re.compile(r"\b(not (?:legal|tax|financial) advice|cloud is off|vault only|qualified adviser)\b", re.I)
 ANYTHING_TO_ADD = "Anything to add before I sum up?"
 CONCUR_ASK = "Do you agree with the findings, or should we look into something?"
@@ -934,9 +989,14 @@ def agenda_lines(
         if own:  # F165: the card lists the points; the agent explains them in other words, never reads them out
             report = " ".join(in_other_words(own, card, str(getattr(agent, "text", "") or "")))
         spoken = _said(report, currency)
+        if agent.type == "financial_analyst" and own:
+            # B3-fix2 item 13 (15 Dec: George read his card out, "$30,000.00 … $32,347.24 a month (assumption,
+            # confirm) … -1.06 months in the low case"): said, the proposed option first, in rounded figures from the
+            # engine; the full office only as the full model. The screen and the card keep the exact figures.
+            spoken = spoken_options(result) or spoken
         lines.append(Line(agent.type, report, "report", spoken, hand=hand, card=card))
         rest = [s for s in statements(agent) if not repeats(s, said) and not _DISCLAIMER.search(s)]
-        why = next((s for s in rest if _FOLLOW_HINT.search(s)), None)
+        why = next((s for s in rest if what_would_change(s)), None)
         if why is not None and not followed and hand is None:
             # §11.5: one short follow-up question to that speaker, where it helps the objective.
             followed = True

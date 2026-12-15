@@ -96,6 +96,13 @@ NEW_RUN = ("Team:", DEEPER, PROPOSAL)
 ASKED_AGAIN = ("Sure, I'll hand over to", "Let me look at that", "Okay, let's finish", "Let's go to the boardroom")
 # B1c item 1: her holding line while the model works (no line out after 3 s): not the answer, never a loop
 HOLD = ("One moment.", "Just a moment.", "Bear with me a second.")
+HOLD_FOLLOW_S = 8.0  # B3-fix2 item 2: a holding line is followed by a real line within this long
+# B3-fix2 item 5: her protocol questions, counted by their own checks (never "repeated question")
+PROTOCOL_QUESTIONS = (
+    "Want a deeper look?", "Anyone else, or fewer?", "Do you agree with the findings", "Would you like to decide",
+    "Shall I write the memo", "Pick that up, or is this new?", "Shall we move to options", "Shall I continue?",
+    "finish the point, or stop now?", "Shall I have the team dig into that?", "Shall we start there?",
+)  # fmt: skip
 # Lines that acknowledge a turn but are not its answer: the next scripted turn waits for the answer itself (6 Dec).
 ACKS = (
     *HOLD,
@@ -880,6 +887,26 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Not now, thanks.", "advisor", timeout=30),
     ],
 }
+# B3-fix2 item 1 (15 Dec evening, Groq free tier): a team of six works against a fake Groq that refuses calls over
+# 8,000 tokens a minute, while the founder talks to Meera. Her first words come within 2.5 s of each of his turns, and
+# no silence in the room is longer than 8 s (counts "slow first words" and "silence over 8 s", this script only).
+SCRIPTS["b3fix2_tpm"] = [
+    *intent("Should we open an office in Dubai?"),
+    Step("Yes", "advisor", until=PROPOSAL),
+    # the team's research takes 25 s (as on the throttled cloud that evening): her two questions come while it works
+    Step(
+        "Add People & Ops and Regulatory & Tax.",
+        "advisor",
+        until="Our objective:",
+        timeout=120,
+        before={"type": "dev_team", "delay_s": 25},
+    ),
+    Step("Meera, how long will the team take?", "advisor", until="The team is still working", timeout=30),
+    Step("Meera, what are they looking at first?", "advisor", until=CONCUR, timeout=300),
+    Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=300),
+    Step("Keep it open", "advisor", until=THANKS, timeout=300),
+]
+TIMED_FIRST_WORDS = {"b3fix2_tpm": 2.5}  # B3-fix2 item 1: her first words after every owner turn, at most this long
 SCRIPTS["b3fix_threads_qwen"] = SCRIPTS["b3fix_threads"]
 SCRIPTS["b3fix_cfo_qwen"] = SCRIPTS["b3fix_cfo"]
 # B3-fix item 15: these start on their own backend (SCRIPT_ENV) with the kept threads and meeting records of the
@@ -920,6 +947,12 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
             "b3fix_threads",
             "b3fix_cfo",
         )
+    },
+    "b3fix2_tpm": {
+        "LLM_FAKE_CLOUD_TPM": "8000",
+        "CLOUD_ALLOWED": "true",
+        "LLM_PRICES": json.dumps({"openai/gpt-oss-120b": [0.15, 0.6]}),  # the cap counts the fake Groq's calls
+        "LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS}),
     },
     "f141_home_decision": {
         "LLM_FAKE_INTENT": '{"action": "confirm_intent", "decision": "", "reply": "", "confidence": 0.9}',
@@ -1008,6 +1041,8 @@ DEFAULT_SCRIPTS = [
     "b3fix_cfo",
     "b3fix_threads_qwen",
     "b3fix_cfo_qwen",
+    # B3-fix2 item 1: a team of six on a fake Groq with an 8,000-token minute
+    "b3fix2_tpm",
 ]
 
 
@@ -1639,6 +1674,105 @@ class Meeting:
                 missing = any(h.speaker == "advisor" and h.text.startswith(f"{name} couldn't finish") for h in later)
                 if not spoke and not missing:
                     out.append(f"{agent} shows done but was never heard")
+        return out
+
+    def hold_unfollowed(self) -> list[str]:
+        """B3-fix2 item 2 (15 Dec evening: "One moment." and then silence): every holding line is followed by a real
+        line within 8 s of being heard."""
+        out: list[str] = []
+        for i, h in enumerate(self.heard):
+            if h.speaker != "advisor" or h.text.strip() not in HOLD or h.cut:
+                continue
+            after = [x for x in self.heard[i + 1 :] if not x.cut and x.text.strip() not in HOLD]
+            nxt = min((x.at for x in after), default=None)
+            if nxt is None or nxt - h.ends > HOLD_FOLLOW_S:
+                gap = "nothing after it" if nxt is None else f"{nxt - h.ends:.1f} s"
+                out.append(f"{h.text!r} at {h.at:.1f} s: {gap}")
+        return out
+
+    def unbacked_figures(self) -> list[str]:
+        """B3-fix2 item 15 (15 Dec: George on the local model, "about one and a half months … about two weeks"; his card
+        said -0.79 months): every figure an agent says, in digits or in words, matches a figure the engine showed on a
+        card in this meeting (or an earlier one on the same backend). With no card shown there is nothing to check."""
+        sys.path.insert(0, str(ROOT / "backend"))
+        from app.agents.verifier import extract_figures
+        from app.conversation import spoken_figures
+
+        known: list[tuple[float, str]] = []
+        for m in [*self.earlier, self]:
+            for h in m.heard:
+                card = h.card or {}
+                text = " ".join(str(x) for x in [card.get("headline") or "", *(card.get("points") or []),
+                                                 *(card.get("figures") or [])])  # fmt: skip
+                for q in spoken_figures.quantities(text):
+                    unit = "months" if q.unit == "weeks" else q.unit
+                    known.append((q.value / spoken_figures.WEEKS_A_MONTH if q.unit == "weeks" else q.value, unit))
+                known.extend((f.value, "money" if f.currency else "unknown") for f in extract_figures(text))
+        if not known:
+            return []
+        return [
+            f"{h.speaker}: {', '.join(bad)} in {h.text[:80]!r}"
+            for h in self.said()
+            if h.speaker not in ("advisor", "Founder") and (bad := spoken_figures.unbacked(h.text, known))
+        ]
+
+    def repeated_questions(self) -> list[str]:
+        """B3-fix2 item 5 (15 Dec evening: "meet the team first, or jump straight into the analysis?" four times in
+        other words): a question of hers is not asked again, in any words, while it is still open (no owner turn
+        between them answered it: the second one comes before he has said anything, or right after a turn that was not
+        an answer to it). Her protocol questions (the deeper look, the team, decide/close) are left out: their own
+        counts cover them."""
+        sys.path.insert(0, str(ROOT / "backend"))
+        from app.conversation.manager import same_question  # the app's own test of "the same question"
+
+        out: list[str] = []
+        asked: list[tuple[float, str]] = []
+        for h in self.said():
+            if h.speaker != "advisor" or "?" not in h.text or h.cut:
+                continue
+            question = " ".join(q for q in re.split(r"(?<=[.!?])\s+", h.text) if q.endswith("?"))
+            if any(p in question for p in PROTOCOL_QUESTIONS):
+                continue
+            for at, earlier in asked[-3:]:
+                between = [t for t, _w in self.turns if at < t < h.at]
+                if len(between) <= 1 and same_question(question, earlier):
+                    out.append(f"{question!r} again at {h.at:.1f} s (first at {at:.1f} s)")
+                    break
+            asked.append((h.at, question))
+        return out
+
+    def slow_first_words(self) -> list[str]:
+        """B3-fix2 item 1: in a script timed for it, her (or the agent's) first words after every owner turn come within
+        `TIMED_FIRST_WORDS` seconds, however busy the cloud model is."""
+        limit = TIMED_FIRST_WORDS.get(self.script)
+        if limit is None:
+            return []
+        out: list[str] = []
+        for n, (t, words) in enumerate(self.turns):
+            replies = [h for h in self._replies(n) if not h.cut]
+            if replies and replies[0].at - t > limit:
+                out.append(f"{words!r}: {replies[0].at - t:.1f} s")
+        return out
+
+    def long_silences(self) -> list[str]:
+        """B3-fix2 item 1: in a script timed for it, no silence longer than 8 s while the room is waiting on the app (an
+        owner turn not yet answered, or the team at work), from the first owner turn to the last line heard."""
+        if self.script not in TIMED_FIRST_WORDS:
+            return []
+        out: list[str] = []
+        heard = sorted((h for h in self.heard if not h.cut), key=lambda h: h.at)
+        marks = sorted([(t, "turn") for t, _w in self.turns] + [(h.at, "line") for h in heard])
+        last_end = None
+        for at, kind in marks:
+            if kind == "turn":
+                last_end = max(last_end or at, at)
+                continue
+            if last_end is not None and at - last_end > HOLD_FOLLOW_S:
+                out.append(f"{at - last_end:.1f} s before the line at {at:.1f} s")
+            line = next(h for h in heard if h.at == at)
+            last_end = max(last_end or line.ends, line.ends)
+            if line.speaker == "advisor" and line.text.rstrip().endswith("?") and len(line.text.split()) > 4:
+                last_end = None  # her question to the owner: the quiet after it is the owner's, until they speak
         return out
 
     def thread_lost(self) -> list[str]:
@@ -2345,6 +2479,14 @@ ROUNDB1E = {"approval not resumed": "approval_unresumed"}
 # B1f (founder cloud test 13 Dec on 23ab193, Groq): each fails --strict
 ROUNDB1F = {"answer dropped": "answer_dropped"}
 # B3 (founder retests of PR #27, 14 Dec evening, and the design's part 9 counts): each fails --strict
+# B3-fix2 (founder Windows re-test, 15 Dec evening): each fails --strict
+ROUNDB3FIX2 = {
+    "one moment with no follow-up": "hold_unfollowed",
+    "repeated question": "repeated_questions",
+    "spoken figure not from the engine": "unbacked_figures",
+    "slow first words": "slow_first_words",
+    "silence over 8 s": "long_silences",
+}
 ROUNDB3 = {
     "done but never said": "done_unsaid",
     "thread lost": "thread_lost",
@@ -2353,7 +2495,7 @@ ROUNDB3 = {
     "memory contradicted": "memory_contradicted",
 }
 ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10, **ROUND11}
-ROUND2 = {**ROUND2, **ROUNDB1, **ROUNDB1D, **ROUNDB1E, **ROUNDB1F, **ROUNDB3}
+ROUND2 = {**ROUND2, **ROUNDB1, **ROUNDB1D, **ROUNDB1E, **ROUNDB1F, **ROUNDB3, **ROUNDB3FIX2}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------

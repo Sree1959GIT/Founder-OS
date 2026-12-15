@@ -394,6 +394,8 @@ RULES = (
     "hand",  # B2 Part B: "Go ahead, Victor.": the raised hand's point, in its own voice
     "last_time",  # B3 Part B: "What did we decide last time about Dubai?": from the thread, with the date
     "still",  # B3 0.3: "Leo, are you still thinking?": the seat status or his answer, never a new question
+    "progress",  # B3-fix2: "Meera, how long will the team take?": from the run and the agenda, never a lookup
+    "where_is",  # B3-fix2 item 17: "Where is Priya?" for someone seated: "Priya is here; … Go ahead."
     "no_such",  # B3 0.1: "Is there a political analyst …?": no such agent; the closest ones are offered
     "later",  # "talk to you later, not now": "Of course. I'll be here when you're ready." and pause (B1d item 7)
     "add",
@@ -428,6 +430,23 @@ def thanks_end(text: str) -> bool:
         return False
     words = [w for w in re.findall(r"[\w'&]+", rest.lower()) if w not in _SOFT]
     return len(words) <= 3
+
+
+def record_repeat(said: str) -> bool:
+    """B3-fix2 items 16 and 18: "George, please repeat." / "Priya, do you remember what Victor mentioned?": from the
+    record, before the talk-to rule sends it to a model."""
+    from app.conversation.record import REPEAT, WHAT_DID
+
+    said = said.replace("\u2019", "'")
+    return REPEAT.match(said) is not None or WHAT_DID.match(said) is not None
+
+
+_ASKED_BY_NAME = re.compile(
+    r"^\W*(?:so|okay|ok|and|now)?[,\s]*(?:can|could|would|will)\s+(?:the\s+)?(?:[\w&']+\s+){0,3}?(?P<name>\w+)\s+"
+    r"(?:give|tell|walk|explain|update|share|run|take|say|brief|go\s+over|talk)\b",
+    re.I,
+)  # B3-fix2 item 19: "Can Financial Analyst George give us an update…"
+HOLD_FOLLOW_S = 7.0  # B3-fix2 item 2: a holding line is followed by a real line within 8 s
 
 
 @dataclass
@@ -469,8 +488,8 @@ class TurnStep:
         A meeting at the table: its roster (while the memo is written after the close, the agreed team and the Memo
         Writer). A one-to-one outside a meeting (after a close included, part 8 b): its agent and any member the owner
         added; they stay seated when "thank you" hands the floor back to the Advisor, until a new talk-to, a proposal
-        or a meeting. A team proposed and waiting for the owner's yes: that team. Otherwise the room at rest: every
-        agent."""
+        or a meeting. A team proposed and waiting for the owner's yes: that team. Otherwise the room at rest: the
+        Advisor alone (B3-fix2 item 24, 15 Dec: after a restart #/boardroom showed the whole team seated)."""
         floor = session.floor
         roster = floor.seats()
         if roster is not None:
@@ -492,7 +511,7 @@ class TurnStep:
         if table:
             self.tables[session.id] = table
             return list(table)
-        return [a for a, spec in REGISTRY.items() if spec.spawnable and a != "planner"]
+        return []
 
     def place(self, session: Session) -> str:
         floor = session.floor
@@ -589,6 +608,12 @@ class TurnStep:
         still = self.still(session, said) if m.spec11 else None
         if still is not None:
             return Rule("still", still)
+        if m.spec11 and room.team_progress(said) and m.progress_line(session):
+            return Rule("progress")
+        where = room.where_is(said) if m.spec11 else None
+        seated = m.agent_named(where) if where else None
+        if seated and seated != "advisor" and seated in (session.floor.seats() or []):
+            return Rule("where_is", seated)
         if m.spec11 and complaint(said):
             return Rule("complaint")
         if m.spec11 and correction(said):
@@ -611,6 +636,8 @@ class TurnStep:
         again = m.agent_named(rerun["who"]) if rerun is not None else None
         if again not in (None, "advisor") and again in REGISTRY:
             return Rule("rerun", again)
+        if m.spec11 and record_repeat(said) and m.repeat_rule(session, said):
+            return Rule("repeat")  # B3-fix2 item 16: "George, please repeat.": from the record, before talk-to
         named = self.first_name(said) or self.name_alone(said)
         if named is not None:
             return Rule("talk_to", named)
@@ -722,6 +749,15 @@ class TurnStep:
 
     def first_name(self, text: str) -> str | None:
         """B2 hook (design part 6): "George, …" or "talk to George" by an agent's first name."""
+        asked = _ASKED_BY_NAME.match(text)
+        if asked is not None:
+            # B3-fix2 item 19 (15 Dec: "Can Financial Analyst George give us an update…" was answered by Emma): a
+            # request put to an agent by name, with or without the role in front, goes to that agent
+            from app.conversation.manager import first_named
+
+            named = first_named(asked["name"])
+            if named and named != "advisor":
+                return named
         if not FIRST_NAMES:
             return None
         lead = re.match(r"^\W*(?:(?:i want to|can i|let me)\s+(?:talk|speak)\s+(?:to|with)\s+)?(\w+)\b", text, re.I)
@@ -873,14 +909,21 @@ class TurnStep:
         m = self.manager
         loop = asyncio.get_running_loop()
         start, held = loop.time(), False
+        said_at: float | None = None  # B3-fix2 item 2: when her holding line went out (it is followed within 8 s)
         while True:
             limit = self.limit(session)
             until = start + (limit if held or m.hold_s >= limit else m.hold_s)
+            if said_at is not None:
+                until = min(until, said_at + HOLD_FOLLOW_S)
             await asyncio.sleep(max(0.0, min(until - loop.time(), 0.5)))
             now = loop.time()
             if not held and now - start >= m.hold_s:
                 held = True
-                m.hold_line(session)
+                if m.hold_line(session):
+                    said_at = now
+            if said_at is not None and now - said_at >= HOLD_FOLLOW_S:
+                said_at = None
+                m.hold_follow(session)
             if now - start >= self.limit(session) and turn is not None:
                 logger.warning("Owner turn {!r} gave no answer in {:.0f} s: the fallback line", text, now - start)
                 fired.append(True)

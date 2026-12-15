@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 const STATUS: Record<ThreadView["status"], { label: string; tone: "amber" | "ok" | "info" | "neutral" }> = {
   open: { label: "Open", tone: "info" },
   kept: { label: "Kept open", tone: "amber" },
+  proposed: { label: "Proposed", tone: "amber" },
   decided: { label: "Decided", tone: "ok" },
   dropped: { label: "Dropped", tone: "neutral" },
 };
@@ -24,7 +25,9 @@ export function ContinueDiscussion({
   onContinue: (thread: ThreadView) => void;
   onNew: () => void;
 }) {
-  const waiting = threads.filter((t) => t.status === "open" || t.status === "kept").slice(0, 3);
+  const waiting = threads
+    .filter((t) => t.status === "open" || t.status === "kept" || t.status === "proposed")
+    .slice(0, 3);
   if (!waiting.length) return null;
   return (
     <section
@@ -67,7 +70,8 @@ export function ContinueDiscussion({
   );
 }
 
-/** B3 A4: the Decisions page lists every thread with its status; a decided thread links its memo. */
+/** B3 A4: the Decisions page lists every thread with its status; a decided (or B3-fix2: proposed) thread links its
+ * memo. */
 export function ThreadList({ threads, onMemo }: { threads: ThreadView[]; onMemo: (path: string) => void }) {
   if (!threads.length) return null;
   return (
@@ -85,7 +89,7 @@ export function ThreadList({ threads, onMemo }: { threads: ThreadView[]; onMemo:
                 <span className="block text-[13px] text-muted-foreground">{t.line}</span>
               </span>
               <Pill tone={STATUS[t.status].tone}>{STATUS[t.status].label}</Pill>
-              {t.status === "decided" && memo ? (
+              {(t.status === "decided" || t.status === "proposed") && memo ? (
                 <button
                   type="button"
                   onClick={() => onMemo(memo)}

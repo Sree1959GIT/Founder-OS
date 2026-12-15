@@ -15,11 +15,10 @@ import { useThreads } from "@/hooks/useThreads";
 import { Button } from "@/components/ui/button";
 import { useCatalog } from "@/hooks/useCatalog";
 import type { HealthState } from "@/hooks/useHealth";
-import { dropDecision, fetchOpening } from "@/lib/api";
+import { fetchOpening } from "@/lib/api";
 import { unlockAudio } from "@/lib/audioUnlock";
 import { useVoice } from "@/lib/voiceContext";
-import { tableTopic } from "@/lib/format";
-import { decisionQuestion, useWorkspace, type RunView } from "@/lib/workspace";
+import { useWorkspace } from "@/lib/workspace";
 import { cn } from "@/lib/utils";
 
 const EXAMPLES = [
@@ -79,12 +78,6 @@ export function KeyChip({ health }: { health: HealthState }) {
     </a>
   );
 }
-
-const openTopic = (run: RunView, question: string | null) =>
-  tableTopic(
-    { message: question ?? run.message, subject: run.frame?.subject },
-    null,
-  );
 
 /** The first sentences of an answer: Home shows her short answer; the full one is in the boardroom. */
 const short = (text: string, sentences = 3) =>
@@ -204,105 +197,8 @@ export function HeardLine({
   );
 }
 
-/** The words of the decision for "Drop the Dubai office decision?": "Should we open an office in Dubai?" -> "Dubai office". */
-function decisionName(message: string, topic: string): string {
-  for (const words of [message, topic]) {
-    const found =
-      /\b(office|shop|store|branch|hub|warehouse|factory|team)\s+in\s+([A-Z][\w-]+)/i.exec(
-        words,
-      );
-    if (found?.[1] && found[2]) return `${found[2]} ${found[1].toLowerCase()}`;
-  }
-  return topic.replace(/[?.!]+$/, "");
-}
-
-/**
- * MEETING_SPEC §11.46 (founder, 8 Dec): the open decision on Home has three choices. Continue opens it; Not now hides
- * the card for this visit; Drop it asks first, then drops it (kept in Decisions, no longer offered).
- */
-function OpenDecision({
-  run,
-  topic,
-  onNotNow,
-}: {
-  run: RunView;
-  topic: string;
-  onNotNow: () => void;
-}) {
-  const { state, dispatch } = useWorkspace();
-  const [asking, setAsking] = useState(false);
-  const chip =
-    "inline-flex min-h-[40px] items-center gap-1 rounded-full px-4 text-[13px] font-semibold";
-  const drop = () => {
-    dispatch({ type: "drop", runId: run.id });
-    if (state.sessionId)
-      void dropDecision(state.sessionId, run.id).catch(() => undefined);
-  };
-  return (
-    // Founder F22: an unfinished decision is offered in one line; it is never reopened by itself.
-    <p
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-border bg-card py-1 pl-4 pr-1 text-[14px]"
-      data-testid="open-decision"
-    >
-      {asking ? (
-        <>
-          <span data-testid="drop-ask">
-            Drop the {decisionName(run.message, topic)} decision? You can still
-            find it in Decisions.
-          </span>
-          <button
-            type="button"
-            onClick={drop}
-            className={cn(chip, "bg-foreground text-background")}
-          >
-            Yes, drop it
-          </button>
-          <button
-            type="button"
-            onClick={() => setAsking(false)}
-            className={cn(chip, "border border-border-strong")}
-          >
-            No
-          </button>
-        </>
-      ) : (
-        <>
-          <span>
-            You have an open decision:{" "}
-            <strong className="font-semibold">{topic}</strong>.
-          </span>
-          <a
-            href="#/boardroom"
-            className={cn(
-              chip,
-              "bg-foreground text-background hover:no-underline",
-            )}
-          >
-            Continue
-            <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
-          </a>
-          <button
-            type="button"
-            onClick={onNotNow}
-            className={cn(chip, "border border-border-strong")}
-          >
-            Not now
-          </button>
-          <button
-            type="button"
-            onClick={() => setAsking(true)}
-            className={cn(chip, "border border-border-strong")}
-          >
-            Drop it
-          </button>
-        </>
-      )}
-    </p>
-  );
-}
-
 export function Welcome({ health }: { health: HealthState }) {
-  const { send, state, decisionRun } = useWorkspace();
+  const { send, state } = useWorkspace();
   const voice = useVoice();
   const [text, setText] = useState("");
   const threads = useThreads(voice.kept); // B3 A2: the discussions waiting (refetched when a meeting is kept)
@@ -311,7 +207,6 @@ export function Welcome({ health }: { health: HealthState }) {
     // B3 A2: the buttons say what the owner would say (aloud with voice on, typed otherwise)
     if (!voice.sendText(words)) void send(words);
   };
-  const [notNow, setNotNow] = useState(false); // §11.46: "Not now" hides the card for this visit
   const { depth, setDepth } = voice; // MEETING_SPEC §2: the time box of the next meeting
 
   const call = (question: string) => {
@@ -334,62 +229,19 @@ export function Welcome({ health }: { health: HealthState }) {
     >
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-14 px-4 pb-20 pt-8 sm:px-8 md:pt-14">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {voice.kept ? (
-            // MEETING_SPEC §11.13: a meeting kept open is continued with the same team, without introductions.
-            <p
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-border bg-card py-1 pl-4 pr-1 text-[14px]"
-              data-testid="kept-meeting"
-            >
-              <span>
-                You kept a meeting open
-                {voice.kept.objective ? (
-                  <>
-                    :{" "}
-                    <strong className="font-semibold">
-                      {voice.kept.objective}
-                    </strong>
-                  </>
-                ) : null}
-                .
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  unlockAudio();
-                  voice.continueMeeting();
-                  window.location.hash = "#/boardroom";
-                }}
-                className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-foreground px-4 text-[13px] font-semibold text-background"
-                data-testid="continue-meeting-home"
-              >
-                Continue the meeting
-                <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
-              </button>
-            </p>
-          ) : decisionRun && !notNow ? (
-            <OpenDecision
-              run={decisionRun}
-              topic={openTopic(
-                decisionRun,
-                decisionQuestion(Object.values(state.runs)),
-              )}
-              onNotNow={() => setNotNow(true)}
-            />
-          ) : (
-            <span />
-          )}
+          {/* B3-fix2 item 7: no old banner ("You have an open decision", "You kept a meeting open"): Home shows
+              the threads only, below ("Continue a discussion") */}
+          <span />
           <KeyChip health={health} />
         </div>
-        {voice.kept ? null : (
-          <ContinueDiscussion
-            threads={threads}
-            onContinue={(thread) => say(`Let's continue ${thread.title}`)}
-            onNew={() => {
-              say("Start something new");
-              document.getElementById("welcome-ask")?.focus();
-            }}
-          />
-        )}
+        <ContinueDiscussion
+          threads={threads}
+          onContinue={(thread) => say(`Let's continue ${thread.title}`)}
+          onNew={() => {
+            say("Start something new");
+            document.getElementById("welcome-ask")?.focus();
+          }}
+        />
 
         <section
           className="rise flex flex-col gap-6"

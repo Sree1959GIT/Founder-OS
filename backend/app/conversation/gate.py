@@ -365,6 +365,9 @@ def clean(text: str, *, replying: bool = True, caveat_said: bool = False, model_
     out = no_ack_before_sum_up(out)
     # B3 0.5: "Got it." is never said, not even mid-line
     out = re.sub(r"[ \t]{2,}", " ", _GOT_IT_MID.sub(" ", out)).strip()
+    # B3-fix2 item 20 (15 Dec: "Fair enough. Anything else you'd like to discuss on this?"): never said, anywhere
+    if FAIR_ENOUGH.search(out):
+        out = FAIR_ENOUGH.sub(lambda m: m.group(1) + m.group(2).upper(), out).strip() or ("Okay." if replying else "")
     if GOT_IT_LEAD.match(out):
         rest = GOT_IT_LEAD.sub("", out, count=1).strip()
         out = (rest[:1].upper() + rest[1:]) if rest else ("Okay." if replying else "")
@@ -389,6 +392,7 @@ _RESTATED = re.compile(
     re.I,
 )
 _GOT_IT_MID = re.compile(r"(?<=[.!?])\s+got\s+it[.!]?(?=\s|$)", re.I)
+FAIR_ENOUGH = re.compile(r"(^|[.!?]\s+)fair\s+enough[.,!;:]?\s*(\S|$)", re.I)  # B3-fix2 item 20
 
 
 # B3-fix item 9: "Fair enough. So the real question is …": no acknowledgement in front of her sum-up
@@ -550,11 +554,20 @@ _ABOUT_THE_AGENT = re.compile(
 )
 
 
+# B3-fix2 item 18 (15 Dec: "Priya, do you remember what Victor mentioned?" -> "It depends. …"): an indirect question
+# ("do you remember what …", "can you tell me how …") asks for the thing itself, never a yes or no.
+_INDIRECT = re.compile(
+    r"\b(?:do|did|can|could|would)\s+you\s+(?:remember|recall|know|tell\s+(?:me|us)|explain|say|repeat|walk\s+(?:me|us)"
+    r"\s+through)\s+(?:what|who|where|when|why|how|which|whatever)\b",
+    re.I,
+)
+
+
 def yes_no_question(text: str) -> bool:
     """B2b item 2: the owner asked a direct yes/no question ("do we have …", "can we …", "is it …"). B3 0.6: only a
     decision's question, never one about the agent itself ("are you still thinking?")."""
     said = text.strip().replace("\u2019", "'")
-    if _ABOUT_THE_AGENT.search(said):
+    if _ABOUT_THE_AGENT.search(said) or _INDIRECT.search(said):
         return False
     lead = re.match(r"^\W*(?:\w+,\s*)?(?:do|does|can|could|should|is|are|have|has)\s+(?:we|i|it|our)\b", said, re.I)
     return (bool(_YES_NO.search(said)) and "?" in said) or bool(lead)
