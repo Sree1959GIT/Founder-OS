@@ -631,6 +631,10 @@ class TurnStep:
             return Rule("repeat")
         if session.asked is not None and m.yes_no_rule(session, said):
             return Rule("answer", session.asked.kind)
+        if session.asked is None and m.start_there_owner(session, said) is not None:
+            return Rule(
+                "start_there"
+            )  # B3-fix item 17: her "Shall we start there?" was lost (qwen); the yes still counts
         held = self.held(session, said)
         if held is not None:
             return Rule("held", held)  # last: the one-to-one's own record rules (repeat, continue) come first

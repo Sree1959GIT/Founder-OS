@@ -3173,8 +3173,8 @@ class VoiceSession:
     async def _greet(self, hour: int, place: str = "home") -> None:
         """M7g-1 (brief items 1, 2): entering the Boardroom with nothing open. Once per conversation."""
         self._hour = hour
-        if self.session_id in self.meeting.greeted:
-            return
+        if place != "home" or self.session_id in self.meeting.greeted or self.meeting.opened:
+            return  # B3-fix item 16: once per app start, on Home only (never on the Decisions page or a new socket)
         self.meeting.greeted.add(self.session_id)
         profile = self.meeting.profiles.load()
         if not profile.first_name and not profile.asked:
@@ -3183,6 +3183,7 @@ class VoiceSession:
             await self._say("conversation", ASK_NAME, None, None, keep=True)
             return
         line = opening(profile, hour, place)
+        self.meeting.opened = True
         await self._say("conversation", line.text, None, None, keep=True, spoken=line.spoken)
 
     async def _name_turn(self, text: str) -> bool:

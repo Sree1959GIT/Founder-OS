@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -422,3 +423,263 @@ async def test_item14_george_what_did_we_decide_is_answered_by_george(finance: A
         assert not any(who == "advisor" for who, _t in said[:1]), said
     finally:
         await session.close()
+
+
+# --- item 16: one greeting per app start, on Home only ----------------------------------------------------------------
+async def test_item16_she_greets_once_per_app_start_and_only_on_home(finance: Any) -> None:
+    """15 Dec: "Good afternoon, Sreedhar…" again when the founder opened the Decisions page (a new voice connection).
+    The opening is said once per app start, on Home; never in the boardroom, never on a second connection."""
+    from tests.test_m7g1 import SREEDHAR, meeting, said, with_meeting
+
+    m = meeting(SREEDHAR)
+    first, wire, *_ = with_meeting(finance, m)
+    await first.start()
+    await first.control({"type": "greet", "hour": 15, "place": "home"})
+    await wait_for(lambda: any(t.startswith("Good afternoon") for t in said(wire)), 10)
+    await first.close()
+    for place in ("home", "boardroom"):  # a second connection (the Decisions page, the boardroom)
+        again, wire2, *_ = with_meeting(finance, m)
+        await again.start()
+        await again.control({"type": "greet", "hour": 15, "place": place})
+        await asyncio.sleep(0.3)
+        await again.close()
+        assert not any(t.startswith("Good afternoon") for t in said(wire2)), (place, said(wire2))
+    fresh, wire3, *_ = with_meeting(finance, meeting(SREEDHAR))  # guard: the boardroom first never greets either
+    await fresh.start()
+    await fresh.control({"type": "greet", "hour": 15, "place": "boardroom"})
+    await asyncio.sleep(0.3)
+    await fresh.close()
+    assert not any(t.startswith("Good afternoon") for t in said(wire3)), said(wire3)
+
+
+# --- item 15: Home threads and the intent chat (checklist steps 7, 7b, 7c, 8) ----------------------------------------
+@pytest.mark.parametrize(
+    ("question", "title"),
+    [
+        ("Should we hire a CFO?", "Hire a CFO"),  # was "Should we hire a CFO" ("We looked at Should we hire a CFO")
+        ("Should we open a sales office in Dubai?", "Dubai sales office"),  # was "Dubai sales"
+        ("Should we open an office in Dubai?", "Dubai office"),  # guard
+    ],
+)
+def test_item15_a_thread_title_is_never_the_question_itself(question: str, title: str) -> None:
+    from app.conversation.threads import short_title
+
+    assert short_title(question) == title
+
+
+async def test_item15_not_now_thanks_ends_her_questions(finance: Any) -> None:
+    """Simulator b3fix_threads: "Should we hire a CFO?" -> her question; "Not now, thanks." got "Right, that's a good
+    reason. What would a good result look like for you?". It ends the conversation."""
+    from tests.test_b3_intent import _home
+
+    first, second = await _home(finance, ("Should we hire a CFO?", "Not now, thanks."))
+    assert any(t.endswith("?") for t in first), first
+    assert second[:1] == ["Okay, we'll leave it there."] and not any(t.endswith("?") for t in second), second
+
+
+async def test_item15_a_new_question_while_she_explores_starts_over_on_it(finance: Any) -> None:
+    """Checklist 7b: during the CFO questions "Should we open a sales office in Dubai?" got "Sounds like the real
+    question is whether to hire a CFO.". The conversation starts over on Dubai."""
+    from tests.test_b3_intent import _home
+
+    replies = await _home(
+        finance, ("Should we hire a CFO?", "Should we open a sales office in Dubai?", "Our clients there need support.")
+    )
+    later = [t for r in replies[1:] for t in r]
+    assert not any("CFO" in t for t in later), replies
+    assert any("Dubai" in t for t in later) or any(t.endswith("?") for t in replies[1]), replies
+
+
+STEP7 = (
+    "Should we hire a CFO?",
+    "Not now, thanks.",
+    "Should we open a sales office in Dubai?",
+    "Our clients there keep asking for local support",
+    "We'd want it running before March",
+    "It's new.",
+    "Not now, thanks.",
+    "Should we open a sales office in Dubai?",
+    "Our clients there keep asking for local support",
+    "We'd want it running before March",
+    "Pick it up.",
+)
+
+
+async def test_item15_step7_its_new_then_pick_it_up(finance: Any, tmp_path: Path) -> None:
+    """Checklist 7, 7b, 7c with Dubai kept open: the CFO question asks nothing about Dubai; the sales office in Dubai
+    is asked about once per time it is raised ("Pick that up, or is this new?"); "It's new." gives the deeper look;
+    raised again, "Pick it up." continues Dubai (it was taken by a model: "On it. … My view: …"). Every line of hers
+    differs from the one before it (a line said twice is dropped by the voice: silence)."""
+    from app.conversation.contexts import GlobalContext
+    from tests.test_b3_threads import _kept_dubai, _restarted, _turn
+
+    await _kept_dubai(finance, tmp_path)
+    session, wire, manager = await _restarted(finance, tmp_path)
+    manager.converse = True
+    manager.global_context = lambda: GlobalContext(latest_month="2026-11", first_month="2025-01")
+    try:
+        replies = [await _turn(session, wire, line) for line in STEP7]
+    finally:
+        await session.close()
+    assert not any("Dubai" in t for t in replies[0]), replies[0]
+    asked = [i for i, r in enumerate(replies) if any(t.endswith("Pick that up, or is this new?") for t in r)]
+    assert asked == [4, 9], replies
+    assert any(t.startswith("Want a deeper look?") for t in replies[5]), replies[5]
+    assert any(t.startswith("Back to Dubai office:") for t in replies[10]), replies[10]
+    firsts = [r[0] for r in replies if r]
+    assert all(a != b for a, b in pairwise(firsts)), firsts
+    assert replies[2][0] != replies[7][0], (replies[2], replies[7])  # raised again: never the same opening line
+
+
+# --- item 17: "Yes, let's start there." reaches the open item's owner, even with her question lost -------------------
+async def test_item17_start_there_after_her_question_was_lost(finance: Any, tmp_path: Path) -> None:
+    """Local simulator 15 Dec (qwen3:8b): "Yes, let's start there." got "Sorry, I didn't catch that." (her "Shall we
+    start there?" was no longer the open question). George, who owns the costs, answers about them."""
+    from tests.test_b3_threads import _turn
+    from tests.test_meeting_golden import says
+
+    session, wire, manager = await _next_day(finance, tmp_path)
+    try:
+        await _turn(session, wire, "Continue a discussion")
+        manager.session(session.session_id).asked = None  # as the local model's turn left it
+        mark = len(says(wire))
+        await _turn(session, wire, "Yes, let's start there.")
+        said = says(wire)[mark:]
+        assert said and said[0][0] == "financial_analyst" and " I said " in said[0][1], said
+        assert not any("say it again" in t.lower() or "didn't catch" in t.lower() for _w, t in said), said
+    finally:
+        await session.close()
+
+
+# --- items 18, 19: one Advisor call per owner turn --------------------------------------------------------------------
+async def test_item18_her_counsel_line_makes_no_second_call_in_a_turn(finance: Any) -> None:
+    """Local simulator 15 Dec: 2 Advisor calls in the intent turns (the understanding step, then her next question
+    from the model: 3-5 s of silence on qwen3:8b). Once the turn's call is made, her question is her own."""
+    from app.conversation.counsel import Counsel
+    from app.conversation.situation import Situation
+    from app.conversation.turn_step import CURRENT
+    from app.llm.fake import FakeProvider
+    from tests.test_meeting_golden import golden
+
+    _session, _wire, manager, _ = golden(finance)
+    fast = FakeProvider(text="That's a big step. What's prompting this now?")
+    manager.fast = fast
+    state = manager.session(None)
+    sit = Situation(session_id=state.id)
+    token = CURRENT.set(sit)
+    try:
+        sit.advisor_calls = 1  # the understanding step's call
+        line = await manager._counsel_line(state, Counsel(first="I'm thinking of hiring a CFO."), "Hmm", "why")
+        assert fast.calls == [] and line.endswith("?"), (fast.calls, line)
+        sit.advisor_calls = 0  # guard: with no call made yet, the model gives her line, and it is counted
+        await manager._counsel_line(state, Counsel(first="I'm thinking of hiring a CFO."), "Hmm", "why")
+        assert len(fast.calls) == 1 and sit.advisor_calls == 1
+    finally:
+        CURRENT.reset(token)
+
+
+async def test_item18_generated_speech_makes_no_second_call_in_a_turn() -> None:
+    from app.conversation.situation import Situation
+    from app.conversation.speech import Speech
+    from app.conversation.turn_step import CURRENT
+    from app.llm.fake import FakeProvider
+
+    model = FakeProvider(text="The team is on it now.")
+    speech = Speech(lambda: model)
+    sit = Situation(session_id="ses_x", advisor_calls=1)
+    token = CURRENT.set(sit)
+    try:
+        out = await speech.render("The team is working on it.")
+    finally:
+        CURRENT.reset(token)
+    assert model.calls == [] and out, (model.calls, out)
+
+
+# --- items 12, 15, 20: the simulator's own checks -------------------------------------------------------------------
+def _sim() -> Any:
+    import importlib.util
+    import sys
+
+    root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location("meeting_sim", root / "scripts" / "meeting_sim.py")
+    assert spec is not None and spec.loader is not None
+    sim = importlib.util.module_from_spec(spec)
+    sys.modules["meeting_sim"] = sim  # its dataclasses look their module up
+    spec.loader.exec_module(sim)
+    return sim
+
+
+def test_item12_the_card_read_out_count_covers_memory_answers() -> None:
+    sim = _sim()
+    m = sim.Meeting("b3_next_day", 1)
+    raw = (
+        "On 15 Dec I said: A full Dubai office is modelled at $30,000.00 up front and $32,347.24 a month (assumption, "
+        "confirm), moving projected runway from 11.23 to 9.16 months (-2.07 months); from -1.06 months in the low case."
+    )
+    spoken = (
+        "On 15 Dec I said the leading option, Travel-led pilot, would cost 3 thousand dollars a month, which shortens "
+        "your runway by about a week. The full office is the costliest, at 30 thousand dollars up front."
+    )
+    m.heard += [sim.Heard(1.0, "financial_analyst", raw), sim.Heard(5.0, "financial_analyst", spoken)]
+    found = m.card_read()
+    assert len(found) == 1 and "$30,000.00" in found[0], found
+
+
+def test_item20_a_one_to_one_is_not_timed_as_a_meeting_opening() -> None:
+    sim = _sim()
+    m = sim.Meeting("b3_one_to_one", 1)
+    m.heard += [
+        sim.Heard(1.0, "advisor", "Let's go to the boardroom."),
+        sim.Heard(2.0, "financial_analyst", "Financial Analyst here. Which numbers shall we look at?"),
+    ]
+    assert sim.prepared(m) == (None, None, None)
+    meeting = sim.Meeting("b3_dubai_kept", 2)  # guard: a team meeting is still timed
+    meeting.heard += [
+        sim.Heard(1.0, "advisor", "Let's go to the boardroom."),
+        sim.Heard(3.0, "advisor", "Our objective: Should we open an office in Dubai? … Let's hear from each of you."),
+    ]
+    assert sim.prepared(meeting)[1] == 2.0
+
+
+def test_item15_the_checklist_steps_7_and_8_are_simulator_scripts() -> None:
+    sim = _sim()
+    for name in ("b3fix_threads", "b3fix_cfo", "b3fix_threads_qwen", "b3fix_cfo_qwen"):
+        assert name in sim.DEFAULT_SCRIPTS and name in sim.SCRIPTS
+    assert "LLM_FAKE_INTENT" in sim.SCRIPT_ENV["b3fix_cfo_qwen"]
+
+
+QWEN_CHAT = "So you want to talk about this. Can you tell me more about what you mean?"
+
+
+async def test_item15_step8_with_a_qwen_style_understanding_step(finance: Any) -> None:
+    """Checklist 8 on local qwen3:8b went badly: after her first question the understanding step's own chat reply
+    took every line (the same "Can you tell me more…?", a loop) and the sum-up never came. Her questions hear his
+    answers; within 3 turns the sum-up in his own terms."""
+    import json
+
+    from app.conversation.contexts import GlobalContext
+    from app.conversation.intent import IntentRouter
+    from app.conversation.manager import named_in
+    from app.llm.fake import FakeProvider
+    from tests.test_meeting_golden import golden
+
+    _session, _wire, manager, _ = golden(finance)
+    qwen = FakeProvider(intent_json=json.dumps({"action": "chat", "reply": QWEN_CHAT, "confidence": 0.9}))
+    manager.router = IntentRouter(lambda: qwen, 4.0, find=named_in)
+    manager.converse = True
+    manager.global_context = lambda: GlobalContext(latest_month="2026-11", first_month="2025-01")
+    sid = None
+    replies = []
+    for line in (
+        "Should we hire a CFO?",  # checklist 7: her CFO questions
+        "Not now, thanks.",
+        "I'm thinking of hiring a CFO.",  # checklist 8
+        "Our books are getting complicated and investors ask for forecasts.",
+        "Before June, and under 40 lakh a year.",
+    ):
+        outcome = await manager.turn(sid, line)
+        sid = outcome.session_id
+        replies.append(outcome.reply)
+    assert not any(QWEN_CHAT in r for r in replies), replies
+    assert replies[0].endswith("?") and replies[1] == "Okay, we'll leave it there.", replies
+    assert replies[4] == "Sounds like the real question is whether to hire a CFO before June, under 40 lakh a year."

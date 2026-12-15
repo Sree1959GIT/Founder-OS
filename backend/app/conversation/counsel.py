@@ -86,6 +86,7 @@ class Counsel:
     limit: str = ""  # B3 C1: a limit he gave ("under 40 lakh")
     fact: str = ""  # B3 C1: one useful fact from the workspace, said once in her first reply ("" when none)
     fact_said: bool = False
+    round: int = 0  # B3-fix item 15: how many exploring conversations came before this one in the session
 
     def hear(self, text: str, decision: bool, place: str = "") -> None:
         self.said.append(text)
@@ -140,7 +141,7 @@ def home_prompt() -> str:
 def fallback_turn(counsel: Counsel, aspect: str | None) -> str:
     if aspect is None:
         return WHAT_DECISION if not counsel.question else counsel.confirm_line()
-    lead = REACTIONS[aspect][len(counsel.said) % len(REACTIONS[aspect])]
+    lead = REACTIONS[aspect][(len(counsel.said) + counsel.round) % len(REACTIONS[aspect])]
     if counsel.fact and not counsel.fact_said:
         # B3 C1 (MEETING_SPEC §13): she reacts, adds one useful fact from the workspace, and asks one question
         counsel.fact_said = True

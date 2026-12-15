@@ -154,3 +154,4 @@ class Meeting:
     profiles: ProfileStore = field(default_factory=ProfileStore)
     cast: Cast = field(default_factory=load_cast)
     greeted: set[str] = field(default_factory=set)
+    opened: bool = False  # B3-fix item 16: her opening greeting was said (once per app start, on Home only)

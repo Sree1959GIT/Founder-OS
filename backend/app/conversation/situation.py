@@ -84,6 +84,7 @@ class Thread:
     decide_ask: str | None = None  # the run whose "decide, ask more, or park it?" was the last question
     options_given: str | None = None  # F168: the meeting run whose options and recommendation were given
     thread_new: set[str] = field(default_factory=set)  # B3 A3: topics the owner said are new (asked once)
+    counsel_rounds: int = 0  # B3-fix item 15: exploring conversations on Home so far (her first line varies)
     thread_id: str | None = None  # B3 (design part 4): this session's topic thread (was last_record)
     quiet_said: int = 0  # B3 0.8: her answers to "Nobody is speaking." so far (each one says the state afresh)
     more: tuple[str, str, list[str]] | None = None  # founder W3: (run, the offer, what yes says)

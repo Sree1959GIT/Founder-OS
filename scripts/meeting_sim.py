@@ -146,6 +146,8 @@ SHORT_ANSWER_WORDS = 4  # F128: an agent asked directly answers in a real senten
 # B3-fix item 12: a memory answer, and a figure as the engine wrote it (cents, a decimal, the costs-only aside)
 MEMORY_ANSWER = re.compile(r"\bI said\b|\bwe decided\b|\brecord says\b", re.I)
 RAW_FIGURE = re.compile(r"[$₹€£]\s?\d[\d,]*\.\d\d|(?<![\w.])-?\d+\.\d{2}\b|\(assumption", re.I)
+# B3-fix item 15: what qwen3:8b answered to every Home line (a restatement and a question back)
+QWEN_CHAT = "So you want to talk about this. Can you tell me more about what you mean?"
 CARD_RUN = 6  # §11.41: a run of 6+ words of a card line spoken word for word
 COSTS_ONLY = "Costs only: no new revenue from this decision is assumed."  # app.agents.decision_frame.COSTS_ONLY
 CONTINUE_TURN = re.compile(r"\b(?:continue|go on|carry on|keep going)\b", re.I)  # F163
@@ -852,7 +854,33 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Before June, and under 40 lakh a year.", "advisor", until=DEEPER, timeout=60),
         Step("Not now, thanks.", "advisor"),
     ],
+    # B3-fix item 15 (founder's Windows test 15 Dec, checklist steps 7, 7b, 7c, 8; his own lines). Run after
+    # b3_dubai_kept (Dubai kept open). b3fix_*_qwen run the same lines with a fake local model that answers the
+    # understanding step as qwen3:8b does (a chat reply of its own for every line; see SCRIPT_ENV).
+    "b3fix_threads": [
+        Step("Should we hire a CFO?", "advisor", until="?", timeout=30),  # 7: her CFO questions, nothing on Dubai
+        Step("Not now, thanks.", "advisor", timeout=30),
+        Step("Should we open a sales office in Dubai?", "advisor", until="?", timeout=30),  # 7b
+        Step("Our clients there keep asking for local support", "advisor", until="?", timeout=30),
+        Step("We'd want it running before March", "advisor", until=THREAD_ASK, timeout=30),
+        Step("It's new.", "advisor", until=DEEPER, timeout=30),  # 7c
+        Step("Not now, thanks.", "advisor", timeout=30),
+        Step("Should we open a sales office in Dubai?", "advisor", until="?", timeout=30),
+        Step("Our clients there keep asking for local support", "advisor", until="?", timeout=30),
+        Step("We'd want it running before March", "advisor", until=THREAD_ASK, timeout=30),
+        Step("Pick it up.", "advisor", until=BACK_TO, timeout=60),
+        Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=90),
+        Step("Keep it open", "advisor", until=THANKS, timeout=90),
+    ],
+    "b3fix_cfo": [  # 8
+        Step("I'm thinking of hiring a CFO.", "advisor", until="?", timeout=30),
+        Step("Our books are getting complicated and investors ask for forecasts.", "advisor", until="?", timeout=30),
+        Step("Before June, and under 40 lakh a year.", "advisor", until=DEEPER, timeout=60),
+        Step("Not now, thanks.", "advisor", timeout=30),
+    ],
 }
+SCRIPTS["b3fix_threads_qwen"] = SCRIPTS["b3fix_threads"]
+SCRIPTS["b3fix_cfo_qwen"] = SCRIPTS["b3fix_cfo"]
 # B3 D1: the backend is stopped and started again (same data folder) before these scripts: memory survives a restart
 RESTART_BEFORE = {"b3_next_day"}
 # Scripts that need their own fake backend (started for them, with these settings on top).
@@ -885,6 +913,8 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
             "b3_one_to_one",
             "b3_thread_match",
             "b3_home_intent",
+            "b3fix_threads",
+            "b3fix_cfo",
         )
     },
     "f141_home_decision": {
@@ -928,6 +958,15 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
         )
     },
     "f175_keep_deliberating": {"VOICE_TIME_BOX_S": "5"},
+    # B3-fix item 15: the understanding step answers as qwen3:8b did on 15 Dec: a chat reply of its own for each line
+    # (it restates and asks back), never the action the rules expect
+    **{
+        name: {
+            "LLM_FAKE_INTENT": json.dumps({"action": "chat", "reply": QWEN_CHAT, "decision": "", "confidence": 0.9}),
+            "LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS}),
+        }
+        for name in ("b3fix_threads_qwen", "b3fix_cfo_qwen")
+    },
     "f178_one_to_one_home": {
         # each question gets its own answer, as a real model gives (the fake's one "OK." for everything would make
         # Devil's Advocate say its one fallback line five times: a loop the founder never heard)
@@ -960,6 +999,11 @@ DEFAULT_SCRIPTS = [
     "b3_thread_match",
     "b3_evening",
     "b3_home_intent",
+    # B3-fix item 15: checklist steps 7-8 with the fake, then as qwen3:8b answers them (Dubai is kept open by now)
+    "b3fix_threads",
+    "b3fix_cfo",
+    "b3fix_threads_qwen",
+    "b3fix_cfo_qwen",
 ]
 
 
@@ -2310,6 +2354,10 @@ def prepared(m: Meeting) -> tuple[float | None, float | None, float | None]:
     "Let's go to the boardroom." to her "… Let's hear from each of you." and to the first agent's line after her
     "<Agent>, what do we know?". None where it never came."""
     heard = sorted(m.heard, key=lambda h: h.at)
+    if not any(h.text.startswith("Our objective:") for h in heard):
+        # B3-fix item 20: no team meeting opened (a one-to-one, b3_one_to_one): no opening and no findings round to
+        # time, so the script is not measured (it showed "never" for both)
+        return None, None, None
     opened = next((h.at for h in heard if h.speaker == "advisor" and "go to the boardroom" in h.text.lower()), None)
     if opened is None:
         opened = next((h.at for h in heard if h.text.startswith("Let me bring in the team")), None)

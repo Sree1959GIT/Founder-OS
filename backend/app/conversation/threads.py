@@ -270,9 +270,47 @@ def short_title(question: str) -> str:
     nouns = [w for w in words if w.lower() not in _STOP and w.lower() not in _PLACES and len(w) > 2]
     if places and nouns:
         noun = next((n for n in nouns if n.lower() not in ("small", "full", "local", "remote")), nouns[0])
+        lower = [w.lower() for w in words]
+        if noun.lower() != "office" and "office" in lower and lower.index("office") == lower.index(noun.lower()) + 1:
+            noun = f"{noun} office"  # "a sales office in Dubai" -> "Dubai sales office", never "Dubai sales"
         return f"{places[0]} {noun.lower()}"
+    # B3-fix item 15: "Should we hire a CFO?" -> "Hire a CFO" (never "Should we hire a CFO" as a title)
+    while words and words[0].lower() in _ASKING:
+        words = words[1:]
     out = " ".join(words[:6]).strip()
     return out[:1].upper() + out[1:] if out else "A discussion"
+
+
+_ASKING = frozenset(
+    [
+        "should",
+        "shall",
+        "can",
+        "could",
+        "would",
+        "will",
+        "do",
+        "does",
+        "is",
+        "are",
+        "we",
+        "i",
+        "i'm",
+        "im",
+        "us",
+        "our",
+        "you",
+        "it",
+        "it's",
+        "worth",
+        "thinking",
+        "of",
+        "about",
+        "whether",
+        "to",
+        "maybe",
+    ]
+)
 
 
 def _day(iso: str) -> str:

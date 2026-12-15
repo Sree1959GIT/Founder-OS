@@ -229,6 +229,11 @@ class Speech:
             return None  # the model was too slow a moment ago: say it now, as written
         if not gate.generation_ok(line):
             return None  # fix round 8 (F146, F120): a line about the model, a switch or the caveat: as written
+        from app.conversation.turn_step import CURRENT
+
+        sit = CURRENT.get()
+        if sit is not None and sit.advisor_calls >= 1:
+            return None  # B3-fix item 18: the owner turn's one Advisor call is made; this line is said as written
         provider = self.pick()
         if provider is None:
             return None

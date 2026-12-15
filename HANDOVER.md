@@ -37,6 +37,51 @@ Local simulator (qwen3:8b, 15 Dec 07:33 UTC; every count must be 0)
 - [ ] 19. 9 silences over 3 s (3.2–5.1 s after intent lines, "That's okay.", "It's new."). A short rule-based reaction before any slow step.
 - [ ] 20. b3_one_to_one: the opening and first finding are "never". Fix, or explain why it doesn't apply to a one-to-one.
 
+### B3-fix: what changed (cause, then fix; tests in `backend/tests/test_b3_fix.py` unless said)
+1. **Echo.** Cause: the mic heard the app's own speech; the echo gate only compared against the line being said and only above level 0.3. Fix: the voice session drops heard text that matches anything said in the last 12 s (`echo_of`), the browser asks for `echoCancellation`, `noiseSuppression`, `autoGainControl`, and the gate level is a setting (`VOICE_ECHO_GATE_LEVEL`, default 0.15, in `.env.example`). A real barge-in (different words) still stops the speaker. Test: echo dropped, barge-in kept; vitest `b3fix.test.ts` for the constraints.
+2. **Missing answers.** Causes, both: (a) spoken agent lines were said but the transcript only showed lines that came as chat messages, so answers said by voice were never written; (b) echo of the agent's own speech cut the answer short (item 1), and "Okay team, …" went to the agent holding the floor, who had already spoken. Fix: every line said aloud is posted to the transcript with its speaker (`said` event with `who`); "what should we conclude" is a next-steps line for the room. Tests: backend (each addressed line gets that agent's answer) and Playwright (`e2e/b3.spec.ts` sees the agent bubble).
+3. **No raised hand.** Cause: after Continue the echo gate held the mic shut while George's line was still echoing. Fix: items 1 and 2; a line naming an agent (`turn_step.name_alone` and the talk-to path) always reaches that agent, hand or no hand.
+4. **Can we get People & Ops.** "can we get / bring in / get me / call in <role or name>" add a seat; heard names "Vira", "Miro" are Meera.
+5. **Nobody is speaking.** Goes to `silence_turn`: the team's state, never "Let's carry on."
+6. **Victor's greeting** is now "Devil's Advocate here. I'll argue the other side of whatever you bring me." A bare name in an open meeting answers the pending question; an opening is never repeated as a point (`record._substance`).
+7. **Meera over Victor.** The Advisor waits while an agent's answer is being said or still unsaid (`_advisor_waits`), unless addressed.
+8. **Leading option first.** `boardroom.focus_line` and the closing summary lead with the leading option's figures; the full office is named only as the costliest.
+9. **No "Fair enough."** before a sum-up (`gate.no_ack_before_sum_up`).
+10. **Close with a question pending.** The close says the pending answer first and saves it to that agent's thread memory (`_answer_before_close`).
+11. **"Yes, let's start there."** The open item's owner answers from the memory line most about that item (`_memory_entry`).
+12. **Memory spoken, not read out.** "On <date> I said the leading option, X, would cost about N thousand dollars a month …. The full office is the costliest, at …." plus the verdict: rounded words, no "(assumption, confirm)", at most two sentences. The simulator's "card read out" count covers memory answers.
+13. **Title and options after a restart.** Cause: the rebuilt meeting run had no task, so its event stream waited forever; the screen kept "Your next decision" and empty options. Fix: a run with a result and no task streams the result at once; the continue outcome names the thread; the screen takes the decision question from the result; `dev_restart` forgets runs and events like a real restart. Test: Playwright (restart, say "Continue a discussion.", table header "Dubai", leading option shown).
+14. **"George, what did we decide last time?"** George answers ("Emma's record says: …").
+15. **Home threads and intent.** Causes: (7b) the qwen-style understanding answered every counsel turn with a chat line, so Emma's counsel never moved on and the same first lines were repeated; identical lines are dropped by the voice, so the next turns went silent; a "Not now" was not heard as a decline; (7c) `thread_new` stayed set after a decline, so a later "Pick it up." was read against the wrong question; (8) the title kept the asking words ("I'm thinking of hiring a CFO" → "Thinking of hiring a CFO"), and a fresh decision question during the counsel was ignored. Fix: a decline ("not now", "no thanks", "never mind", …) ends the counsel; a new decision question restarts it ("Alright, a new question then."); each counsel round uses a different lead line; `thread_new` is cleared on a decline; `short_title` drops the asking words ("Hire a CFO", "Dubai sales office"); a decision question at Home opens the counsel. Simulator scripts `b3fix_threads`, `b3fix_cfo` and their qwen-style twins `b3fix_threads_qwen`, `b3fix_cfo_qwen` (in `all`); backend tests for steps 7, 7b, 7c, 8 on fake and qwen-style fakes.
+16. **Greeting once.** Meera greets once per app start, on Home only (`meeting.opened`); the Decisions page never greets.
+17. **"Yes, let's start there." on local.** Cause: on qwen the `asked` question was lost, so the line fell to the Advisor's model, which timed out. Fix: a rule `start_there` in the turn step finds the open item's owner from the thread, with no model call.
+18. **One Advisor call per turn.** Causes: §12.12 Speech and the counsel line each made their own understanding-model call after the turn's understanding call. Fix: both use the rule-based line when the turn has already called the Advisor's model.
+19. **Silences over 3 s.** The second model call was the slow step; with item 18 it is gone. Intent lines get a rule-based reaction first.
+20. **b3_one_to_one "never".** Does not apply: a one-to-one has no team opening ("Our objective: …") and no findings round, so the simulator no longer measures opening or first finding there (`prepared()` returns none).
+
+### B3-fix: Windows checklist (only the steps that failed; on this PR's head; PowerShell in the repo, `run.bat`, voice hands-free; first **cloud Groq**, then **local qwen3:8b**; say each line exactly; the step numbers are those of "B3: Windows checklist" below)
+1. **Block 1, room lines** (in the Dubai meeting, speakers on, no headset):
+   - While an agent speaks, stay quiet. **Expected:** no founder bubble you didn't say (no echo).
+   - "Priya, what's your take on what Victor mentioned?", "Victor, what do you advise?", "Leo, what's your suggestion?", "Okay team, what should we conclude?" **Expected:** each gets the named agent's answer (the room's for the last), written in the transcript; never two founder bubbles in a row.
+   - "Meera, can we get People & Ops?" **Expected:** People & Ops joins; never "didn't follow".
+   - "Nobody is speaking." **Expected:** the team's state; never "Let's carry on."
+   - "Victor." **Expected:** Victor answers the open question; never "What would you like me to challenge?".
+   - Meera never speaks while an agent is speaking unless you named her. No "Fair enough." before "So the real question is …". "Let's stay focused on …" and the close name the leading option (the travel-led pilot) first; the full office only as the costliest.
+   - "George, what would one remote rep cost us?" then at once "Close the meeting". **Expected:** George's answer is said before the close summary.
+2. **Steps 4c-5** (after a restart): Home, click Dubai office (or say "Continue a discussion."). **Expected:** table header "Dubai office" (not "Your next decision") and "Options so far" filled; no Raise hand needed. "Yes, let's start there." **Expected:** the owner of the "Still open" item answers about that item. "George, what did you say about the money last time?" **Expected:** one or two sentences: date, the leading option's rounded figures, the verdict; no "$32,347.24", no "(assumption, confirm)". "George, what did we decide last time?" **Expected:** George answers.
+3. **Step 7.** Close and keep open. Home: "Should we hire a CFO?" **Expected:** CFO intent questions, nothing about Dubai. "Not now, thanks." **Expected:** she leaves it there.
+4. **Step 7b.** "Should we open a sales office in Dubai?" (and "Yes." to the deeper look). **Expected:** "We've been discussing Dubai office and you kept it open. Pick that up, or is this new?"; Emma never repeats a line.
+5. **Step 7c.** "It's new." **Expected:** a new team proposal. Repeat step 4, then "Pick it up." **Expected:** "Back to Dubai office: …".
+6. **Step 8.** "I'm thinking of hiring a CFO." / "Our books are getting complicated and investors ask for forecasts." / "Before June, and under 40 lakh a year." **Expected:** within 3 turns "Sounds like the real question is whether to hire a CFO …" and "Want a deeper look? …"; no "Is that right?".
+7. **Decisions page.** **Expected:** no greeting there; Meera greets once per app start, on Home.
+8. **Local simulator** (Ollama qwen3:8b, no keys):
+
+```bash
+.venv\Scripts\python.exe scripts/meeting_sim.py --local --strict --script b3_dubai_kept b3_next_day b3_one_to_one b3_thread_match b3_evening b3_home_intent b3fix_threads b3fix_cfo
+```
+
+   **Expected:** every count 0 in `data/meeting_sim/<time>/report.md`.
+
 ## B3: threads, memory and intent (Major, milestone gate) (branch `claude/happy-einstein-cipd3q`, from main 629a9e0)
 **Session start 14 Dec (UTC). Status (21:05 UTC): Parts 0-E done and pushed (last code commit c532338); every check green here and CI 5/5 (below); the draft PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) waits for the founder's Windows checklist (cloud Groq and local qwen3:8b) and ACCEPTED in the Gate log. Session stopped after Part E, as asked: no other feature started.** The 18:25 UTC check-in has fired.
 

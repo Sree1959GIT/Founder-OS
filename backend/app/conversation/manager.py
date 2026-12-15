@@ -52,7 +52,7 @@ from app.conversation.classifier import (
     thinking_of,
 )
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
-from app.conversation.counsel import Counsel, fallback_turn, home_prompt, natural, with_fact
+from app.conversation.counsel import REACTIONS, Counsel, fallback_turn, home_prompt, natural, with_fact
 from app.conversation.floor import COVERED, KEEP_GOING, TIME_OFFER, TO_OPTIONS, Floor, FloorState
 from app.conversation.floor import recap as floor_recap
 from app.conversation.handoff import explain_request, named_agents, offered_agent, without_switch_talk
@@ -64,6 +64,7 @@ from app.conversation.threads import MeetingRef, ThreadStore, TopicThread, conte
 from app.conversation.threads import match as threads_match
 from app.conversation.threads import short_title as threads_title
 from app.conversation.topic import is_decision_question
+from app.conversation.turn_step import CURRENT as TURN_SITUATION
 from app.conversation.turn_step import (
     GO_AHEAD,
     Rule,
@@ -101,6 +102,12 @@ DEEPER = "Want a deeper look? I can have the team work on it."  # §1.2: the tea
 DEEPER_AGAIN = "Shall I have the team dig into that?"  # the offer again, while the first is unanswered
 RETURN_TO_PROPOSAL = "Anyway, shall I bring in the team?"  # §5: after a plain question asked during a proposal
 LEFT_THERE = "Okay, we'll leave it there."
+# B3-fix item 15: the owner ends her exploring questions on Home
+_COUNSEL_DECLINE = re.compile(
+    r"^(?:(?:no|nah|ok(?:ay)?|actually|well)[,.!\s]+)*(?:not now|no,? thanks?(?: you)?|not today|never ?mind|forget it|"
+    r"leave it|let's leave it|let it go|skip it|drop it)\b(?:[,\s]+(?:thanks|thank you|for now|please))*[\s.!]*$",
+    re.I,
+)
 # §11.25 (F102): "You didn't take me to the boardroom" / "take me to the boardroom" always navigates.
 # §11.27 (F105): restart a meeting.
 RESTART_MEETING = re.compile(
@@ -746,6 +753,14 @@ _YES_BY_KIND["offer"] = re.compile(
 )
 _YES_BY_KIND["open_item"] = _YES_BY_KIND["offer"]
 _NO_BY_KIND = {"queue": re.compile(r"^(?:drop|skip) it[\s.!]*$", re.I)}
+
+
+def _advisor_called() -> bool:
+    """B3-fix item 18: her one model call in this owner turn has been made (design part 2: at most one)."""
+    sit = TURN_SITUATION.get()
+    return sit is not None and sit.advisor_calls >= 1
+
+
 # B3-fix items 11, 12: a memory answer is spoken, never the card read out: the date, the figures rounded, the verdict
 _MEMORY_SAID = re.compile(r"^(?:(?:still the same|nothing has changed)\s*:\s*)?on \d{1,2} \w+ I said\b", re.I)
 
@@ -2044,6 +2059,11 @@ class ConversationManager:
             return self.switch_ask(session, agent)
         if name == "boardroom":
             return await self.boardroom_turn(session, text, spoken)
+        if name == "start_there":
+            owner = self.start_there_owner(session, text)
+            if owner is not None:
+                item = owner[1]
+                return self.last_time_turn(session, "said", owner[0], item, item=item)
         if name == "last_time":
             kind, who, topic = [*agent.split("|"), "", "", ""][:3]
             return self.last_time_turn(session, kind, who, topic)
@@ -2376,7 +2396,11 @@ class ConversationManager:
         return await self._turn(session, text, spoken, routed=True)
 
     async def _turn(self, session: Session, text: str, spoken: bool, *, routed: bool = False) -> TurnOutcome:
-        if self.router is not None and not routed and self._open_decision_at_home(session, text):
+        if (
+            self.router is not None
+            and not routed
+            and (self._open_decision_at_home(session, text) or self._counsel_open(session, text))
+        ):
             # B2b-fix item 2 (14 Dec): "I'm thinking of starting Dubai office." is an open decision: she deliberates
             # it (one question at a time), never "So you'd like to … Is that right?" from the understanding step
             counselled = await self._counsel(session, text, "decision")
@@ -4109,6 +4133,19 @@ class ConversationManager:
         run = self._thread_run(thread)
         return boardroom.memory_figures(run.result) if run is not None and run.result is not None else ""
 
+    def start_there_owner(self, session: Session, text: str) -> tuple[str, str] | None:
+        """B3-fix item 17: "Yes, let's start there." in a continued meeting with her question no longer pending (the
+        local model's second call took the turn on 15 Dec): (the open item's owner, the item); None otherwise."""
+        if not _YES_BY_KIND["open_item"].match(text.strip()) or not session.floor.in_meeting:
+            return None
+        thread = self.thread_of(session)
+        if thread is None or not thread.open_items:
+            return None
+        item = thread.open_items[0].rstrip(". ")
+        item = item[:1].lower() + item[1:] if item[1:2].islower() else item
+        owner = room.owner_of(item, session.floor.seats() or thread.team)
+        return (owner, item) if owner is not None else None
+
     def _decided_by(self, who: str) -> str | None:
         """The agent named in "George, what did we decide last time?" (None: nobody, or the Advisor herself)."""
         agent = who if who in REGISTRY else self.agent_named(who) if who else None
@@ -4767,6 +4804,8 @@ class ConversationManager:
         if place:
             return place
         topic = self._meeting_topic(session) or _topic(record.objective)
+        if re.match(r"(?i)^(?:this|that|these|those|our|your|my)\b", topic or ""):
+            return "the current one"  # B3-fix item 15: a frame subject "This hire" is never "the This hire"
         return f"the {topic}" if topic and not topic.lower().startswith("the ") else (topic or "this one")
 
     def _new_question_answered(self, session: Session, asked: Asked, text: str) -> TurnOutcome | None:
@@ -5545,6 +5584,7 @@ class ConversationManager:
             if run is not None and self._pending_agreement(run):
                 self._drop_proposal(session, run)
             session.floor.pending = None
+            session.thread_new.clear()  # B3-fix item 15 (7c): raised again later, she asks about the thread again
             return self._reply(session, rules, LEFT_THERE, session.run_id)
         if asked.kind == "resume":
             question = asked.text or (pending.question if pending is not None else "")
@@ -5723,7 +5763,17 @@ class ConversationManager:
         home = not session.talking_to and not session.floor.in_meeting and session.asked is None
         if not (self.converse and self.spec11 and self.agree_team and home) or talk_target(text) is not None:
             return False
-        return thinking_of(text) is not None and self.add_request(text) is None
+        # B3-fix item 15 (checklist 7): "Should we hire a CFO?" too: a decision question on Home starts her questions
+        # by rule (qwen3:8b's chat reply took it, and her questions never came)
+        opened = thinking_of(text) is not None or is_decision_question(text)
+        return opened and self.add_request(text) is None
+
+    def _counsel_open(self, session: Session, text: str) -> bool:
+        """B3-fix item 15 (checklist 8): her exploring conversation is open on Home and no rule took the turn: his
+        answer is hers to hear, never the understanding step's own chat (qwen3:8b answered every line with the same
+        "Can you tell me more…?": a loop, and the sum-up never came)."""
+        home = not session.talking_to and not session.floor.in_meeting
+        return session.counsel is not None and self.converse and home and talk_target(text) is None
 
     async def _counsel(self, session: Session, text: str, intent: str | None) -> TurnOutcome | None:
         """One turn of the exploring conversation, or None when the turn is not part of it (a plain question is
@@ -5732,11 +5782,28 @@ class ConversationManager:
         decision = intent == "decision" or is_decision_question(text) or thinking_of(text) is not None
         plain_question = single_metric(text) or intent == "explore" or (clear_request(text) and not decision)
         counsel = session.counsel
+        if counsel is not None and _COUNSEL_DECLINE.match(text.strip()):
+            # B3-fix item 15: "Not now, thanks." while she explores: the conversation ends there (never her next
+            # question, "What would a good result look like for you?")
+            session.counsel = None
+            return self._reply(session, rules, LEFT_THERE, session.run_id)
+        before: Counsel | None = None
+        if counsel is not None and counsel.question and is_decision_question(text):
+            asked = content_words(text) - content_words(counsel.question)
+            if len(asked) >= 2:
+                # B3-fix item 15 (checklist 7b): a new decision question while she explores another ("Should we open a
+                # sales office in Dubai?" during the CFO questions): the conversation starts over on the new one
+                before, counsel = counsel, None
+                session.counsel = None
         if counsel is None:
             vague = not plain_question and not extract_figures(text) and len(text.split()) >= 3
             if not (decision or vague) or talk_target(text) is not None:
                 return None
-            counsel = session.counsel = Counsel(first=text, fact=self._home_fact(text))
+            fact = self._home_fact(text)
+            if before is not None and before.fact_said and fact == before.fact:
+                fact = ""  # the same fact is never said twice
+            counsel = session.counsel = Counsel(first=text, fact=fact, round=session.counsel_rounds)
+            session.counsel_rounds += 1  # B3-fix item 15: a second conversation never opens with the same line
         elif plain_question and not decision:
             return None
         # After "What's the decision you're weighing, then?" his answer is the decision, whatever its shape.
@@ -5749,6 +5816,10 @@ class ConversationManager:
         elif not counsel.question:
             counsel.asked.append("decision")
         line = await self._counsel_line(session, counsel, text, aspect)
+        if before is not None:
+            # never her first line of the other conversation again (the voice drops a line said twice: silence)
+            lead = next((r for r in REACTIONS.get(aspect or "", ()) if line.startswith(r)), "")
+            line = f"Alright, a new question then.{line[len(lead) :] if lead else ' ' + line}"
         return self._reply(session, rules, line, session.run_id)
 
     def _home_fact(self, text: str) -> str:
@@ -5795,8 +5866,11 @@ class ConversationManager:
         fact_said = counsel.fact_said
         fallback = fallback_turn(counsel, aspect)
         provider = self.fast or self.orchestrator.router.local
-        if provider is None or aspect is None:
+        if provider is None or aspect is None or _advisor_called():
+            # B3-fix items 18, 19: one Advisor call per owner turn; the understanding step made it, so her next
+            # question is her own (on the local model a second call cost 3-5 s of silence)
             return fallback
+        count_advisor_call()
         context = self.global_context()
         facts = [f"Currency: {context.currency}."]
         if context.latest_month:
