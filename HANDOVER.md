@@ -64,7 +64,7 @@ Local simulator (qwen3:8b, 15 Dec 07:33 UTC; every count must be 0)
 - Frontend lint, `tsc --noEmit`, build, vitest (**223**): pass. Playwright, all specs: **40 passed** (on f589f9f; e7e763f changed only a backend line).
 - `meeting_sim.py --fake --strict --script all`: **46 meetings, every count 0** (new: `b3fix_threads`, `b3fix_cfo` and their qwen-style twins). Item 20: the one-to-one is no longer timed as a meeting opening.
 - `intent_eval.py --fake-qwen`: 99/99 (unchanged).
-- Each fix has a test that fails on 2249911 (checked by running the new test against a 2249911 worktree where it could fail on its own, for example the qwen loop test, which reproduces the founder's repeated "Can you tell me more…?").
+- Each fix has a test that fails on 2249911 (the tests call code that 2249911 lacks or assert lines it said differently; the qwen loop test was also run in a 2249911 worktree and fails there with the founder's repeated "Can you tell me more…?").
 - Not run here: anything on Windows, the real voice, real models (`--local`); those are the founder's checklist.
 
 ### B3-fix: Windows checklist (only the steps that failed; on this PR's head; PowerShell in the repo, `run.bat`, voice hands-free; first **cloud Groq**, then **local qwen3:8b**; say each line exactly; the step numbers are those of "B3: Windows checklist" below)
