@@ -620,7 +620,13 @@ def test_item12_the_card_read_out_count_covers_memory_answers() -> None:
         "On 15 Dec I said the leading option, Travel-led pilot, would cost 3 thousand dollars a month, which shortens "
         "your runway by about a week. The full office is the costliest, at 30 thousand dollars up front."
     )
-    m.heard += [sim.Heard(1.0, "financial_analyst", raw), sim.Heard(5.0, "financial_analyst", spoken)]
+    # §11.20 in the same meeting ("What did the Financial Analyst say?") repeats the line: no memory answer
+    repeat = "I said: " + raw.removeprefix("On 15 Dec I said: ")
+    m.heard += [
+        sim.Heard(1.0, "financial_analyst", raw),
+        sim.Heard(5.0, "financial_analyst", spoken),
+        sim.Heard(9.0, "financial_analyst", repeat),
+    ]
     found = m.card_read()
     assert len(found) == 1 and "$30,000.00" in found[0], found
 

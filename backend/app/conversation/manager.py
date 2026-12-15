@@ -2730,10 +2730,12 @@ class ConversationManager:
             case "chat":
                 if single_metric(text) or intent_of(text) == "fact" or not without_switch_talk(u.reply).strip():
                     return await say(text)  # §12.6: a figure the owner asks for comes from the engine
-                if _COUNSEL_DECLINE.match(text.strip()) or is_decision_question(text) or self._said_before(session, u):
+                home = not session.talking_to and not session.floor.in_meeting
+                declined_or_new = _COUNSEL_DECLINE.match(text.strip()) or is_decision_question(text)
+                if (home and declined_or_new) or self._said_before(session, u):
                     # B3-fix item 15 (local qwen3:8b): its own chat line ("Can you tell me more…?") took every line,
-                    # the voice dropped the repeat and he heard nothing. A decline, a new decision question or a chat
-                    # line she already said go to the rules instead.
+                    # the voice dropped the repeat and he heard nothing. On Home a decline or a new decision question,
+                    # and anywhere a chat line she already said, go to the rules instead.
                     return await say(text)
                 outcome = self._reply(session, rules, self._generated(u.reply), session.run_id)
                 self._her_question(session, u.reply, text)

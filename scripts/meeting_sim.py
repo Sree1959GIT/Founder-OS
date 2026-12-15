@@ -143,8 +143,9 @@ ARRIVAL = re.compile(r"^[\w&' ]{2,30} here\.$|^Hi\. I'll ")  # "Prioritiser here
 # given ("…, you had a point?"), the challenge and the owner's reply are no presentation and carry no card (F165)
 ROUND_CALL = re.compile(r", what do we know\?$|^(?!Now the challenge)[A-Z][\w&' ]{2,30}\?$")
 SHORT_ANSWER_WORDS = 4  # F128: an agent asked directly answers in a real sentence
-# B3-fix item 12: a memory answer, and a figure as the engine wrote it (cents, a decimal, the costs-only aside)
-MEMORY_ANSWER = re.compile(r"\bI said\b|\bwe decided\b|\brecord says\b", re.I)
+# B3-fix item 12: a memory answer (about an earlier meeting: "On 15 Dec I said …", "we decided", "Emma's record says";
+# not §11.20's "What did X say?" in the same meeting, which repeats the line), and a figure as the engine wrote it
+MEMORY_ANSWER = re.compile(r"\bon \d{1,2} \w+,? I said\b|\bwe (?:haven't )?decided\b|\brecord says\b", re.I)
 RAW_FIGURE = re.compile(r"[$₹€£]\s?\d[\d,]*\.\d\d|(?<![\w.])-?\d+\.\d{2}\b|\(assumption", re.I)
 # B3-fix item 15: what qwen3:8b answered to every Home line (a restatement and a question back)
 QWEN_CHAT = "So you want to talk about this. Can you tell me more about what you mean?"
