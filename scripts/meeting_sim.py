@@ -1484,6 +1484,10 @@ class Meeting:
             sentences = [s for s in re.split(r"(?<=[.!?])\s+", h.text) if s.strip()]
             if RAW_FIGURE.search(h.text) or len(sentences) > 2:
                 out.append(f"{h.speaker} (memory): {h.text[:90]!r}")
+        for h in self.said():
+            # B3-fix3 item 4d: the close summary is spoken: rounded figures, never a figure with cents or an aside
+            if h.speaker != "founder" and h.text.startswith("Thanks, let's close") and RAW_FIGURE.search(h.text):
+                out.append(f"{h.speaker} (close summary): {h.text[:90]!r}")
         return out
 
     def card_missing(self) -> list[str]:

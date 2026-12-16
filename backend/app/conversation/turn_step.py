@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from app.agents.registry import REGISTRY
+from app.conversation import agree as meet
 from app.conversation import room
 from app.conversation.classifier import addressed, by_rules, is_filler, is_noise, plain
 from app.conversation.handoff import named_agents
@@ -616,7 +617,7 @@ class TurnStep:
             return Rule("options")  # B3-fix3 item 3: from the meeting's own options, never a lookup
         if m.spec11 and session.floor.in_meeting and room.summary_asked(said) and m.meeting_summary(session):
             return Rule("summary")  # B3-fix3 item 3: this meeting summed up from its record
-        if m.spec11 and room.team_progress(said) and m.progress_line(session):
+        if m.spec11 and room.team_progress(said) and m.progress_line(session, said):
             return Rule("progress")
         where = room.where_is(said) if m.spec11 else None
         seated = m.agent_named(where) if where else None
@@ -634,6 +635,10 @@ class TurnStep:
         # add X / talk to X in any sentence of the turn ("I'm sorry. Can I get Prioritiser? I want to speak to
         # Prioritiser.": B1b item 5)
         sentences = [x for x in _SENTENCES.split(said) if x.strip()] or [said]
+        if m.spec11 and m.proposed_team(session) and meet.team_edit(said, m.agent_named) is not None:
+            # B3-fix3 item 4a (16 Dec, local: "Add People & Ops and Regulatory & Tax." with a team proposed got "I'm not
+            # sure I follow"): a change to the proposed team is the team edit, by rule, never the model's
+            return Rule("team_edit")
         which = m.add_which(session, said) if m.spec11 else None
         if which is not None:
             return Rule("add", which)  # B2b-fix item 5: the answer to "People & Ops or Market Scout?"

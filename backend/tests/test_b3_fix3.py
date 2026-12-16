@@ -100,6 +100,7 @@ async def test_item2_a_line_to_meera_is_hers(finance: Any, said: str, expect: st
         await session.close()
 
 
+@pytest.mark.filterwarnings("ignore")
 def test_item2_her_name_is_an_address_but_a_mention_is_not() -> None:
     from app.voice.boardroom import to_advisor
 
@@ -199,3 +200,86 @@ async def test_item3_back_to_her_in_a_meeting_is_never_homes_im_back(finance: An
         assert not [t for _w, t in says(wire)[mark:] if any(h in t for h in HOME_LINES)], says(wire)[mark:]
     finally:
         await session.close()
+
+
+# --- item 4: the local simulator's derailments (meeting_sim --local --strict b3fix2_tpm, 16 Dec) ----------------------
+QWEN_CHAT = "So you want to talk about this. Can you tell me more about what you mean?"
+
+
+async def test_item4abc_team_edit_progress_close_and_keep_open_on_a_qwen_style_model(finance: Any) -> None:
+    """16 Dec, local: (a) "Add People & Ops and Regulatory & Tax." with the team proposed got "I'm not sure I follow"
+    (the add rule handed a team edit to the model, which qwen3:8b answered with a chat line); (b) "Meera, how long will
+    the team take?" got an invented "about two weeks"; (c) with no team started, "Close the meeting" / "Keep it open"
+    got "There's no meeting open". With an understanding step that answers every line as qwen3:8b did, the edit is
+    made by rule, her answer comes from the run's state, and the meeting closes and is kept open."""
+    import asyncio
+    import json
+
+    from app.conversation.intent import IntentRouter
+    from app.conversation.manager import DEEPER, named_in
+    from app.llm.fake import FakeProvider
+    from tests.test_meeting_golden import golden, said_after, say, texts
+
+    session, wire, manager, _ = golden(finance)
+    qwen = FakeProvider(intent_json=json.dumps({"action": "chat", "reply": QWEN_CHAT, "confidence": 0.9}))
+    manager.router = IntentRouter(lambda: qwen, 4.0, find=named_in)
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await say(session, "Should we open an office in Dubai?")
+        await said_after(wire, 0, lambda t: t.endswith(DEEPER), 15)
+        await say(session, "Yes")
+        await said_after(wire, 0, lambda t: t.endswith("Anyone else, or fewer?"), 15)
+        mark = len(texts(wire))
+        await say(session, "Meera, how long will the team take?")
+        await said_after(wire, mark, lambda t: t.startswith("The team hasn't started yet"), 10)  # (b)
+        mark = len(texts(wire))
+        await say(session, "Add People & Ops and Regulatory & Tax.")
+        await said_after(wire, mark, lambda t: t.startswith("Our objective:"), 30)  # (a)
+        joined = " ".join(texts(wire)[mark:])
+        assert "People & Ops" in joined or "People and Ops" in joined, texts(wire)[mark:]
+        assert not [t for t in texts(wire)[mark:] if QWEN_CHAT in t or "not sure I follow" in t]
+        await said_after(
+            wire, mark, lambda t: t == "Do you agree with the findings, or should we look into something?", 30
+        )
+        mark = len(texts(wire))
+        await say(session, "Close the meeting")
+        await said_after(wire, mark, lambda t: t.endswith("Shall I write the memo, or keep this open for later?"), 15)
+        await say(session, "Keep it open")
+        await said_after(wire, mark, lambda t: t.endswith("Thank you, everyone."), 15)  # (c)
+        assert not [t for t in texts(wire)[mark:] if "no meeting open" in t.lower() or "no discussion open" in t]
+    finally:
+        await session.close()
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_item4b_how_long_with_no_team_never_goes_to_a_model() -> None:
+    """Guard of the rule's words: "Meera, how long will the team take?" is a question about the team's own work."""
+    from app.conversation import room
+
+    assert room.team_progress("Meera, how long will the team take?")
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_item4d_the_close_summary_is_spoken_never_a_card_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """16 Dec, local (b3_dubai_kept, b3_next_day): "card read out". When fewer than two options are costed the close
+    summary took the team's own sentence as written (on qwen3:8b: several sentences, cents, asides in brackets), and
+    a memory answer took George's words with a figure the spoken form did not cover. Said now: one sentence, figures
+    rounded, no cents, no asides."""
+    from types import SimpleNamespace
+
+    from app.conversation.manager import _memory_words
+    from app.voice import boardroom
+
+    raw = (
+        "A remote rep costs 11,923.62 a month (assumption, confirm) and moves runway from 11.23 to 10.44 months. "
+        "Hiring takes 8 weeks. The low case is -0.41 months."
+    )
+    monkeypatch.setattr(boardroom, "summarise", lambda _r: SimpleNamespace(lead=[raw]))
+    result = SimpleNamespace(decision_frame=None, verification=None, assumptions_to_confirm=1)
+    lines = boardroom.closing_summary(result)
+    found = next(line for line in lines if line.startswith("The team found that"))
+    assert "11,923.62" not in found and "(assumption" not in found and "Hiring takes" not in found, found
+    assert len([s for s in found.split(". ") if s]) == 1, found
+    said = _memory_words(raw)
+    assert "11,923.62" not in said and "(assumption" not in said, said

@@ -809,7 +809,7 @@ def _memory_words(text: str) -> str:
     9.16 months (-2.07 months); from -1.06 months in the low case…" -> its first clause, the figures said rounded."""
     words = re.sub(r"\s*\([^)]*\)", "", text).split(";")[0].strip()
     first = re.split(r"(?<=[.!?])\s+", words)[0].rstrip(" .!?:")
-    first = spoken_text(first)
+    first = boardroom.spoken_point(first).rstrip(".")  # B3-fix3 item 4d: no figure with cents is said
     first = first[:1].lower() + first[1:] if first[1:2].islower() or re.match(r"(?:A|An|The) ", first) else first
     return f"{first}."
 
@@ -2163,6 +2163,11 @@ class ConversationManager:
             return self.switch_ask(session, agent)
         if name == "boardroom":
             return await self.boardroom_turn(session, text, spoken)
+        if name == "team_edit":
+            running = self._running(session)
+            if running is not None and self._pending_agreement(running):
+                session.asked = None
+                return self._team_answered(session, Asked(kind="team", ref=running.run_id), text)
         if name in ("options", "summary"):
             line = self.options_line(session) if name == "options" else self.meeting_summary(session)
             if line:
@@ -4439,7 +4444,11 @@ class ConversationManager:
         running = self._running(session)
         working = running is not None and not self._pending_agreement(running)
         if not working and not session.floor.in_meeting:
-            return ""
+            # B3-fix3 item 4b (16 Dec, local: "Meera, how long will the team take?" with the team still proposed got
+            # an invented "about two weeks"): from the run's state only, never a duration of a model's own
+            if self.proposed_team(session):
+                return "The team hasn't started yet; they begin once you agree the team I proposed."
+            return "No team is working on anything right now." if text else ""
         run = running if working else self.orchestrator.runs.get(session.floor.meeting or "")
         team = [i.type for i in run.plan.team] if run is not None and run.plan is not None else []
         team = [a for a in dict.fromkeys(team) if a in REGISTRY and a not in ("planner", "verifier", "memo_writer")]

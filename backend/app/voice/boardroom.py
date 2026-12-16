@@ -755,6 +755,19 @@ def solo_speaker(result: Any) -> str | None:
     return None
 
 
+_CENTS = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)\.\d{2}\b")
+
+
+def spoken_point(sentence: str, currency: str = "USD") -> str:
+    """B3-fix3 item 4d (16 Dec, local: the close summary flagged "card read out"): a sentence of the team's own (a
+    finding, "My proposal…") as said in her summary: its first sentence, no asides in brackets, the figures said the
+    spoken way, and no figure with cents left ("$32,347.24" is never said). The card keeps the exact figures."""
+    text = re.sub(r"\s*\([^)]*\)", "", sentence).split(";")[0].strip()
+    first = re.split(r"(?<=[.!?])\s+", text)[0].strip().rstrip(" .!?:")
+    first = _CENTS.sub(lambda m: f"{round(float(m.group(0).replace(',', ''))):,}", spoken_text(first, currency))
+    return f"{first}."
+
+
 def closing_summary(result: Any) -> list[str]:
     """§7: a 2-3 sentence summary from code (what was found, the leading option, what is still open), then up to
     three next actions with owners."""
@@ -774,10 +787,12 @@ def closing_summary(result: Any) -> list[str]:
         lines.append(f"The leading option is {leading.name}{_option_words(leading, _currency(result))}.")
         if costliest is not None:
             lines.append(f"{_the(costliest.name)} is the costliest, at {_cost_words(costliest, _currency(result))}.")
+    currency = _currency(result)
     if findings and costliest is None and not _full_finding(findings[0], result):
-        lines.insert(0, f"The team found that {findings[0][0].lower()}{findings[0][1:]}")
+        found = spoken_point(findings[0], currency)
+        lines.insert(0, f"The team found that {found[0].lower()}{found[1:]}")
     if leading is None and proposal:
-        lines.append(proposal)
+        lines.append(spoken_point(proposal, currency))
     state = getattr(getattr(result, "verification", None), "state", "verified")
     if state == "not_verified":
         lines.append(STILL_OPEN_UNVERIFIED)

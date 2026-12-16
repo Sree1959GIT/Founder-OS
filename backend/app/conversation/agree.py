@@ -374,6 +374,16 @@ def team_answer(text: str, resolve: Callable[[str], str | None]) -> TeamAnswer |
     return None
 
 
+def team_edit(text: str, resolve: Callable[[str], str | None]) -> TeamAnswer | None:
+    """B3-fix3 item 4a: an explicit change to the proposed team ("Add People & Ops and Regulatory & Tax.", "Without
+    Market Scout", "Just the Financial Analyst"), read by rule; a name said on its own is not one here."""
+    words = plain(text)
+    if not (_ADD.search(words) or _DROP.search(words) or _JUST.match(words)):
+        return None
+    answer = team_answer(text, resolve)
+    return answer if answer is not None and answer.action == "edit" else None
+
+
 def edited_team(team: list[str], answer: TeamAnswer) -> list[str]:
     """The team after the founder's answer. The founder's choice wins, even a team of one."""
     if answer.keep is not None:
