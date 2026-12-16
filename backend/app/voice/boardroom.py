@@ -822,6 +822,35 @@ def spoken_options(result: Any) -> str:
     return text + "."
 
 
+def options_so_far(result: Any) -> str:
+    """B3-fix3 item 3 (16 Dec: "What are our options so far?" in a meeting got "Let me check the numbers." and a
+    lookup): the options of this meeting, the leading one first, each with the code's figures rounded ("" when none)."""
+    options = _options(getattr(result, "decision_frame", None))
+    if not options:
+        return ""
+    leading = leading_option(result)
+    rest = [o for o in options if leading is None or o.name != leading.name]
+    rest.sort(key=lambda o: (bool(getattr(o, "is_full", False)), float(o.one_off or 0) + 12 * float(o.monthly or 0)))
+    ordered = [o for o in [leading, *rest] if o is not None]
+    currency = _currency(result)
+
+    def said(option: Any, first: bool) -> str:
+        name = _lead_name(option.name) if first or option.name.startswith("Full ") else option.name
+        if not first:
+            name = f"{name[0].lower()}{name[1:]}"
+        if not getattr(option, "modelled", True):
+            return f"{name}, not costed yet"
+        return f"{name}, {_cost_words(option, currency)}{_runway_words(getattr(option, 'runway_change_months', None))}"
+
+    words = {1: "one option", 2: "two options", 3: "three options", 4: "four options", 5: "five options"}
+    head = f"So far we have {words.get(len(ordered), f'{len(ordered)} options')}. "
+    lead = f"{said(ordered[0], True)}; the team leans towards it."
+    others = [said(o, False) for o in ordered[1:]]
+    if len(others) > 1:
+        others = [*others[:-1], f"and {others[-1]}"]
+    return head + lead + (f" Then {'; '.join(others)}." if others else "")
+
+
 def _lead_name(name: str) -> str:
     """ "Travel-led pilot" said as "The travel-led pilot" (an option's name reads as a thing, not a title)."""
     return f"The {name[0].lower()}{name[1:]}" if not name.startswith("The ") else name

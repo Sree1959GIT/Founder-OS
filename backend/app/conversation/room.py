@@ -284,3 +284,27 @@ def owner_of(item: str, roster: list[str]) -> str | None:
         if agent in roster and re.search(words, item, re.I):
             return agent
     return next((a for a in roster if a not in ("advisor", "planner", "verifier")), None)
+
+
+# --- B3-fix3 item 3: questions about the meeting itself, answered from its record ---------------------------------
+_OPTIONS_ASKED = re.compile(
+    r"\bwhat\s+(?:are|were)\s+(?:our|the)\s+options\b|\bwhat\s+options\s+(?:do\s+we\s+have|have\s+we\s+got|are\s+there)"
+    r"\b|\boptions\s+so\s+far\b|\b(?:remind\s+me\s+of|list)\s+(?:our|the)\s+options\b",
+    re.I,
+)
+_SUMMARY_ASKED = re.compile(
+    r"\b(?:summary|summari[sz]e|sum\s+up|recap)\b.*\b(?:discussions?|meeting|so\s+far|conversation|talk)\b"
+    r"|\b(?:give|get|have)\s+(?:me\s+|us\s+)?a\s+(?:quick\s+|short\s+)?(?:summary|recap)\b"
+    r"|\bwhat\s+have\s+we\s+(?:discussed|covered|talked\s+about)\b",
+    re.I,
+)
+
+
+def options_asked(text: str) -> bool:
+    """ "What are our options so far?" """
+    return bool(_OPTIONS_ASKED.search(text.replace("\u2019", "'")))
+
+
+def summary_asked(text: str) -> bool:
+    """ "Can you please give me a summary of the discussions?" """
+    return bool(_SUMMARY_ASKED.search(text.replace("\u2019", "'")))

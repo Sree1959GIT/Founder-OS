@@ -98,6 +98,10 @@ LEAVE = "Okay, leaving it as it is."
 UNCLEAR = "I'm not sure what you'd like me to look at. Ask it as a question, or name the decision."
 # M7g-2a (brief item 4): no routine read-back ("Did you say …? Say yes to look into it").
 SAY_AGAIN = "Sorry, I missed that. Could you say it again?"
+# B3-fix3 item 3: lines of Home that are never said while a meeting is open (a lookup's "Let me check the numbers.",
+# its one question back "Is there a decision behind this…?"), and her line for the floor at the table
+HOME_ONLY_KINDS = frozenset(("check", "explore_question"))
+MEETING_HERE = "I'm here. What would you like to go over?"
 DEEPER = "Want a deeper look? I can have the team work on it."  # §1.2: the team only on the owner's yes
 DEEPER_AGAIN = "Shall I have the team dig into that?"  # the offer again, while the first is unanswered
 RETURN_TO_PROPOSAL = "Anyway, shall I bring in the team?"  # §5: after a plain question asked during a proposal
@@ -593,6 +597,12 @@ AGENT_ALIASES: dict[str, tuple[str, ...]] = {
     "devils_advocate": ("devil's advocate", "devils advocate", "advocate"),
     "memo_writer": ("memo writer", "memo"),
 }
+
+
+def _first_sentence(text: str) -> str:
+    """The first sentence of a line, with its end mark."""
+    first = re.split(r"(?<=[.!?])\s+", text.strip(), maxsplit=1)[0].strip()
+    return first if first.endswith((".", "!", "?")) else f"{first}."
 
 
 # B3-fix3 item 2: "are you there?" / "are the people still in this meeting?", said to her
@@ -1541,6 +1551,8 @@ class ConversationManager:
         team line and one line a stage, not every step)."""
         if session.quiet:
             return
+        if extra.get("kind") in HOME_ONLY_KINDS and session.floor.in_meeting:
+            return  # B3-fix3 item 3: "Let me check the numbers." / "Is there a decision behind this…?" are Home's
         if not extra.get("chatter") and not (self.spec11 and self._status_line(type_, text, extra)):
             text = gate.line(text)  # fix round 8: a line said or shown in the conversation passes the output gate
             if not text:
@@ -2151,6 +2163,10 @@ class ConversationManager:
             return self.switch_ask(session, agent)
         if name == "boardroom":
             return await self.boardroom_turn(session, text, spoken)
+        if name in ("options", "summary"):
+            line = self.options_line(session) if name == "options" else self.meeting_summary(session)
+            if line:
+                return self._reply(session, Classified(kind="answerable_now", by="rules"), line, session.run_id)
         if name == "meera":
             return await self.meera_turn(session, text, spoken)
         if name == "start_there":
@@ -3791,6 +3807,9 @@ class ConversationManager:
                 outcome = outcome.model_copy(update={"reply": reply})
                 session.local.add("lane", outcome.reply)
                 return outcome.model_copy(update={"talking_to": "advisor", "kind": "answerable_now"})
+            if session.floor.in_meeting:
+                # B3-fix3 item 3: in an open meeting her floor is the table's, never Home's "Sure, I'm back."
+                return self._reply(session, rules, MEETING_HERE, session.run_id)
             outcome = self._reply(session, rules, meet.BACK_TO_ADVISOR, session.run_id)
             return outcome.model_copy(update={"talking_to": "advisor"})
         running = self._running(session)
@@ -4314,6 +4333,53 @@ class ConversationManager:
             return f"{first_name(holder) or meet.name_of(holder)} is still working on your question."
         return ""
 
+    def _meeting_result(self, session: Session) -> Any | None:
+        run = self.orchestrator.runs.get(session.floor.meeting or "") if session.floor.meeting else None
+        return run.result if run is not None else None
+
+    def options_line(self, session: Session) -> str:
+        """B3-fix3 item 3: "What are our options so far?" in an open meeting: its options, leading first, rounded."""
+        result = self._meeting_result(session)
+        line = boardroom.options_so_far(result) if result is not None else ""
+        if not line and session.floor.in_meeting and self._running(session) is not None:
+            state = self.work_state(session)
+            line = f"No options yet: {state[0].lower()}{state[1:]}" if state else ""
+        return line
+
+    def meeting_summary(self, session: Session) -> str:
+        """B3-fix3 item 3 (16 Dec: "Mira, can you please give me a summary of the discussions?" got "Right, I'm back.
+        What shall we look at?"): this meeting summed up from its record, one or two sentences a point, figures
+        rounded from the code's results (never a card read out)."""
+        record = self.meeting_record(session.id)
+        if record is None or not session.floor.in_meeting:
+            return ""
+        result = self._meeting_result(session)
+        thread = self.thread_of(session)
+        topic = thread.title if thread is not None and thread.title else self._short_topic(session, record)
+        parts = [f"Here's where we are on {topic}." if topic else "Here's where we are."]
+        options = boardroom.spoken_options(result) if result is not None else ""
+        if options:
+            parts.append(options)
+        if record.leading:
+            parts.append(f"The team leans towards {record.leading}.")
+        challenge = next((line for who, line in record.challenge if who == "devils_advocate"), "")
+        challenge = _first_sentence(challenge) if challenge and not room.has_figure(challenge) else ""
+        if challenge:
+            victor = first_name("devils_advocate") or "The Devil's Advocate"
+            parts.append(f"{victor}'s challenge: {challenge[0].lower()}{challenge[1:]}")
+        if record.scenarios:
+            agent, asked, _answer = record.scenarios[-1]
+            who = first_name(agent) or meet.name_of(agent)
+            parts.append(f"You also asked {who}: {asked.strip().rstrip('?.')}?")
+        if not options and not record.leading and not challenge:
+            found = [a for a in record.findings if record.findings[a]]
+            if not found:
+                return "The team hasn't reported yet; " + (self.work_state(session) or "they're still working.")
+            parts.append(f"{room.names(found)} have given their findings; the options aren't costed yet.")
+        if record.options:
+            parts.append("Still open: the costs are assumptions to confirm.")
+        return " ".join(parts)
+
     async def meera_turn(self, session: Session, text: str, spoken: bool) -> TurnOutcome:
         """B3-fix3 item 2 (16 Dec, an open meeting: "Hey Meera, are the people still in this meeting?" and "Hey Meera,
         are you there?" were answered by Leo with "It depends…"; "Leo, I want Meera to speak to me." got no reply): a
@@ -4328,7 +4394,7 @@ class ConversationManager:
         # in a meeting her lines carry no `talking_to`: "advisor" there would be a one-to-one with her (the meeting
         # left, its agenda started again)
         if not rest or _HER_PRESENCE.match(rest):
-            line = ("Yes, I'm here. " if rest else "I'm here. ") + "What would you like to go over?"
+            line = f"Yes, {MEETING_HERE}" if rest else MEETING_HERE
             return self._reply(session, rules, line, session.run_id)
         if _WHO_IS_HERE.search(rest):
             seated = [a for a in (session.floor.seats() or []) if a in REGISTRY and a not in _NOT_SEATED]

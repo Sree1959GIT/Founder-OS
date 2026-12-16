@@ -612,6 +612,10 @@ class TurnStep:
         still = self.still(session, said) if m.spec11 else None
         if still is not None:
             return Rule("still", still)
+        if m.spec11 and session.floor.in_meeting and room.options_asked(said) and m.options_line(session):
+            return Rule("options")  # B3-fix3 item 3: from the meeting's own options, never a lookup
+        if m.spec11 and session.floor.in_meeting and room.summary_asked(said) and m.meeting_summary(session):
+            return Rule("summary")  # B3-fix3 item 3: this meeting summed up from its record
         if m.spec11 and room.team_progress(said) and m.progress_line(session):
             return Rule("progress")
         where = room.where_is(said) if m.spec11 else None

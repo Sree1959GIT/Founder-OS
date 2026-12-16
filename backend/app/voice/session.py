@@ -1449,6 +1449,8 @@ class VoiceSession:
             run = self.manager.orchestrator.runs.get(outcome.run_id)
             lookup = single_metric(run.message if run is not None else text)
             quiet_start = run is not None and (bool(run.solo) or run.agree)
+            # B3-fix3 item 3: a lookup asked in an open meeting starts with no "On it." (a Home line)
+            quiet_start = quiet_start or self.manager.session(self.session_id).floor.in_meeting
             # §5 (F59): never filler ("On it"): in a one-to-one the agent simply answers, and a decision is restated
             # with its offer at once.
             ack = outcome.reply or ("" if quiet_start else (ACK_METRIC if lookup else ACK_TEAM))

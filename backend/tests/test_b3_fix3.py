@@ -110,3 +110,92 @@ def test_item2_her_name_is_an_address_but_a_mention_is_not() -> None:
     assert to_advisor("Leo, I want Meera to speak to me.") == ""
     assert to_advisor("Leo, what would Meera say about the costs?") is None  # guard: a mention is not an address
     assert to_advisor("Miracle cures are not a plan.") is None  # guard: a word that starts like her name
+
+
+# --- item 3: questions about the meeting are answered from its record; no Home lines in an open meeting ---------------
+HOME_LINES = ("Let me check the numbers.", "On it.", "decision behind this", "I'm back", "keeping an eye on it")
+
+
+async def test_item3_options_so_far_come_from_the_record_leading_first(finance: Any) -> None:
+    """16 Dec: "What are our options so far?" in an open meeting got "Let me check the numbers." / "On it…" / "Is there
+    a decision behind this, or are you keeping an eye on it for now?" and KPI read-outs (a Home lookup). Now the
+    meeting's options, the leading one first, rounded; no lookup run."""
+    import asyncio
+
+    from tests.test_meeting_golden import said_after, say, says
+
+    session, wire, manager = await _meeting_with_leo(finance)
+    try:
+        runs = len(manager.orchestrator.runs)
+        mark = len(says(wire))
+        await say(session, "What are our options so far?")
+        await said_after(wire, mark, lambda t: t.startswith("So far we have"), 10)
+        await asyncio.sleep(1.0)
+        said = says(wire)[mark:]
+        line = next(t for _w, t in said if t.startswith("So far we have"))
+        assert line.index("Travel-led pilot".lower()) < line.index("full office"), line
+        assert "thousand" in line and ".00" not in line and "$" not in line, line  # rounded, spoken figures
+        assert not [t for _w, t in said if any(h in t for h in HOME_LINES)], said
+        assert len(manager.orchestrator.runs) == runs  # no lookup
+    finally:
+        await session.close()
+
+
+async def test_item3_a_summary_of_the_discussions_is_this_meeting(finance: Any) -> None:
+    """16 Dec: "Mira, can you please give me a summary of the discussions?" got "Right, I'm back. What shall we look
+    at?". Now she sums up this meeting from its record: the options rounded, where the team leans."""
+    import asyncio
+
+    from tests.test_meeting_golden import said_after, say, says
+
+    session, wire, _manager = await _meeting_with_leo(finance)
+    try:
+        mark = len(says(wire))
+        await say(session, "Mira, can you please give me a summary of the discussions?")
+        await said_after(wire, mark, lambda t: t.startswith("Here's where we are on"), 10)
+        await asyncio.sleep(1.0)
+        said = says(wire)[mark:]
+        line = next(t for w, t in said if t.startswith("Here's where we are on") and w == "advisor")
+        assert "travel-led pilot" in line.lower() and ".00" not in line and "(assumption" not in line, line
+        assert not [t for _w, t in said if any(h in t for h in HOME_LINES)], said
+    finally:
+        await session.close()
+
+
+async def test_item3_a_lookup_in_a_meeting_says_no_home_lines(finance: Any) -> None:
+    """Guard (passes on 08df990 too): a plain question to her in an open meeting may still be answered from the numbers,
+    but never with Home's lines around it ("On it.", "Let me check the numbers.", "Is there a decision behind
+    this…?")."""
+    import asyncio
+
+    from tests.test_meeting_golden import say, says
+
+    session, wire, _manager = await _meeting_with_leo(finance)
+    try:
+        mark = len(says(wire))
+        await say(session, "Meera, how did sales do last month?")
+        await asyncio.sleep(4.0)
+        said = says(wire)[mark:]
+        assert said, said
+        assert not [t for _w, t in said if any(h in t for h in HOME_LINES)], said
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize("said", ["Back to the Advisor.", "Advisor."])
+async def test_item3_back_to_her_in_a_meeting_is_never_homes_im_back(finance: Any, said: str) -> None:
+    """16 Dec: in an open meeting she answered "Right, I'm back. What shall we look at?" (Home's line for the floor
+    coming back to her). At the table: "I'm here. What would you like to go over?"."""
+    import asyncio
+
+    from tests.test_meeting_golden import said_after, say, says
+
+    session, wire, _manager = await _meeting_with_leo(finance)
+    try:
+        mark = len(says(wire))
+        await say(session, said)
+        await said_after(wire, mark, lambda t: t == "I'm here. What would you like to go over?", 10)
+        await asyncio.sleep(0.5)
+        assert not [t for _w, t in says(wire)[mark:] if any(h in t for h in HOME_LINES)], says(wire)[mark:]
+    finally:
+        await session.close()
