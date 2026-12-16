@@ -595,6 +595,10 @@ class TurnStep:
                 return Rule("cost")
             added = self._add(said)  # B2b-fix item 5: bringing someone in is answered before the spend check-in
             return Rule("add", added) if added is not None else Rule("cost_wait")
+        if m.spec11 and session.floor.in_meeting and boardroom.to_advisor(said) is not None:
+            # B3-fix3 item 2 (16 Dec: "Hey Meera, are you there?" was answered by Leo, "Leo, I want Meera to speak to
+            # me." got nothing): a line addressed to her is hers, whoever has the floor; before hands and names
+            return Rule("meera")
         given = self.go_ahead(session, said) if m.spec11 and session.floor.hands else None
         if given is None and m.spec11:
             given = m.pointed_hand(session, said)  # B2b-fix item 3: "let's continue" / "Victor had a point"

@@ -46,3 +46,67 @@ async def test_item1_start_there_reaches_the_owner_whatever_she_asked_since(
         assert not any("say it again" in t.lower() or "didn't catch" in t.lower() for _w, t in said), said
     finally:
         await session.close()
+
+
+# --- item 2: a line addressed to Meera is answered by her, never by the agent holding the floor ----------------------
+async def _meeting_with_leo(finance: Any) -> tuple[Any, Any, Any]:
+    """An open meeting, findings round done, Leo (Market Scout) answering the owner: the floor is his."""
+    import asyncio
+
+    from tests.test_meeting_golden import golden, said_after, say
+    from tests.test_meeting_golden11 import agreed
+
+    session, wire, manager, _ = golden(finance)
+    await session.start()
+    await asyncio.sleep(0.05)
+    await agreed(session, wire)
+    await said_after(wire, 0, lambda t: t == "Do you agree with the findings, or should we look into something?", 30)
+    await say(session, "Leo, what do our competitors charge?")
+    await asyncio.sleep(1.0)
+    assert manager.session(session.session_id).floor.talking_to == "market_scout"
+    return session, wire, manager
+
+
+@pytest.mark.parametrize(
+    ("said", "expect"),
+    [
+        (
+            "Hey Meera, are the people still in this meeting?",
+            "Yes, everyone's still here: George, the Financial Analyst",
+        ),
+        ("Hey Meera, are you there?", "Yes, I'm here. What would you like to go over?"),
+        ("Hey Mira, are you there?", "Yes, I'm here. What would you like to go over?"),
+        ("Leo, I want Meera to speak to me.", "I'm here. What would you like to go over?"),
+        ("Are you there, Neera?", "Yes, I'm here. What would you like to go over?"),
+    ],
+)
+async def test_item2_a_line_to_meera_is_hers(finance: Any, said: str, expect: str) -> None:
+    """16 Dec, an open meeting: "Hey Meera, are the people still in this meeting?" and "Hey Meera, are you there?" were
+    answered by Leo with "It depends…", and "Leo, I want Meera to speak to me." got no reply. Her name was no address
+    (only "Advisor" was), so the line stayed with the agent holding the floor."""
+    from tests.test_meeting_golden import said_after, say, says
+
+    session, wire, manager = await _meeting_with_leo(finance)
+    try:
+        mark = len(says(wire))
+        await say(session, said)
+        await said_after(wire, mark, lambda t: t.startswith(expect), 10)
+        first = says(wire)[mark:][0]
+        assert first[0] == "advisor" and first[1].startswith(expect), says(wire)[mark:]
+        assert not [w for w, _t in says(wire)[mark:] if w == "market_scout"], says(wire)[mark:]
+        assert manager.session(session.session_id).floor.talking_to in (None, "advisor")
+        assert not any(t.startswith(("Right, I'm back", "It depends")) for _w, t in says(wire)[mark:])
+    finally:
+        await session.close()
+
+
+def test_item2_her_name_is_an_address_but_a_mention_is_not() -> None:
+    from app.voice.boardroom import to_advisor
+
+    assert to_advisor("Hey Meera, are you there?") == "are you there?"
+    assert to_advisor("Mira, can you please give me a summary of the discussions?") == (
+        "can you please give me a summary of the discussions?"
+    )
+    assert to_advisor("Leo, I want Meera to speak to me.") == ""
+    assert to_advisor("Leo, what would Meera say about the costs?") is None  # guard: a mention is not an address
+    assert to_advisor("Miracle cures are not a plan.") is None  # guard: a word that starts like her name

@@ -108,8 +108,19 @@ BACK_TO_ADVISOR = re.compile(
     r"back\s+to\s+(?:the\s+)?(?:advisor|adviser|whole team|team)\b[\s.,!?]*(?:please[\s.!?]*)?$",
     re.I,
 )
+# B3-fix3 item 2 (16 Dec: "Hey Meera, are you there?" was answered by Leo): her name, and the ways the recogniser hears
+# it (B3-fix item 4, B2b), addresses her as her role does
+ADVISOR_CALLED = r"(?:advisor|adviser|meera|mira|neera|meara|mera|meerah|vira|miro)"
 ADDRESS_ADVISOR = re.compile(
-    r"^(?:(?:hey|hi|ok|okay|so)[,\s]+)?(?:the\s+)?(?:advisor|adviser)\b[,.:!?\s]*(?P<rest>.*)$", re.I
+    rf"^(?:(?:hey|hi|hello|ok|okay|so)[,\s]+)?(?:the\s+)?{ADVISOR_CALLED}\b[,.:!?\s]*(?P<rest>.*)$", re.I
+)
+# "Are you there, Meera?": her name after a comma, at the end of the turn
+ADVISOR_AT_END = re.compile(rf"^(?P<rest>.+?),\s*(?:the\s+)?{ADVISOR_CALLED}[\s.!?]*$", re.I)
+# "Leo, I want Meera to speak to me.": the owner asks for her, whoever has the floor
+WANT_ADVISOR = re.compile(
+    rf"\b(?:i\s+want|i'?d\s+like|i\s+would\s+like|let|can|could)\s+(?:the\s+)?{ADVISOR_CALLED}\s+(?:to\s+)?"
+    r"(?:speak|talk|answer|respond|reply|come\s+in|take\s+over)\b",
+    re.I,
 )
 
 
@@ -127,9 +138,10 @@ def meeting_command(text: str) -> str | None:
 
 def to_advisor(text: str) -> str | None:
     """F56 (c): "Advisor, what's our runway?" addresses her by name: the rest of the turn ("" for her name alone)."""
-    if BACK_TO_ADVISOR.match(text.strip()):
+    said = text.strip().replace("\u2019", "'")
+    if BACK_TO_ADVISOR.match(said) or WANT_ADVISOR.search(said):
         return ""
-    match = ADDRESS_ADVISOR.match(text.strip())
+    match = ADDRESS_ADVISOR.match(said) or ADVISOR_AT_END.match(said)
     return match["rest"].strip() if match else None
 
 

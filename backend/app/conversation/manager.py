@@ -595,6 +595,19 @@ AGENT_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 
+# B3-fix3 item 2: "are you there?" / "are the people still in this meeting?", said to her
+_HER_PRESENCE = re.compile(
+    r"^(?:are\s+you\s+(?:still\s+)?(?:there|here|with\s+(?:me|us))|can\s+you\s+hear\s+me|you\s+there)\W*$", re.I
+)
+_WHO_IS_HERE = re.compile(
+    r"\b(?:(?:are|is)\s+(?:the\s+)?(?:people|everyone|everybody|team|others|they|the\s+rest)\s+(?:still\s+)?"
+    r"(?:here|there|in\s+(?:this|the)\s+(?:meeting|room)|at\s+the\s+table|with\s+us)|who(?:'s|\s+is)\s+"
+    r"(?:still\s+)?(?:here|in\s+(?:this|the)\s+(?:meeting|room)|at\s+the\s+table))\b",
+    re.I,
+)
+_NOT_SEATED = frozenset(("advisor", "planner", "verifier"))
+
+
 # B2b item 4 (14 Dec): how the recogniser hears some first names. Exact words only, as for the names themselves.
 HEARD_AS: dict[str, tuple[str, ...]] = {
     "advisor": ("mira", "neera", "meara", "mera", "meerah", "vira", "miro"),  # B3-fix item 4: "Vira", "Miro"
@@ -2138,6 +2151,8 @@ class ConversationManager:
             return self.switch_ask(session, agent)
         if name == "boardroom":
             return await self.boardroom_turn(session, text, spoken)
+        if name == "meera":
+            return await self.meera_turn(session, text, spoken)
         if name == "start_there":
             owner = self.start_there_owner(session, text)
             if owner is not None:
@@ -4298,6 +4313,37 @@ class ConversationManager:
         if holder and holder in REGISTRY and self._answer_coming(holder) is not None:
             return f"{first_name(holder) or meet.name_of(holder)} is still working on your question."
         return ""
+
+    async def meera_turn(self, session: Session, text: str, spoken: bool) -> TurnOutcome:
+        """B3-fix3 item 2 (16 Dec, an open meeting: "Hey Meera, are the people still in this meeting?" and "Hey Meera,
+        are you there?" were answered by Leo with "It depends…"; "Leo, I want Meera to speak to me." got no reply): a
+        line addressed to her (Meera, or as the recogniser hears it) is answered by her, never by the agent holding
+        the floor. Her name alone, or the owner asking for her, gives her the floor; "are the people still here?" gets
+        who is seated; anything else is taken as her turn."""
+        rules = Classified(kind="answerable_now", by="rules")
+        rest = boardroom.to_advisor(text) or ""
+        session.floor.back()  # the floor is hers: the agent that had it stops holding it
+        session.asked = None
+
+        # in a meeting her lines carry no `talking_to`: "advisor" there would be a one-to-one with her (the meeting
+        # left, its agenda started again)
+        if not rest or _HER_PRESENCE.match(rest):
+            line = ("Yes, I'm here. " if rest else "I'm here. ") + "What would you like to go over?"
+            return self._reply(session, rules, line, session.run_id)
+        if _WHO_IS_HERE.search(rest):
+            seated = [a for a in (session.floor.seats() or []) if a in REGISTRY and a not in _NOT_SEATED]
+            if not seated:
+                line = "It's just the two of us at the moment."
+            else:
+                who = "; ".join(f"{first_name(a) or meet.name_of(a)}, {meet.the(meet.name_of(a))}" for a in seated)
+                line = f"Yes, everyone's still here: {who}."
+            return self._reply(session, rules, line, session.run_id)
+        sub = self.turn_step.rule(session, rest)
+        if sub is not None and sub.name not in ("meera", "held"):
+            taken = await self.rule_turn(session, sub, rest, spoken)
+            if taken is not None:
+                return taken
+        return await self._turn(session, rest, spoken)
 
     def where_turn(self, session: Session, agent: str) -> TurnOutcome:
         """B3-fix2 item 17 (15 Dec: "Where is Priya? I want to speak to her." got "Let me check the numbers." and much
