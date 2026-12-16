@@ -32,7 +32,12 @@ Reproduced with new qwen-style simulator scripts (`b3_dubai_kept_qwen`, `b3_next
 - `tests/test_past_decisions.py`: two tests pinned "today" before the test vault's 15 Dec review date (they failed on every head from 16 Dec).
 
 ### B3-fix3: checks (16 Dec, here)
-- (filled in at wrap-up)
+- Backend: 2987 passed, 1 skipped (`pytest -q -n 8`); ruff check and format clean.
+- `tests/test_b3_fix3.py`: 18 tests; 16 fail on 08df990 (the other 2 are guards), all pass now.
+- Simulator `--fake --strict --script b3_dubai_kept b3_next_day b3fix2_tpm b3_dubai_kept_qwen b3_next_day_qwen b3fix2_tpm_qwen`: 6 meetings, every count 0. Before the fixes `b3fix2_tpm_qwen` had 5 timeouts, 2 loops and 1 filler (item 4a-c as on the founder's PC).
+- intent_eval `--fake-qwen`: 109/109 (with the mends). Real qwen3:8b not measured here.
+- Playwright 40/40. Frontend unchanged since 08df990 (no frontend file in B3-fix3).
+- CI: see the PR (Gate 1).
 
 ### B3-fix3: Windows checklist (local qwen3:8b, Settings → Local only; PowerShell in the repo, `run.bat`, voice hands-free; say each line exactly)
 1. **Continue.** Have the Dubai office kept open (from an earlier meeting). Restart, Home → "Continue a discussion" → Dubai office. **Expected:** "Back to Dubai office: … Still open: … Shall we start there?". Say "Yes, let's start there." **Expected:** the open item's owner (George for the costs) answers about it ("On 16 Dec I said …"), never "Sorry, I didn't catch that".
