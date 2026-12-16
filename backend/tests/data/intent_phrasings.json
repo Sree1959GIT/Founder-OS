@@ -1431,6 +1431,200 @@
    "agent": "",
    "source": "founder 14 Dec evening (B3)",
    "b3": true
+  },
+  {
+   "text": "Yes, let's start there.",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "decision": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "regulatory_tax",
+     "devils_advocate"
+    ],
+    "asked": "open_item",
+    "asked_text": "Back to Dubai office. Still open: the costs are assumptions to confirm. Shall we start there?"
+   },
+   "action": "chat",
+   "agent": "",
+   "source": "founder 16 Dec local (B3-fix3), item 1",
+   "b3fix3": true,
+   "also": [
+    "talk_to"
+   ]
+  },
+  {
+   "text": "Hey Meera, are the people still in this meeting?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "decision": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "regulatory_tax",
+     "devils_advocate"
+    ]
+   },
+   "action": "chat",
+   "agent": "",
+   "source": "founder 16 Dec local (B3-fix3), item 2",
+   "b3fix3": true
+  },
+  {
+   "text": "Hey Meera, are you there?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "decision": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "regulatory_tax",
+     "devils_advocate"
+    ]
+   },
+   "action": "chat",
+   "agent": "",
+   "source": "founder 16 Dec local (B3-fix3), item 2",
+   "b3fix3": true
+  },
+  {
+   "text": "Leo, I want Meera to speak to me.",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "decision": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "regulatory_tax",
+     "devils_advocate"
+    ],
+    "holder": "market_scout"
+   },
+   "action": "chat",
+   "agent": "",
+   "source": "founder 16 Dec local (B3-fix3), item 2",
+   "b3fix3": true,
+   "also": [
+    "talk_to"
+   ]
+  },
+  {
+   "text": "What are our options so far?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "decision": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "regulatory_tax",
+     "devils_advocate"
+    ]
+   },
+   "action": "chat",
+   "agent": "",
+   "source": "founder 16 Dec local (B3-fix3), item 3",
+   "b3fix3": true
+  },
+  {
+   "text": "Mira, can you please give me a summary of the discussions?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "decision": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "regulatory_tax",
+     "devils_advocate"
+    ]
+   },
+   "action": "chat",
+   "agent": "",
+   "source": "founder 16 Dec local (B3-fix3), item 3",
+   "b3fix3": true,
+   "also": [
+    "repeat"
+   ]
+  },
+  {
+   "text": "Add People & Ops and Regulatory & Tax.",
+   "state": {
+    "place": "home",
+    "asked": "team",
+    "pending": "Should we open an office in Dubai?",
+    "decision": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "devils_advocate"
+    ]
+   },
+   "action": "change_team",
+   "agent": "",
+   "source": "founder 16 Dec local (B3-fix3), item 4",
+   "b3fix3": true
+  },
+  {
+   "text": "Meera, how long will the team take?",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "decision": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "regulatory_tax",
+     "devils_advocate"
+    ]
+   },
+   "action": "chat",
+   "agent": "",
+   "source": "founder 16 Dec local (B3-fix3), item 4",
+   "b3fix3": true
+  },
+  {
+   "text": "Close the meeting",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "decision": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "regulatory_tax",
+     "devils_advocate"
+    ]
+   },
+   "action": "close_meeting",
+   "agent": "",
+   "source": "founder 16 Dec local (B3-fix3), item 4",
+   "b3fix3": true
+  },
+  {
+   "text": "Keep it open",
+   "state": {
+    "place": "boardroom",
+    "in_meeting": true,
+    "decision": "Should we open an office in Dubai?",
+    "team": [
+     "financial_analyst",
+     "market_scout",
+     "regulatory_tax",
+     "devils_advocate"
+    ],
+    "closing": true,
+    "asked": "close_next"
+   },
+   "action": "memo_or_keep_open",
+   "agent": "",
+   "source": "founder 16 Dec local (B3-fix3), item 4",
+   "b3fix3": true
   }
  ]
 }

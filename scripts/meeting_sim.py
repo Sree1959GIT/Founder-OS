@@ -909,11 +909,17 @@ SCRIPTS["b3fix2_tpm"] = [
 TIMED_FIRST_WORDS = {"b3fix2_tpm": 2.5}  # B3-fix2 item 1: her first words after every owner turn, at most this long
 SCRIPTS["b3fix_threads_qwen"] = SCRIPTS["b3fix_threads"]
 SCRIPTS["b3fix_cfo_qwen"] = SCRIPTS["b3fix_cfo"]
+# B3-fix3 item 1/4 (founder's local test 16 Dec): the Dubai meeting kept open and continued the next day, with a fake
+# local model that answers the understanding step as qwen3:8b does (a chat reply of its own for every line)
+SCRIPTS["b3_dubai_kept_qwen"] = SCRIPTS["b3_dubai_kept"]
+SCRIPTS["b3_next_day_qwen"] = SCRIPTS["b3_next_day"]
+SCRIPTS["b3fix2_tpm_qwen"] = SCRIPTS["b3fix2_tpm"]
+TIMED_FIRST_WORDS["b3fix2_tpm_qwen"] = TIMED_FIRST_WORDS["b3fix2_tpm"]
 # B3-fix item 15: these start on their own backend (SCRIPT_ENV) with the kept threads and meeting records of the
 # first backend copied in (the Dubai office kept open by b3_dubai_kept, run before them), as after an app restart
 KEPT_THREADS_FROM_FIRST = {"b3fix_threads_qwen"}
 # B3 D1: the backend is stopped and started again (same data folder) before these scripts: memory survives a restart
-RESTART_BEFORE = {"b3_next_day"}
+RESTART_BEFORE = {"b3_next_day", "b3_next_day_qwen"}
 # Scripts that need their own fake backend (started for them, with these settings on top).
 SCRIPT_ENV: dict[str, dict[str, str]] = {
     # B1: each one-to-one question gets its own answer, as a real model gives (the fake's one line for everything would
@@ -1002,7 +1008,13 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
             "LLM_FAKE_INTENT": json.dumps({"action": "chat", "reply": QWEN_CHAT, "decision": "", "confidence": 0.9}),
             "LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS}),
         }
-        for name in ("b3fix_threads_qwen", "b3fix_cfo_qwen")
+        for name in (
+            "b3fix_threads_qwen",
+            "b3fix_cfo_qwen",
+            "b3_dubai_kept_qwen",
+            "b3_next_day_qwen",
+            "b3fix2_tpm_qwen",
+        )
     },
     "f178_one_to_one_home": {
         # each question gets its own answer, as a real model gives (the fake's one "OK." for everything would make
@@ -1022,6 +1034,8 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
         ),
     },
 }
+# B3-fix3 item 4: the team run of b3fix2_tpm on Local only, as on the founder's PC on 16 Dec
+SCRIPT_ENV["b3fix2_tpm_qwen"] = {**SCRIPT_ENV["b3fix2_tpm_qwen"], "CLOUD_ALLOWED": "false"}
 DEFAULT_SCRIPTS = [
     "dubai_5dec",
     "dubai_talk_to",
