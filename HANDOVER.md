@@ -5,6 +5,17 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
+## B3-fix3: founder's local test (16 Dec, Ollama 0.40.21, qwen3:8b, Local only, head 08df990), same branch and PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28)
+**Status (16 Dec, UTC): feedback copied; causes and fixes in progress. Bug-fix only. Out of scope (moved to B4): raised hands and the floor queue, "It depends" leads, timing and latency, decision models. Fake providers only; `.env` not read.**
+
+> intent_eval: the "99/99" CI reports is the **fake-qwen** mode (`--fake-qwen`). The real qwen3:8b scored **86/99** on the founder's PC on 16 Dec. Real-model numbers are reported only when measured.
+
+### B3-fix3: Founder feedback (tick when committed with its failing-first test)
+- [ ] 1. **Continue → owner misroute.** After Continue on the Dubai thread, "Yes, let's start there." got the Advisor's "Sorry, I didn't catch that. Say it again?" (live page, and `meeting_sim --local b3_next_day`: "misroutes: expected financial_analyst, heard advisor"). Expected: the open item's owner answers about that item (B3-fix items 11/17/25), by rule, with no model call.
+- [ ] 2. **Meera does not answer her name.** In an open meeting, "Hey Meera, are the people still in this meeting?" and "Hey Meera, are you there?" were answered by Leo (Market Scout) with "It depends…"; "Leo, I want Meera to speak to me." got no reply. Expected: a line addressed to Meera (Meera, Mira, Neera, Vira, Miro) is answered by the Advisor, never an agent; "are the people still here?" gets who is seated; "I want Meera to speak to me" hands her the floor.
+- [ ] 3. **Home lines inside an open meeting.** "What are our options so far?" got "Let me check the numbers." / "On it…" / "Is there a decision behind this, or are you keeping an eye on it for now?" plus KPI read-outs. "Mira, can you please give me a summary of the discussions?" got "Right, I'm back. What shall we look at?". Expected: in an open meeting "options so far" lists the options from the record (rounded, leading option first); "summary of the discussions" sums up this meeting from the record; Home-only lines never appear while a meeting is open.
+- [ ] 4. **Local simulator derailments** (`meeting_sim --local --strict`, 16 Dec): (a) "Add People & Ops and Regulatory & Tax." with a team proposed → "I'm not sure I follow" (must be change_team, rules first); (b) "Meera, how long will the team take?" → an invented "about two weeks" (must come from the run state); (c) "Close the meeting" / "Keep it open" → "There's no meeting open" after (a) failed; (d) close summary flagged "card read out" in b3_dubai_kept and b3_next_day (spoken: rounded figures, one or two sentences per point).
+
 ## B3-fix2: founder's Windows re-test (15 Dec evening), same branch and PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) (from head 06487b6)
 **Status (15 Dec, UTC): items 1-24 fixed with failing-first tests (44 of the 46 new tests fail on 06487b6; item 10 is a guard, item 12's test asserts the new gate), committed group by group. Items 1-25 done; every check green here (below); PR description updated. Awaiting the founder's Windows re-test ("B3-fix2: Windows checklist") and ACCEPTED in the Gate log. Fake providers only, never a real key; `.env` not read.**
 
