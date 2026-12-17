@@ -90,6 +90,7 @@ def build_conversation(
     manager.meetings_dir = settings.workspace_data_dir() / "meetings"
     # B3 (design part 4): one file per topic thread, data/<workspace>/threads/<id>.json
     manager.threads = ThreadStore(settings.workspace_data_dir() / "threads")
+    manager.threads.repair_titles()  # B3-fix5 C1 (d): a title made from an echoed line gets its decision's back
     # B1 (design part 1): data/<workspace>/situation.json, and one line per change in situation.log
     manager.turn_step.log.directory = settings.workspace_data_dir()
     return manager

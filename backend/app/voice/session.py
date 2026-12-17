@@ -50,7 +50,7 @@ from app.conversation.classifier import intent_of, is_filler, is_noise, plain
 from app.conversation.floor import finish_answer, finish_or_stop
 from app.conversation.manager import ONCE_A_MEETING, ConversationManager, change_reminder
 from app.conversation.manager import RESUME as GO_ON
-from app.conversation.turn_step import CARRY_ON, COME_BACK, HOLD_FOLLOW_S, VOICE_RULES
+from app.conversation.turn_step import CARRY_ON, COME_BACK, HOLD_FOLLOW_S, VOICE_RULES, turn_log
 from app.profile import Profile
 from app.voice import boardroom
 from app.voice.audio import FRAME_MS, IN_RATE, OUT_RATE, FrameBuffer, float_to_pcm16, pcm16_to_float, rms
@@ -947,6 +947,23 @@ class VoiceSession:
             self._hearing -= 1
             self._update_floor()
 
+    def _whole_echo(self, text: str) -> bool:
+        """B3-fix5 C1: heard after its audio ended, an echo is a whole sentence it said in the last few seconds (3+
+        words, nearly all of that sentence): "Sorry, I didn't follow that." came back as his line on 17 Dec. A part of
+        its question chosen as an answer ("The other options.") is his."""
+        words = _words(text)
+        if len(words) < 3 or (self._unsure is not None and words == _words(self._unsure)):
+            return False
+        now = self.clock()
+        for at, line in self._own_words:
+            if now - at > OWN_WORDS_S:
+                continue
+            for sentence in re.split(r"(?<=[.!?])\s+", line):
+                said = _words(sentence)
+                if said and len(words) >= ECHO_SHARE * len(said) and echo_of(words, said):
+                    return True
+        return False
+
     def _own_echo(self, text: str) -> bool:
         """Are these words FounderOS's own, just said (founder re-test S3)? "…go through the risks?" picked up from
         the loudspeaker reads as a yes to its own offer. A plain one-word answer is never an echo."""
@@ -1003,8 +1020,12 @@ class VoiceSession:
             return
         if not paused and self.barge is not None and seq == self._barge_seq and not self.barge.text:
             self.barge.text = heard.text  # a barge-in decided by its length: its words, once they are known
-        if overlapped and self._own_echo(heard.text):
+        if self._own_echo(heard.text) if overlapped else self._whole_echo(heard.text):
             # Founder re-test S3: its own words, heard back. Never a turn, never an answer to its own offer.
+            # B3-fix5 C1 (17 Dec): also when the echo began after its audio had ended (her "Sorry, I didn't follow
+            # that." came back a moment later and became his line): any line it said in the last few seconds
+            turn_log("voice", heard.text, True, "dropped (" + ("while we spoke" if overlapped else "just after") + ")",
+                     self.manager.session(self.session_id).thread_id)  # fmt: skip
             await self._emit({"type": "echo", "text": heard.text})
             if paused:
                 if self.barge is not None:
@@ -1335,6 +1356,9 @@ class VoiceSession:
         if not noted:
             self.manager.note_owner(self.session_id, text, via="typed" if stt_ms is None else "voice")
         rule = self.manager.begin_turn(self.session_id, text)  # B1: every spoken turn is the turn step's
+        state = self.manager.session(self.session_id)
+        if stt_ms is not None and not state.turn_source:
+            state.turn_source = "voice"  # B3-fix5 C5: heard (a spoken "stop" is not passed on as spoken)
         named = rule.name if rule is not None else ""  # B1d item 10: the presentation rules are named here too
         self._named = named
         if rule is not None and (rule.name not in VOICE_RULES or rule.then is not None):

@@ -42,7 +42,7 @@ async def _kept_with_title(finance: Any, folder: Path, title: str) -> str:
     thread.title = title
     thread.open_items = ["the costs"]
     thread.owners = {"the costs": "financial_analyst"}
-    store.save(thread)
+    store.save(thread, retitle=True)
     return thread.id
 
 
@@ -111,3 +111,165 @@ async def test_c2_continue_with_a_long_title_falls_back_to_the_most_recent_threa
         assert manager.thread_request(state, "Continue, please.") is None  # guard: no topic named
     finally:
         await session.close()
+
+
+# --- C1: her own line echoed through the mic --------------------------------------------------------------------
+ECHO = "Sorry, I didn't follow that."
+ECHO_DECISION = {"action": "new_decision", "decision": "sorry I didn't follow that", "reply": "", "confidence": 0.9}
+
+
+def _qwen_echo(manager: Any) -> None:
+    """The local model as on 17 Dec: her own line, heard as his, is a new decision in its raw words."""
+    from app.conversation.intent import IntentRouter
+    from app.conversation.manager import named_in
+    from app.llm.fake import FakeProvider
+
+    table = {ECHO: ECHO_DECISION, "Sorry, I didn't follow that": ECHO_DECISION}
+    qwen = FakeProvider(intent_json=json.dumps({"by_turn": table}))
+    manager.router = IntentRouter(lambda: qwen, 4.0, find=named_in)
+    manager.converse = True
+
+
+async def _to_the_boardroom(finance: Any, folder: Path) -> tuple[Any, Any, Any]:
+    from app.conversation.threads import ThreadStore
+    from tests.test_meeting_golden import DEEPER, golden, said_after
+    from tests.test_meeting_golden import say as typed
+
+    session, wire, manager, _ = golden(finance)
+    manager.threads = ThreadStore(folder)
+    await session.start()
+    await asyncio.sleep(0.05)
+    await typed(session, "Should we open an office in Dubai?")
+    await said_after(wire, 0, lambda t: t.endswith(DEEPER), 15)
+    await typed(session, "Yes")
+    await said_after(wire, 0, lambda t: t.endswith("Anyone else, or fewer?"), 15)
+    _qwen_echo(manager)
+    manager.dev_team(8.0)  # the team still works when the echo comes (on qwen3:8b it took minutes)
+    await typed(session, "That's fine")
+    await said_after(wire, 0, lambda t: "boardroom" in t.lower(), 15)
+    return session, wire, manager
+
+
+@pytest.mark.asyncio
+async def test_c1_her_line_heard_back_after_she_stopped_is_dropped(finance: Any) -> None:
+    """(b) 17 Dec: her "Sorry, I didn't follow that." came back through the mic a moment after she finished (so the
+    old guard, which only looked at speech that began while she spoke, let it through) and was taken as his line.
+    Now a line that is hers, said in the last few seconds, is dropped: no turn, no bubble of his."""
+    from tests.test_voice import make, stream, wav_bytes
+    from tests.test_voice_round2 import wait_for
+
+    session, wire, _stt, _tts, _manager = make(finance, [ECHO, "What is our runway?"], mode="duplex")
+    await session.start()
+    try:
+        await asyncio.sleep(0.1)
+        session._own_words.append((session.clock() - 4, "Sorry, I didn't follow that. Could you say it another way?"))
+        session.speaking_until = session.clock() - 3  # her audio ended 3 s ago: nothing overlaps
+        session._audio_end = session.clock() - 3
+        await stream(session, wav_bytes("dubai"))
+        await wait_for(lambda: bool(wire.of("echo")), 10)
+        assert not wire.of("turn"), wire.of("turn")
+        await stream(session, wav_bytes("runway"))  # guard: his own words after it are his turn
+        await wait_for(lambda: bool(wire.of("turn")), 10)
+        assert wire.of("turn")[0]["text"] == "What is our runway?"
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_c1_an_apology_never_starts_a_decision(finance: Any, tmp_path: Path) -> None:
+    """(c) Not an echo (nothing of hers to match): "Sorry, I didn't follow that." from him still never starts a new
+    decision; the meeting's thread keeps its title."""
+    from app.conversation.threads import ThreadStore
+    from tests.test_fix_round11 import settled
+
+    session, wire, manager = await _to_the_boardroom(finance, tmp_path)
+    try:
+        await session.control({"type": "text", "text": ECHO})
+        await asyncio.sleep(1.0)
+        await settled(wire, session)
+        titles = [t.title for t in ThreadStore(tmp_path).all()]
+        assert all("sorry" not in t.lower() for t in titles), titles
+        runs = [r.message for r in manager.orchestrator.runs.values()]
+        assert not any("sorry" in m.lower() for m in runs), runs
+        replies = [(m.get("outcome") or {}).get("reply", "") for m in wire.of("turn") if m.get("text") == ECHO]
+        assert replies and not any("new question" in r for r in replies), replies
+    finally:
+        await session.close()
+
+
+def test_c1_c_a_short_or_apology_line_starts_no_decision() -> None:
+    from app.conversation.agree import decision_in, starts_no_decision
+
+    assert starts_no_decision("Sorry, I didn't follow that.")
+    assert starts_no_decision("sorry I didn't follow that")
+    assert starts_no_decision("I didn't follow that")
+    assert starts_no_decision("Sorry?")
+    assert decision_in("Sorry, I didn't follow that.") == ""
+    assert not starts_no_decision("Should we open an office in Dubai?")  # guard
+    assert not starts_no_decision("Sorry, should we hire a CFO before June?")  # guard: a real question after sorry
+
+
+def test_c1_a_a_thread_title_is_set_once(tmp_path: Path) -> None:
+    """(a) The title is the decision as first framed; a later save with another title keeps the first."""
+    from app.conversation.threads import ThreadStore
+
+    store = ThreadStore(tmp_path)
+    thread = store.create("Should we open an office in Dubai?")
+    thread.title = BROKEN
+    store.save(thread)
+    assert ThreadStore(tmp_path).get(thread.id).title == "Dubai office"  # type: ignore[union-attr]
+    assert store.get(thread.id).title == "Dubai office"  # type: ignore[union-attr]
+
+
+def test_c1_d_startup_repairs_a_title_made_from_an_echo(tmp_path: Path) -> None:
+    """(d) On the founder's PC: "Dubai office" kept, then a thread made from her echo, "Go ahead with sorry I didn't".
+    At startup it gets the decision it interrupted back; a clean title is left as it is."""
+    from app.conversation.threads import ThreadStore, TopicThread
+
+    store = ThreadStore(tmp_path)
+    dubai = store.create("Should we open an office in Dubai?")
+    dubai.updated = "2026-12-17T09:00:00+00:00"
+    store.save(dubai, touch=False)
+    echo = TopicThread(title=BROKEN, question="Should we go ahead with sorry I didn't follow that?",
+                       created="2026-12-17T09:01:00+00:00")  # fmt: skip
+    (tmp_path / f"{echo.id}.json").write_text(echo.model_dump_json(), encoding="utf-8")  # as saved on 17 Dec
+    fresh = ThreadStore(tmp_path)
+    repaired = fresh.repair_titles()
+    assert [r[0] for r in repaired] == [echo.id], repaired
+    again = ThreadStore(tmp_path)
+    assert again.get(echo.id).title.startswith("Dubai office"), again.get(echo.id)  # type: ignore[union-attr]
+    assert again.get(dubai.id).title == "Dubai office"  # type: ignore[union-attr]
+    assert ThreadStore(tmp_path).repair_titles() == []  # once: nothing left to repair
+
+
+# --- C5: one log line per owner turn, and one when a thread is made or retitled ------------------------------------
+@pytest.mark.asyncio
+async def test_c5_each_owner_turn_and_each_thread_change_is_logged(finance: Any, tmp_path: Path) -> None:
+    from loguru import logger
+
+    from tests.test_b3_threads import _restarted
+    from tests.test_fix_round11 import settled
+
+    lines: list[str] = []
+    sink = logger.add(lambda m: lines.append(str(m)), level="INFO", format="{message}")
+    try:
+        thread_id = await _kept_with_title(finance, tmp_path, "Dubai office (kept)")
+        session, wire, manager = await _restarted(finance, tmp_path)
+        try:
+            await session.control({"type": "open_thread", "id": thread_id})
+            await asyncio.sleep(0.5)
+            await settled(wire, session)
+            await session.control({"type": "text", "text": "Yes, let's start there."})
+            await asyncio.sleep(0.5)
+            await settled(wire, session)
+        finally:
+            await session.close()
+    finally:
+        logger.remove(sink)
+    turns = [x for x in lines if x.startswith("Owner turn | ")]
+    button = next(x for x in turns if "source=button" in x)
+    assert "echo dropped=no" in button and "routed=rule thread" in button and f"thread={thread_id}" in button, button
+    typed = next(x for x in turns if "Yes, let's start there." in x)
+    assert "source=typed" in typed and "routed=rule " in typed and thread_id in typed, typed
+    assert any(x.startswith("Thread thr_") and " created: " in x for x in lines), lines
+    assert any(x.startswith(f"Thread {thread_id} title changed: ") for x in lines), lines  # the test's own retitle

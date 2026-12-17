@@ -165,10 +165,50 @@ def broken_decision(decision: str) -> bool:
     return not words or words[0] in _REFERS_BACK
 
 
+# B3-fix5 C1 (17 Dec): her own "Sorry, I didn't follow that.", heard back through the mic as his line, became the
+# decision "sorry I didn't follow that" and the thread "Go ahead with sorry I didn't". An apology, a "didn't follow" or
+# a line of two words or fewer never starts a decision; "Sorry, should we hire a CFO?" still does (what follows it).
+_APOLOGY = re.compile(
+    r"^(?:(?:oh|ah|um+|uh+|er+|hm+|well|so|no|ok(?:ay)?)[,\s]+)*(?:i'?m\s+)?(?:sorry|pardon(?:\s+me)?|excuse\s+me|"
+    r"my\s+apologies|apologies|come\s+again|what)\b[\s,.!?-]*",
+    re.I,
+)
+_NOT_FOLLOWED = re.compile(
+    r"\b(?:i\s+)?(?:didn'?t|did\s+not|don'?t|do\s+not|couldn'?t|could\s+not)\s+(?:quite\s+)?(?:follow|catch|get|"
+    r"understand|hear)\b|\bnot\s+(?:quite\s+)?(?:sure\s+i\s+)?(?:follow|with\s+you)\b|\blost\s+(?:you|me)\b|"
+    r"\b(?:say|put)\s+(?:it|that)\s+(?:again|another\s+way|differently)\b",
+    re.I,
+)
+_A_DECISION_AFTER = re.compile(
+    r"^(?:should|shall|can|could|would|do|is|are|what\s+if|i'?m\s+thinking|i\s+want|we\s+want|let'?s)\b", re.I
+)
+
+
+def starts_no_decision(text: str) -> bool:
+    """Can this line never start a new decision ("Sorry, I didn't follow that.", "sorry I didn't follow that",
+    "Sorry?", "Okay then")? An apology or a "didn't follow" with no decision question after it, or two words or
+    fewer."""
+    words = re.findall(r"[a-z']+", (text or "").lower())
+    return len(words) <= 2 or apology(text)
+
+
+def apology(text: str) -> bool:
+    """An apology or a "didn't follow" with no decision question after it ("Sorry, I didn't follow that.")."""
+    said = " ".join((text or "").replace("\u2019", "'").split())
+    if _NOT_FOLLOWED.search(said):
+        return True
+    rest = _APOLOGY.sub("", said, count=1).strip()
+    if rest == said.strip():
+        return False
+    return not rest or not _A_DECISION_AFTER.match(rest)
+
+
 def decision_in(text: str, earlier: str = "") -> str:
     """F141: the decision a turn states, as a clean action ("start an office in Dubai"), or "" when it states none.
     "I have a few customers in Dubai who require support. So I want to start an office over there." -> "start an
     office in Dubai". `earlier`: what was said before, for "over there" when the place was named in an earlier turn."""
+    if starts_no_decision(text):
+        return ""  # B3-fix5 C1: "Sorry, I didn't follow that." is never a decision
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()]
     for sentence in reversed(sentences):
         s = _LEAD.sub("", sentence).strip().rstrip(".!")

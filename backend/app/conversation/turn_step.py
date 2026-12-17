@@ -819,6 +819,8 @@ class TurnStep:
         begins its turns here before its own presentation rules (the close choice, the agenda's question), so every
         spoken turn is the step's too."""
         forced = self.forced.pop(session.id, None)
+        session.turn_source = "button" if forced is not None else ""  # B3-fix5 C5: for the turn's log line
+        session.understood_as = ""
         rule = forced or self.rule(session, text)
         rule = rule if forced is not None else self.voice_rule(session, text, rule) or rule
         sit = session.situation
@@ -898,6 +900,8 @@ class TurnStep:
         sit = self.end(session)
         if outcome.reply:
             sit.say(outcome.talking_to if outcome.talking_to not in (None, "advisor") else "advisor", outcome.reply)
+        turn_log(session.turn_source or ("voice" if spoken else "typed"), text, False, route(rule, session),
+                 session.thread_id)  # fmt: skip
         return outcome.model_copy(update={"seats": list(sit.seats), "situation": self.brief(sit)})
 
     async def _watched(self, session: Session, rule: Rule | None, text: str, spoken: bool) -> TurnOutcome:
@@ -1007,3 +1011,18 @@ class TurnStep:
 
     def waiting(self, session: Session) -> Waiting | None:
         return session.situation.waiting
+
+
+def route(rule: Rule | None, session: Any) -> str:
+    """B3-fix5 C5: where an owner turn went: the rule that took it ("rule thread (continue:thr_…)"), else the model's
+    action."""
+    if rule is not None:
+        return f"rule {rule.name}" + (f" ({rule.agent})" if rule.agent else "")
+    return f"model {getattr(session, 'understood_as', '') or '(no action)'}"
+
+
+def turn_log(source: str, text: str, echo: bool, routed: str, thread_id: str | None) -> None:
+    """B3-fix5 C5: one INFO line per owner turn in the local log (run.bat's window and logs/): how it came (voice,
+    typed, button), the words heard, whether it was dropped as an echo of our own line, where it went, its thread."""
+    logger.info("Owner turn | source={} | heard={!r} | echo dropped={} | routed={} | thread={}", source, text,
+                "yes" if echo else "no", routed, thread_id or "-")  # fmt: skip

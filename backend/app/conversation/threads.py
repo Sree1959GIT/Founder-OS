@@ -300,6 +300,15 @@ def short_title(question: str) -> str:
     return out[:1].upper() + out[1:] if out else "A discussion"
 
 
+def broken_title(title: str) -> bool:
+    """B3-fix5 C1: a title made from a line that is no decision: "Go ahead with sorry I didn't" (her echo), "Go ahead
+    with it running before" (B3-fix4 A1), "Sorry I didn't follow"."""
+    from app.conversation.agree import apology, broken_decision
+
+    rest = re.sub(r"(?i)^(?:should\s+we\s+|whether\s+to\s+)?go\s+ahead\s+with\s+", "", (title or "").strip())
+    return bool(rest) and (apology(rest) or (rest != title.strip() and broken_decision(rest)))
+
+
 _ASKING = frozenset(
     [
         "should",
@@ -355,15 +364,27 @@ class ThreadStore:
         self.directory = directory
         self._lock = threading.Lock()
         self._cache: dict[str, TopicThread] = {}
+        self._titles: dict[str, str] = {}  # B3-fix5 C1: each thread's title as first framed (set once)
 
     def _path(self, thread_id: str) -> Path | None:
         if self.directory is None or not re.fullmatch(r"thr_[0-9a-f]{6,32}", thread_id):
             return None
         return self.directory / f"{thread_id}.json"
 
-    def save(self, thread: TopicThread, *, touch: bool = True) -> TopicThread:
+    def save(self, thread: TopicThread, *, touch: bool = True, retitle: bool = False) -> TopicThread:
         """`touch`: the thread changed (decided, kept open, something added), so its date moves; B3-fix4 B3: opening it
-        (Continue) saves with touch=False and Home keeps its date."""
+        (Continue) saves with touch=False and Home keeps its date. B3-fix5 C1: the title is set once, when the decision
+        is first framed; a later save never changes it (`retitle`: the startup repair and the dev control only)."""
+        known = self._titles.get(thread.id)
+        if known is not None and thread.title != known and not retitle:
+            logger.warning("Thread {}: title {!r} kept; a later line never renames it (was given {!r})", thread.id,
+                           known, thread.title)  # fmt: skip
+            thread.title = known
+        elif known is None:
+            logger.info("Thread {} created: {!r} (question {!r})", thread.id, thread.title, thread.question)
+        elif thread.title != known:
+            logger.info("Thread {} title changed: {!r} -> {!r}", thread.id, known, thread.title)
+        self._titles[thread.id] = thread.title
         if touch:
             thread.updated = datetime.now(UTC).isoformat(timespec="seconds")
         self._cache[thread.id] = thread
@@ -394,6 +415,7 @@ class ThreadStore:
             logger.warning("Thread {} not read: {}", thread_id, exc)
             return None
         self._cache[thread.id] = thread
+        self._titles.setdefault(thread.id, thread.title)
         return thread
 
     def all(self) -> list[TopicThread]:
@@ -402,6 +424,33 @@ class ThreadStore:
             for path in self.directory.glob("thr_*.json"):
                 self.get(path.stem)
         return sorted(self._cache.values(), key=lambda t: t.updated, reverse=True)
+
+    def repair_titles(self) -> list[tuple[str, str, str]]:
+        """B3-fix5 C1 (d): once at startup, a thread whose title came from a line that is no decision ("Go ahead with
+        sorry I didn't", "Go ahead with it running before") gets its original decision's title back: from its own
+        first-framed question, its last meeting's question, or else the decision it interrupted (the thread changed
+        last before it was made). Returns (id, old title, new title) for each one repaired."""
+        repaired: list[tuple[str, str, str]] = []
+        threads = self.all()
+        for thread in threads:
+            if not broken_title(thread.title):
+                continue
+            earlier = [t for t in threads if t.id != thread.id and t.updated <= thread.created
+                       and not broken_title(t.title)]  # fmt: skip
+            sources = [thread.question, thread.intent.what, str((thread.result or {}).get("message") or "")]
+            if earlier:
+                sources.append(max(earlier, key=lambda t: t.updated).question)
+            clean = next((q for q in sources if q.strip() and not broken_title(short_title(q))), "")
+            if not clean:
+                continue
+            old = thread.title
+            thread.title = self.distinct_title(clean)
+            if not thread.question.strip() or broken_title(short_title(thread.question)):
+                thread.question = clean
+            self.save(thread, touch=False, retitle=True)
+            logger.info("Thread {} repaired at startup: {!r} -> {!r}", thread.id, old, thread.title)
+            repaired.append((thread.id, old, thread.title))
+        return repaired
 
     def by_run(self, run_id: str | None) -> TopicThread | None:
         if not run_id:

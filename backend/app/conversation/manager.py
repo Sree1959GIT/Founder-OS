@@ -280,6 +280,9 @@ FINISH_FIRST = re.compile(r"\b(finish|first|stay|carry on|keep going|continue)\b
 HOST_AGENT = "advisor"
 
 
+NOT_FOLLOWED = "No problem. Which part shall I go over again?"  # B3-fix5 C1: an apology is never a decision
+
+
 def new_question(topic: str) -> str:
     """§11.21: a clearly different decision during a meeting."""
     return f"That's a new question. Shall we finish {topic} first, or park it and start this one?"
@@ -1171,6 +1174,8 @@ class Session:
         self.shown_seats: list[str] | None = None  # B1: the seats the voice has shown (None: no voice, the record's)
         # MEETING_SPEC §5: ONE state machine owns who holds the floor; its proposal waiting for a yes is the record's
         self.floor = Floor(record=self.situation)
+        self.turn_source = ""  # B3-fix5 C5: "button" for a turn the Home card made (else voice / typed)
+        self.understood_as = ""  # B3-fix5 C5: the model's action for this turn, when no rule took it
         self.voiced = False  # a voice session says this session's lines (and notes them in the record as said)
 
     def __getattr__(self, name: str) -> Any:
@@ -2814,6 +2819,7 @@ class ConversationManager:
                 session.limited_said = True
                 session.limited_now = True
             return None
+        session.understood_as = understood.action  # B3-fix5 C5: the turn's log line says where it went
         self._emit(session, "turn.understood", action=understood.action, agent=understood.agent, text=text,
                    confidence=understood.confidence)  # fmt: skip
         reason = check(understood, state, self.agent_named)
@@ -2881,6 +2887,13 @@ class ConversationManager:
         name = meet.the(meet.name_of(agent)) if agent and agent != "advisor" else ""
         if u.action in _RUN_ACTIONS and self._yes_to_nothing(session, text):
             return self._yes_nothing_asked(session)
+        if (u.action == "new_decision" and meet.starts_no_decision(text)) or (
+            u.action in ("confirm_intent", "propose_team") and meet.apology(text)
+        ):
+            # B3-fix5 C1 (17 Dec): "Sorry, I didn't follow that." (her own line heard back, or his) became a new
+            # decision and a thread "Go ahead with sorry I didn't". An apology or a short line never starts one.
+            logger.info("Understood {} from {!r}: an apology or a short line starts no decision", u.action, text)
+            return self._reply(session, rules, NOT_FOLLOWED, session.run_id)
         if u.action in ("confirm_intent", "new_decision") and u.decision.strip() and meet.broken_decision(u.decision):
             # B3-fix4 A1: the model's "decision" is his words referring back ("it running before March"): it refines
             # the decision on the table, or is no decision; never pasted into her sum-up or a thread title
@@ -5495,7 +5508,7 @@ class ConversationManager:
         for thread in self.threads.all():
             if thread.status == "kept":
                 thread.title = title.strip()[:80]
-                self.threads.save(thread, touch=False)
+                self.threads.save(thread, touch=False, retitle=True)
         return True
 
     def dev_team(self, delay_s: float) -> bool:
