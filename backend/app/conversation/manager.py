@@ -5085,6 +5085,17 @@ class ConversationManager:
         self.orchestrator.runs[run.run_id] = run
         return run
 
+    @staticmethod
+    def _open_item_said(thread: TopicThread, raw: str) -> str:
+        """An open item as the opening says it: "the costs are assumptions to confirm"; after the first, with its
+        owner ("the market data for Leo")."""
+        item = raw[:1].lower() + raw[1:] if raw[1:2].islower() else raw  # "Still open: the office costs …"
+        item = item.rstrip(". ")
+        owner = thread.owners.get(raw, "")
+        if raw != thread.open_items[0] and owner and " for " not in item:
+            item = f"{item} for {first_name(owner) or meet.name_of(owner)}"
+        return item
+
     def continue_thread(self, session: Session, thread: TopicThread) -> TurnOutcome:
         """A2 (MEETING_SPEC §11.47, 11.48): the thread's team is re-seated with no introductions, she says in one
         sentence where it stands, and it starts from the open items. Works after a restart (the run is rebuilt from
@@ -5095,12 +5106,15 @@ class ConversationManager:
         session.thread_id = thread.id
         day = spoken_day(thread.updated)
         stands = thread.stands or "the team gave its findings"
-        first = thread.open_items[0] if thread.open_items else ""
-        first = first[:1].lower() + first[1:] if first[1:2].islower() else first  # "Still open: the office costs …"
-        first = first.rstrip(". ")
-        line = f"Back to {thread.title}: on {day} {stands}." + (
-            f" Still open: {first}. Shall we start there?" if first else " Where would you like to start?"
-        )
+        items = [self._open_item_said(thread, raw) for raw in thread.open_items[:2]]
+        items = items[:1] + [i for i in items[1:] if len(i.split()) <= 6]  # a second only when short
+        # B3-fix4 A3: the opening names what the close left open (up to two; the second with its owner), and the yes
+        # goes to the first item's owner
+        first = items[0] if items else ""
+        start = " Where would you like to start?"
+        if first:
+            start = f" Still open: {', and '.join(items)}. Shall we start there?"
+        line = f"Back to {thread.title}: on {day} {stands}.{start}"
         if run is None:
             return self._reply(session, rules, line, session.run_id)
         session.floor.wake()

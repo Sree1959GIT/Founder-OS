@@ -194,6 +194,33 @@ async def test_a3_with_nothing_open_a_vague_yes_gets_the_points_to_choose_from(f
         await session.close()
 
 
+@pytest.mark.asyncio
+async def test_a3_the_opening_names_what_the_close_left_open(finance: Any, tmp_path: Path) -> None:
+    """The close recorded "the costs" (George) and "the market data" (Leo); the next day's opening named only the
+    first. Now it names both, the second with its owner, and the yes still goes to the first item's owner."""
+    from app.conversation.threads import ThreadStore
+    from tests.test_b3_threads import _kept_dubai, _restarted, _turn
+    from tests.test_meeting_golden import says
+
+    await _kept_dubai(finance, tmp_path)
+    store = ThreadStore(tmp_path)
+    [thread] = store.all()
+    thread.open_items = ["the costs", "the market data"]
+    thread.owners = {"the costs": "financial_analyst", "the market data": "market_scout"}
+    store.save(thread)
+    session, wire, _manager = await _restarted(finance, tmp_path)
+    try:
+        back = await _turn(session, wire, "Continue a discussion")
+        line = "Still open: the costs, and the market data for Leo. Shall we start there?"
+        assert any(t.endswith(line) for t in back), back
+        mark = len(says(wire))
+        await _turn(session, wire, "Yes, let's start there.")
+        said = says(wire)[mark:]
+        assert said and said[0][0] == "financial_analyst", said
+    finally:
+        await session.close()
+
+
 # --- B3: opening a thread keeps its date; B4: a second thread on the same topic has its own title ------------------
 @pytest.mark.asyncio
 async def test_b3_continue_keeps_the_threads_date(finance: Any, tmp_path: Path) -> None:
