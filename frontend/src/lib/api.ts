@@ -390,6 +390,8 @@ export interface SettingsView {
     over_cap?: boolean;
   };
   privacy_note: string;
+  /** B3-fix2 item 23: settings saved here that differ from .env, with the .env value each overrides. */
+  overrides?: Record<string, unknown>;
   /** F6: the verified AI model card choice in use for the deep-work agents, or null (Qwen / .env). */
   ai_model?: AIModelInUse | null;
   /** F4: a key that can be used exists (a verified AI model key, or a .env key). Cloud can only be ticked on then. */
@@ -513,6 +515,11 @@ export const fetchMetric = (name: string, signal?: AbortSignal) =>
 export const postTurn = (text: string, sessionId: string | null) =>
   send<TurnOutcome>("/api/conversation/turn", "POST", {
     text,
+    session_id: sessionId,
+  });
+/** B3-fix5 C2: Home's thread card opens the thread by its id (voice off; with voice on, `open_thread` on the socket). */
+export const postOpenThread = (threadId: string, sessionId: string | null) =>
+  send<TurnOutcome>(`/api/threads/${encodeURIComponent(threadId)}/open`, "POST", {
     session_id: sessionId,
   });
 /** MEETING_SPEC §11.19: the owner left the boardroom; during "memo or keep open?" the meeting is kept open quietly. */
@@ -982,6 +989,23 @@ export interface AgentVoice {
 export const fetchProfile = () => request<ProfileView>("/api/profile");
 export const putProfile = (update: { first_name?: string; say_as?: string }) =>
   send<ProfileView>("/api/profile", "PUT", update);
+/** B3 (MEETING_SPEC §11.47): a discussion thread, one topic over days (data/<ws>/threads/<id>.json). */
+export interface ThreadView {
+  id: string;
+  title: string;
+  question: string;
+  status: "open" | "kept" | "proposed" | "decided" | "dropped"; // B3-fix2 item 6: a memo proposes, he decides
+  line: string; // "Kept open on 14 Dec: the team leaned towards Travel-led pilot."
+  decision: string;
+  memos: string[];
+  team: string[];
+  open_items: string[];
+  updated: string;
+  meetings: number;
+}
+export const fetchThreads = () =>
+  request<{ threads: ThreadView[]; offer: string }>("/api/threads");
+
 export const fetchOpening = (
   hour: number,
   place: "home" | "boardroom" = "home",

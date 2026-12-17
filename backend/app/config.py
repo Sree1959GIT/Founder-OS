@@ -55,7 +55,10 @@ class Settings(BaseSettings):
     # Qwen3 "thinking": off for fast replies and clean JSON / tool calls.
     ollama_think: bool = False
     # How long Ollama keeps the chat model in VRAM after a call ("" = Ollama's default, 5 minutes).
-    ollama_keep_alive: str = "30m"
+    # B3-fix2 item 4: "-1" keeps the model loaded until the app closes (the app also touches it every
+    # `ollama_keep_warm_s` and releases it on exit, so an older .env value of "30m" no longer lets it go cold)
+    ollama_keep_alive: str = "-1"
+    ollama_keep_warm_s: float = 240.0
     ollama_num_ctx: int | None = Field(default=8192, ge=2048, le=131072)
     # Load the chat model into VRAM in the background at startup (a cold load can take minutes on a slow disk).
     ollama_warmup: bool = True
@@ -65,6 +68,9 @@ class Settings(BaseSettings):
     llm_fake_text: str = ""
     # The meeting simulator only (F141): the JSON the fake model gives the understanding step (default: none).
     llm_fake_intent: str = ""
+    # B3-fix2 item 1, the meeting simulator only (fake models): a fake cloud model ("groq") that refuses calls over
+    # this many tokens a minute, as Groq's free tier does (0: no fake cloud)
+    llm_fake_cloud_tpm: int = 0
     llm_timeout_s: float = Field(default=180.0, gt=0, le=1800)
 
     # Agents (M3a)
@@ -214,7 +220,9 @@ class Settings(BaseSettings):
     voice_barge_in_ms: int = Field(default=1000, ge=100, le=5000)
     voice_partial_interval_ms: int = Field(default=0, ge=0, le=5000)
     # While FounderOS speaks, sound below this share of the founder's own speech level is its own echo (0: off).
-    voice_echo_gate: float = Field(default=0.3, ge=0, le=1)
+    # B3-fix item 3: a new name, so an old .env's VOICE_ECHO_GATE=0.3 (too high: the founder was not heard over its
+    # speech until he raised his hand) no longer applies
+    voice_echo_gate_level: float = Field(default=0.15, ge=0, le=1)
     # Founder re-test R6: tell Whisper the words it is likely to hear (agent and metric names, "Dubai", "hires").
     voice_stt_vocabulary: bool = True
     # A spoken turn Whisper is less sure of than this (0 to 1) is read back before it is acted on. 0: never ask.
@@ -270,6 +278,9 @@ class Settings(BaseSettings):
     # Dev only (founder RL2, 2026-11-16): a pause in seconds before each stage of a team, so a live test can say
     # something while a chosen stage runs. 0 (the default) in normal use. Env: FOUNDEROS_STAGE_DELAY_S.
     founderos_stage_delay_s: float = Field(default=0.0, ge=0, le=120)
+    # Dev only (B3-fix5 C4, the simulator): planning a decision waits this long first, as qwen3:8b's planner does.
+    # 0 (the default) in normal use; honoured only with fake models. Env: FOUNDEROS_PLAN_DELAY_S.
+    founderos_plan_delay_s: float = Field(default=0.0, ge=0, le=120)
 
     @field_validator("deep_provider", mode="before")
     @classmethod

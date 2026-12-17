@@ -62,13 +62,14 @@ test("F25 F27 F24 F21: the adaptive table, voice on the faces, the topic, one st
   await page.getByTestId("focus-team").click();
   await expect(page.getByTestId("options-panel")).toBeVisible();
 
-  // F22: opening the app opens on Welcome, with one line to continue (F5 on the Boardroom stays there, F31).
+  // F22: opening the app opens on Welcome (F5 on the Boardroom stays there, F31). B3-fix2 item 7: no old
+  // "You have an open decision" banner; Home offers the threads only ("Continue a discussion").
   await page.goto("/");
   await expect(page.getByTestId("welcome")).toBeVisible();
-  await expect(page.getByTestId("open-decision")).toContainText("You have an open decision: Dubai office.");
+  await expect(page.getByTestId("open-decision")).toHaveCount(0);
   await page.waitForTimeout(700); // the headline's rise has finished
-  await shot(page, "gate-welcome-open-decision-desktop");
-  await page.getByRole("link", { name: /^Continue$/ }).click();
+  await shot(page, "gate-welcome-desktop");
+  await page.goto("/#/boardroom");
   await expect(page.getByTestId("boardroom")).toBeVisible();
   await expect(page.getByTestId("earlier-turns").first()).toBeVisible();
   await context.close();

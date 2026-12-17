@@ -108,6 +108,35 @@ async def said_after(wire: Any, start: int, check: Any, timeout: float = 20) -> 
     await wait_for(lambda: any(check(t) for t in texts(wire)[start:]), timeout)
 
 
+async def floor_to(wire: Any, start: int, agent: str, timeout: float = 20) -> None:
+    """The floor went to `agent`: its own first line (B3 0.3: in the boardroom a seated agent just answers, with no
+    "Sure, I'll hand over to <role>."), or the hand-over line where it is still said (from Home)."""
+    handed = boardroom.hand_over_to(agent)
+    seen = [i for i, m in enumerate(wire.messages) if isinstance(m, dict) and m.get("type") == "say"]
+    begin = seen[start] if start < len(seen) else len(wire.messages)
+
+    def given() -> bool:
+        messages = [m for m in wire.messages[begin:] if isinstance(m, dict)]
+        if any(m.get("type") == "say" and str(m.get("text", "")).startswith(handed) for m in messages):
+            return True
+        turned = next(
+            (
+                i
+                for i, m in enumerate(messages)
+                if m.get("type") == "turn" and (m.get("outcome") or {}).get("talking_to") == agent
+            ),
+            None,
+        )
+        if turned is None and any(m.get("type") == "turn" for m in messages):
+            return False  # an owner turn gave the floor to someone else
+        # a face tapped (a control, no owner turn): the agent's own first line after the tap
+        return any(
+            m.get("type") == "say" and m.get("speaker") == agent and not m.get("intro") for m in messages[turned or 0 :]
+        )
+
+    await wait_for(given, timeout)
+
+
 async def answered_by(wire: Any, start: int, speaker: str, count: int = 1, timeout: float = 20) -> None:
     """Waits until `speaker` has said `count` lines after `start` (Market Scout's own no-data rule may answer
     before the model, so the words are hers, not the fake's)."""
@@ -281,7 +310,9 @@ async def test_g6_switch_from_market_scout_to_the_financial_analyst(finance: Any
         await say(session, "Can I speak to Market Scout?")
         await said_after(wire, 0, lambda t: t == meet.talk_opening("market_scout"), 15)
         await say(session, "Can I speak to the Financial Analyst?")
-        await said_after(wire, 0, lambda t: t == meet.talk_opening("financial_analyst"), 15)
+        # B3 0.3: in the boardroom an agent who is not seated joins through the B2 hand-in
+        await said_after(wire, 0, lambda t: t == "George, the Financial Analyst, has joined.", 15)
+        assert boardroom.hand_over_to("financial_analyst") not in texts(wire)
         assert manager.session(session.session_id).floor.talking_to == "financial_analyst"
         mark = len(texts(wire))
         await say(session, "How does our cash look this quarter?")

@@ -17,6 +17,7 @@ import {
   continueOnLocal,
   fetchRun,
   keepWaiting,
+  postOpenThread,
   postTurn,
   setQuiet,
   streamRun,
@@ -77,7 +78,15 @@ export interface RunView {
 export type Turn =
   | { id: string; role: "you"; text: string }
   | { id: string; role: "advisor"; runId: string }
-  | { id: string; role: "lane"; text: string; kind: "narration" | "recap" | "reply"; lineKey?: string }
+  | {
+      id: string;
+      role: "lane";
+      text: string;
+      kind: "narration" | "recap" | "reply";
+      lineKey?: string;
+      /** B3-fix item 2: who said it aloud ("Priya"), for a line the voice said; the Advisor's own lines have none. */
+      who?: string;
+    }
   | {
       id: string;
       role: "amendment";
@@ -171,6 +180,7 @@ type Action =
   | { type: "sending"; sending: boolean }
   | { type: "error"; error: string | null }
   | { type: "turn"; turn: Turn }
+  | { type: "said"; text: string; who?: string }
   | { type: "run"; runId: string; message: string }
   | { type: "event"; event: AgentEvent }
   | { type: "delta"; runId: string; text: string }
@@ -499,6 +509,17 @@ function openChangeLast(turns: Turn[], runId: string): Turn[] {
 /** On Home (#/ or no hash): the only place a team is agreed before the boardroom opens (M7g-2a). */
 export const onHome = () => ["", "#", "#/"].includes(window.location.hash);
 
+/** B3-fix item 2: the index of a lane line with these words since the owner's last turn, or -1. */
+export function saidSinceOwner(turns: Turn[], text: string): number {
+  const clean = text.trim();
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (!t || t.role === "you") return -1;
+    if (t.role === "lane" && t.text.trim() === clean) return i;
+  }
+  return -1;
+}
+
 export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
   switch (action.type) {
     case "talking":
@@ -522,8 +543,28 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       return { ...state, sending: action.sending };
     case "error":
       return { ...state, error: action.error };
-    case "turn":
-      return { ...state, turns: [...state.turns, action.turn] };
+    case "turn": {
+      const turn = action.turn;
+      // B3-fix item 2: a reply the voice has already put in the transcript as it was heard is not shown twice
+      if (turn.role === "lane" && turn.kind === "reply" && saidSinceOwner(state.turns, turn.text) >= 0) return state;
+      return { ...state, turns: [...state.turns, turn] };
+    }
+    case "said": {
+      // B3-fix item 2: every line said aloud is in the transcript, with who said it (an agent's answer in a meeting
+      // was only spoken: five founder turns in a row on screen)
+      const text = action.text.trim();
+      if (!text) return state;
+      const at = saidSinceOwner(state.turns, text);
+      if (at >= 0) {
+        const same = state.turns[at];
+        if (!same || same.role !== "lane" || !action.who || same.who) return state;
+        const turns = [...state.turns];
+        turns[at] = { ...same, who: action.who };
+        return { ...state, turns };
+      }
+      const id = `said-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      return { ...state, turns: [...state.turns, { id, role: "lane", text, kind: "reply", who: action.who }] };
+    }
     case "run": {
       const existing = state.runs[action.runId];
       let run = existing ?? emptyRun(action.runId, action.message, new Date().toISOString());
@@ -561,8 +602,12 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       const run = state.runs[action.runId] ?? emptyRun(action.runId, action.result.message, new Date().toISOString());
       const { result } = action;
       const status: RunView["status"] = result.status === "rejected" ? "rejected" : "done";
+      // B3-fix item 13: a meeting continued after a restart was followed under the words that continued it
+      // ("Continue a discussion."); its result names the decision it is about, the table's title and options
+      const message = !isDecisionQuestion(run.message) && isDecisionQuestion(result.message) ? result.message : run.message;
       const updated: RunView = {
         ...run,
+        message,
         answer: result.answer,
         result,
         status,
@@ -623,6 +668,8 @@ interface WorkspaceApi {
   state: WorkspaceState;
   dispatch: Dispatch<Action>;
   send: (text: string) => Promise<void>;
+  /** B3-fix5 C2: Home's thread card opens the thread by its id (voice off). */
+  openThread: (id: string, title: string) => Promise<void>;
   follow: (runId: string, message: string) => void;
   toggleQuiet: () => Promise<void>;
   amendment: (id: string, accept: boolean) => Promise<void>;
@@ -862,6 +909,27 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [post],
   );
 
+  const openThread = useCallback(
+    (id: string, title: string) => {
+      const shown = `Continue: ${title}`;
+      dispatch({ type: "turn", turn: { id: `you-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, role: "you", text: shown } });
+      const next = chain.current.then(async () => {
+        dispatch({ type: "sending", sending: true });
+        dispatch({ type: "error", error: null });
+        try {
+          await adopt(shown, await postOpenThread(id, stateRef.current.sessionId));
+        } catch (err) {
+          dispatch({ type: "error", error: err instanceof Error ? err.message : "Backend not reachable" });
+        } finally {
+          dispatch({ type: "sending", sending: false });
+        }
+      });
+      chain.current = next.catch(() => undefined);
+      return next;
+    },
+    [adopt],
+  );
+
   const toggleQuiet = useCallback(async () => {
     const { sessionId, quiet } = stateRef.current;
     dispatch({ type: "quiet", quiet: !quiet });
@@ -923,6 +991,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       state,
       dispatch,
       send,
+      openThread,
       follow,
       toggleQuiet,
       amendment,
@@ -933,7 +1002,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       decisionRun: openDecision(Object.values(state.runs), state.dropped ?? []),
       restoredTurnIds,
     }),
-    [state, send, follow, toggleQuiet, amendment, queued, slow, spoken, restoredTurnIds],
+    [state, send, openThread, follow, toggleQuiet, amendment, queued, slow, spoken, restoredTurnIds],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

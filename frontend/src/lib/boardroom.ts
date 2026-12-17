@@ -98,11 +98,12 @@ export const FULL_ROSTER = [
 
 /**
  * §11.15: who sits at the table. In a meeting, exactly the floor's roster (from the backend), whoever is speaking: a
- * one-to-one, a presentation or a hand-over never changes it. Outside a meeting (null), the full roster. Agent cards
- * from the runs only add each seat's status, never a seat.
+ * one-to-one, a presentation or a hand-over never changes it. Agent cards from the runs only add each seat's status,
+ * never a seat. B3-fix2 item 24 (15 Dec: after a restart #/boardroom showed the whole team seated): no record yet, or
+ * the room at rest, is the Advisor alone: the team comes in when she brings it, or when a discussion is continued.
  */
 export function rosterSeats(roster: string[] | null | undefined): string[] {
-  return Array.isArray(roster) ? roster.filter((t) => t && t !== "advisor") : FULL_ROSTER;
+  return Array.isArray(roster) ? roster.filter((t) => t && t !== "advisor") : [];
 }
 
 /** The newest card of each agent type across the runs on the table (the decision first, the newest run over it). */

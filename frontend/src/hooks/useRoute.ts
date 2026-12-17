@@ -17,6 +17,14 @@ export function parseHash(hash: string): Route {
   return { view, path };
 }
 
+/** B3-fix4 B5: the address is Home ("#/", no boardroom) right now, whatever a component's own copy of the hash says
+ * (each `useRoute` keeps its own; during a move Home can render once more with the old one). */
+export function onHomeNow(): boolean {
+  if (typeof window === "undefined") return false;
+  const route = parseHash(window.location.hash);
+  return route.view === "workspace" && route.path !== "boardroom";
+}
+
 /**
  * A page with unsaved changes can hold navigation inside the app: it returns false to stay, and navigates itself
  * later (`leaveTo`) once the founder has chosen Save or Discard. Only one page holds it at a time.

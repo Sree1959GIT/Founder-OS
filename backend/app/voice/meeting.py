@@ -97,11 +97,14 @@ def named(template: str, profile: Profile) -> Line:
     return Line(template.format(name=profile.first_name), template.format(name=profile.spoken))
 
 
-def opening(profile: Profile, hour: int, place: str = "home") -> Line:
+def opening(profile: Profile, hour: int, place: str = "home", waiting: str = "") -> Line:
     """The Advisor's greeting. On Home, where the member meets her (M7g-2a, F45); opening Workspace directly with
-    nothing open: "Welcome to the boardroom, Shreedhar. What shall we look at?" """
+    nothing open: "Welcome to the boardroom, Shreedhar. What shall we look at?". B3-fix5 C3: `waiting`, a discussion
+    kept open ("Still open on Dubai office: the costs. Shall we pick it up?"), takes the place of first-time words."""
     if place == "boardroom":
         return named("Welcome to the boardroom, {name}. What shall we look at?", profile)
+    if waiting:
+        return named(f"Good {part_of_day(hour)}, {{name}}. " + waiting.replace("{", "(").replace("}", ")"), profile)
     return named(
         f"Good {part_of_day(hour)}, {{name}}. Would you like to meet the team, or shall we get started on a decision?",
         profile,
@@ -154,3 +157,4 @@ class Meeting:
     profiles: ProfileStore = field(default_factory=ProfileStore)
     cast: Cast = field(default_factory=load_cast)
     greeted: set[str] = field(default_factory=set)
+    opened: bool = False  # B3-fix item 16: her opening greeting was said (once per app start, on Home only)

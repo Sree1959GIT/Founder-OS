@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import difflib
 import re
 import time
 from collections import deque
@@ -40,19 +41,20 @@ from loguru import logger
 from app.agents.runtime import single_metric
 from app.agents.specialists import REGULATORY_NOTE
 from app.agents.verifier import extract_figures
-from app.conversation import gate
+from app.conversation import gate, spoken_figures
 from app.conversation.agree import TO_BOARDROOM, talk_opening
 from app.conversation.agree import name_of as cast_name
+from app.conversation.agree import the as meet_the
 from app.conversation.classifier import by_rules as lane_rules
 from app.conversation.classifier import intent_of, is_filler, is_noise, plain
 from app.conversation.floor import finish_answer, finish_or_stop
+from app.conversation.manager import ONCE_A_MEETING, ConversationManager, change_reminder
 from app.conversation.manager import RESUME as GO_ON
-from app.conversation.manager import ConversationManager, change_reminder
-from app.conversation.turn_step import CARRY_ON, COME_BACK, VOICE_RULES
+from app.conversation.turn_step import CARRY_ON, COME_BACK, HOLD_FOLLOW_S, VOICE_RULES, turn_log
 from app.profile import Profile
 from app.voice import boardroom
 from app.voice.audio import FRAME_MS, IN_RATE, OUT_RATE, FrameBuffer, float_to_pcm16, pcm16_to_float, rms
-from app.voice.cast import HOST
+from app.voice.cast import HOST, first_name
 from app.voice.domain import corrected, meeting_terms
 from app.voice.meeting import (
     ASK_NAME,
@@ -94,10 +96,12 @@ MAX_UTTERANCE_S = 30
 CLOSE_WAIT_S = 5
 FLOOR_WAIT_S = 12  # a room that never goes quiet (a television) must not silence FounderOS for good
 ON_SCREEN = "I've put that on screen."  # before §11.8 only
+FIGURES_ON_CARD = "The exact figures are on my card."  # B3-fix2 item 15: no figure the engine did not compute
 SCRIPTED = ("open", "call", "note", "phase", "decide", "options", "follow_up", "give", "concur")
 SILENCE_ASK = "Anything else you'd like to discuss on this?"  # §11.8
 AGENT_STILL = "I'm still working that out. I'll give you my answer as soon as it's ready."  # B1d item 5
 MODEL_LOCAL = gate.app_line("Everything runs locally on our server.")  # §11.1
+CAP_LOCAL = gate.app_line("You've reached this month's cloud limit, so I'm on the local model.")  # B3-fix2 item 22
 GREETING_START = re.compile(r"^(?:good (?:morning|afternoon|evening|day)|welcome|hello|hi)\b", re.I)  # §11.14
 
 
@@ -148,6 +152,11 @@ APPROVAL_ASK = "This needs your approval. Say approve, or hold it."
 SHORT_ANSWER_WORDS = 4  # F128: fewer words than this is not an answer ("OK.")
 QUESTION_WAIT_S = 8.0  # §11.42: after "Do you agree with the findings…?" the room waits this long for the owner
 HELD_WAIT_S = 8.0  # F131: a held agenda resumes after the reply, or this long after an owner turn that produced none
+STRAIGHT_IN = re.compile(
+    r"\b(?:jump|go|get|dive|skip)\s+(?:right\s+|straight\s+)?(?:in(?:to)?|to)\s+(?:the\s+)?(?:analysis|numbers|work|it)\b"
+    r"|\bstraight\s+(?:in(?:to)?|to)\s+(?:the\s+)?(?:analysis|numbers|work|it)\b|\bskip\s+(?:the\s+)?intro",
+    re.I,
+)  # B3-fix2 item 11
 BRING_IN = "Let me bring in the team"  # the opening line of the introductions (M7g-1)
 # §11.42: the agenda's own lines (kinds of boardroom.Line): an owner turn is answered before the next one of these
 AGENDA_KINDS = frozenset(
@@ -176,7 +185,10 @@ MAX_ONSET_AGE_S = 2.0  # speech is noticed about 0.1 s after it starts: an older
 # it plays, or this soon after (the loudspeaker's tail, and the client playing a little behind this clock), and whose
 # words are words it has just said, is its own echo.
 ECHO_TAIL_S = 1.0
-OWN_WORDS_S = 20.0  # how long a line it said stays "just said"
+ADVISOR_WAIT_S = 30.0  # B3-fix item 7: her line waits at most this long for the answer of the agent with the floor
+OWN_WORDS_S = 12.0  # how long a line it said stays "just said", from the end of its audio (B3-fix item 1: ~10 s)
+ECHO_SHARE = 0.8  # B3-fix item 1: this share of the words heard, in runs of 2+ words of one line it said, is its echo
+ECHO_MIN_WORDS = 4  # shorter turns are an echo only word for word
 GATE_TAIL_S = 0.3  # the echo gate stays on this long after the last audio
 # One word that is an answer in its own right is never taken for an echo ("yes" over the end of "Say yes to stop.").
 # F164 (fix round 9): what Whisper writes for silence or a breath. Only this, from short or quiet audio, is no turn.
@@ -198,8 +210,12 @@ def stock_phrase(
     one-to-one "Thank you." ends it, so a short one at the owner's level is a turn; only quiet audio is dropped."""
     if not STOCK_PHRASE.match(text or ""):
         return False
+    if one_to_one:
+        # B3 0.7 (14 Dec evening): a soft closing "Thank you." is under half the owner's learnt level; in a one-to-one
+        # only near silence is Whisper's habit
+        return level < STOCK_QUIET_RMS
     quiet = level < STOCK_QUIET_RMS or (voice_level is not None and level < 0.5 * voice_level)
-    return quiet if one_to_one else speech_ms < STOCK_MAX_MS or quiet
+    return speech_ms < STOCK_MAX_MS or quiet
 
 
 _PLAIN_ANSWER = re.compile(r"^(yes|yeah|yep|yup|no|nope|nah|stop|cancel|okay|ok|sure|restart)$", re.I)
@@ -262,8 +278,9 @@ class VoiceConfig:
     # While FounderOS is playing audio, a frame counts as speech only if it is at least this share of the founder's
     # own usual level (learnt from what they say while it is silent). What is left of its own voice after the
     # browser's echo cancelling is far quieter than the founder, so it no longer pauses itself or hears words in its
-    # own echo. 0 turns the gate off.
-    echo_gate: float = 0.3
+    # own echo. 0 turns the gate off. B3-fix item 3: 0.15 (was 0.3): the echo measured at 8 % of the playback level is
+    # still gated, and the founder, whose voice the browser's echo cancelling also lowers while it plays, is heard.
+    echo_gate: float = 0.15
     # Founder decision R4: after the opening turn the voice is silent while the team works, except for one short
     # line if the run is still going after this long. 0: never.
     still_working_s: float = 30.0
@@ -415,6 +432,7 @@ class VoiceSession:
         self._stt_offer: str | None = None  # None | "asked" | "answered"
         self._barge_seq = -1  # the stretch of speech the current barge-in record is about
         self._still_said: set[str] = set()  # runs that have had their one "still working" line
+        self._still_started: set[str] = set()  # runs whose "Still working on it." is waiting (one each)
         # Founder re-test S2: each offer is said once. An offer is "said" when its first audio goes out; one that a
         # barge-in dropped before that may still be said, once.
         self._offers_said: deque[Segment] = deque(maxlen=64)  # the parts themselves, compared by identity
@@ -423,6 +441,8 @@ class VoiceSession:
         self._stopped: set[str] = set()
         # Founder re-test S3: what was said lately and when the audio last ended, to know its own echo.
         self._own_words: deque[tuple[float, str]] = deque(maxlen=12)
+        self._answers_heard: set[str] = set()  # B3-fix item 7: runs whose answer has begun to be said
+        self._advisor_held: dict[int, float] = {}  # B3-fix item 7: her lines waiting for an agent's answer, since
         self._audio_end = 0.0
         self._overlapped = False  # the utterance being heard began while FounderOS was speaking, or just after
         # Founder re-test T3: the changes whose offer has been said aloud. One change, one offer.
@@ -455,6 +475,8 @@ class VoiceSession:
         # MEETING_SPEC §11
         self._named = ""  # B1d item 10: the rule the turn step named for the turn being taken
         self._model_noticed = False  # §11.1: the Advisor says which model is in use, once per session
+        self._cap_noticed = False  # B3-fix2 item 22: "You've reached this month's cloud limit…", once
+        self._notices_said: set[tuple[str, str]] = set()  # B3-fix2 item 5: (meeting, notice) said
         self._turn_said: set[str] = set()  # turns that have had a line queued for them (§11.1 acknowledgement)
         self._concur_heard_at: dict[str, float] = {}  # run -> when "Do you agree with the findings…?" is heard
         self._released: TurnMetric | None = None  # §11.42: the turn whose reply has let the agenda go on
@@ -605,6 +627,21 @@ class VoiceSession:
                 bool(message.get("fail")),
                 str(message["disagree"]) if isinstance(message.get("disagree"), str) else None,  # B2 Part B: ✋
             )
+        elif kind == "dev_restart":
+            # B3 (browser tests only, fake models): what an app restart forgets (the meeting kept in memory); the
+            # threads and the agents' memory are on disk and stay
+            self.manager.dev_restart()
+        elif kind == "dev_new_app":
+            # B3-fix4 B5 (browser tests only, fake models): the greeting as at an app start (said once, on Home)
+            if getattr(self.manager.orchestrator.router.local, "name", "") == "fake":
+                self.meeting.greeted.clear()
+                self.meeting.opened = False
+        elif kind == "dev_no_open_items":
+            self.manager.dev_no_open_items()  # B3-fix4 B2 (browser tests only, fake models): a close with none open
+        elif kind == "dev_thread_title" and isinstance(message.get("title"), str):
+            self.manager.dev_thread_title(message["title"])  # B3-fix5 C2 (browser tests only, fake models)
+        elif kind == "dev_drop_threads":
+            self.manager.dev_drop_threads()  # B3 (browser tests only, fake models): a spec's threads, dropped
         elif kind == "dev_team":
             delay = message.get("delay_s")  # B2b item 3 (simulator and tests only, fake models): a slow team
             self.manager.dev_team(float(delay) if isinstance(delay, int | float) else 0.0)
@@ -687,6 +724,12 @@ class VoiceSession:
             flushed = message.get("flush_ms")
             if isinstance(flushed, int | float):
                 self.barge.client_flush_ms = float(flushed)
+        elif kind == "open_thread" and isinstance(message.get("id"), str):
+            # B3-fix5 C2: Home's thread card opens the thread by its id (never its title through intent routing)
+            opening = self.manager.thread_opening(self.session_id, message["id"])
+            if opening is not None:
+                self._owner_spoke = True
+                self._spawn(self._turn(opening[1], self.clock(), None))
         elif kind == "text" and str(message.get("text", "")).strip():
             typed = str(message["text"]).strip()
             if self.config.spec11 and HAND_UP.match(plain(typed)) and self._in_meeting():
@@ -904,6 +947,23 @@ class VoiceSession:
             self._hearing -= 1
             self._update_floor()
 
+    def _whole_echo(self, text: str) -> bool:
+        """B3-fix5 C1: heard after its audio ended, an echo is a whole sentence it said in the last few seconds (3+
+        words, nearly all of that sentence): "Sorry, I didn't follow that." came back as his line on 17 Dec. A part of
+        its question chosen as an answer ("The other options.") is his."""
+        words = _words(text)
+        if len(words) < 3 or (self._unsure is not None and words == _words(self._unsure)):
+            return False
+        now = self.clock()
+        for at, line in self._own_words:
+            if now - at > OWN_WORDS_S:
+                continue
+            for sentence in re.split(r"(?<=[.!?])\s+", line):
+                said = _words(sentence)
+                if said and len(words) >= ECHO_SHARE * len(said) and echo_of(words, said):
+                    return True
+        return False
+
     def _own_echo(self, text: str) -> bool:
         """Are these words FounderOS's own, just said (founder re-test S3)? "…go through the risks?" picked up from
         the loudspeaker reads as a yes to its own offer. A plain one-word answer is never an echo."""
@@ -914,12 +974,8 @@ class VoiceSession:
             # Founder re-test U1: "Assume three hires." said again over its own read-back ("Did you say: Assume
             # three hires? …") is the founder confirming it, not the read-back heard back.
             return False
-        now, n = self.clock(), len(words)
-        for at, line in self._own_words:
-            said = _words(line)
-            if now - at <= OWN_WORDS_S and any(said[i : i + n] == words for i in range(len(said) - n + 1)):
-                return True
-        return False
+        now = self.clock()
+        return any(now - at <= OWN_WORDS_S and echo_of(words, _words(line)) for at, line in self._own_words)
 
     async def _utterance(
         self,
@@ -950,7 +1006,8 @@ class VoiceSession:
                 "confidence": heard.confidence,
             }
         )
-        one_to_one = self.manager.session(self.session_id).floor.talking_to is not None
+        state = self.manager.session(self.session_id)
+        one_to_one = state.floor.talking_to is not None or state.situation.place == "one_to_one"
         if stock_phrase(heard.text, speech_ms, rms(samples), self._voice_level, one_to_one=one_to_one):
             # F164 (fix round 9): "Thank you." made out of silence or a breath is never a turn. F160: what she was
             # saying goes on, and listening starts again.
@@ -963,8 +1020,12 @@ class VoiceSession:
             return
         if not paused and self.barge is not None and seq == self._barge_seq and not self.barge.text:
             self.barge.text = heard.text  # a barge-in decided by its length: its words, once they are known
-        if overlapped and self._own_echo(heard.text):
+        if self._own_echo(heard.text) if overlapped else self._whole_echo(heard.text):
             # Founder re-test S3: its own words, heard back. Never a turn, never an answer to its own offer.
+            # B3-fix5 C1 (17 Dec): also when the echo began after its audio had ended (her "Sorry, I didn't follow
+            # that." came back a moment later and became his line): any line it said in the last few seconds
+            turn_log("voice", heard.text, True, "dropped (" + ("while we spoke" if overlapped else "just after") + ")",
+                     self.manager.session(self.session_id).thread_id)  # fmt: skip
             await self._emit({"type": "echo", "text": heard.text})
             if paused:
                 if self.barge is not None:
@@ -1295,6 +1356,9 @@ class VoiceSession:
         if not noted:
             self.manager.note_owner(self.session_id, text, via="typed" if stt_ms is None else "voice")
         rule = self.manager.begin_turn(self.session_id, text)  # B1: every spoken turn is the turn step's
+        state = self.manager.session(self.session_id)
+        if stt_ms is not None and not state.turn_source:
+            state.turn_source = "voice"  # B3-fix5 C5: heard (a spoken "stop" is not passed on as spoken)
         named = rule.name if rule is not None else ""  # B1d item 10: the presentation rules are named here too
         self._named = named
         if rule is not None and (rule.name not in VOICE_RULES or rule.then is not None):
@@ -1424,6 +1488,8 @@ class VoiceSession:
             run = self.manager.orchestrator.runs.get(outcome.run_id)
             lookup = single_metric(run.message if run is not None else text)
             quiet_start = run is not None and (bool(run.solo) or run.agree)
+            # B3-fix3 item 3: a lookup asked in an open meeting starts with no "On it." (a Home line)
+            quiet_start = quiet_start or self.manager.session(self.session_id).floor.in_meeting
             # §5 (F59): never filler ("On it"): in a one-to-one the agent simply answers, and a decision is restated
             # with its offer at once.
             ack = outcome.reply or ("" if quiet_start else (ACK_METRIC if lookup else ACK_TEAM))
@@ -1496,6 +1562,9 @@ class VoiceSession:
                 )
             elif not outcome.started_run and not (outcome.seated_already and not outcome.opening):
                 await self._talk_opening(outcome.talking_to, turn, outcome.opening)
+        elif outcome.opening and outcome.talking_to and not outcome.started_run and not outcome.joined:
+            # B3 0.3: a seated agent asked for in the boardroom: no hand-over line; the agent opens, in its own voice
+            await self._talk_opening(outcome.talking_to, turn, outcome.opening)
         elif (
             outcome.kind == "backchannel"
             and self.offers.more
@@ -1668,6 +1737,10 @@ class VoiceSession:
     def model_notice(self) -> str:
         """§11.1: which model is in use, said once per session by the Advisor."""
         router = self.manager.orchestrator.router
+        capped = getattr(router, "cloud_capped", None)
+        if callable(capped) and capped():
+            self._cap_noticed = True  # B3-fix2 item 22: the cap is said once, never "your Groq key, which is paid"
+            return CAP_LOCAL
         cloud = router.cloud if router.cloud_allowed else None
         if cloud is None or not getattr(cloud, "is_cloud", False):
             return MODEL_LOCAL
@@ -1965,6 +2038,11 @@ class VoiceSession:
         closing = floor.state.value in ("closing", "closed")
         if closing and item.kind in AGENDA_KINDS:
             return True
+        if floor.state.value == "closed" and item.turn is not None and item.turn is not self.current_turn:
+            # B3-fix2 item 10 (15 Dec): after "Okay, I'll keep it open… Thank you, everyone." the close summary was
+            # heard again. A line of an earlier turn (the summary, cut by the owner's answer and put back to be said
+            # again from its start) is over once the meeting is closed or kept: nothing follows the thanks.
+            return True
         return closing and item.speaker != HOST and not item.intro and item.turn is not self.current_turn
 
     @property
@@ -2127,9 +2205,24 @@ class VoiceSession:
             return
         if session.paused:
             return  # B1d item 7: she waits until the owner is ready
+        if not self._findings_done(session):
+            return  # B3-fix2 item 12: never "anything else?" before the team's findings have been heard
         self.manager.turn_step.event(session, "silence")  # B1: an app event goes through the turn step
         await self._say("conversation", SILENCE_ASK, None, None, keep=True)
         self._silence = None
+
+    def _findings_done(self, session: Any) -> bool:
+        """B3-fix2 item 12 (15 Dec: "Still working on it." then "Alright, anything else you want to go over on this?"
+        before any finding): with a team at work, or a meeting whose findings round has not reached "Do you agree with
+        the findings…?", the round is not done."""
+        running = self.manager._running(session)
+        if running is not None and not getattr(running, "solo", False) and not getattr(running, "lookup", False):
+            return False
+        meeting = session.floor.meeting if session.floor.in_meeting else None
+        if meeting and self.config.spec11:
+            run = self.manager.orchestrator.runs.get(meeting)
+            return run is not None and run.result is not None and meeting in self._concur_heard_at
+        return True
 
     def _why_not_said(self, run: Any) -> str:
         """Why an answer to the owner is not said ("" when the owner still waits for it): "superseded" (a newer
@@ -2178,10 +2271,14 @@ class VoiceSession:
         await asyncio.sleep(m.hold_s)
         if run.task.done() or not self._owner_still_waits(run):
             return
+        held = False
         if self._hold_quiet() and m.may_hold(session):  # B1e item 4: once per turn, only into silence
+            held = True
             await self._say("conversation", m.hold_text(session), None, turn, keep=True, first=True, script=True,
                             hold=True)  # fmt: skip
-        await asyncio.sleep(max(0.0, m.agent_limit_s(session) - m.hold_s))
+        rest = m.agent_limit_s(session) - m.hold_s
+        # B3-fix2 item 2: a holding line said is followed by a real line within 8 s (the still-working line)
+        await asyncio.sleep(max(0.0, min(rest, HOLD_FOLLOW_S) if held else rest))
         if run.task.done() or not self._owner_still_waits(run):
             return
         await self._say("answer", AGENT_STILL, run.run_id, turn, speaker=agent or HOST, script=True, hold=True)
@@ -2282,13 +2379,50 @@ class VoiceSession:
             self._answer(outcome.run_id, turn)
         return True
 
+    async def _quiet_room(self, run_id: str | None, every_s: float = 20.0) -> None:
+        """B3-fix2 items 1-2 (15 Dec evening: seats said "thinking…" for minutes and nothing was said): while the team
+        works in the room and nothing has been heard for `HOLD_FOLLOW_S`, she says who is still working ("The team is
+        still working; Leo is nearly done."), at most once every `every_s`. Never over speech or an owner turn."""
+        if run_id is None:
+            return
+        quiet_since = self.clock()
+        said_at = -every_s
+        while True:
+            await asyncio.sleep(0.25)
+            run = self.manager.orchestrator.runs.get(run_id)
+            session = self.manager.sessions.get(self.session_id)
+            if run is None or run.task is None or run.task.done() or session is None or not session.floor.in_meeting:
+                return
+            busy = self.speaking() or not self._says.empty() or self._current is not None
+            if busy or self._turns_running or self._hearing or self.ptt_active or self.quiet:
+                quiet_since = self.clock()
+                continue
+            asked = session.asked is not None or self._closing_choice is not None or self._moderating is not None
+            if asked or session.floor.state.value in ("closing", "closed") or session.paused:
+                # a question of hers waits for the owner (simulator f125_close_restart: "Shall I write the memo, or
+                # keep this open for later?" then "The team is still working"): his answer comes first
+                quiet_since = self.clock()
+                continue
+            now = self.clock()
+            if now - quiet_since < HOLD_FOLLOW_S or now - said_at < every_s:
+                continue
+            line = self.manager.work_state(session)
+            if not line:
+                continue
+            said_at = quiet_since = now
+            self._still_said.add(run_id)  # this covers the one "Still working on it."
+            await self._say("conversation", line, run_id, None, keep=True)
+
     async def _still_working(self, run_id: str | None) -> None:
         """Founder decision R4: silent while the team works, but for one short line if it takes long."""
         wait = self.config.still_working_s
-        if not wait or run_id is None or run_id in self._still_said:
+        if not wait or run_id is None or run_id in self._still_said or run_id in self._still_started:
             return
-        self._still_said.add(run_id)
+        self._still_started.add(run_id)
         await asyncio.sleep(wait)
+        if run_id in self._still_said:
+            return  # B3-fix2: the quiet room's line has been said
+        self._still_said.add(run_id)
         run = self.manager.orchestrator.runs.get(run_id)
         session = self.manager.sessions.get(self.session_id)
         working = run is not None and run.task is not None and not run.task.done()
@@ -2407,6 +2541,9 @@ class VoiceSession:
         # answers in its own voice from its findings and the record, never the Advisor in its place
         own = solo and not run.solo
         table = [] if own else self._meeting_lines(run, result)
+        if self.config.spec11 and getattr(run, "agree", False) and not run.reuse and not solo:
+            # B3 0.9: whose seat shows done (the simulator checks each is heard, or said to be missing)
+            await self._emit({"type": "team_done", "run_id": run_id, "done": boardroom.done_agents(result)})
         if table:
             await self._emit(
                 {
@@ -2456,6 +2593,13 @@ class VoiceSession:
                 line = gate.no_self_intro(line, cast_name(voice_of))  # B1e item 8: never re-introduced in an answer
             if line and line != said_early:
                 await self._say("answer", line, run_id, turn, speaker=voice_of)
+        if self.config.spec11 and not table and not solo and getattr(run, "agree", False) and not run.reuse:
+            # B3 0.9: a meeting with no findings round (fewer than two reported): every agent whose seat shows done is
+            # heard in the summary's voice, or the Advisor says it is missing
+            for missing in boardroom.done_agents(result, without_finding=True):
+                if missing != voice_of:
+                    line = boardroom.missing_line(missing)
+                    await self._say("answer", line, run_id, turn, speaker=HOST, kind="missing")
         if solo and agent:
             self._moderate(agent)
             if self.config.spec11 and not table:
@@ -2511,7 +2655,7 @@ class VoiceSession:
         )
         if lines and any(x.kind == "challenge" for x in lines):
             self._challenged.add(topic)
-        return lines
+        return boardroom.with_missing(lines, result) if self.config.spec11 else lines
 
     def _charter(self, run: Any, result: Any) -> boardroom.Charter:
         floor = self.manager.session(self.session_id).floor
@@ -2555,6 +2699,13 @@ class VoiceSession:
                 # F160 (fix round 9): whatever the gate drops, the owner's turn still ends and listening starts.
                 await self._set_state("listening" if self.config.mode == "duplex" else "idle")
             return
+        if text.strip() in ONCE_A_MEETING:
+            # B3-fix2 item 5 (15 Dec evening: "The cloud model is busy" and "We're near our time" each twice): a notice
+            # is said once per meeting (once on Home)
+            meeting = self.manager.session(self.session_id).floor.meeting or "home"
+            if (meeting, text.strip()) in self._notices_said:
+                return
+            self._notices_said.add((meeting, text.strip()))
         if self.config.spec11 and (intro or speaker != HOST) and self.place != "boardroom":
             await self.go_to_boardroom()
         if turn is not None:
@@ -2607,6 +2758,19 @@ class VoiceSession:
                 self._model_noticed = True
                 notice = dataclasses.replace(item, text=self.model_notice(), spoken="", offer=None, change=None)
                 new = [item, notice]
+        elif (
+            self.config.spec11
+            and not self._cap_noticed
+            and lane == "conversation"
+            and speaker == HOST
+            and not intro
+            and "?" not in text
+            and callable(getattr(self.manager.orchestrator.router, "cloud_capped", None))
+            and self.manager.orchestrator.router.cloud_capped()
+        ):
+            # B3-fix2 item 22: the cap reached during the session is said once, after her next line that asks nothing
+            self._cap_noticed = True
+            new = [item, dataclasses.replace(item, text=CAP_LOCAL, spoken="", offer=None, change=None)]
         # A reply to what the founder just said comes before narration that was waiting for them to finish.
         for s in [*new, *waiting] if first else [*waiting, *new]:
             self._says.put_nowait(s)
@@ -2631,6 +2795,20 @@ class VoiceSession:
                     self._says.put_nowait(s)
                 await asyncio.sleep(0.05)
                 continue
+            if self.config.spec11 and self._advisor_waits(item):
+                # B3-fix item 7 (15 Dec): the Advisor never speaks while an agent holds the floor and its answer is
+                # still being made: her line waits; anything else queued (the agent's answer) goes first
+                waiting = [item, *_drain(self._says)]
+                ready = next((s for s in waiting if not self._advisor_waits(s)), None)
+                for s in waiting:
+                    if s is not ready:
+                        self._says.put_nowait(s)
+                if ready is None:
+                    await asyncio.sleep(0.05)
+                    continue
+                item = ready
+                if item.epoch != self.epoch or self.quiet or self._dropped(item) or self._stale(item):
+                    continue
             if self._before_reply(item):
                 # §11.42 (Windows CI): an agenda line queued once the owner's turn had begun (or resumed before the
                 # reply was said) waits with the held agenda until the owner has been answered.
@@ -2651,7 +2829,7 @@ class VoiceSession:
             answer = item.lane == "answer" and not item.script and not item.intro and bool(getattr(run, "solo", None))
             question = str(getattr(run, "message", "") or "") if answer else ""  # B1c item 4: the question answered
             allowed = self.manager.session(self.session_id).floor.guard(
-                item.speaker, item.text, answer=answer, question=question
+                item.speaker, item.text, answer=answer, question=question, asked=item.kind == "record"
             )
             if allowed is None:
                 continue
@@ -2671,6 +2849,18 @@ class VoiceSession:
                 if words != item.text:
                     item = dataclasses.replace(item, words=words)
                     spoken = for_speech(words)
+            if self.config.spec11 and item.speaker != HOST and not item.script and not item.intro:
+                # B3-fix2 item 15 (15 Dec: George on the local model, "about one and a half months … about two weeks";
+                # his card said -0.79 months): every figure an agent says is one the engine computed for this run
+                known = self.manager.engine_values(self.session_id, item.run_id)
+                said = item.words or item.text
+                kept = spoken_figures.backed(said, known, item.speaker)
+                if kept != said.strip():
+                    if not kept and item.turn is None:
+                        continue
+                    kept = kept or FIGURES_ON_CARD  # an owner turn still gets its answer
+                    item = dataclasses.replace(item, text=kept, words="", spoken="")
+                    spoken = for_speech(kept)
             agreed_go = item.speaker == HOST and bool(self._go_ok) and item.text == self._go_ok
             if agreed_go:
                 self._go_ok = ""  # G36: said once
@@ -2695,6 +2885,33 @@ class VoiceSession:
                 await self._speak(item, spoken)
             finally:
                 self._current = None
+
+    def _advisor_waits(self, item: _Say) -> bool:
+        """B3-fix item 7: a line of hers that is no reply to the owner, while the agent holding the floor is still
+        making its answer to him. At most `ADVISOR_WAIT_S`: then she may speak (the room is never silent for ever)."""
+        if item.speaker != HOST or item.intro:
+            return False
+        session = self.manager.session(self.session_id)
+        agent = session.floor.talking_to
+        if agent in (None, HOST) or not self._agent_answer_unsaid(agent):
+            self._advisor_held.clear()
+            return False
+        if item.turn is not None and item.turn is self.current_turn and not item.hold:
+            return False  # her reply to what the owner just said to her
+        since = self._advisor_held.setdefault(id(item), self.clock())
+        return self.clock() - since < ADVISOR_WAIT_S
+
+    def _agent_answer_unsaid(self, agent: str) -> bool:
+        """B3-fix item 7: the answer of the agent holding the floor to the owner is still being made, or made and not
+        yet begun to be said."""
+        if self._agent_answer_coming(agent):
+            return True
+        session = self.manager.session(self.session_id)
+        runs = [r for r in self.manager.orchestrator.runs.values() if _asked(r) == agent and r.message]
+        latest = runs[-1] if runs else None
+        if latest is None or latest.run_id in self._answers_heard or latest.run_id in session.superseded:
+            return False
+        return latest.run_id in self.offers.voiced_runs and not getattr(latest, "cancel_requested", False)
 
     def _hand_check(self, item: _Say) -> bool:
         """F147 (9 Dec): "<Agent>, you had a point?" is said only when that agent's hand actually went up (the line
@@ -2745,6 +2962,10 @@ class VoiceSession:
         """Records a chunk that went out. Only lines already heard are forgotten: a fixed-size list dropped the
         line still playing once many chunks were sent ahead, and the app lost who was mid-point."""
         self._playing.append((self.speaking_until, item))
+        line = item.spoken or item.text
+        if self._own_words and self._own_words[-1][1] == line:
+            # B3-fix item 1: "just said" counts from the end of the line's audio, so a long line stays its own echo
+            self._own_words[-1] = (max(self._own_words[-1][0], self.speaking_until), line)
         now = self.clock()
         while len(self._playing) > PLAYING_KEEP and self._playing[0][0] <= now:
             self._playing.popleft()
@@ -2769,6 +2990,8 @@ class VoiceSession:
         if item.change is not None:
             self._changes_said.add(item.change)
         self._own_words.append((now, item.spoken or item.text))
+        if item.lane == "answer" and item.run_id is not None:
+            self._answers_heard.add(item.run_id)  # B3-fix item 7
         self._last_played = item
         turn = item.turn
         if turn is not None:
@@ -3019,6 +3242,15 @@ class VoiceSession:
             return
         profile = self.meeting.profiles.load()
         known = set(profile.introduced)
+        if not full and self._straight_in():
+            # B3-fix2 item 11: "jump straight into the analysis": no introductions; the faces take their seats
+            state = self.manager.session(self.session_id)
+            for agent in seats:
+                self.manager.turn_step.event(state, "introduced", agent=agent)
+            await self._emit({"type": "meet", "team": seats, "run_id": run_id})
+            if approval:
+                await self._say("conversation", APPROVAL_ASK, run_id, turn, keep=True)
+            return
         lead = lead or (f"{BRING_IN} on {topic}." if topic else f"{BRING_IN}.")
         self._intro_left = []
         # B1b (part 3): the faces are the record's seats: the team being introduced is the record's table, and each
@@ -3034,13 +3266,21 @@ class VoiceSession:
                 await self._say("conversation", voice.intro, run_id, turn, intro=True, about=agent, seats=joined)
                 await self._say("conversation", voice.hello, run_id, turn, intro=True, speaker=agent)
             else:
-                name = f"{voice.name} here."
+                # B3-fix2 item 11 (15 Dec: "Financial Analyst here." / "Librarian here."): the B2 names
+                name = f"{first_name(agent) or voice.name}, {meet_the(voice.name)}."
                 await self._say("conversation", name, run_id, turn, intro=True, speaker=agent, seats=joined)
         if any(a not in known for a in seats):
             self.meeting.profiles.update(introduced=sorted(known | set(seats)))
         await self._emit({"type": "meet", "team": seats, "run_id": run_id})
         if approval:
             await self._say("conversation", APPROVAL_ASK, run_id, turn, keep=True)
+
+    def _straight_in(self) -> bool:
+        """B3-fix2 item 11: the owner asked to skip the introductions ("jump straight into the analysis") in one of
+        their last turns."""
+        state = self.manager.session(self.session_id)
+        said = [t.text for t in state.local.recent() if t.role == "founder"][-6:]
+        return any(STRAIGHT_IN.search(t) for t in said)
 
     async def _open_now(self, run_id: str | None) -> None:
         """B2b item 3 (14 Dec): the start in the boardroom was silent: the Advisor's opening ("Our objective: … Let's
@@ -3099,8 +3339,8 @@ class VoiceSession:
     async def _greet(self, hour: int, place: str = "home") -> None:
         """M7g-1 (brief items 1, 2): entering the Boardroom with nothing open. Once per conversation."""
         self._hour = hour
-        if self.session_id in self.meeting.greeted:
-            return
+        if place != "home" or self.session_id in self.meeting.greeted or self.meeting.opened:
+            return  # B3-fix item 16: once per app start, on Home only (never on the Decisions page or a new socket)
         self.meeting.greeted.add(self.session_id)
         profile = self.meeting.profiles.load()
         if not profile.first_name and not profile.asked:
@@ -3108,7 +3348,9 @@ class VoiceSession:
             self._naming = "name"
             await self._say("conversation", ASK_NAME, None, None, keep=True)
             return
-        line = opening(profile, hour, place)
+        waiting = self.manager.greeting_thread(self.session_id) if place == "home" else ""  # B3-fix5 C3
+        line = opening(profile, hour, place, waiting)
+        self.meeting.opened = True
         await self._say("conversation", line.text, None, None, keep=True, spoken=line.spoken)
 
     async def _name_turn(self, text: str) -> bool:
@@ -3201,6 +3443,8 @@ class VoiceSession:
                     await self._open_now(event.run_id)  # B2b item 3: the Advisor opens while the team works
                 if event.data.get("kind") == "team":
                     self._spawn(self._still_working(event.run_id))
+                    if self.config.spec11:
+                        self._spawn(self._quiet_room(event.run_id))
                 continue
             kind = event.data.get("kind") if event.type == "narration" else None
             if kind == "talk":
@@ -3216,6 +3460,7 @@ class VoiceSession:
                     self.current_turn,
                     keep=True,
                     speaker=speaker,
+                    kind=kind,  # B3-fix2 item 16: a repeat he asked for is never "covered earlier", never dropped
                 )
                 continue
             if kind in ("agree", "deeper"):
@@ -3235,12 +3480,18 @@ class VoiceSession:
                     await self._say("conversation", str(event.data.get("text", "")), None, turn, keep=True,
                                     first=True, script=True, hold=True)  # fmt: skip
                 continue
+            if kind == "hold_follow":
+                # B3-fix2 item 2: her holding line had no answer after it: what is happening, said into silence
+                if self._turns_running and self._hold_quiet():
+                    await self._say("conversation", str(event.data.get("text", "")), None, self.current_turn,
+                                    keep=True, first=True, script=True, hold=True)  # fmt: skip
+                continue
             if kind == "limit":
                 # F132: a model notice follows her answer to the owner, never leads it (its own task: the lane's
                 # other events are never held up behind it)
                 self._spawn(self._notice_after_reply(str(event.data.get("text", "")), event.run_id))
                 continue
-            if kind in ("explore_question", "focus", "time", "resume"):  # §11.39: at the next pause
+            if kind in ("explore_question", "focus", "time", "resume", "ask_decided"):  # §11.39: at the next pause
                 await self._answers_idle.wait()  # after the short answer, never over it
                 await self._say("conversation", str(event.data.get("text", "")), event.run_id, None, keep=True)
                 continue
@@ -3291,6 +3542,22 @@ _CONTRACTIONS = {
     "that's": "that is",
     "won't": "will not",
 }
+
+
+def echo_of(heard: list[str], said: list[str]) -> bool:
+    """B3-fix item 1: are the words heard a line it said, as the recogniser wrote it? Word for word ("Okay, I will
+    leave it as it is."), or, for 4 words or more, at least 80 % of them in runs of 2+ words of that line, in order: the
+    founder heard "I'm sorry Mira, I interrupted without raising my hand." over "I'm sorry, Meera, I interrupted …".
+    A founder's barge-in that quotes a few of its words ("Wait, the travel-led pilot costs what?") stays his."""
+    n = len(heard)
+    if not n or not said:
+        return False
+    if any(said[i : i + n] == heard for i in range(len(said) - n + 1)):
+        return True
+    if n < ECHO_MIN_WORDS:
+        return False
+    blocks = difflib.SequenceMatcher(None, heard, said, autojunk=False).get_matching_blocks()
+    return sum(b.size for b in blocks if b.size >= 2) >= ECHO_SHARE * n
 
 
 def _words(text: str) -> list[str]:

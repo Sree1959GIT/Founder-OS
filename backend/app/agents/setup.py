@@ -13,6 +13,7 @@ from app.config import Settings
 from app.conversation.classifier import TurnClassifier
 from app.conversation.contexts import GlobalContext
 from app.conversation.manager import ConversationManager
+from app.conversation.threads import ThreadStore
 from app.decision.base import DecisionLog, DecisionProvider, DecisionService, FakeDecisionProvider, LLMDecisionProvider
 from app.decision.jev import JevProvider
 from app.decision.laya import LayaProvider
@@ -87,6 +88,11 @@ def build_conversation(
     )
     # MEETING_SPEC §11.24: each meeting's transcript and record go to data/<workspace>/meetings/
     manager.meetings_dir = settings.workspace_data_dir() / "meetings"
+    if getattr(orchestrator.router.local, "name", "") == "fake":
+        orchestrator.dev_plan_s = settings.founderos_plan_delay_s  # B3-fix5 C4: the simulator's slow planner
+    # B3 (design part 4): one file per topic thread, data/<workspace>/threads/<id>.json
+    manager.threads = ThreadStore(settings.workspace_data_dir() / "threads")
+    manager.threads.repair_titles()  # B3-fix5 C1 (d): a title made from an echoed line gets its decision's back
     # B1 (design part 1): data/<workspace>/situation.json, and one line per change in situation.log
     manager.turn_step.log.directory = settings.workspace_data_dir()
     return manager

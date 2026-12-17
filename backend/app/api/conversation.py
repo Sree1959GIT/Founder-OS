@@ -42,6 +42,27 @@ async def turn(body: TurnRequest, manager: ManagerDep) -> TurnOutcome:
     return await manager.turn(body.session_id, body.text)
 
 
+@router.get("/threads")
+async def threads(manager: ManagerDep) -> dict[str, Any]:
+    """B3 A2/A4 (MEETING_SPEC §11.47): every discussion thread, newest first, with its status and one-line status.
+    Home offers the open and kept ones ("Continue a discussion"); Decisions lists them all."""
+    return {"threads": manager.threads_view(), "offer": manager.home_offer()}
+
+
+class OpenThreadRequest(BaseModel):
+    session_id: str | None = Field(None, max_length=64, description="Empty starts a new session")
+
+
+@router.post("/threads/{thread_id}/open")
+async def open_thread(thread_id: str, body: OpenThreadRequest, manager: ManagerDep) -> TurnOutcome:
+    """B3-fix5 C2: Home's thread card opens the thread by its id (its opening, then the boardroom), whatever its title
+    says. With the voice on the card sends `open_thread` on the voice socket instead, so the opening is spoken."""
+    outcome = await manager.open_thread(body.session_id, thread_id)
+    if outcome is None:
+        raise HTTPException(status_code=404, detail=f"unknown thread {thread_id}")
+    return outcome
+
+
 @router.get("/conversation/{session_id}")
 async def state(session_id: str, manager: ManagerDep) -> dict[str, Any]:
     found = manager.state(session_id)

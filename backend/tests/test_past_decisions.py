@@ -162,7 +162,8 @@ def test_record_of_the_sample_decision(vault: Any) -> None:
 def test_review_state_is_computed_from_today(vault: Any) -> None:
     after = vault.index.past_decisions(SDR_QUESTION, today=dt.date(2027, 1, 1))[0]
     assert after.review_state == "overdue" and "has passed" in after.follow_up_question()
-    assert "before the 2026-12-15 review" in vault.index.past_decisions(SDR_QUESTION)[0].follow_up_question()
+    before = vault.index.past_decisions(SDR_QUESTION, today=dt.date(2026, 11, 1))[0]
+    assert "before the 2026-12-15 review" in before.follow_up_question()
 
 
 def test_kill_criteria_from_frontmatter_and_from_a_heading() -> None:
@@ -410,6 +411,27 @@ async def _advice(reply: str, results: list[Any]) -> tuple[str, Any, FakeProvide
     return "".join(c.delta for c in chunks), done.completion, provider
 
 
+@pytest.fixture
+def before_review(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Today is 1 Nov 2026, before the SDR decision's 15 Dec review (the date is in the test vault; once it passed, the
+    review read as overdue and these tests failed on every head)."""
+    import app.engine.hybrid_rag as rag
+
+    class _Date(dt.date):
+        @classmethod
+        def today(cls) -> _Date:
+            return cls(2026, 11, 1)
+
+    class _Dt:
+        date = _Date
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(dt, name)
+
+    monkeypatch.setattr(rag, "dt", _Dt())
+
+
+@pytest.mark.usefixtures("before_review")
 async def test_advisor_that_ignores_the_decision_gets_it_added(vault: Any) -> None:
     text, completion, provider = await _advice("Hiring two SDRs costs runway.", [await _team_result(vault)])
     assert text.startswith("Hiring two SDRs costs runway. You already decided this:")

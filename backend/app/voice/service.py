@@ -91,7 +91,7 @@ class VoiceService:
             end_silence_ms=s.voice_end_silence_ms,
             barge_in_ms=s.voice_barge_in_ms,
             partial_interval_ms=s.voice_partial_interval_ms,
-            echo_gate=s.voice_echo_gate,
+            echo_gate=s.voice_echo_gate_level,
             still_working_s=s.voice_still_working_s,
             confirm_below=s.voice_confirm_below,
             cloud_stt_below=s.voice_stt_cloud_below,

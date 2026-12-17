@@ -32,7 +32,7 @@ REACTIONS = {
     "why": ("That's a big step.", "Okay, that's worth thinking through.", "Interesting."),
     "outcome": ("That makes sense.", "Okay, that helps.", "Right, that's a good reason."),
     "timing": ("Good, that's clear.", "Okay.", "That's useful to know."),
-    "limits": ("Fair enough.", "Okay, that's fair.", "Makes sense."),
+    "limits": ("Okay, that's fair.", "Makes sense.", "Good to know."),  # B3-fix2 item 20: never "Fair enough."
 }
 OPEN_QUESTION = "What's on your mind?"
 WHAT_DECISION = "What's the decision you're weighing, then?"
@@ -64,6 +64,19 @@ _TIME = re.compile(
     re.I,
 )
 
+# B3 C1: a limit he gave, in his own words ("under 40 lakh", "no more than two people", "within budget")
+_LIMIT = re.compile(
+    r"\b(?:under|below|less than|no more than|not more than|at most|max(?:imum)?(?: of)?|within|up to)\s+"
+    r"(?:(?:₹|rs\.?|inr|\$|usd|€|£)\s?)?(?:\d[\d,.]*|one|two|three|four|five|six|ten|twelve)\s*(?:lakhs?|crores?|k|thousand|million|m|people|engineers|"
+    r"hires?|months?|weeks?|dollars|rupees|percent|%)?(?:\s+(?:a|per)\s+(?:year|month|quarter)|\s+annually)?",
+    re.I,
+)
+
+
+def gives_timing_or_limit(text: str) -> bool:
+    """B3-fix4 A1: "We'd want it running before March", "under 40 lakh": a time or a limit for the decision."""
+    return bool(_TIME.search(text) or _LIMIT.search(text))
+
 
 @dataclass
 class Counsel:
@@ -75,6 +88,10 @@ class Counsel:
     said: list[str] = field(default_factory=list)  # the owner's turns in this conversation
     when: str = ""  # a time phrase he gave ("before March")
     confirming: bool = False
+    limit: str = ""  # B3 C1: a limit he gave ("under 40 lakh")
+    fact: str = ""  # B3 C1: one useful fact from the workspace, said once in her first reply ("" when none)
+    fact_said: bool = False
+    round: int = 0  # B3-fix item 15: how many exploring conversations came before this one in the session
 
     def hear(self, text: str, decision: bool, place: str = "") -> None:
         self.said.append(text)
@@ -82,11 +99,18 @@ class Counsel:
             self.question = restate(text, place).question
         timing = _TIME.search(text)
         if timing and not self.when:
-            self.when = timing.group(0)
+            self.when = timing.group(0)[:1].lower() + timing.group(0)[1:]  # "before March", never "Before March"
+        limit = _LIMIT.search(text)
+        if limit and not self.limit:
+            self.limit = limit.group(0).strip()[:1].lower() + limit.group(0).strip()[1:]
 
     def next_aspect(self) -> str | None:
         for aspect in ASPECTS:
-            if aspect not in self.asked and not (aspect == "timing" and self.when):
+            if (
+                aspect not in self.asked
+                and not (aspect == "timing" and self.when)
+                and not (aspect == "limits" and self.limit)
+            ):
                 return aspect
         return None
 
@@ -102,6 +126,8 @@ class Counsel:
         action = match.group(1) if match else q[:1].lower() + q[1:]
         if self.when and self.when.lower() not in action.lower():
             action = f"{action} {self.when}"
+        if self.limit and self.limit.lower() not in action.lower():
+            action = f"{action}, {self.limit}"  # B3 C1: his own limit, in his own words (no figure of hers)
         return f"whether to {action}" if match else action
 
     def confirm_line(self) -> str:
@@ -120,7 +146,11 @@ def home_prompt() -> str:
 def fallback_turn(counsel: Counsel, aspect: str | None) -> str:
     if aspect is None:
         return WHAT_DECISION if not counsel.question else counsel.confirm_line()
-    lead = REACTIONS[aspect][len(counsel.said) % len(REACTIONS[aspect])]
+    lead = REACTIONS[aspect][(len(counsel.said) + counsel.round) % len(REACTIONS[aspect])]
+    if counsel.fact and not counsel.fact_said:
+        # B3 C1 (MEETING_SPEC §13): she reacts, adds one useful fact from the workspace, and asks one question
+        counsel.fact_said = True
+        lead = f"{lead} {counsel.fact}"
     if not counsel.question and not counsel.asked:
         return OPEN_QUESTION if len(counsel.first.split()) < 4 else f"{lead} {QUESTIONS[aspect]}"
     return f"{lead} {QUESTIONS[aspect]}"
@@ -152,3 +182,16 @@ def _copies(line: str, owner: str) -> bool:
 
 def sentence_count(text: str) -> int:
     return len([s for s in split_sentences(text) if s.strip()])
+
+
+def with_fact(line: str, counsel: Counsel) -> str:
+    """B3 C1: her line with the one workspace fact before its question, once (at most 3 sentences)."""
+    if not counsel.fact or counsel.fact_said or not line:
+        return line
+    sentences = [s.strip() for s in split_sentences(line) if s.strip()]
+    if not sentences or counsel.fact.lower() in line.lower():
+        counsel.fact_said = bool(sentences)
+        return line
+    counsel.fact_said = True
+    *before, question = sentences
+    return " ".join([*before[:1], counsel.fact, question])

@@ -119,6 +119,12 @@ class EventBus:
     def emit(self, type_: EventType, run_id: str, agent_id: str | None = None, **data: Any) -> AgentEvent:
         return self.publish(AgentEvent(type=type_, run_id=run_id, agent_id=agent_id, data=data))
 
+    def forget(self, run_ids: set[str]) -> None:
+        """B3-fix item 13 (the dev restart, fake models only): these runs' events are gone, as after a restart."""
+        kept = [e for e in self._history if e.run_id not in run_ids]
+        self._history.clear()
+        self._history.extend(kept)
+
     def history(self, run_id: str | None = None, since: int = 0) -> list[AgentEvent]:
         return [e for e in self._history if e.seq > since and (run_id is None or e.run_id == run_id)]
 

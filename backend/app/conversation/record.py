@@ -35,21 +35,36 @@ _FILLER = re.compile(r"^(?:let me look at that|sure, i'll hand over|okay|thank y
 
 def _substance(text: str) -> bool:
     """A line worth repeating: not an acknowledgement, a hand-over, a greeting question or an earlier repeat."""
+    if re.match(r"^[\w&' ]{2,40} here\.", text):
+        return False  # its opening ("Devil's Advocate here. I'll argue the other side …", B3-fix item 6)
     return not _FILLER.match(text) and not text.rstrip().endswith("?") and len(text.split()) > 3
 
 
 # "Repeat what you said", "Can you say that again?", "What did you say?"
 REPEAT = re.compile(
-    r"^\W*(?:(?:sorry|please|ok(?:ay)?|so|can you|could you|would you|will you)[,\s]+)*"
-    r"(?:repeat (?:what you (?:just )?said|that|it|yourself|your (?:point|challenge|answer|finding))|"
-    r"say (?:that|it) again|what did you (?:just )?say|what was (?:that|your point|your challenge)|"
-    r"come again)\b(?:\s+(?:again|please))*[\s.!?]*$",
+    r"^\W*(?:(?P<who>[\w&']+(?:\s[\w&']+)?)\s*[,:]\s*)?"  # B3-fix2 item 16: "George, please repeat."
+    r"(?:(?:sorry|please|ok(?:ay)?|so|can you|could you|would you|will you)[,\s]+)*"
+    r"(?:repeat(?: (?:what you (?:just )?said|that|it|yourself|your (?:point|challenge|answer|finding)))?|"
+    r"say (?:that|it) again|what did you (?:just )?(?:say|find)|what was (?:that|your point|your challenge)|"
+    r"come again)\b(?:\s+(?:again|please|that))*[\s.!?]*$",
     re.I,
 )
+
+
+def _sentences(text: str) -> list[str]:
+    """B3-fix2 item 16: a point repeated in one or two sentences, never the whole card."""
+    return [x for x in re.split(r"(?<=[.!?])\s+(?=[A-Z])", text.strip()) if x.strip()]
+
+
 # "What did the Financial Analyst say?", "What did Market Scout find?"
 WHAT_DID = re.compile(
-    r"^\W*(?:(?:and|so|ok(?:ay)?|sorry|remind me)[,\s]+)*what (?:did|was it) (?:the\s+)?(?P<who>[a-z' &]+?)\s+"
-    r"(?:say|said|find|found|think|thought|challenge|recommend)\b(?:\s+(?:again|earlier|before))?[\s.!?]*$",
+    r"^\W*(?:(?P<to>[\w&']+)\s*,\s*)?(?:(?:and|so|ok(?:ay)?|sorry|remind me)[,\s]+)*"
+    r"(?:what (?:did|was it) (?:the\s+)?(?P<who>[a-z' &]+?)\s+"
+    r"(?:say|said|find|found|think|thought|challenge|recommend)\b|"
+    # B3-fix2 item 18: "Priya, do you remember what Victor mentioned?"
+    r"(?:do|can|could) you (?:remember|recall|tell (?:me|us)) what (?:the\s+)?(?P<who2>[a-z' &]+?)\s+(?:just\s+)?"
+    r"(?:said|mentioned|found|suggested|proposed|brought up|raised|thought)\b)"
+    r"(?:\s+(?:again|earlier|before|just now|about it))?[\s.!?]*$",
     re.I,
 )
 
@@ -60,6 +75,21 @@ def _name(agent: str) -> str:
     from app.voice.cast import name_of
 
     return "the Advisor" if agent == HOST else the(name_of(agent))
+
+
+def called(agent: str) -> str:
+    """B3-fix2 item 18: "Victor (Devil's Advocate)": the first name the founder uses, with the role the record uses."""
+    from app.voice.cast import first_name, name_of
+
+    first = first_name(agent)
+    return f"{first} ({name_of(agent)})" if first else name_of(agent)
+
+
+def who_is_who(agents: list[str]) -> str:
+    """B3-fix2 item 18 (15 Dec: "Priya, do you remember what Victor mentioned?" -> "I don't know about Victor's
+    mention"): the record names agents by role; the founder names them by first name."""
+    names = [called(a) for a in dict.fromkeys(agents) if a not in (HOST, "founder")]
+    return ("Who is who: " + "; ".join(names) + ".") if names else ""
 
 
 def slug(text: str, limit: int = 40) -> str:
@@ -204,11 +234,24 @@ class MeetingRecord:
         """§11.20: (who answers, the words) for "repeat what you said" (to `speaker`) or "what did X say?" (anyone
         asks). From the record only. None: not such a question, or nothing on record to repeat."""
         text = text.replace("\u2019", "'")
-        if REPEAT.match(text) and speaker and speaker != HOST:
-            last = self.last_said_by(speaker)
+        repeat = REPEAT.match(text)
+        if repeat is not None and repeat["who"]:
+            # B3-fix2 item 16 (15 Dec: "I covered that earlier." / "Nothing new from me beyond what I said earlier."
+            # to "George, please repeat." and "So what did you find?"): the agent named repeats its point
+            target = named(repeat["who"])
+            if target is None and repeat["who"].lower() not in ("ok", "okay", "so", "sorry", "please"):
+                return None
+            speaker = target or speaker
+        if repeat is not None and speaker and speaker != HOST:
+            last = " ".join(_sentences(self.last_said_by(speaker))[:2])
             return speaker, (f"I said: {last}" if last else NOTHING_YET)
         match = WHAT_DID.match(text)
-        agent = named(match["who"]) if match else None
+        agent = named(match["who"] or match["who2"]) if match else None
+        if match is not None and match["to"]:
+            to = named(match["to"])  # B3-fix2 item 19: the agent he named answers
+            if to is None and match["to"].lower() not in ("and", "so", "ok", "okay", "sorry"):
+                return None
+            speaker = to or speaker
         if agent is None or agent == HOST:
             if REPEAT.match(text) and speaker in (None, HOST):
                 last = self.last_said_by(HOST)
@@ -219,8 +262,13 @@ class MeetingRecord:
             return None
         if speaker == agent:
             return agent, f"I said: {' '.join(lines)}"
-        who = _name(agent)
-        return speaker or HOST, f"{who[0].upper()}{who[1:]} said: {' '.join(lines)}"
+        from app.voice.cast import first_name
+
+        asked = (match["who"] or match["who2"] or "").strip().lower()
+        first = first_name(agent)
+        who = first if first and asked == first.lower() else _name(agent)  # as he named the agent: "Victor said: …"
+        point = " ".join(_sentences(lines[-1])[:2]) if match["who2"] else " ".join(lines)  # B3-fix2 item 18: short
+        return speaker or HOST, f"{who[0].upper()}{who[1:]} said: {point}"
 
     def prompt_block(self, for_agent: str | None = None, *, compact: bool = False) -> str:
         """The record as one block for an agent's prompt (§11.20). `compact` (B1f item 3): an agent's follow-up in the
@@ -261,6 +309,9 @@ class MeetingRecord:
         if for_agent and self.said_by(for_agent):
             parts.append(f"What you ({_name(for_agent)}) said earlier: " + " ".join(self.said_by(for_agent)))
             parts.append(self._referent(for_agent))
+        names = who_is_who([*self.findings, *(t.speaker for t in self.talk)])
+        if names:
+            parts.append(names)
         return "\n".join(parts)
 
     def _compact(self, for_agent: str | None) -> str:

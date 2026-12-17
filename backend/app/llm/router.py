@@ -27,13 +27,15 @@ from app.llm.base import (
     ToolSpec,
     WebAnswer,
 )
-from app.llm.budget import RETRY_WAIT_S, TokenBudget, estimate_tokens
+from app.llm.budget import RETRY_WAIT_S, NearLimit, TokenBudget, estimate_tokens
 from app.llm.cloud import AnthropicAPIProvider, GeminiProvider, OpenAICompatibleProvider
 from app.llm.costs import CallRecord, CostLedger
 from app.llm.fake import FakeProvider
 from app.llm.model_list import LocalGate, ModelPool
 from app.llm.ollama import OllamaProvider
 from app.llm.privacy import FilterReport, NameIndex, NamesUnavailable, StreamRestorer, filter_messages, filter_text
+
+TEAM_LOCAL_S = 120.0  # B3-fix2 item 1: how long the header names an agent sent to local near the limit (F166's span)
 
 Privacy = Literal["local", "cloud_allowed", "cloud"]
 
@@ -122,15 +124,58 @@ class LLMRouter:
             logger.exception("The switch badge failed")
 
     async def _admit(
-        self, provider: LLMProvider, payload: list[Message], tools: list[ToolSpec] | None, *, priority: bool = False
+        self,
+        provider: LLMProvider,
+        payload: list[Message],
+        tools: list[ToolSpec] | None,
+        *,
+        priority: bool = False,
+        local_ok: bool = False,
     ) -> int:
         """B1f item 3: a cloud call waits under its provider's tokens-per-minute limit. Returns the tokens counted.
-        B2 A5: the Advisor's own calls (`priority`) go ahead of the team's."""
+        B2 A5: the Advisor's own calls (`priority`) go ahead of the team's. B3-fix2 item 1: a team call that has the
+        local model to go to (`local_ok`) raises `NearLimit` rather than wait for room."""
         if not provider.is_cloud or self.budget is None:
             return 0
         tokens = estimate_tokens(payload, tools)
-        await self.budget.admit(provider, tokens, on_busy=lambda name, _seconds: self._busy(name), priority=priority)
+        await self.budget.admit(
+            provider, tokens, on_busy=lambda name, _seconds: self._busy(name), priority=priority, local_ok=local_ok
+        )
         return tokens
+
+    @staticmethod
+    def _team_local_ok(chain: list[LLMProvider], i: int, agent_type: str) -> bool:
+        """B3-fix2 item 1: a team call (anything but the Advisor's own) whose next model is the local one (with the
+        member's list, another cloud row next still takes it, M7h-lite)."""
+        return agent_type != "advisor" and i + 1 < len(chain) and not chain[i + 1].is_cloud
+
+    @staticmethod
+    def _her_local_ok(chain: list[LLMProvider], i: int, agent_type: str, include_local: bool) -> bool:
+        """B3-fix2 item 1: her own call has a local model to go to for this one turn (the next in the chain, or the
+        caller's own: the understanding step asks the local model itself)."""
+        if agent_type != "advisor":
+            return False
+        return not include_local or (i + 1 < len(chain) and not chain[i + 1].is_cloud)
+
+    def _team_to_local(self, provider: LLMProvider, agent_type: str, why: str) -> None:
+        """B3-fix2 item 1: near the per-minute limit an agent does its own work on the local model, quietly (the header
+        names it, F166); the Advisor stays on the cloud and nothing is said."""
+        logger.info("LLM {} is near its per-minute limit: {} works on the local model ({})", provider.name,
+                    agent_type or "this call", why)  # fmt: skip
+        if agent_type:
+            self.local_agents[agent_type] = time.time() + TEAM_LOCAL_S
+
+    def _per_minute(self, provider: LLMProvider, exc: LLMError) -> bool:
+        """A 429 for the per-minute limit that resets within `RETRY_WAIT_S` (the kind B1f retried on the same model;
+        not a used-up quota or a long limit, which keep §11.39's announced switch): the budget learns it."""
+        if not provider.is_cloud or self.budget is None or exc.status != 429:
+            return False
+        from app.llm.model_list import classify
+
+        if classify(exc)[0] != "rate_limit":
+            return False
+        wait = self.budget.refused(provider, exc.detail or str(exc), getattr(exc, "retry_after", None))
+        return wait is not None and wait <= RETRY_WAIT_S
 
     @property
     def cloud_mode(self) -> bool:
@@ -230,6 +275,20 @@ class LLMRouter:
             logger.warning("Using the local model for {}: {}", agent_type or "this call", refusal)
             return [self.local]
         return [cloud, self.local]
+
+    def cloud_capped(self) -> str | None:
+        """B3-fix2 item 22 (15 Dec: the top bar said "Cloud: Groq" and she said "I'm using your Groq key" while every
+        cloud call was skipped at the monthly cap): why no cloud model may be called this month, or None."""
+        if self.ledger is None or not self.cloud_allowed:
+            return None
+        models = [p.model for p in self.pool.chain()] if self.pool is not None else []
+        if not models and self.cloud is not None and getattr(self.cloud, "is_cloud", False):
+            models = [self.cloud.model]
+        if not models:
+            return None
+        refusals = [self.ledger.refusal(m) for m in models]
+        capped = [r for r in refusals if r and "cap" in r]
+        return capped[0] if capped and len(capped) == len(refusals) else None
 
     def primary(self, privacy: Privacy, *, needs_tools: bool = False, agent_type: str = "") -> LLMProvider:
         return self.chain(privacy, needs_tools=needs_tools, agent_type=agent_type)[0]
@@ -332,7 +391,14 @@ class LLMRouter:
                     if (provider.is_cloud or self.gate_local) and self.cloud_gate is not None:
                         await self.cloud_gate()
                     payload, report = self._payload(provider, messages)
-                    estimated = await self._admit(provider, payload, tools, priority=agent_type == "advisor")
+                    estimated = await self._admit(
+                        provider,
+                        payload,
+                        tools,
+                        priority=agent_type == "advisor",
+                        local_ok=self._team_local_ok(chain, i, agent_type)
+                        or self._her_local_ok(chain, i, agent_type, include_local),
+                    )
                     if self.pool is not None and provider.is_cloud:
                         self.pool.trying(provider)
                     if provider.is_cloud:
@@ -340,10 +406,27 @@ class LLMRouter:
                     else:
                         async with self.gate.slot():
                             completion = await provider.complete(payload, tools=tools, json_schema=json_schema)
+                except NearLimit as near:
+                    if agent_type == "advisor":
+                        # B3-fix2 item 1: her own minute is full: this one turn is the local model's (said by nobody;
+                        # her next turn tries the cloud again)
+                        logger.info("LLM {}: no room for the Advisor's call this minute ({}); this turn is local",
+                                    provider.name, near)  # fmt: skip
+                        if i == len(chain) - 1:
+                            raise LLMUnavailable(f"{provider.name} has no room this minute") from near
+                    else:
+                        self._team_to_local(provider, agent_type, str(near))
+                    to_local = True  # B3-fix2 item 1: the team's call goes local; the Advisor keeps the cloud
+                    break
                 except (LLMError, TimeoutError) as caught:
                     exc = _as_llm_error(caught)
                     if isinstance(exc, LocalChosen) and i < len(chain) - 1:
                         to_local = True  # B2b-fix item 6: never "groq failed, falling back to groq"
+                        break
+                    if self._team_local_ok(chain, i, agent_type) and self._per_minute(provider, exc):
+                        self._record(provider, agent_type, started, report, failed_from=failed, error="NearLimit")
+                        self._team_to_local(provider, agent_type, "a 429 for the per-minute limit")
+                        to_local = True  # B3-fix2 item 1: no retry wait for a team call, no switch for her
                         break
                     self._record(provider, agent_type, started, report, failed_from=failed, error=type(exc).__name__)
                     wait = self._retry_wait(provider, exc, tries)
@@ -403,7 +486,7 @@ class LLMRouter:
                 if (provider.is_cloud or self.gate_local) and self.cloud_gate is not None:
                     await self.cloud_gate()
                 payload, report = self._payload(provider, messages)
-                await self._admit(provider, payload, tools)
+                await self._admit(provider, payload, tools, local_ok=self._team_local_ok(chain, i, agent_type))
                 async for chunk in await provider.complete(payload, tools=tools, json_schema=json_schema, stream=True):
                     started = True
                     if chunk.done:
@@ -421,10 +504,18 @@ class LLMRouter:
                         if delta:
                             yield chunk.model_copy(update={"delta": delta})
                 return
+            except NearLimit as near:
+                self._team_to_local(provider, agent_type, str(near))
+                to_local, i = True, i + 1  # B3-fix2 item 1
+                continue
             except (LLMError, TimeoutError) as caught:
                 exc = _as_llm_error(caught)
                 if isinstance(exc, LocalChosen) and not started and i < len(chain) - 1:
                     to_local, i = True, i + 1  # B2b-fix item 6
+                    continue
+                if not started and self._team_local_ok(chain, i, agent_type) and self._per_minute(provider, exc):
+                    self._team_to_local(provider, agent_type, "a 429 for the per-minute limit")
+                    to_local, i = True, i + 1  # B3-fix2 item 1
                     continue
                 self._record(provider, agent_type, started_at, report, failed_from=failed, error=type(exc).__name__)
                 wait = None if started else self._retry_wait(provider, exc, retries.get(i, 0))
@@ -546,6 +637,13 @@ def build_named_provider(settings: Settings, name: DeepProvider, model: str = ""
 
 def build_cloud_provider(settings: Settings) -> LLMProvider | None:
     """The default deep-work provider, or None when cloud is off or not configured (then everything runs locally)."""
+    if settings.llm_provider == "fake" and settings.llm_fake_cloud_tpm > 0:
+        from app.llm.fake import TpmFakeCloud
+
+        # B3-fix2 item 1 (the simulator, fake models only): a fake Groq that enforces a tokens-per-minute limit
+        return TpmFakeCloud(
+            settings.llm_fake_cloud_tpm, text=settings.llm_fake_text or "OK.", intent_json=settings.llm_fake_intent
+        )
     return build_named_provider(settings, settings.effective_deep_provider())
 
 

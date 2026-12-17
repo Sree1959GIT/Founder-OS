@@ -60,7 +60,7 @@ FIXED_START = re.compile(
 )
 _NUMBER = re.compile(r"(?:[₹$€£]\s?)?\d[\d,]*(?:\.\d+)?\s?(?:%|k|K|m|M|lakh|crore)?")
 _LISTY = re.compile(r"(?m)^\s*(?:[-*•]|\d+[.)])\s+|\*\*|^#+\s")
-ACKS = ("Fair enough.", "Right.", "Okay.", "Sure.", "Ah, okay.", "Mm, good.", "Alright.", "Understood.",
+ACKS = ("Right.", "Okay.", "Sure.", "Ah, okay.", "Mm, good.", "Alright.", "Understood.",
         "Good.", "I see.", "Makes sense.")  # fmt: skip
 _LEAD_ACK = re.compile(
     r"^(?:okay|ok|sure|right|got it|fair enough|alright|good|great|understood|i see|ah,? okay|mm,? good|"
@@ -94,7 +94,11 @@ VARIANTS: dict[str, tuple[str, ...]] = {
         "Sorry, I lost you there. Could you say that another way?"),
 }  # fmt: skip
 # B2b item 4: a line that apologises or asks again never gets an acknowledgement in front ("Fair enough. Sorry, …")
-_NO_ACK = re.compile(r"^(?:sorry|i'm not sure|i missed|i didn't)\b", re.I)
+# B3-fix item 9: nor does her sum-up ("Fair enough. So the real question is …")
+_NO_ACK = re.compile(
+    r"^(?:sorry|i'm not sure|i missed|i didn't|(?:so|sounds\s+like|it\s+sounds\s+like)\b[^.?!]{0,40}?\bquestion\b)",
+    re.I,
+)
 
 
 def _key(text: str) -> str:
@@ -214,7 +218,7 @@ class Speech:
             self.fallbacks += 1
         else:
             self.generated += 1
-        out = self._sparing_name(self.no_second_greeting(out))
+        out = self._sparing_name(self.no_second_greeting(gate.no_ack_before_sum_up(out)))  # B3-fix item 9
         self.note(out)
         if hand_on:
             self.rendered.append(out)
@@ -225,6 +229,11 @@ class Speech:
             return None  # the model was too slow a moment ago: say it now, as written
         if not gate.generation_ok(line):
             return None  # fix round 8 (F146, F120): a line about the model, a switch or the caveat: as written
+        from app.conversation.turn_step import CURRENT
+
+        sit = CURRENT.get()
+        if sit is not None and sit.advisor_calls >= 1:
+            return None  # B3-fix item 18: the owner turn's one Advisor call is made; this line is said as written
         provider = self.pick()
         if provider is None:
             return None
