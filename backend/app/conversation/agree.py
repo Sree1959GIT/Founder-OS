@@ -149,6 +149,22 @@ _NOT_DECIDING = {
 _DECIDING_OBJECT = re.compile(r"\b(?:an?|the|our|my|some|\w+ing|two|three|four|five|\d+)\b", re.I)
 
 
+# B3-fix4 A1 (17 Dec, qwen3:8b): "it running before March" was taken as the decision and pasted into her sum-up
+# ("whether to it running before March") and the thread title ("Go ahead with it running before"). A decision starts
+# with what to do; one that starts with a pronoun or a time word refers to the decision already on the table.
+_REFERS_BACK = frozenset(
+    ["it", "its", "it's", "this", "that", "these", "those", "them", "they", "he", "she", "him", "her", "there", "here",
+     "one", "which", "what", "when", "before", "after", "by", "until", "till", "soon", "later", "now", "then", "next"]
+)  # fmt: skip
+
+
+def broken_decision(decision: str) -> bool:
+    """Is this no decision in clean words ("it running before March", "before March", "that")?"""
+    words = re.findall(r"[a-z']+", (decision or "").lower())
+    words = words[2:] if words[:2] in (["whether", "to"], ["should", "we"]) else words
+    return not words or words[0] in _REFERS_BACK
+
+
 def decision_in(text: str, earlier: str = "") -> str:
     """F141: the decision a turn states, as a clean action ("start an office in Dubai"), or "" when it states none.
     "I have a few customers in Dubai who require support. So I want to start an office over there." -> "start an
@@ -178,6 +194,8 @@ def decision_in(text: str, earlier: str = "") -> str:
             low = action.split()[0].lower()
             if low in {"a", "an", "the", "some", "more", "your", "my", "our", "to"}:
                 continue  # "I'd like a discussion with the team": a request, not a decision
+            if broken_decision(action):
+                continue  # B3-fix4 A1: "We'd want it running before March" is timing, never "it running before March"
             # "start/get/make X" decides only with an object ("start an office"); "know more" never does
             with_object = len(words) > 1 and _DECIDING_OBJECT.match(words[1]) is not None
             if low in _NOT_DECIDING and not (low in {"start", "get", "make"} and with_object):

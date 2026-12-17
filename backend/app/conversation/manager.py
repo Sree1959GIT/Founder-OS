@@ -52,7 +52,15 @@ from app.conversation.classifier import (
     thinking_of,
 )
 from app.conversation.contexts import GlobalContext, LocalContext, RunSnapshot
-from app.conversation.counsel import REACTIONS, Counsel, fallback_turn, home_prompt, natural, with_fact
+from app.conversation.counsel import (
+    REACTIONS,
+    Counsel,
+    fallback_turn,
+    gives_timing_or_limit,
+    home_prompt,
+    natural,
+    with_fact,
+)
 from app.conversation.floor import COVERED, KEEP_GOING, TIME_OFFER, TO_OPTIONS, Floor, FloorState
 from app.conversation.floor import recap as floor_recap
 from app.conversation.handoff import explain_request, named_agents, offered_agent, without_switch_talk
@@ -2522,6 +2530,10 @@ class ConversationManager:
             if counselled is not None:
                 return counselled
         if self.router is not None and not routed:
+            refined = self._refine_at_home(session, text)
+            if refined is not None:
+                return refined
+        if self.router is not None and not routed:
             understood = await self._route(session, text, spoken)
             if understood is not None:
                 return understood
@@ -2846,6 +2858,13 @@ class ConversationManager:
         name = meet.the(meet.name_of(agent)) if agent and agent != "advisor" else ""
         if u.action in _RUN_ACTIONS and self._yes_to_nothing(session, text):
             return self._yes_nothing_asked(session)
+        if u.action in ("confirm_intent", "new_decision") and u.decision.strip() and meet.broken_decision(u.decision):
+            # B3-fix4 A1: the model's "decision" is his words referring back ("it running before March"): it refines
+            # the decision on the table, or is no decision; never pasted into her sum-up or a thread title
+            question = self._offered_question(session)
+            if question and not session.no_decision:
+                return self._refine_with(session, question, text)
+            u = u.model_copy(update={"decision": ""})
         match u.action:
             case "chat":
                 if single_metric(text) or intent_of(text) == "fact" or not without_switch_talk(u.reply).strip():
@@ -2951,6 +2970,8 @@ class ConversationManager:
     def _question_of(self, session: Session, u: Understood, text: str) -> str:
         """The decision as a question, in clean words: the model's own wording, else what was confirmed."""
         decision = (u.decision or "").strip()
+        if meet.broken_decision(decision):
+            decision = ""  # B3-fix4 A1: never "Should we it running before March?"
         if not decision and session.counsel is not None and session.counsel.question:
             return f"Should we {session.counsel.whether().removeprefix('whether to ')}?"
         if not decision:
@@ -6196,6 +6217,60 @@ class ConversationManager:
             lead = next((r for r in REACTIONS.get(aspect or "", ()) if line.startswith(r)), "")
             line = f"Alright, a new question then.{line[len(lead) :] if lead else ' ' + line}"
         return self._reply(session, rules, line, session.run_id)
+
+    def _offered_question(self, session: Session) -> str:
+        """B3-fix4 A1: the decision she has just summed up and offered a deeper look at, on Home ("" when none)."""
+        asked = session.asked
+        home = not session.talking_to and not session.floor.in_meeting
+        if not home or session.counsel is not None or asked is None or asked.kind not in ("deeper", "intent"):
+            return ""
+        pending = session.floor.pending
+        run = self.orchestrator.runs.get(asked.ref) if asked.ref else None
+        question = (pending.question if pending is not None else "") or (run.message if run is not None else "")
+        return "" if meet.broken_decision(question) else question
+
+    def _refine_at_home(self, session: Session, text: str) -> TurnOutcome | None:
+        """B3-fix4 A1 (17 Dec, real qwen3:8b): the understanding step summed the decision up from his first line, then
+        his context ("Our clients there keep asking for local support") got "Sorry, I didn't follow that" and his timing
+        ("We'd want it running before March") became a new decision in his raw words ("whether to it running before
+        March"; the thread "Go ahead with it running before"). After her sum-up, a line that is no new decision and no
+        answer to her offer refines the decision on the table, by rule, before any model call: a time or a limit sums
+        it up again with them ("whether to open an office in Dubai before March"); context is heard as the reason and
+        her exploring goes on with her next question."""
+        question = self._offered_question(session)
+        said = text.strip()
+        if not question or not said or said.endswith("?") or len(said.split()) < 3:
+            return None
+        asked = session.asked
+        assert asked is not None
+        if self._yes_no(asked, said) is not None or _COUNSEL_DECLINE.match(said) or _YES.match(plain(said)):
+            return None
+        if talk_target(said) is not None or boardroom.meeting_command(said) is not None or self.add_request(said):
+            return None
+        if is_decision_question(said) or thinking_of(said) is not None or LOCAL_ASK.search(said):
+            return None
+        stated = meet.decision_in(said)
+        if stated and not meet.broken_decision(stated):
+            return None  # a decision of its own ("We want to hire a CFO"): the understanding step takes it
+        return self._refine_with(session, question, said)
+
+    def _refine_with(self, session: Session, question: str, said: str) -> TurnOutcome:
+        """The decision on the table refined by his line: a time or limit sums it up again; context is the reason."""
+        counsel = Counsel(first=question, question=question, said=[question], round=session.counsel_rounds)
+        session.counsel_rounds += 1
+        rules = Classified(kind="answerable_now", by="rules")
+        if gives_timing_or_limit(said):
+            counsel.hear(said, False)
+            return self._sum_up(session, counsel, said)
+        # context: the reason for it; she goes on exploring (the next line is the counsel's, never the model's)
+        counsel.said.append(said)
+        counsel.asked.append("why")
+        aspect = counsel.next_aspect()
+        if aspect is not None:
+            counsel.asked.append(aspect)
+        session.counsel = counsel
+        session.asked = None
+        return self._reply(session, rules, fallback_turn(counsel, aspect), session.run_id)
 
     def _home_fact(self, text: str) -> str:
         """B3 C1 (MEETING_SPEC §13): one useful fact from the workspace for her first reply on Home: an earlier

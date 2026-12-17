@@ -156,6 +156,21 @@ MEMORY_ANSWER = re.compile(r"\bon \d{1,2} \w+,? I said\b|\bwe (?:haven't )?decid
 RAW_FIGURE = re.compile(r"[$₹€£]\s?\d[\d,]*\.\d\d|(?<![\w.])-?\d+\.\d{2}\b|\(assumption", re.I)
 # B3-fix item 15: what qwen3:8b answered to every Home line (a restatement and a question back)
 QWEN_CHAT = "So you want to talk about this. Can you tell me more about what you mean?"
+# B3-fix4 (17 Dec, real qwen3:8b): what its understanding step answered. The first line: the decision at once
+# (her sum-up and the offer, no exploring); the context line: no action it could carry out (her "Sorry, I'm not quite
+# with you", heard as its variant "Sorry, I didn't follow that. Could you say it another way?"); the timing line: a new
+# decision in his raw words ("Sounds like the real question is whether to it running before March.")
+QWEN17_INTENT = {
+    "Should we open an office in Dubai?": {
+        "action": "new_decision", "decision": "open an office in Dubai", "reply": "", "confidence": 0.9,
+    },
+    "Our clients there keep asking for local support": {
+        "action": "clarify", "decision": "", "reply": "I see, local support matters to them.", "confidence": 0.6,
+    },
+    "We'd want it running before March": {
+        "action": "new_decision", "decision": "it running before March", "reply": "", "confidence": 0.9,
+    },
+}  # fmt: skip
 CARD_RUN = 6  # §11.41: a run of 6+ words of a card line spoken word for word
 COSTS_ONLY = "Costs only: no new revenue from this decision is assumed."  # app.agents.decision_frame.COSTS_ONLY
 CONTINUE_TURN = re.compile(r"\b(?:continue|go on|carry on|keep going)\b", re.I)  # F163
@@ -915,11 +930,16 @@ SCRIPTS["b3_dubai_kept_qwen"] = SCRIPTS["b3_dubai_kept"]
 SCRIPTS["b3_next_day_qwen"] = SCRIPTS["b3_next_day"]
 SCRIPTS["b3fix2_tpm_qwen"] = SCRIPTS["b3fix2_tpm"]
 TIMED_FIRST_WORDS["b3fix2_tpm_qwen"] = TIMED_FIRST_WORDS["b3fix2_tpm"]
+# B3-fix4 (founder's local test 17 Dec, real qwen3:8b on e4cf268): the same two days with a fake local model that
+# returns the understanding step's real answers of that run (QWEN17_INTENT): the decision summed up at once from the
+# first line, the context line not understood, the timing line read as a new decision in his raw words
+SCRIPTS["b3_dubai_kept_qwen17"] = SCRIPTS["b3_dubai_kept"]
+SCRIPTS["b3_next_day_qwen17"] = SCRIPTS["b3_next_day"]
 # B3-fix item 15: these start on their own backend (SCRIPT_ENV) with the kept threads and meeting records of the
 # first backend copied in (the Dubai office kept open by b3_dubai_kept, run before them), as after an app restart
 KEPT_THREADS_FROM_FIRST = {"b3fix_threads_qwen"}
 # B3 D1: the backend is stopped and started again (same data folder) before these scripts: memory survives a restart
-RESTART_BEFORE = {"b3_next_day", "b3_next_day_qwen"}
+RESTART_BEFORE = {"b3_next_day", "b3_next_day_qwen", "b3_next_day_qwen17"}
 # Scripts that need their own fake backend (started for them, with these settings on top).
 SCRIPT_ENV: dict[str, dict[str, str]] = {
     # B1: each one-to-one question gets its own answer, as a real model gives (the fake's one line for everything would
@@ -1034,6 +1054,18 @@ SCRIPT_ENV: dict[str, dict[str, str]] = {
         ),
     },
 }
+# B3-fix4: the understanding step's answers on the founder's PC (17 Dec, real qwen3:8b): exactly these, the rest the
+# schema's minimal answer (the rules take it)
+SCRIPT_ENV.update(
+    {
+        name: {
+            "LLM_FAKE_INTENT": json.dumps({"by_turn": QWEN17_INTENT}),
+            "LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS}),
+            "CLOUD_ALLOWED": "false",
+        }
+        for name in ("b3_dubai_kept_qwen17", "b3_next_day_qwen17")
+    }
+)
 # B3-fix3 item 4: the team run of b3fix2_tpm on Local only, as on the founder's PC on 16 Dec
 SCRIPT_ENV["b3fix2_tpm_qwen"] = {**SCRIPT_ENV["b3fix2_tpm_qwen"], "CLOUD_ALLOWED": "false"}
 DEFAULT_SCRIPTS = [

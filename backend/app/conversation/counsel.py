@@ -73,6 +73,11 @@ _LIMIT = re.compile(
 )
 
 
+def gives_timing_or_limit(text: str) -> bool:
+    """B3-fix4 A1: "We'd want it running before March", "under 40 lakh": a time or a limit for the decision."""
+    return bool(_TIME.search(text) or _LIMIT.search(text))
+
+
 @dataclass
 class Counsel:
     """One exploring conversation on Home: what she has asked, what he said, and the decision as far as it is known."""
