@@ -957,7 +957,6 @@ SCRIPTS["b3fix5_echo"] = [
     Step("Yes", "advisor", until=PROPOSAL),
     Step("That's okay.", "advisor", until="boardroom", timeout=60),
     Step(ECHO_LINE, "advisor", until="go over again", timeout=60),
-    Step("I agree", "advisor", until=CONCUR, timeout=300),
     Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=120),
     Step("Keep it open", "advisor", until=THANKS, timeout=120),
 ]
@@ -1115,7 +1114,8 @@ SCRIPT_ENV.update(
         for name in ("b3fix5_its_new_qwen17", "b3fix5_echo_qwen17")
     }
 )
-KEPT_THREADS_FROM_FIRST.update({"b3fix5_its_new_qwen17"})
+KEPT_THREADS_FROM_FIRST.update({"b3fix5_its_new_qwen17", "b3fix5_its_new"})
+SCRIPT_ENV["b3fix5_its_new"] = {"LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS})}  # its own backend, as after a restart
 # C4: the plan takes 6 s, as qwen3:8b's planner does (longer on the founder's PC); her first words after "It's new."
 # come at once all the same (on 59bf965 nothing was said until the plan was made: "owner turn with no reply")
 SCRIPT_ENV["b3fix5_its_new_qwen17"]["FOUNDEROS_PLAN_DELAY_S"] = "6"

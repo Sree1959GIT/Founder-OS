@@ -406,6 +406,7 @@ RULES = (
     "next_steps",
     "repeat",
     "answer",  # a yes or no to her open question
+    "not_followed",  # B3-fix5 C1: "Sorry, I didn't follow that.": "No problem. Which part shall I go over again?"
     "held",  # the one-to-one keeps its agent (part 2.3)
 )
 
@@ -678,6 +679,9 @@ class TurnStep:
             # B3-fix item 17 / B3-fix3 item 1: her "Shall we start there?" was lost or replaced by a newer question (on
             # qwen3:8b a model line of hers with a "?", a queued point): the yes still goes to the open item's owner
             return Rule("start_there")
+        if m.spec11 and not session.floor.talking_to and meet.apology(said):
+            # B3-fix5 C1: "Sorry, I didn't follow that." (his, or her own heard back): never a decision, no model call
+            return Rule("not_followed")
         held = self.held(session, said)
         if held is not None:
             return Rule("held", held)  # last: the one-to-one's own record rules (repeat, continue) come first

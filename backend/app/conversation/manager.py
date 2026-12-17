@@ -2216,6 +2216,8 @@ class ConversationManager:
         if name == "last_time":
             kind, who, topic = [*agent.split("|"), "", "", ""][:3]
             return self.last_time_turn(session, kind, who, topic)
+        if name == "not_followed":  # B3-fix5 C1: an apology is never a decision, and needs no model
+            return self._reply(session, Classified(kind="answerable_now", by="rules"), NOT_FOLLOWED, session.run_id)
         if name == "thread":
             kind, _sep, thread_id = agent.partition(":")
             return self.thread_turn(session, kind, thread_id)
