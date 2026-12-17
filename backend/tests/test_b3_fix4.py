@@ -191,3 +191,41 @@ async def test_a3_with_nothing_open_a_vague_yes_gets_the_points_to_choose_from(f
         assert not any("catch that" in t or "say it again" in t.lower() for _w, t in said), said
     finally:
         await session.close()
+
+
+# --- B3: opening a thread keeps its date; B4: a second thread on the same topic has its own title ------------------
+@pytest.mark.asyncio
+async def test_b3_continue_keeps_the_threads_date(finance: Any, tmp_path: Path) -> None:
+    """ "Open on 16 Dec" became "Open on 17 Dec" just by opening the thread."""
+    from app.conversation.threads import ThreadStore
+    from tests.test_b3_threads import _kept_dubai, _restarted, _turn
+
+    await _kept_dubai(finance, tmp_path)
+    store = ThreadStore(tmp_path)
+    [thread] = store.all()
+    thread.updated = "2026-12-16T09:00:00+00:00"
+    path = tmp_path / "threads" / f"{thread.id}.json"
+    if not path.exists():
+        path = next(tmp_path.rglob(f"{thread.id}.json"))
+    path.write_text(thread.model_dump_json(), encoding="utf-8")  # as it was saved on 16 Dec
+    session, wire, _manager = await _restarted(finance, tmp_path)
+    try:
+        back = await _turn(session, wire, "Continue a discussion")
+        assert any("on 16 Dec" in t for t in back), back
+        again = ThreadStore(tmp_path).get(thread.id)
+        assert again is not None and again.updated.startswith("2026-12-16"), again.updated
+        assert "16 Dec" in again.status_line(), again.status_line()
+    finally:
+        await session.close()
+
+
+def test_b4_a_second_thread_on_the_same_topic_has_a_title_of_its_own(tmp_path: Path) -> None:
+    from app.conversation.threads import ThreadStore
+
+    store = ThreadStore(tmp_path)
+    first = store.create("Should we open an office in Dubai?")
+    second = store.create("Should we open an office in Dubai before March?")
+    third = store.create("Should we open a new office in Dubai?")
+    assert first.title == "Dubai office"
+    assert second.title == "Dubai office (before March)", second.title
+    assert third.title not in (first.title, second.title), third.title

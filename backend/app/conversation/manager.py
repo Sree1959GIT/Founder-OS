@@ -70,7 +70,6 @@ from app.conversation.situation import THREAD_FIELDS, Situation, Waiting
 from app.conversation.speech import Speech, numbers
 from app.conversation.threads import MeetingRef, ThreadStore, TopicThread, content_words, spoken_day
 from app.conversation.threads import match as threads_match
-from app.conversation.threads import short_title as threads_title
 from app.conversation.topic import is_decision_question
 from app.conversation.turn_step import CURRENT as TURN_SITUATION
 from app.conversation.turn_step import (
@@ -4784,10 +4783,14 @@ class ConversationManager:
     def _thread_open(self, session: Session, run: RunContext) -> TopicThread:
         """A meeting opens (or continues): its thread is created, or the one it continues is opened again."""
         thread = self.threads.get(session.thread_id) or self.threads.by_run(run.run_id)
+        changed = False  # B3-fix4 B3: a thread opened again keeps its date; a new thread or meeting moves it
         if thread is None or thread.status in ("decided", "dropped"):
-            thread = TopicThread(title=threads_title(run.message), question=run.message)
+            # B3-fix4 B4: a second thread on the same topic gets a title that tells them apart
+            thread = TopicThread(title=self.threads.distinct_title(run.message), question=run.message)
+            changed = True
         if not any(m.run_id == run.run_id for m in thread.meetings):
             thread.meetings.append(MeetingRef(run_id=run.run_id))
+            changed = True
         roster = session.floor.seats() or ([i.type for i in run.plan.team] if run.plan is not None else [])
         thread.team = [a for a in roster if a not in ("planner", "verifier", "memo_writer")] or thread.team
         thread.question = thread.question or run.message
@@ -4797,7 +4800,7 @@ class ConversationManager:
         if run.result is not None:
             self._thread_found(thread, run.result)
         session.thread_id = thread.id
-        return self.threads.save(thread)
+        return self.threads.save(thread, touch=changed)
 
     def _thread_found(self, thread: TopicThread, result: Any) -> None:
         """B1: each agent's checked findings in this meeting go to its own memory on the thread (engine figures as the
