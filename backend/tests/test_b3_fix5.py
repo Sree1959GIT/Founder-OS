@@ -312,3 +312,42 @@ async def test_c4_its_new_is_answered_at_once_and_gets_its_own_thread(finance: A
         assert thread is not None and thread.title == "Dubai office (before March)", thread
     finally:
         await session.close()
+
+
+# --- C3: the Home greeting names the open thread -------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_c3_the_home_greeting_names_the_open_thread_and_a_yes_picks_it_up(finance: Any, tmp_path: Path) -> None:
+    """17 Dec: a thread was kept open with items, yet the greeting said "Would you like to meet the team, or shall
+    we get started on a decision?". Now it names the thread and its first open item, and a yes picks it up."""
+    from tests.test_b3_threads import _restarted, _turn
+    from tests.test_meeting_golden import said_after, texts
+
+    await _kept_with_title(finance, tmp_path, "Dubai office (kept)")
+    session, wire, manager = await _restarted(finance, tmp_path)
+    try:
+        await session.control({"type": "greet", "hour": 9, "place": "home"})
+        await said_after(wire, 0, lambda t: "Shall we pick it up?" in t, 10)
+        said = " ".join(texts(wire))
+        assert "Still open on Dubai office (kept): the costs. Shall we pick it up?" in said, said
+        assert "meet the team" not in said, said
+        back = await _turn(session, wire, "Yes")
+        assert any(t.startswith("Back to Dubai office (kept):") for t in back), back
+        assert manager.session(session.session_id).floor.in_meeting
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_c3_with_nothing_open_the_greeting_is_as_before(finance: Any) -> None:
+    """Guard: no thread open, the first-time words stay."""
+    from tests.test_meeting_golden import golden, said_after, texts
+
+    session, wire, _manager, _ = golden(finance)
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await session.control({"type": "greet", "hour": 9, "place": "home"})
+        await said_after(wire, 0, lambda t: "meet the team" in t, 10)
+        assert not any("pick it up" in t for t in texts(wire))
+    finally:
+        await session.close()

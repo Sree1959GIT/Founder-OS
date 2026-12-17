@@ -3348,7 +3348,8 @@ class VoiceSession:
             self._naming = "name"
             await self._say("conversation", ASK_NAME, None, None, keep=True)
             return
-        line = opening(profile, hour, place)
+        waiting = self.manager.greeting_thread(self.session_id) if place == "home" else ""  # B3-fix5 C3
+        line = opening(profile, hour, place, waiting)
         self.meeting.opened = True
         await self._say("conversation", line.text, None, None, keep=True, spoken=line.spoken)
 

@@ -4961,6 +4961,25 @@ class ConversationManager:
             f"{spoken_day(newest.updated)}."
         )
 
+    def greeting_thread(self, session_id: str) -> str:
+        """B3-fix5 C3 (17 Dec: with a thread kept open the Home greeting said "Would you like to meet the team, or shall
+        we get started on a decision?"): the newest open thread and its first open item, offered to pick up ("Still
+        open on Dubai office: the costs. Shall we pick it up?"); a yes continues it. "" with no thread open."""
+        session = self.session(session_id)
+        if session.floor.in_meeting or session.asked is not None:
+            return ""
+        waiting = [x for x in self.threads.all() if x.status in ("open", "kept", "proposed")]
+        if not waiting:
+            return ""
+        thread = waiting[0]
+        session.asked = Asked(kind="pick_thread", ref=thread.id, text=thread.title)
+        if thread.open_items:
+            return f"Still open on {thread.title}: {self._open_item_said(thread, thread.open_items[0])}. " + (
+                "Shall we pick it up?"
+            )
+        how = "kept" if self._kept_last(thread) else "left"
+        return f"We {how} {thread.title} open on {spoken_day(thread.updated)}. Shall we pick it up?"
+
     def threads_view(self) -> list[dict[str, Any]]:
         """A2/A4: every thread, newest first, with its one-line status (Home and the Decisions page)."""
         return [
