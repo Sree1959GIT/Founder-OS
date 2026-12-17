@@ -478,6 +478,9 @@ class TurnStep:
         self.joins: dict[str, tuple[str, str]] = {}  # B1f item 2: session -> (the words said, the whole question)
         # "Meet the team" outside a meeting: the team being (or just) introduced, seated until the floor moves
         self.intros: dict[str, list[str]] = {}  # the "decide, ask more, or park it?" open as a turn began
+        # B3-fix5 C2: the next turn of a session taken by this rule whatever its words (Home's thread card opens a
+        # thread by its id; the card's title never goes through intent routing)
+        self.forced: dict[str, Rule] = {}
 
     # --- the record ------------------------------------------------------------------------------------------------
     def record(self, session: Session) -> Situation:
@@ -815,8 +818,9 @@ class TurnStep:
         """An owner turn starts: the rule that takes it (None: the one model call), counted in the record. The voice
         begins its turns here before its own presentation rules (the close choice, the agenda's question), so every
         spoken turn is the step's too."""
-        rule = self.rule(session, text)
-        rule = self.voice_rule(session, text, rule) or rule
+        forced = self.forced.pop(session.id, None)
+        rule = forced or self.rule(session, text)
+        rule = rule if forced is not None else self.voice_rule(session, text, rule) or rule
         sit = session.situation
         prior = str(session.owner_question or "") if sit.turn - session.owner_question_turn <= 0 else ""
         sit.turn += 1

@@ -320,6 +320,11 @@ export class VoiceClient {
     this.control({ type: "depth", depth });
   }
 
+  /** B3-fix5 C2: Home's thread card opens the thread by its id; its title never goes through intent routing. */
+  openThread(id: string): void {
+    this.control({ type: "open_thread", id });
+  }
+
   /** Words typed or pressed as a turn (the Close meeting button), answered aloud like speech. */
   sendText(text: string): void {
     this.control({ type: "text", text });

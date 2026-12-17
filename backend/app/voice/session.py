@@ -638,6 +638,8 @@ class VoiceSession:
                 self.meeting.opened = False
         elif kind == "dev_no_open_items":
             self.manager.dev_no_open_items()  # B3-fix4 B2 (browser tests only, fake models): a close with none open
+        elif kind == "dev_thread_title" and isinstance(message.get("title"), str):
+            self.manager.dev_thread_title(message["title"])  # B3-fix5 C2 (browser tests only, fake models)
         elif kind == "dev_drop_threads":
             self.manager.dev_drop_threads()  # B3 (browser tests only, fake models): a spec's threads, dropped
         elif kind == "dev_team":
@@ -722,6 +724,12 @@ class VoiceSession:
             flushed = message.get("flush_ms")
             if isinstance(flushed, int | float):
                 self.barge.client_flush_ms = float(flushed)
+        elif kind == "open_thread" and isinstance(message.get("id"), str):
+            # B3-fix5 C2: Home's thread card opens the thread by its id (never its title through intent routing)
+            opening = self.manager.thread_opening(self.session_id, message["id"])
+            if opening is not None:
+                self._owner_spoke = True
+                self._spawn(self._turn(opening[1], self.clock(), None))
         elif kind == "text" and str(message.get("text", "")).strip():
             typed = str(message["text"]).strip()
             if self.config.spec11 and HAND_UP.match(plain(typed)) and self._in_meeting():

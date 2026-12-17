@@ -258,7 +258,9 @@ test("B1-B4: a kept thread opens once on one click, keeps its date, the yes goes
   await expect(page).toHaveURL(/#\/boardroom$/, { timeout: 15_000 });
   await settle(wire, 3000);
   expect(wire.lines.slice(mark).filter((l) => l.text.startsWith("Back to ")).length, "openings said").toBe(1);
-  expect(wire.sent.filter((m) => m.includes("Let's continue")).length, "continue sent").toBe(1);
+  // B3-fix5 C2: opened by its id on the voice socket (never its title as words)
+  expect(wire.sent.filter((m) => m.includes('"open_thread"')).length, "open sent").toBe(1);
+  expect(wire.sent.filter((m) => m.includes("Let's continue")).length, "no title sent").toBe(0);
   expect(back.text).toMatch(/Where would you like to start\?$/);
   // B3: opening it did not move its date
   const after = (await threads(page)).find((t) => t.id === before.id);

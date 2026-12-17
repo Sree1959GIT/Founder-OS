@@ -17,6 +17,7 @@ import {
   continueOnLocal,
   fetchRun,
   keepWaiting,
+  postOpenThread,
   postTurn,
   setQuiet,
   streamRun,
@@ -667,6 +668,8 @@ interface WorkspaceApi {
   state: WorkspaceState;
   dispatch: Dispatch<Action>;
   send: (text: string) => Promise<void>;
+  /** B3-fix5 C2: Home's thread card opens the thread by its id (voice off). */
+  openThread: (id: string, title: string) => Promise<void>;
   follow: (runId: string, message: string) => void;
   toggleQuiet: () => Promise<void>;
   amendment: (id: string, accept: boolean) => Promise<void>;
@@ -906,6 +909,27 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [post],
   );
 
+  const openThread = useCallback(
+    (id: string, title: string) => {
+      const shown = `Continue: ${title}`;
+      dispatch({ type: "turn", turn: { id: `you-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, role: "you", text: shown } });
+      const next = chain.current.then(async () => {
+        dispatch({ type: "sending", sending: true });
+        dispatch({ type: "error", error: null });
+        try {
+          await adopt(shown, await postOpenThread(id, stateRef.current.sessionId));
+        } catch (err) {
+          dispatch({ type: "error", error: err instanceof Error ? err.message : "Backend not reachable" });
+        } finally {
+          dispatch({ type: "sending", sending: false });
+        }
+      });
+      chain.current = next.catch(() => undefined);
+      return next;
+    },
+    [adopt],
+  );
+
   const toggleQuiet = useCallback(async () => {
     const { sessionId, quiet } = stateRef.current;
     dispatch({ type: "quiet", quiet: !quiet });
@@ -967,6 +991,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       state,
       dispatch,
       send,
+      openThread,
       follow,
       toggleQuiet,
       amendment,
@@ -977,7 +1002,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       decisionRun: openDecision(Object.values(state.runs), state.dropped ?? []),
       restoredTurnIds,
     }),
-    [state, send, follow, toggleQuiet, amendment, queued, slow, spoken, restoredTurnIds],
+    [state, send, openThread, follow, toggleQuiet, amendment, queued, slow, spoken, restoredTurnIds],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

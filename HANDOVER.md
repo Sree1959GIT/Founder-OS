@@ -5,6 +5,12 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
+## B3-fix5: founder's live test (17 Dec, real qwen3:8b, Local only, head 59bf965), same branch and PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28)
+**Status (17 Dec, UTC): in progress, items in the founder's order C2, C1, C5, C4, C3; each committed and pushed with its failing-first tests (backend `tests/test_b3_fix5.py`, Playwright `e2e/b3fix5.spec.ts`). Bug-fix only; floor queue, raised hands, latency and warm models are B4 and untouched. Fake providers only; `.env` not read.**
+
+### B3-fix5: progress (one line per item as it lands)
+- C2 done: Home's thread card opens the thread by its id (voice socket `open_thread`, or `POST /api/threads/{id}/open` with voice off), never its title as words; the opening always moves to the boardroom; voice "continue <title>" takes a title of up to 12 words and falls back to the most recent open thread, never the model. Cause: the card sent "Let's continue Go ahead with sorry I didn't"; the continue rule took at most four words, so the six-word title went to the model ("mix-up in your message"), and a thread with no rebuildable run got its opening with no `go_to` (stayed on Home).
+
 ## B3-fix4: founder's local test (17 Dec, Ollama 0.40.21, real qwen3:8b, head e4cf268), same branch and PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28)
 **Status (17 Dec, UTC): A1-A3 and B1-B6 fixed, each with a failing-first test (backend `tests/test_b3_fix4.py`: 10 tests, all fail on e4cf268; Playwright `e2e/b3fix4.spec.ts`: 3 tests through the real UI and voice socket, all fail on e4cf268), committed group by group (1a6f772, 97b6d64, bbc8d59, 99abfdd, 41be0fc, and the A3 opening follow-up after the simulator run). Checks below. Awaiting the founder's local re-test ("B3-fix4: Windows checklist"). Bug-fix only. Out of scope (B4): raised hands and the floor queue, "It depends" leads, timing and latency, decision models. Fake providers only; `.env` not read.**
 

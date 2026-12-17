@@ -517,6 +517,11 @@ export const postTurn = (text: string, sessionId: string | null) =>
     text,
     session_id: sessionId,
   });
+/** B3-fix5 C2: Home's thread card opens the thread by its id (voice off; with voice on, `open_thread` on the socket). */
+export const postOpenThread = (threadId: string, sessionId: string | null) =>
+  send<TurnOutcome>(`/api/threads/${encodeURIComponent(threadId)}/open`, "POST", {
+    session_id: sessionId,
+  });
 /** MEETING_SPEC §11.19: the owner left the boardroom; during "memo or keep open?" the meeting is kept open quietly. */
 export const leftBoardroom = (sessionId: string) =>
   send<TurnOutcome | null>(`/api/conversation/${sessionId}/left`, "POST", {});

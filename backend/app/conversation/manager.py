@@ -245,6 +245,16 @@ START_NEW = re.compile(
     r"^(?:(?:ok(?:ay)?|so|no)[,\s]+)*(?:it'?s|this\s+is)\s+(?:something\s+)?(?:new|different)[\s.!?]*$",
     re.I,
 )
+# B3-fix5 C2: "Let's continue <any title, up to 12 words>" (CONTINUE_THREAD takes up to four words)
+CONTINUE_ANY = re.compile(
+    r"^(?:(?:ok(?:ay)?|so|right|yes|yeah)[,\s]+)*(?:(?:let's|let us|can we|could we|shall we|i'?d like to|i want to|"
+    r"please)\s+)?(?:continue|resume|pick\s+up|go\s+back\s+to|get\s+back\s+to)[:,]?\s+(?:with\s+|on\s+)?"
+    r"(?P<what>[\w'&()-]+(?:\s+[\w'&()-]+){0,11})[\s.!?]*$",
+    re.I,
+)
+_NOT_A_TITLE = frozenset(["please", "then", "going", "talking", "there", "here", "now", "again", "later", "thank",
+                          "thanks", "where", "left", "off", "story", "point", "conversation", "chat"])  # fmt: skip
+_THE_WORDS = re.compile(r"(?i)^(?:the|our)\s+(?:discussion|meeting|thread|decision)\s+(?:on|about)\s+")
 PICK_IT_UP = re.compile(
     r"\b(?:pick\s+(?:that|it|this)\s+up|pick\s+up|continue|carry\s+on|same\s+(?:one|thing|topic)|that\s+one|"
     r"the\s+old\s+one|go\s+on\s+with\s+(?:that|it))\b",  # a plain yes to the either/or is asked again (A3)
@@ -4973,6 +4983,8 @@ class ConversationManager:
         if START_NEW.match(said) and session.asked is None:
             return ("new", "")
         found = None if CONTINUE_MEETING.match(plain(said)) else CONTINUE_THREAD.match(said)  # §11.13 keeps its own
+        if found is None and not CONTINUE_MEETING.match(plain(said)):
+            found = CONTINUE_ANY.match(said)  # B3-fix5 C2: a long title said back ("continue Go ahead with sorry …")
         if found is None:
             return None
         waiting = [x for x in self.threads.all() if x.status in ("open", "kept", "proposed")]
@@ -4982,7 +4994,33 @@ class ConversationManager:
         if re.match(r"(?i)^an?\s", what) or re.match(r"(?i)^(?:the|our)\s+(?:discussion|meeting|thread)$", what):
             return ("continue", waiting[0].id)
         matched = threads_match(waiting, what) or next((x for x in waiting if content_words(what) & x.words()), None)
-        return ("continue", matched.id) if matched is not None else None
+        # B3-fix5 C2 (17 Dec: "Let's continue Go ahead with sorry I didn't" went to the model, "It seems like there was
+        # a mix-up in your message…"): a title said back word for word is that thread; anything else asked to be
+        # continued is the most recent open thread, never the model
+        exact = next((x for x in waiting if plain(x.title) == plain(_THE_WORDS.sub("", what))), None)
+        if exact is None and matched is None and not content_words(what) - _NOT_A_TITLE:
+            return None  # "Continue, please." / "Carry on with it": no topic named
+        return ("continue", (exact or matched or waiting[0]).id)
+
+    def thread_opening(self, session_id: str | None, thread_id: str) -> tuple[str, str] | None:
+        """B3-fix5 C2: Home's thread card opens a thread by its id. The session's next turn is that thread's opening
+        by rule, whatever its words (the card's title never goes through intent routing, so a broken title cannot
+        break it). Returns (the session id, the owner's turn as shown: "Continue: Dubai office"); None: no such
+        thread."""
+        thread = self.threads.get(thread_id)
+        if thread is None:
+            return None
+        session = self.session(session_id)
+        self.turn_step.forced[session.id] = Rule("thread", f"continue:{thread.id}")
+        logger.info("Thread {} opened from its card on Home ({!r})", thread.id, thread.title)
+        return session.id, f"Continue: {thread.title}"
+
+    async def open_thread(self, session_id: str | None, thread_id: str) -> TurnOutcome | None:
+        """B3-fix5 C2: the card's opening as a typed turn (voice off): `thread_opening`, then the turn."""
+        opening = self.thread_opening(session_id, thread_id)
+        if opening is None:
+            return None
+        return await self.turn(opening[0], opening[1])
 
     def thread_turn(self, session: Session, kind: str, thread_id: str) -> TurnOutcome:
         rules = Classified(kind="answerable_now", by="rules")
@@ -5116,7 +5154,9 @@ class ConversationManager:
             start = f" Still open: {', and '.join(items)}. Shall we start there?"
         line = f"Back to {thread.title}: on {day} {stands}.{start}"
         if run is None:
-            return self._reply(session, rules, line, session.run_id)
+            # B3-fix5 C2: the boardroom, always (17 Dec: "after clicking a thread the app stays on Home")
+            outcome = self._reply(session, rules, line, session.run_id)
+            return outcome.model_copy(update={"go_to": "boardroom", "kind": "continue", "topic": thread.title})
         session.floor.wake()
         roster = [a for a in thread.team if a in REGISTRY] or ([i.type for i in run.plan.team] if run.plan else [])
         session.floor.open_round(run.run_id, run.message, session.depth, roster=roster)
@@ -5444,6 +5484,17 @@ class ConversationManager:
         for thread in self.threads.all():
             if thread.status == "kept":
                 thread.open_items, thread.owners = [], {}
+                self.threads.save(thread, touch=False)
+        return True
+
+    def dev_thread_title(self, title: str) -> bool:
+        """B3-fix5 C2 (browser tests, fake models only): the kept threads' title as the 17 Dec echo left it ("Go ahead
+        with sorry I didn't"), so the card is shown to open a thread whatever its title says."""
+        if getattr(self.orchestrator.router.local, "name", "") != "fake" or not title.strip():
+            return False
+        for thread in self.threads.all():
+            if thread.status == "kept":
+                thread.title = title.strip()[:80]
                 self.threads.save(thread, touch=False)
         return True
 

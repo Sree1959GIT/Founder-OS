@@ -211,7 +211,7 @@ export function HeardLine({
 }
 
 export function Welcome({ health }: { health: HealthState }) {
-  const { send, state } = useWorkspace();
+  const { send, state, openThread } = useWorkspace();
   const voice = useVoice();
   const [text, setText] = useState("");
   const threads = useThreads(voice.kept); // B3 A2: the discussions waiting (refetched when a meeting is kept)
@@ -249,7 +249,11 @@ export function Welcome({ health }: { health: HealthState }) {
         </div>
         <ContinueDiscussion
           threads={threads}
-          onContinue={(thread) => say(`Let's continue ${thread.title}`)}
+          onContinue={(thread) => {
+            // B3-fix5 C2: opened by its id (spoken with voice on), never its title as words through intent routing
+            unlockAudio();
+            if (!voice.openThread(thread.id)) void openThread(thread.id, thread.title);
+          }}
           onNew={() => {
             say("Start something new");
             document.getElementById("welcome-ask")?.focus();

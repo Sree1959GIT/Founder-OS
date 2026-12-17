@@ -69,6 +69,8 @@ export interface VoiceApi {
   continueIntros: () => Promise<void>;
   /** A turn pressed as a button (Close meeting), answered aloud when voice is on. False: voice is off. */
   sendText: (text: string) => boolean;
+  /** B3-fix5 C2: opens a thread by its id on the voice socket (false: no voice; the caller posts it). */
+  openThread: (id: string) => boolean;
   /** The Advisor's opening (once per conversation; the backend keeps count). */
   /** The Advisor's opening, once per conversation: on Home, or "Welcome to the boardroom" (M7g-2a). */
   greet: (place?: "home" | "boardroom") => void;
@@ -429,6 +431,11 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     client.current.sendText(text);
     return true;
   }, []);
+  const openThread = useCallback((id: string) => {
+    if (!client.current) return false;
+    client.current.openThread(id);
+    return true;
+  }, []);
   // §11.13 / §11.12: the buttons say what the owner would say (aloud with voice on, typed otherwise).
   const continueMeeting = useCallback(() => {
     if (!sendText(CONTINUE_WORDS)) void send(CONTINUE_WORDS);
@@ -529,6 +536,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       introLeft,
       continueIntros,
       sendText,
+      openThread,
       greet,
       note,
       charter,
@@ -542,7 +550,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       depth,
       setDepth,
     }),
-    [charter, hands, thinking, presenting, kept, continueMeeting, costAsk, continueSpend, depth, setDepth, voice, mode, level, heard, lastHeard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, raiseHand, handUp, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, greet, note],
+    [charter, hands, thinking, presenting, kept, continueMeeting, costAsk, continueSpend, depth, setDepth, voice, mode, level, heard, lastHeard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, raiseHand, handUp, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, openThread, greet, note],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
