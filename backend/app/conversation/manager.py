@@ -4958,6 +4958,13 @@ class ConversationManager:
         something new"; None: neither (or nothing to continue)."""
         said = text.strip().replace("\u2019", "'")
         if session.floor.in_meeting:
+            # B3-fix4 B1: "Let's continue Dubai office" again (a second click) while that thread is open here: no
+            # second opening (thread_turn says nothing)
+            meeting_words = CONTINUE_MEETING.match(plain(said))
+            again = CONTINUE_THREAD.match(said) if session.thread_id and not meeting_words else None
+            open_now = self.threads.get(session.thread_id)
+            if again is not None and open_now is not None and content_words(again["what"]) & open_now.words():
+                return ("continue", open_now.id)
             return None
         if START_NEW.match(said) and session.asked is None:
             return ("new", "")
@@ -4981,6 +4988,9 @@ class ConversationManager:
         thread = self.threads.get(thread_id)
         if thread is None:
             return self._reply(session, rules, NOTHING_KEPT, session.run_id)
+        if session.thread_id == thread.id and session.floor.in_meeting:
+            # B3-fix4 B1 (17 Dec: a second click started a second opening, said over the first): already open here
+            return self._reply(session, Classified(kind="backchannel", by="rules"), "", session.run_id)
         last = thread.last_meeting()
         if self.kept_meeting is not None and last is not None and self.kept_meeting[0] == last.run_id:
             session.thread_id = thread.id
@@ -5406,6 +5416,17 @@ class ConversationManager:
                 thread.status = "dropped"
                 self.threads.save(thread)
         self.kept_meeting = None
+        return True
+
+    def dev_no_open_items(self) -> bool:
+        """B3-fix4 B2 (browser tests, fake models only): the kept threads as the 17 Dec close left them, with nothing
+        recorded as open, so Continue's "Yes, let's start there." has no item to go to."""
+        if getattr(self.orchestrator.router.local, "name", "") != "fake":
+            return False
+        for thread in self.threads.all():
+            if thread.status == "kept":
+                thread.open_items, thread.owners = [], {}
+                self.threads.save(thread, touch=False)
         return True
 
     def dev_team(self, delay_s: float) -> bool:

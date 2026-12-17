@@ -631,6 +631,13 @@ class VoiceSession:
             # B3 (browser tests only, fake models): what an app restart forgets (the meeting kept in memory); the
             # threads and the agents' memory are on disk and stay
             self.manager.dev_restart()
+        elif kind == "dev_new_app":
+            # B3-fix4 B5 (browser tests only, fake models): the greeting as at an app start (said once, on Home)
+            if getattr(self.manager.orchestrator.router.local, "name", "") == "fake":
+                self.meeting.greeted.clear()
+                self.meeting.opened = False
+        elif kind == "dev_no_open_items":
+            self.manager.dev_no_open_items()  # B3-fix4 B2 (browser tests only, fake models): a close with none open
         elif kind == "dev_drop_threads":
             self.manager.dev_drop_threads()  # B3 (browser tests only, fake models): a spec's threads, dropped
         elif kind == "dev_team":

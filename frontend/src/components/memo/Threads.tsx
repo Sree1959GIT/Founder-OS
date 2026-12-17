@@ -1,4 +1,5 @@
-import { ArrowRight, MessagesSquare, Plus } from "lucide-react";
+import { ArrowRight, Loader2, MessagesSquare, Plus } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { Pill } from "@/components/common";
 import type { ThreadView } from "@/lib/api";
@@ -25,6 +26,14 @@ export function ContinueDiscussion({
   onContinue: (thread: ThreadView) => void;
   onNew: () => void;
 }) {
+  // B3-fix4 B1 (17 Dec: no sign of anything after a click, and a second click started a second opening): one click
+  // opens it, the button says "Opening…" and further clicks are ignored until the page moves (or 20 s pass)
+  const [opening, setOpening] = useState<string | null>(null);
+  useEffect(() => {
+    if (!opening) return;
+    const timer = window.setTimeout(() => setOpening(null), 20_000);
+    return () => window.clearTimeout(timer);
+  }, [opening]);
   const waiting = threads
     .filter((t) => t.status === "open" || t.status === "kept" || t.status === "proposed")
     .slice(0, 3);
@@ -44,15 +53,28 @@ export function ContinueDiscussion({
           <li key={t.id}>
             <button
               type="button"
-              onClick={() => onContinue(t)}
-              className="flex min-h-[44px] w-full items-center gap-3 rounded-lg px-2 text-left hover:bg-accent"
+              onClick={() => {
+                if (opening) return; // one opening at a time
+                setOpening(t.id);
+                onContinue(t);
+              }}
+              aria-busy={opening === t.id}
+              aria-disabled={opening !== null}
+              className={cn(
+                "flex min-h-[44px] w-full items-center gap-3 rounded-lg px-2 text-left hover:bg-accent",
+                opening !== null && opening !== t.id && "opacity-60",
+              )}
               data-testid="thread-continue"
             >
               <span className="min-w-0 flex-1">
                 <span className="block font-semibold">{t.title}</span>
-                <span className="block text-[13px] text-muted-foreground">{t.line}</span>
+                <span className="block text-[13px] text-muted-foreground">{opening === t.id ? "Opening…" : t.line}</span>
               </span>
-              <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
+              {opening === t.id ? (
+                <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin" data-testid="thread-opening" />
+              ) : (
+                <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
+              )}
             </button>
           </li>
         ))}

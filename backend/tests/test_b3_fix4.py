@@ -102,7 +102,8 @@ def _unmodelled_result() -> Any:
     agent = SimpleNamespace
     return SimpleNamespace(
         agents=[
-            agent(type="librarian", status="done", name="Librarian", text="Nothing on record says you have decided this."),
+            agent(type="librarian", status="done", name="Librarian",
+                  text="Nothing on record says you have decided this."),
             agent(type="financial_analyst", status="done", name="Financial Analyst",
                   text="The cost of this is not modelled yet: tell me what it costs up front and each month."),
             agent(type="market_scout", status="done", name="Market Scout",

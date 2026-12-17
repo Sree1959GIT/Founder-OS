@@ -11,6 +11,7 @@ import {
 import { KpiRow } from "@/components/canvas/Canvas";
 import { MicButton } from "@/components/chat/VoiceControls";
 import { ContinueDiscussion } from "@/components/memo/Threads";
+import { onHomeNow } from "@/hooks/useRoute";
 import { useThreads } from "@/hooks/useThreads";
 import { Button } from "@/components/ui/button";
 import { useCatalog } from "@/hooks/useCatalog";
@@ -94,6 +95,8 @@ function AdvisorOnHome() {
   const [opening, setOpening] = useState("");
   const run = state.currentRunId ? state.runs[state.currentRunId] : undefined;
   const who = state.talkingTo ?? "advisor";
+  // B3-fix4 B6: hands-free listening to this face (the Advisor's: hands-free with no other agent chosen)
+  const handsFree = voice.on && voice.mode === "duplex" && (voice.talkingTo?.id ?? "advisor") === who;
   useEffect(() => {
     let live = true;
     fetchOpening(new Date().getHours(), "home")
@@ -113,7 +116,7 @@ function AdvisorOnHome() {
   }, []);
   const { on: voiceOn, greet } = voice;
   useEffect(() => {
-    if (voiceOn) greet("home");
+    if (voiceOn && onHomeNow()) greet("home"); // B3-fix4 B5: never from a render during a move off Home
   }, [voiceOn, greet]);
   const lane = [...state.turns].reverse().find((t) => t.role === "lane");
   const answer =
@@ -133,14 +136,24 @@ function AdvisorOnHome() {
       data-testid="advisor-home"
     >
       <div className="flex items-start gap-4 rounded-[22px] border border-border bg-card p-4 sm:p-5">
-        <button
-          type="button"
-          onClick={() => void voice.talkTo(who, memberOf(who).name)}
-          className="shrink-0 rounded-full bg-ink p-2"
-          aria-label={`Talk to ${memberOf(who).name}`}
-        >
-          <Face type={who} size={64} />
-        </button>
+        <div className="flex shrink-0 flex-col items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void voice.talkTo(who, memberOf(who).name)}
+            className={cn("rounded-full bg-ink p-2 transition-shadow", handsFree && "shadow-[0_0_0_3px_var(--signal,#e5533d)]")}
+            aria-label={handsFree ? `Stop listening hands-free to ${memberOf(who).name}` : `Talk to ${memberOf(who).name}`}
+            aria-pressed={handsFree}
+            data-testid="advisor-face"
+          >
+            <Face type={who} size={64} />
+          </button>
+          {voice.on ? (
+            // B3-fix4 B6: what tapping her face did, in words ("Listening" hands-free; "Hold to talk" otherwise)
+            <span className="text-[12px] font-semibold text-muted-foreground" data-testid="voice-mode" aria-live="polite">
+              {handsFree ? "Listening" : "Hold to talk"}
+            </span>
+          ) : null}
+        </div>
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold">{memberOf(who).name}</p>
           <p

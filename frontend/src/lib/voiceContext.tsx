@@ -9,6 +9,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { VoiceClient, type Charter, type PresenterCard, type VoiceBargeIn, type VoiceLine, type VoiceMode, type VoiceState, type VoiceTurnMetric } from "@/lib/voice";
 import { leftBoardroom, type TurnOutcome } from "@/lib/api";
 import { memberOf } from "@/components/boardroom/faces";
+import { onHomeNow } from "@/hooks/useRoute";
 import { seatsIn, useWorkspace } from "@/lib/workspace";
 
 export const STATE_WORDS: Record<VoiceState, string> = {
@@ -348,7 +349,12 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     client.current?.skipIntro();
     setIntroducing(false);
   }, []);
-  const greet = useCallback((place: "home" | "boardroom" = "home") => client.current?.greet(undefined, place), []);
+  // B3-fix4 B5 (17 Dec: the Home greeting was spoken in the boardroom and on Settings): her greeting is asked for only
+  // while the address is Home (a component that renders once during a move never greets)
+  const greet = useCallback((place: "home" | "boardroom" = "home") => {
+    if (place === "home" && !onHomeNow()) return;
+    client.current?.greet(undefined, place);
+  }, []);
   const toggleMute = useCallback(() => {
     setMuted((m) => {
       client.current?.setMuted(!m);
@@ -357,7 +363,11 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   }, []);
   const talkTo = useCallback(
     async (id: string, name: string) => {
-      if (talkingRef.current?.id === id && client.current) {
+      // B3-fix4 B6 (17 Dec: tapping a face did not switch hands-free on or off): the same face again, while hands-free
+      // is on for it, turns hands-free off. For the Advisor "talking to her" is hands-free with no agent chosen (a
+      // turn of hers clears `talkingTo`, so it never decides the toggle on its own).
+      const current = talkingRef.current?.id ?? (modeRef.current === "duplex" ? "advisor" : null);
+      if (client.current && modeRef.current === "duplex" && current === id) {
         // The same face again: stop listening hands-free (voice stays on; Space still holds to talk).
         setTalkingTo(null);
         switchMode("ptt");
