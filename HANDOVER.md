@@ -51,6 +51,7 @@ New qwen-style fake `QWEN17_INTENT` in `scripts/meeting_sim.py` (scripts `b3_dub
 - Backend: 2997 passed, 1 skipped (`pytest -q -n 8`); ruff check and format clean.
 - intent_eval `--fake-qwen`: 109/109 with the mends (74/109 without, the same as e4cf268).
 - Frontend: lint, `tsc --noEmit`, vitest 224/224, build OK. Playwright 43/43 (with the 3 new tests).
+- CI: 5/5 green on 4fb8ef2 (Backend Ubuntu, Windows and arm64, Frontend, Smoke). The later commit that adds this line changes only HANDOVER.
 - meeting_sim `--fake --strict --script all`: 49 meetings (with the qwen17 scripts), every count 0 (misroutes, timeouts, card read out included), on 50454f5. After the A3 opening follow-up (it names a short second open item with its owner), the 8 B3 scripts (`b3_dubai_kept`, `b3_next_day`, `b3fix2_tpm`, their `_qwen` and `_qwen17` forms) were run again: all 0.
 
 ### B3-fix4: Windows checklist (local qwen3:8b, Settings → Local only; PowerShell in the repo, `run.bat`, voice hands-free; say each line exactly)
