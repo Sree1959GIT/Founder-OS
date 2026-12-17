@@ -21,7 +21,7 @@ from app.agents import role_cards
 from app.agents.decision_frame import cost_phrase
 from app.agents.verifier import extract_figures, format_money, split_sentences, verify_numbers
 from app.conversation import gate
-from app.voice.cast import HOST, name_of
+from app.voice.cast import HOST, first_name, name_of
 from app.voice.spoken import (
     _cost_words,
     _runway_words,
@@ -768,6 +768,63 @@ def spoken_point(sentence: str, currency: str = "USD") -> str:
     return f"{first}."
 
 
+# B3-fix4 A2 (17 Dec, qwen3:8b): the close said "Nothing major is left open." while Market Scout had said "your vault
+# has no market data for this decision" and the Financial Analyst "the cost of this is not modelled yet". What the team
+# could not answer is open, with the agent it belongs to: (what it says, the open item as said).
+_GAPS = (
+    (re.compile(r"\bcosts?\b[^.]{0,40}\bnot (?:modelled|costed|known)\b|\bnot (?:modelled|costed) yet\b", re.I),
+     "the costs"),
+    (re.compile(r"\bno market data\b|\bno data on (?:the )?market\b", re.I), "the market data"),
+    (re.compile(r"\bno (?:\w+ ){0,2}data\b|\bnot enough (?:data|information)\b", re.I), "the missing data"),
+)  # fmt: skip
+_NO_GAP = {"librarian", "devils_advocate"}  # "Nothing on record yet" is a finding: nothing was decided before
+
+
+def open_items(result: Any) -> list[tuple[str, str]]:
+    """B3-fix4 A2: the run's open items, each with its owner: (agent type, item), "the costs" first. Missing data and
+    unmodelled costs from what the agents said (code-written lines), options not costed, unverified or assumed
+    figures. Empty when nothing is open."""
+    items: list[tuple[str, str]] = []
+    for agent in getattr(result, "agents", []) or []:
+        if agent.status != "done" or agent.type in NOT_REPORTING or agent.type in _NO_GAP:
+            continue
+        text = " ".join(statements(agent)) or str(getattr(agent, "text", "") or "")
+        for gap, item in _GAPS:
+            if gap.search(text):
+                items.append((str(agent.type), item))
+                break
+    team = [str(a.type) for a in getattr(result, "agents", []) or []]
+    money = "financial_analyst" if "financial_analyst" in team else (team[0] if team else HOST)
+    leading = leading_option(result)
+    if leading is not None and not getattr(leading, "modelled", True):
+        items.append((money, "the costs"))
+    state = getattr(getattr(result, "verification", None), "state", "verified")
+    if state == "not_verified":
+        items.append((money, "the unverified figures"))
+    elif getattr(result, "assumptions_to_confirm", 0):
+        items.append((money, "the cost assumptions"))
+    seen: set[str] = set()
+    out = []
+    for owner, item in items:
+        if item not in seen:
+            seen.add(item)
+            out.append((owner, item))
+    return sorted(out, key=lambda x: x[1] != "the costs")[:3]
+
+
+def _for(owner: str) -> str:
+    return first_name(owner) or name_of(owner)
+
+
+def still_open_line(items: list[tuple[str, str]]) -> str:
+    """ "Still open: the costs for George, and the market data for Leo." (one sentence; "" when none)."""
+    if not items:
+        return ""
+    said = [f"{item} for {_for(owner)}" for owner, item in items]
+    joined = said[0] if len(said) == 1 else f"{', '.join(said[:-1])}, and {said[-1]}"
+    return f"Still open: {joined}."
+
+
 def closing_summary(result: Any) -> list[str]:
     """§7: a 2-3 sentence summary from code (what was found, the leading option, what is still open), then up to
     three next actions with owners."""
@@ -788,13 +845,17 @@ def closing_summary(result: Any) -> list[str]:
         if costliest is not None:
             lines.append(f"{_the(costliest.name)} is the costliest, at {_cost_words(costliest, _currency(result))}.")
     currency = _currency(result)
+    gaps = [(o, i) for o, i in open_items(result) if i in ("the costs", "the market data", "the missing data")]
+    findings = [f for f in findings if not any(gap.search(f) for gap, _i in _GAPS)]  # said once, as "Still open"
     if findings and costliest is None and not _full_finding(findings[0], result):
         found = spoken_point(findings[0], currency)
         lines.insert(0, f"The team found that {found[0].lower()}{found[1:]}")
     if leading is None and proposal:
         lines.append(spoken_point(proposal, currency))
     state = getattr(getattr(result, "verification", None), "state", "verified")
-    if state == "not_verified":
+    if gaps:
+        lines.append(still_open_line(gaps))  # B3-fix4 A2: what the team could not answer, with its owners
+    elif state == "not_verified":
         lines.append(STILL_OPEN_UNVERIFIED)
     elif getattr(result, "assumptions_to_confirm", 0):
         lines.append(STILL_OPEN_ASSUMED)

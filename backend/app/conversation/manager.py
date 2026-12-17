@@ -785,6 +785,15 @@ _YES_BY_KIND["offer"] = re.compile(
     re.I,
 )
 _YES_BY_KIND["open_item"] = _YES_BY_KIND["offer"]
+# B3-fix4 A3: the points of a continued meeting to start from, by who is seated
+_POINTS = (
+    ("financial_analyst", "the costs"),
+    ("market_scout", "the market"),
+    ("regulatory_tax", "the licences and tax"),
+    ("people_ops", "the hiring"),
+    ("devils_advocate", "the risks"),
+    ("librarian", "what you decided before"),
+)
 _NO_BY_KIND = {"queue": re.compile(r"^(?:drop|skip) it[\s.!]*$", re.I)}
 
 
@@ -2187,6 +2196,9 @@ class ConversationManager:
             if owner is not None:
                 item = owner[1]
                 return self.last_time_turn(session, "said", owner[0], item, item=item)
+            points = self.start_points(session, text)
+            if points:
+                return self._reply(session, Classified(kind="answerable_now", by="rules"), points, session.run_id)
         if name == "last_time":
             kind, who, topic = [*agent.split("|"), "", "", ""][:3]
             return self.last_time_turn(session, kind, who, topic)
@@ -4334,10 +4346,27 @@ class ConversationManager:
         thread = self.thread_of(session)
         if thread is None or not thread.open_items:
             return None
-        item = thread.open_items[0].rstrip(". ")
+        raw = thread.open_items[0]
+        item = raw.rstrip(". ")
         item = item[:1].lower() + item[1:] if item[1:2].islower() else item
-        owner = room.owner_of(item, session.floor.seats() or thread.team)
+        owner = thread.owners.get(raw) or room.owner_of(item, session.floor.seats() or thread.team)
         return (owner, item) if owner is not None else None
+
+    def start_points(self, session: Session, text: str) -> str:
+        """B3-fix4 A3 (17 Dec): a continued thread with nothing left open, then "Yes, let's start there." got "Sorry, I
+        didn't catch that" (and on Home an unrelated memory line). A vague yes there gets the points of the record to
+        choose from: "We could start with the costs, the market or the risks. Which one?" ("" otherwise)."""
+        if not _YES_BY_KIND["open_item"].match(text.strip()):
+            return ""
+        thread = self.thread_of(session)
+        if thread is None or thread.open_items or not (session.floor.in_meeting or session.thread_id):
+            return ""
+        seated = session.floor.seats() or thread.team
+        points = [area for agent, area in _POINTS if agent in seated][:3]
+        if len(points) < 2:
+            return ""  # one point is no choice: the turn is taken as itself
+        said = f"{', '.join(points[:-1])} or {points[-1]}"
+        return f"We could start with {said}. Which one?"
 
     def _decided_by(self, who: str) -> str | None:
         """The agent named in "George, what did we decide last time?" (None: nobody, or the Advisor herself)."""
@@ -4814,12 +4843,38 @@ class ConversationManager:
                 if record.options
                 else []
             )
+            # B3-fix4 A2 (17 Dec): what the team could not answer (missing data, costs not modelled) and the owner's
+            # questions no agent answered are open, each with its owner; they lead the next opening
+            run = self.orchestrator.runs.get(record.meeting_id) or self._thread_run(thread)
+            gaps = boardroom.open_items(run.result) if run is not None and run.result is not None else []
+            gaps = [(o, i) for o, i in gaps if i in ("the costs", "the market data", "the missing data")]
+            asked = self._unanswered(record)
+            owners = {item: owner for owner, item in [*gaps, *asked]}
+            costs = [i for _o, i in gaps if i == "the costs"]  # the costs first (George's), as before
+            opens = [*costs, *[i for _o, i in asked], *opens, *[i for _o, i in gaps if i != "the costs"]]
             thread.open_items = [x for x in dict.fromkeys(opens) if x][:3]
+            thread.owners = {i: o for i, o in owners.items() if i in thread.open_items}
         meeting = next((m for m in reversed(thread.meetings) if record and m.run_id == record.meeting_id), None)
         if meeting is not None:
             meeting.ended = how
         thread.status = {"kept": "kept", "decided": "decided", "dropped": "dropped"}.get(how, "open")
         self.threads.save(thread)
+
+    @staticmethod
+    def _unanswered(record: MeetingRecord) -> list[tuple[str, str]]:
+        """B3-fix4 A2: the owner's questions to a named agent that the agent never answered in this meeting:
+        (agent, "your question to George, what one remote rep would cost us" as said)."""
+        out: list[tuple[str, str]] = []
+        talk = record.talk
+        for i, said in enumerate(talk):
+            if said.speaker != "founder" or not said.text.rstrip().endswith("?"):
+                continue
+            agent = named_in(said.text)
+            if agent is None or agent == "advisor" or any(t.speaker == agent for t in talk[i + 1 :]):
+                continue
+            ask = re.sub(r"^\W*(?:hey\s+)?[\w&' ]{2,30}?,\s*", "", said.text.strip()).rstrip("?. ")
+            out.append((agent, f"your question to {first_name(agent) or meet.name_of(agent)}: {ask}"))
+        return out[-2:]
 
     def _thread_memo(self, session: Session, run: RunContext) -> None:
         memo = getattr(run.result, "memo", None) if run.result is not None else None
@@ -5043,10 +5098,10 @@ class ConversationManager:
         for agent in roster:  # A2: introductions only the first time a team meets on a thread
             if agent not in thread.introduced:
                 thread.introduced.append(agent)
-        self.threads.save(thread)
+        self.threads.save(thread, touch=False)  # B3-fix4 B3: opening a thread keeps its date on Home
         if first:
             # "Shall we start there?": a yes gives the open item to the agent it belongs to (the costs to George)
-            owner = room.owner_of(first, roster)
+            owner = thread.owners.get(thread.open_items[0]) or room.owner_of(first, roster)
             if owner is not None:
                 # a yes: that agent answers from its own thread memory, with the date (B1), never a model's guess
                 session.asked = Asked(kind="open_item", ref=owner, text=first)

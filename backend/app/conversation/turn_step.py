@@ -671,7 +671,7 @@ class TurnStep:
             return Rule("repeat")
         if session.asked is not None and m.yes_no_rule(session, said):
             return Rule("answer", session.asked.kind)
-        if m.start_there_owner(session, said) is not None:
+        if m.start_there_owner(session, said) is not None or m.start_points(session, said):
             # B3-fix item 17 / B3-fix3 item 1: her "Shall we start there?" was lost or replaced by a newer question (on
             # qwen3:8b a model line of hers with a "?", a queued point): the yes still goes to the open item's owner
             return Rule("start_there")

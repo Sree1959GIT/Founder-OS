@@ -78,6 +78,7 @@ class TopicThread(BaseModel):
     meetings: list[MeetingRef] = Field(default_factory=list)
     memos: list[str] = Field(default_factory=list)
     open_items: list[str] = Field(default_factory=list)
+    owners: dict[str, str] = Field(default_factory=dict)  # B3-fix4 A2: open item -> the agent it belongs to
     stands: str = ""  # where it stands, one sentence
     created: str = Field(default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds"))
     updated: str = Field(default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds"))
@@ -273,6 +274,13 @@ _PLACES = frozenset(
 )
 
 
+_WHEN = re.compile(
+    r"\b(?:before|by|after|until|in|within|this|next)\s+(?:the\s+)?(?:january|february|march|april|may|june|july|"
+    r"august|september|october|november|december|q[1-4]|spring|summer|autumn|winter|year|quarter|month|\d{4})\b",
+    re.I,
+)
+
+
 def short_title(question: str) -> str:
     """ "Should we open an office in Dubai?" -> "Opening an office in Dubai" is too long for a list; keep the content:
     "Dubai office"; falls back to the question cut to 6 words."""
@@ -353,8 +361,11 @@ class ThreadStore:
             return None
         return self.directory / f"{thread_id}.json"
 
-    def save(self, thread: TopicThread) -> TopicThread:
-        thread.updated = datetime.now(UTC).isoformat(timespec="seconds")
+    def save(self, thread: TopicThread, *, touch: bool = True) -> TopicThread:
+        """`touch`: the thread changed (decided, kept open, something added), so its date moves; B3-fix4 B3: opening it
+        (Continue) saves with touch=False and Home keeps its date."""
+        if touch:
+            thread.updated = datetime.now(UTC).isoformat(timespec="seconds")
         self._cache[thread.id] = thread
         path = self._path(thread.id)
         if path is None:
@@ -398,4 +409,19 @@ class ThreadStore:
         return next((t for t in self.all() if any(m.run_id == run_id for m in t.meetings)), None)
 
     def create(self, question: str, team: list[str] | None = None) -> TopicThread:
-        return self.save(TopicThread(title=short_title(question), question=question, team=list(team or [])))
+        return self.save(TopicThread(title=self.distinct_title(question), question=question, team=list(team or [])))
+
+    def distinct_title(self, question: str) -> str:
+        """B3-fix4 B4 (17 Dec: two threads both titled "Dubai office"): a title no other thread has; a second thread
+        on the same topic says what sets it apart ("Dubai office (before March)"), else is numbered."""
+        title = short_title(question)
+        taken = {t.title.lower() for t in self.all()}
+        if title.lower() not in taken:
+            return title
+        when = _WHEN.search(question)
+        if when is not None and f"{title} ({when.group(0)})".lower() not in taken:
+            return f"{title} ({when.group(0)[:1].lower()}{when.group(0)[1:]})"
+        n = 2
+        while f"{title} ({n})".lower() in taken:
+            n += 1
+        return f"{title} ({n})"

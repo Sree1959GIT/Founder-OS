@@ -10,6 +10,7 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -93,3 +94,100 @@ async def test_a1_a_broken_decision_from_the_model_refines_or_is_dropped(finance
     assert "whether to it" not in replies[1] and "Go ahead with it" not in replies[1], replies
     assert replies[1] == "Sounds like the real question is whether to open an office in Dubai before March.", replies
     assert state.floor.pending is not None and state.floor.pending.question.endswith("in Dubai before March?")
+
+
+# --- A2: the close records the open items of the run, with their owners ----------------------------------------------
+def _unmodelled_result() -> Any:
+    """The 17 Dec run on the broken question: nothing costed, no market data, the Librarian's "nothing on record"."""
+    agent = SimpleNamespace
+    return SimpleNamespace(
+        agents=[
+            agent(type="librarian", status="done", name="Librarian", text="Nothing on record says you have decided this."),
+            agent(type="financial_analyst", status="done", name="Financial Analyst",
+                  text="The cost of this is not modelled yet: tell me what it costs up front and each month."),
+            agent(type="market_scout", status="done", name="Market Scout",
+                  text="Your vault has no market data for this decision. To find: market size and growth."),
+        ],
+        decision_frame=None, verification=None, assumptions_to_confirm=0, message="Should we open an office in Dubai?",
+    )  # fmt: skip
+
+
+def test_a2_the_close_says_what_is_open_and_whose_it_is() -> None:
+    """ "The team found that nothing on record says you have decided this. Nothing major is left open." while Leo had
+    no market data and George had not modelled the cost."""
+    from app.voice import boardroom
+
+    result = _unmodelled_result()
+    assert boardroom.open_items(result) == [("financial_analyst", "the costs"), ("market_scout", "the market data")]
+    summary = boardroom.closing_summary(result)
+    spoken = " ".join(summary)
+    assert boardroom.STILL_OPEN_NOTHING not in spoken, summary
+    assert "Still open: the costs for George, and the market data for Leo." in summary, summary
+    assert not any(ch.isdigit() for ch in summary[0]), summary  # nothing read off a card
+
+
+def test_a2_nothing_open_still_says_so() -> None:
+    """Guard: a run with nothing missing keeps "Nothing major is left open."."""
+    from app.voice import boardroom
+
+    agent = SimpleNamespace(type="librarian", status="done", name="Librarian", text="We decided this in May.")
+    result = SimpleNamespace(agents=[agent], decision_frame=None, verification=None, assumptions_to_confirm=0)
+    assert boardroom.open_items(result) == []
+    assert boardroom.STILL_OPEN_NOTHING in boardroom.closing_summary(result)
+
+
+@pytest.mark.asyncio
+async def test_a2_the_thread_keeps_the_open_items_with_their_owners(finance: Any, tmp_path: Path) -> None:
+    """Kept open: the thread's open items are the run's (the costs, the market data) and an owner question no agent
+    answered, each with its owner, so the next day's opening names them."""
+    from app.conversation.record import MeetingRecord
+    from app.conversation.threads import MeetingRef, ThreadStore
+    from tests.test_meeting_golden import golden
+
+    _session, _wire, manager, _ = golden(finance)
+    manager.threads = ThreadStore(tmp_path)
+    thread = manager.threads.create("Should we open an office in Dubai?", ["financial_analyst", "market_scout"])
+    thread.meetings.append(MeetingRef(run_id="run_17dec"))
+    manager.threads.save(thread)
+    manager.orchestrator.runs["run_17dec"] = SimpleNamespace(result=_unmodelled_result())
+    record = MeetingRecord(meeting_id="run_17dec", objective="Should we open an office in Dubai?")
+    record.note("founder", "Regulatory and Tax, which licence do we need?")
+    state = manager.session(None)
+    manager._thread_end(state, record, "kept")
+    kept = ThreadStore(tmp_path).get(thread.id)
+    assert kept is not None and kept.open_items[0] == "the costs", kept.open_items
+    assert "the market data" in kept.open_items, kept.open_items
+    assert any(i.startswith("your question to") and "licence" in i for i in kept.open_items), kept.open_items
+    assert kept.owners["the costs"] == "financial_analyst" and kept.owners["the market data"] == "market_scout"
+
+
+# --- A3 / B2: Continue with nothing open, then "Yes, let's start there." -------------------------------------------
+@pytest.mark.asyncio
+async def test_a3_with_nothing_open_a_vague_yes_gets_the_points_to_choose_from(finance: Any, tmp_path: Path) -> None:
+    """17 Dec: "Back to …: on 17 Dec the team gave its findings. Where would you like to start?", then "Yes, let's
+    start there." got "Sorry, I didn't catch that. Say it again?" (and on Home an unrelated memory line). Now: "We
+    could start with the costs, the market or … Which one?", by rule."""
+    from app.conversation.threads import ThreadStore
+    from tests.test_b3_threads import _kept_dubai, _restarted, _turn
+    from tests.test_meeting_golden import says
+
+    await _kept_dubai(finance, tmp_path)
+    store = ThreadStore(tmp_path)
+    [thread] = store.all()
+    thread.open_items = []
+    store.save(thread)
+    session, wire, manager = await _restarted(finance, tmp_path)
+    try:
+        back = await _turn(session, wire, "Continue a discussion")
+        assert any(t.endswith("Where would you like to start?") for t in back), back
+        state = manager.session(session.session_id)
+        rule = manager.turn_step.rule(state, "Yes, let's start there.")
+        assert rule is not None and rule.name == "start_there", rule  # no model call
+        mark = len(says(wire))
+        await _turn(session, wire, "Yes, let's start there.")
+        said = says(wire)[mark:]
+        assert said and said[0][0] == "advisor", said
+        assert said[0][1].startswith("We could start with the costs, ") and said[0][1].endswith("Which one?"), said
+        assert not any("catch that" in t or "say it again" in t.lower() for _w, t in said), said
+    finally:
+        await session.close()
