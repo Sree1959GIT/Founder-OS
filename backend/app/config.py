@@ -278,6 +278,9 @@ class Settings(BaseSettings):
     # Dev only (founder RL2, 2026-11-16): a pause in seconds before each stage of a team, so a live test can say
     # something while a chosen stage runs. 0 (the default) in normal use. Env: FOUNDEROS_STAGE_DELAY_S.
     founderos_stage_delay_s: float = Field(default=0.0, ge=0, le=120)
+    # Dev only (B3-fix5 C4, the simulator): planning a decision waits this long first, as qwen3:8b's planner does.
+    # 0 (the default) in normal use; honoured only with fake models. Env: FOUNDEROS_PLAN_DELAY_S.
+    founderos_plan_delay_s: float = Field(default=0.0, ge=0, le=120)
 
     @field_validator("deep_provider", mode="before")
     @classmethod

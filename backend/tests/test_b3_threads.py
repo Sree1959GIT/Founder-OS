@@ -243,6 +243,9 @@ async def test_a3_on_home_her_thread_question_follows_the_sum_up_and_a_yes_is_as
         assert said == ["Sorry, which one: pick up Dubai office, or start this as a new discussion?"], said
         assert not manager.session(session.session_id).floor.in_meeting  # never merged on a guess
         said = await _turn(session, wire, "It's new.")
-        assert said == ["Want a deeper look? I can have the team work on it."], said
+        # B3-fix5 C4: she names the new discussion at once (its own title), then the offer; never the question again
+        assert said[0] == "Okay, a new discussion: Dubai office (before March).", said
+        assert said[-1] == "Want a deeper look? I can have the team work on it.", said
+        assert not any(t.startswith("Sounds like") for t in said), said
     finally:
         await session.close()

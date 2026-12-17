@@ -254,7 +254,7 @@ async def test_c5_each_owner_turn_and_each_thread_change_is_logged(finance: Any,
     sink = logger.add(lambda m: lines.append(str(m)), level="INFO", format="{message}")
     try:
         thread_id = await _kept_with_title(finance, tmp_path, "Dubai office (kept)")
-        session, wire, manager = await _restarted(finance, tmp_path)
+        session, wire, _manager = await _restarted(finance, tmp_path)
         try:
             await session.control({"type": "open_thread", "id": thread_id})
             await asyncio.sleep(0.5)
@@ -273,3 +273,42 @@ async def test_c5_each_owner_turn_and_each_thread_change_is_logged(finance: Any,
     assert "source=typed" in typed and "routed=rule " in typed and thread_id in typed, typed
     assert any(x.startswith("Thread thr_") and " created: " in x for x in lines), lines
     assert any(x.startswith(f"Thread {thread_id} title changed: ") for x in lines), lines  # the test's own retitle
+
+
+# --- C4: "It's new." on a kept topic -------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_c4_its_new_is_answered_at_once_and_gets_its_own_thread(finance: Any, tmp_path: Path) -> None:
+    """17 Dec (qwen3:8b): "Should we open an office in Dubai before March?" → "Pick that up, or is this new?" →
+    "It's new." got no line of its own (the simulator: "owner turn with no reply"); her offer waited for the plan, slow
+    on the local model, and came after he had moved on. Now she names the new discussion at once, by its distinct
+    title, the offer follows, and the meeting that opens is a new thread with that title."""
+    from app.conversation.threads import ThreadStore
+    from tests.test_b3_threads import _kept_dubai
+    from tests.test_meeting_golden import DEEPER, golden, said_after, texts
+    from tests.test_meeting_golden import say as typed
+
+    await _kept_dubai(finance, tmp_path)
+    session, wire, manager, _ = golden(finance)
+    manager.threads = ThreadStore(tmp_path)
+    manager.orchestrator.dev_plan_s = 1.5  # the plan is slow, as on the local model
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await typed(session, "Should we open an office in Dubai before March?")
+        await said_after(wire, 0, lambda t: "Pick that up, or is this new?" in t, 20)
+        mark = len(texts(wire))
+        await typed(session, "It's new.")
+        await said_after(wire, mark, lambda t: t.startswith("Okay, a new discussion"), 1.0)  # before the plan
+        assert "Okay, a new discussion: Dubai office (before March)." in texts(wire)[mark:], texts(wire)[mark:]
+        await said_after(wire, mark, lambda t: t.endswith(DEEPER) or DEEPER in t, 20)
+        await typed(session, "Yes")
+        await said_after(wire, mark, lambda t: t.endswith("Anyone else, or fewer?"), 20)
+        await typed(session, "That's fine")
+        await said_after(wire, mark, lambda t: "boardroom" in t.lower(), 20)
+        await asyncio.sleep(1.0)
+        titles = sorted(t.title for t in ThreadStore(tmp_path).all())
+        assert titles == ["Dubai office", "Dubai office (before March)"], titles
+        thread = manager.thread_of(manager.session(session.session_id))
+        assert thread is not None and thread.title == "Dubai office (before March)", thread
+    finally:
+        await session.close()

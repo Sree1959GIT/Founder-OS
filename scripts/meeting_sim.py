@@ -936,6 +936,43 @@ TIMED_FIRST_WORDS["b3fix2_tpm_qwen"] = TIMED_FIRST_WORDS["b3fix2_tpm"]
 # first line, the context line not understood, the timing line read as a new decision in his raw words
 SCRIPTS["b3_dubai_kept_qwen17"] = SCRIPTS["b3_dubai_kept"]
 SCRIPTS["b3_next_day_qwen17"] = SCRIPTS["b3_next_day"]
+# B3-fix5 (founder's live test 17 Dec, real qwen3:8b on 59bf965). Run after b3_dubai_kept (Dubai kept open).
+# C4: a new decision on the kept topic, "It's new." ("she replies, but gets lost"; the simulator showed "owner turn with
+# no reply 1" on it): a new thread with a distinct title, and the meeting goes on with the new question.
+SCRIPTS["b3fix5_its_new"] = [
+    Step("Should we open an office in Dubai before March?", "advisor", until="?", timeout=60),
+    Step("Our clients there keep asking for local support", "advisor", until="?", timeout=60),
+    Step("We'd want it running before March", "advisor", until=THREAD_ASK, timeout=60),
+    Step("It's new.", "advisor", until=DEEPER, timeout=60),
+    Step("Yes", "advisor", until=PROPOSAL),
+    Step("That's okay.", "advisor", until=CONCUR, timeout=300),
+    Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=120),
+    Step("Keep it open", "advisor", until=THANKS, timeout=120),
+]
+# C1: her own "Sorry, I didn't follow that." comes back as his line right after she moves to the boardroom; the local
+# model reads it as a new decision (as qwen3:8b did). No new decision, no new thread; the meeting carries on.
+ECHO_LINE = "Sorry, I didn't follow that."
+SCRIPTS["b3fix5_echo"] = [
+    *intent("Should we hire a CFO?"),
+    Step("Yes", "advisor", until=PROPOSAL),
+    Step("That's okay.", "advisor", until="boardroom", timeout=60),
+    Step(ECHO_LINE, "advisor", until="go over again", timeout=60),
+    Step("I agree", "advisor", until=CONCUR, timeout=300),
+    Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=120),
+    Step("Keep it open", "advisor", until=THANKS, timeout=120),
+]
+QWEN17_ECHO = {
+    ECHO_LINE: {"action": "new_decision", "decision": "sorry I didn't follow that", "reply": "", "confidence": 0.9},
+    "Should we open an office in Dubai before March?": {
+        "action": "new_decision", "decision": "open an office in Dubai before March", "reply": "", "confidence": 0.9,
+    },
+    "It's new.": {"action": "new_decision", "decision": "it's new", "reply": "", "confidence": 0.9},
+}  # fmt: skip
+SCRIPTS["b3fix5_its_new_qwen17"] = [  # qwen3:8b sums up the decision from the first line: her thread question at once
+    Step("Should we open an office in Dubai before March?", "advisor", until=THREAD_ASK, timeout=60),
+    *SCRIPTS["b3fix5_its_new"][3:],
+]
+SCRIPTS["b3fix5_echo_qwen17"] = SCRIPTS["b3fix5_echo"]
 # B3-fix item 15: these start on their own backend (SCRIPT_ENV) with the kept threads and meeting records of the
 # first backend copied in (the Dubai office kept open by b3_dubai_kept, run before them), as after an app restart
 KEPT_THREADS_FROM_FIRST = {"b3fix_threads_qwen"}
@@ -1067,6 +1104,22 @@ SCRIPT_ENV.update(
         for name in ("b3_dubai_kept_qwen17", "b3_next_day_qwen17")
     }
 )
+# B3-fix5: as qwen3:8b answered on 17 Dec (the echo and "It's new." read as new decisions in their raw words)
+SCRIPT_ENV.update(
+    {
+        name: {
+            "LLM_FAKE_INTENT": json.dumps({"by_turn": {**QWEN17_INTENT, **QWEN17_ECHO}}),
+            "LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS}),
+            "CLOUD_ALLOWED": "false",
+        }
+        for name in ("b3fix5_its_new_qwen17", "b3fix5_echo_qwen17")
+    }
+)
+KEPT_THREADS_FROM_FIRST.update({"b3fix5_its_new_qwen17"})
+# C4: the plan takes 6 s, as qwen3:8b's planner does (longer on the founder's PC); her first words after "It's new."
+# come at once all the same (on 59bf965 nothing was said until the plan was made: "owner turn with no reply")
+SCRIPT_ENV["b3fix5_its_new_qwen17"]["FOUNDEROS_PLAN_DELAY_S"] = "6"
+TIMED_FIRST_WORDS["b3fix5_its_new_qwen17"] = 2.5
 # B3-fix3 item 4: the team run of b3fix2_tpm on Local only, as on the founder's PC on 16 Dec
 SCRIPT_ENV["b3fix2_tpm_qwen"] = {**SCRIPT_ENV["b3fix2_tpm_qwen"], "CLOUD_ALLOWED": "false"}
 DEFAULT_SCRIPTS = [
@@ -1093,6 +1146,11 @@ DEFAULT_SCRIPTS = [
     # B3-fix4 A1-A3: Dubai kept and continued next day, as qwen3:8b answered on 17 Dec
     "b3_dubai_kept_qwen17",
     "b3_next_day_qwen17",
+    # B3-fix5 C4, C1: "It's new." on the kept Dubai topic; her echo right after the move to the boardroom
+    "b3fix5_its_new",
+    "b3fix5_its_new_qwen17",
+    "b3fix5_echo",
+    "b3fix5_echo_qwen17",
 ]
 
 

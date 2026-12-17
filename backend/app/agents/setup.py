@@ -88,6 +88,8 @@ def build_conversation(
     )
     # MEETING_SPEC §11.24: each meeting's transcript and record go to data/<workspace>/meetings/
     manager.meetings_dir = settings.workspace_data_dir() / "meetings"
+    if getattr(orchestrator.router.local, "name", "") == "fake":
+        orchestrator.dev_plan_s = settings.founderos_plan_delay_s  # B3-fix5 C4: the simulator's slow planner
     # B3 (design part 4): one file per topic thread, data/<workspace>/threads/<id>.json
     manager.threads = ThreadStore(settings.workspace_data_dir() / "threads")
     manager.threads.repair_titles()  # B3-fix5 C1 (d): a title made from an echoed line gets its decision's back

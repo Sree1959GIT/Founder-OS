@@ -5101,6 +5101,16 @@ class ConversationManager:
             outcome = self._agree(session, asked.text, accepted="accepted" in flags)
             if "summed" in flags and outcome.run_id:
                 session.confirmed.add(outcome.run_id)  # summed up a turn ago: only the offer, never restated
+            run = self.orchestrator.runs.get(outcome.run_id or "")
+            if not outcome.reply.strip() and run is not None:
+                # B3-fix5 C4 (17 Dec, qwen3:8b): "It's new." had no line of its own; her offer waited for the plan
+                # (long on the local model), so the turn went unanswered and the offer came after he had moved on.
+                # Now she says at once which new discussion this is (its distinct title); the offer follows.
+                title = self.threads.distinct_title(run.message)
+                logger.info("New discussion on a kept topic: {!r} (thread made when the meeting opens)", title)
+                line = f"Okay, a new discussion: {title}."
+                outcome = outcome.model_copy(update={"reply": self._reply(session, Classified(
+                    kind="answerable_now", by="rules"), line, outcome.run_id).reply})  # fmt: skip
             return outcome
         thread = self.threads.get(asked.ref.partition("|")[0])
         if PICK_IT_UP.search(said) and thread is not None:
