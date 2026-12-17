@@ -1115,7 +1115,8 @@ SCRIPT_ENV.update(
     }
 )
 KEPT_THREADS_FROM_FIRST.update({"b3fix5_its_new_qwen17", "b3fix5_its_new"})
-SCRIPT_ENV["b3fix5_its_new"] = {"LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS})}  # its own backend, as after a restart
+# its own backend, as after a restart
+SCRIPT_ENV["b3fix5_its_new"] = {"LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS})}
 # C4: the plan takes 6 s, as qwen3:8b's planner does (longer on the founder's PC); her first words after "It's new."
 # come at once all the same (on 59bf965 nothing was said until the plan was made: "owner turn with no reply")
 SCRIPT_ENV["b3fix5_its_new_qwen17"]["FOUNDEROS_PLAN_DELAY_S"] = "6"
