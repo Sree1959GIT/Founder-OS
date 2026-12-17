@@ -209,6 +209,18 @@ def test_c1_c_a_short_or_apology_line_starts_no_decision() -> None:
     assert not starts_no_decision("Sorry, should we hire a CFO before June?")  # guard: a real question after sorry
 
 
+@pytest.mark.parametrize(
+    "line", ["What were we discussing?", "Sorry, where were we?", "What about two people?", "What if rent is higher?"]
+)
+def test_c1_a_line_after_what_or_sorry_is_not_an_apology(line: str) -> None:
+    """Guard (CI on a92ba34): the apology rule takes only the apology itself ("Sorry?", "What?", "sorry I didn't");
+    a question after "what" or "sorry" is a line of its own (its rule, or the model)."""
+    from app.conversation.agree import apology
+
+    assert not apology(line)
+    assert apology("What?") and apology("sorry I didn't") and apology("Pardon me.")
+
+
 def test_c1_a_a_thread_title_is_set_once(tmp_path: Path) -> None:
     """(a) The title is the decision as first framed; a later save with another title keeps the first."""
     from app.conversation.threads import ThreadStore

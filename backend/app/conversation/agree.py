@@ -179,8 +179,10 @@ _NOT_FOLLOWED = re.compile(
     r"\b(?:say|put)\s+(?:it|that)\s+(?:again|another\s+way|differently)\b",
     re.I,
 )
-_A_DECISION_AFTER = re.compile(
-    r"^(?:should|shall|can|could|would|do|is|are|what\s+if|i'?m\s+thinking|i\s+want|we\s+want|let'?s)\b", re.I
+# what may follow the apology word and keep it one: "sorry I didn't" (cut off), "sorry, I missed that"; anything else
+# ("Sorry, where were we?", "What about two people?") is a line of its own
+_APOLOGY_TAIL = re.compile(
+    r"^(?:i\s+)?(?:didn'?t|did\s+not|don'?t|do\s+not|couldn'?t|could\s+not|missed\s+(?:that|it|you))\b", re.I
 )
 
 
@@ -193,14 +195,15 @@ def starts_no_decision(text: str) -> bool:
 
 
 def apology(text: str) -> bool:
-    """An apology or a "didn't follow" with no decision question after it ("Sorry, I didn't follow that.")."""
+    """An apology or a "didn't follow" and nothing else ("Sorry, I didn't follow that.", "Sorry?", "What?", "sorry I
+    didn't"). "Sorry, where were we?" or "What about two people?" is not one: what follows is a line of its own."""
     said = " ".join((text or "").replace("\u2019", "'").split())
     if _NOT_FOLLOWED.search(said):
         return True
     rest = _APOLOGY.sub("", said, count=1).strip()
     if rest == said.strip():
         return False
-    return not rest or not _A_DECISION_AFTER.match(rest)
+    return not rest.strip(" .,!?-") or bool(_APOLOGY_TAIL.match(rest))
 
 
 def decision_in(text: str, earlier: str = "") -> str:
