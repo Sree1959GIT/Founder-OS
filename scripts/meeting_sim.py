@@ -55,6 +55,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 DEEPER = "Want a deeper look?"
 DEEPER_LINE = "Want a deeper look? I can have the team work on it."  # her whole offer line
+DEEPER_AGAIN = "Shall I have the team dig into that?"  # B3-fix4: her offer again, while the first is unanswered
 PROPOSAL = "Anyone else, or fewer?"
 CONCUR = "Do you agree with the findings, or should we look into something?"
 DECIDE = "Would you like to decide, ask more, or park it?"
@@ -1089,6 +1090,9 @@ DEFAULT_SCRIPTS = [
     "b3fix_cfo_qwen",
     # B3-fix2 item 1: a team of six on a fake Groq with an 8,000-token minute
     "b3fix2_tpm",
+    # B3-fix4 A1-A3: Dubai kept and continued next day, as qwen3:8b answered on 17 Dec
+    "b3_dubai_kept_qwen17",
+    "b3_next_day_qwen17",
 ]
 
 
@@ -2452,7 +2456,7 @@ def means(until: str, text: str) -> bool:
     """B1d item 11: the step waits on meaning, not exact wording. A line means `until` when it contains it, or when
     every content word of `until` (two at least) is in the line, in any order and with filler around it ("You want a
     deeper look?" for "Want a deeper look?"). A question waited for is only met by a question."""
-    if until in text:
+    if until in text or (until == DEEPER and DEEPER_AGAIN in text):
         return True
     wanted = [w for w in _words(until) if w not in _STOP and w not in _FILLER_WORDS]
     if len(wanted) < 2:

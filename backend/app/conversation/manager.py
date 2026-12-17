@@ -2798,6 +2798,8 @@ class ConversationManager:
             situation=self.turn_step.refresh(session).summary(),
         )
         if understood is None:
+            if (refined := self._refine_unplaced(session, text)) is not None:
+                return refined  # B3-fix4 A1: no model answer (slow, down) and his context still refines the decision
             if not session.limited_said:
                 session.limited_said = True
                 session.limited_now = True
@@ -2815,7 +2817,7 @@ class ConversationManager:
                 reason = check(understood, state, self.agent_named)
         if reason is not None:
             logger.info("Understood {} but the floor says no ({}): asking", understood.action, reason)
-            return self._clarify(session, understood, reason)
+            return self._refine_unplaced(session, text) or self._clarify(session, understood, reason)
         known = (
             f"{text}\n{layers.prompt_block() if layers is not None else ''}\n{record.prompt_block() if record else ''}"
         )
@@ -2876,6 +2878,8 @@ class ConversationManager:
             if question and not session.no_decision:
                 return self._refine_with(session, question, text)
             u = u.model_copy(update={"decision": ""})
+        if u.action in ("clarify", "chat") and (refined := self._refine_unplaced(session, text)) is not None:
+            return refined
         match u.action:
             case "chat":
                 if single_metric(text) or intent_of(text) == "fact" or not without_switch_talk(u.reply).strip():
@@ -6301,9 +6305,14 @@ class ConversationManager:
         """B3-fix4 A1: the decision she has just summed up and offered a deeper look at, on Home ("" when none)."""
         asked = session.asked
         home = not session.talking_to and not session.floor.in_meeting
+        pending = session.floor.pending
+        if home and session.counsel is None and asked is None and pending is not None:
+            # her sum-up is said and her offer not yet (it comes once the plan is made): his next line refines it too
+            last = next((t.text for t in reversed(session.local.recent()) if t.role == "lane"), "")
+            summed = last.startswith(("Sounds like the real question is ", "So the real question is "))
+            return pending.question if summed and not meet.broken_decision(pending.question) else ""
         if not home or session.counsel is not None or asked is None or asked.kind not in ("deeper", "intent"):
             return ""
-        pending = session.floor.pending
         run = self.orchestrator.runs.get(asked.ref) if asked.ref else None
         question = (pending.question if pending is not None else "") or (run.message if run is not None else "")
         return "" if meet.broken_decision(question) else question
@@ -6314,15 +6323,31 @@ class ConversationManager:
         ("We'd want it running before March") became a new decision in his raw words ("whether to it running before
         March"; the thread "Go ahead with it running before"). After her sum-up, a line that is no new decision and no
         answer to her offer refines the decision on the table, by rule, before any model call: a time or a limit sums
-        it up again with them ("whether to open an office in Dubai before March"); context is heard as the reason and
-        her exploring goes on with her next question."""
+        it up again with them ("whether to open an office in Dubai before March"). Context goes to the understanding
+        step first (an agreement such as "Sure, go on" is its to read); one it cannot place is refined later."""
+        question = self._refinable(session, text)
+        if question is None or not gives_timing_or_limit(text):
+            return None
+        return self._refine_with(session, question, text.strip())
+
+    def _refine_unplaced(self, session: Session, text: str) -> TurnOutcome | None:
+        """B3-fix4 A1: his context after her sum-up ("Our clients there keep asking for local support") got "Sorry, I
+        didn't follow that" when the understanding step could not place it (clarify, chat, no answer): it is the reason
+        for the decision on the table, and her exploring goes on."""
+        question = None if session.no_decision else self._refinable(session, text)
+        return self._refine_with(session, question, text.strip()) if question else None
+
+    def _refinable(self, session: Session, text: str) -> str | None:
+        """The decision on the table when `text` could refine it: after her sum-up on Home, a statement that is no
+        answer to her offer, no request and no decision of its own."""
         question = self._offered_question(session)
         said = text.strip()
         if not question or not said or said.endswith("?") or len(said.split()) < 3:
             return None
         asked = session.asked
-        assert asked is not None
-        if self._yes_no(asked, said) is not None or _COUNSEL_DECLINE.match(said) or _YES.match(plain(said)):
+        if (asked is not None and self._yes_no(asked, said) is not None) or _COUNSEL_DECLINE.match(said):
+            return None
+        if _YES.match(plain(said)) or _NO.match(plain(said)):
             return None
         if talk_target(said) is not None or boardroom.meeting_command(said) is not None or self.add_request(said):
             return None
@@ -6331,7 +6356,7 @@ class ConversationManager:
         stated = meet.decision_in(said)
         if stated and not meet.broken_decision(stated):
             return None  # a decision of its own ("We want to hire a CFO"): the understanding step takes it
-        return self._refine_with(session, question, said)
+        return question
 
     def _refine_with(self, session: Session, question: str, said: str) -> TurnOutcome:
         """The decision on the table refined by his line: a time or limit sums it up again; context is the reason."""
