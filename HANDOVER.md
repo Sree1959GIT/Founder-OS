@@ -20,7 +20,8 @@
 - Backend: 3009 passed, 1 skipped (`pytest -q -n 8`, on c2b47f2; the `not_followed` rule after it: the B3, B1b and fix3-fix5 files again, all green); ruff check and format clean (repo, scripts included).
 - `tests/test_b3_fix5.py`: C2 3 tests, C1 5, C5 1, C4 1, C3 2 (one a guard: nothing open, the greeting as before); each was run on the code before its fix and failed, the guard excepted.
 - intent_eval `--fake-qwen`: 109/109 with the mends (74/109 without, as before).
-- Frontend: lint, `tsc --noEmit`, vitest 224/224, build OK. Playwright: see the line below.
+- Frontend: lint, `tsc --noEmit`, vitest 224/224, build OK. Playwright: full suite 44/44 passed (b3fix5 spec included).
+- CI on b3e8eed: Frontend and Smoke green, Backend Ubuntu and Windows failed on ruff only (E501, a comment line in `scripts/meeting_sim.py`); fixed in 9b2c8ad. CI on 9b2c8ad: see the line below.
 - meeting_sim `--fake --strict`: new scripts `b3fix5_its_new`, `b3fix5_its_new_qwen17` (6 s planner), `b3fix5_echo`, `b3fix5_echo_qwen17` after `b3_dubai_kept`: every count 0. `b3fix5_its_new_qwen17` on the pre-C4 manager: strict fail, "slow first words 1" (6 s silence, then "Let me look at that…"). The full `--script all` run is CI's (Backend Ubuntu job).
 
 ### B3-fix5: Windows checklist (local qwen3:8b, Settings → Local only; PowerShell in the repo, `run.bat`, voice hands-free on speakers; say each line exactly)
