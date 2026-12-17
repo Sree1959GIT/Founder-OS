@@ -955,7 +955,9 @@ ECHO_LINE = "Sorry, I didn't follow that."
 SCRIPTS["b3fix5_echo"] = [
     *intent("Should we hire a CFO?"),
     Step("Yes", "advisor", until=PROPOSAL),
-    Step("That's okay.", "advisor", until="boardroom", timeout=60),
+    # the line comes once the opening round is over: said during the round it waits for the round (the floor queue, B4),
+    # which a slow runner counts as a silence (CI Windows on d34d44f: 4.3 s and 8.1 s)
+    Step("That's okay.", "advisor", until="boardroom", timeout=60, linger=25),
     Step(ECHO_LINE, "advisor", until="go over again", timeout=60),
     Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=120),
     Step("Keep it open", "advisor", until=THANKS, timeout=120),
