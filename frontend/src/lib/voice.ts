@@ -170,6 +170,17 @@ export function pcm16ToFloat(buffer: ArrayBuffer): Float32Array {
   return out;
 }
 
+/**
+ * B3-fix item 1: the browser's own echo cancellation and noise suppression are asked for (the loudspeaker's speech is
+ * taken out of the mic before it is sent); the backend also drops words it has just said (`echo_of`).
+ */
+export const MIC_AUDIO: MediaTrackConstraints = {
+  channelCount: 1,
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
+
 export class VoiceClient {
   private socket: WebSocket | null = null;
   private mic: MediaStream | null = null;
@@ -191,9 +202,7 @@ export class VoiceClient {
     this.mode = mode;
     this.on.onState("connecting");
     try {
-      this.mic = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      this.mic = await navigator.mediaDevices.getUserMedia({ audio: MIC_AUDIO });
     } catch {
       this.stopped = true;
       this.pending = [];
@@ -309,6 +318,11 @@ export class VoiceClient {
   /** MEETING_SPEC §2: Quick (~5 min of talk) or Thorough (~15 min, with the pre-mortem). */
   setDepth(depth: "quick" | "thorough"): void {
     this.control({ type: "depth", depth });
+  }
+
+  /** B3-fix5 C2: Home's thread card opens the thread by its id; its title never goes through intent routing. */
+  openThread(id: string): void {
+    this.control({ type: "open_thread", id });
   }
 
   /** Words typed or pressed as a turn (the Close meeting button), answered aloud like speech. */

@@ -1239,8 +1239,8 @@ async def a3(ch: Channel, r: Result) -> None:
     d = await ch.say("I want to speak to Devil's Advocate", settle=3)
     r.steps.append(d)
     d.check(
-        '"Devil\'s Advocate here. What would you like me to challenge?"',
-        _has(d.lines, "What would you like me to challenge?") >= 1,
+        "\"Devil's Advocate here. I'll argue the other side of whatever you bring me.\"",
+        _has(d.lines, "I'll argue the other side") >= 1,
     )
     d.check("no team", d.run_started is None)
     if isinstance(ch, Spoken):

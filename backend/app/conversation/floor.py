@@ -435,7 +435,9 @@ class Floor:
         return None
 
     # ------------------------------------------------------------------------------------------------ no loops
-    def guard(self, speaker: str, line: str, *, answer: bool = False, question: str = "") -> str | None:
+    def guard(
+        self, speaker: str, line: str, *, answer: bool = False, question: str = "", asked: bool = False
+    ) -> str | None:
         """§5 "nothing ever loops": the line to say, or None to say nothing.
 
         The same line is never spoken twice in a row. An answer that would repeat an earlier answer word-for-word, to
@@ -446,6 +448,12 @@ class Floor:
             return None
         if self.hush_pending and THANKS in line:
             self.hush_pending, self.hushed = False, True  # this line is the last until the owner starts again
+        if asked:
+            # B3-fix2 item 16 (15 Dec: "I covered that earlier." / silence to "George, please repeat."): a line he asked
+            # to hear again, from the record, is said as asked
+            self.said.append((speaker, line))
+            del self.said[:-50]
+            return line
         key = _key(line)
         earlier = self.answers.get(key) if answer and len(key) > 30 else None
         # B1c item 4: the same agent answering a new question in the same words (never another agent's line again)

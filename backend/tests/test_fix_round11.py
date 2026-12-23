@@ -27,7 +27,7 @@ from tests.test_voice_round2 import wait_for
 finance = finance_fixture
 
 HAND_OVER = "Sure, I'll hand over to"
-INTRO = "here. What would you like"  # "Devil's Advocate here. What would you like me to challenge?"
+INTRO = "Advocate here."  # "Devil's Advocate here. …": its opening line (B3-fix item 6: no longer a question)
 
 
 # --- helpers --------------------------------------------------------------------------------------------------------
@@ -236,7 +236,8 @@ async def test_f174_a_hand_over_before_the_agenda_never_says_go_to_the_boardroom
         mark = len(texts(wire))
         if path == "voice":
             await spoken(session, "I want to speak to Devil's Advocate.")
-            await wait_for(lambda: any(t.startswith(HAND_OVER) for t in texts(wire)[mark:]), 30)
+            # B3 0.3: in the boardroom no hand-over line; the agent itself speaks
+            await wait_for(lambda: any(w == "devils_advocate" for w, _ in says(wire)[mark:]), 30)
             await settled(wire, session)
         else:
             outcome = await manager.turn(session.session_id, "I want to speak to Devil's Advocate.")
@@ -264,14 +265,16 @@ async def test_f174_naming_an_agent_at_the_closing_question_never_says_go_to_the
         mark, start = len(texts(wire)), len(wire.messages)
         if path == "voice":
             await spoken(session, "I want to speak to Devil's Advocate.")
-            await wait_for(lambda: any(t.startswith(HAND_OVER) for t in texts(wire)[mark:]), 30)
+            # B3 0.3: in the boardroom no hand-over line; the agent itself speaks
+            await wait_for(lambda: any(w == "devils_advocate" for w, _ in says(wire)[mark:]), 30)
             await settled(wire, session)
         else:
             await session.control({"type": "text", "text": "I want to speak to Devil's Advocate."})
-            await wait_for(lambda: any(t.startswith(HAND_OVER) for t in texts(wire)[mark:]), 30)
+            # B3 0.3: in the boardroom no hand-over line; the agent itself speaks
+            await wait_for(lambda: any(w == "devils_advocate" for w, _ in says(wire)[mark:]), 30)
             await settled(wire, session)
         replies = [str(o.get("reply") or "") for o in outcomes(wire, start)]
-        assert any(r.startswith(HAND_OVER) for r in replies), replies
+        assert not any(HAND_OVER in r for r in replies), replies  # B3 0.3
         assert not any("boardroom" in r.lower() for r in replies), replies
         assert not any(o.get("go_to") == "boardroom" for o in outcomes(wire, start))
         assert not any("boardroom" in t.lower() for t in texts(wire)[mark:]), texts(wire)[mark:]

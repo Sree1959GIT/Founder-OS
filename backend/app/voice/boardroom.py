@@ -21,8 +21,16 @@ from app.agents import role_cards
 from app.agents.decision_frame import cost_phrase
 from app.agents.verifier import extract_figures, format_money, split_sentences, verify_numbers
 from app.conversation import gate
-from app.voice.cast import HOST, name_of
-from app.voice.spoken import field_points, field_sentences, risk_prose, spoken_text, summarise
+from app.voice.cast import HOST, first_name, name_of
+from app.voice.spoken import (
+    _cost_words,
+    _runway_words,
+    field_points,
+    field_sentences,
+    risk_prose,
+    spoken_text,
+    summarise,
+)
 
 # Who reports at the table: everyone the founder met, except the ones whose work is not a finding of their own.
 NOT_REPORTING = {HOST, "planner", "verifier", "memo_writer", "devils_advocate"}
@@ -100,8 +108,19 @@ BACK_TO_ADVISOR = re.compile(
     r"back\s+to\s+(?:the\s+)?(?:advisor|adviser|whole team|team)\b[\s.,!?]*(?:please[\s.!?]*)?$",
     re.I,
 )
+# B3-fix3 item 2 (16 Dec: "Hey Meera, are you there?" was answered by Leo): her name, and the ways the recogniser hears
+# it (B3-fix item 4, B2b), addresses her as her role does
+ADVISOR_CALLED = r"(?:advisor|adviser|meera|mira|neera|meara|mera|meerah|vira|miro)"
 ADDRESS_ADVISOR = re.compile(
-    r"^(?:(?:hey|hi|ok|okay|so)[,\s]+)?(?:the\s+)?(?:advisor|adviser)\b[,.:!?\s]*(?P<rest>.*)$", re.I
+    rf"^(?:(?:hey|hi|hello|ok|okay|so)[,\s]+)?(?:the\s+)?{ADVISOR_CALLED}\b[,.:!?\s]*(?P<rest>.*)$", re.I
+)
+# "Are you there, Meera?": her name after a comma, at the end of the turn
+ADVISOR_AT_END = re.compile(rf"^(?P<rest>.+?),\s*(?:the\s+)?{ADVISOR_CALLED}[\s.!?]*$", re.I)
+# "Leo, I want Meera to speak to me.": the owner asks for her, whoever has the floor
+WANT_ADVISOR = re.compile(
+    rf"\b(?:i\s+want|i'?d\s+like|i\s+would\s+like|let|can|could)\s+(?:the\s+)?{ADVISOR_CALLED}\s+(?:to\s+)?"
+    r"(?:speak|talk|answer|respond|reply|come\s+in|take\s+over)\b",
+    re.I,
 )
 
 
@@ -119,9 +138,10 @@ def meeting_command(text: str) -> str | None:
 
 def to_advisor(text: str) -> str | None:
     """F56 (c): "Advisor, what's our runway?" addresses her by name: the rest of the turn ("" for her name alone)."""
-    if BACK_TO_ADVISOR.match(text.strip()):
+    said = text.strip().replace("\u2019", "'")
+    if BACK_TO_ADVISOR.match(said) or WANT_ADVISOR.search(said):
         return ""
-    match = ADDRESS_ADVISOR.match(text.strip())
+    match = ADDRESS_ADVISOR.match(said) or ADVISOR_AT_END.match(said)
     return match["rest"].strip() if match else None
 
 
@@ -140,6 +160,18 @@ def _known(agent: Any) -> list[Any]:
     return [*list(getattr(agent, "facts", []) or []), *list(getattr(agent, "inherited", []) or [])]
 
 
+# B3-fix2 item 8 (15 Dec evening, the Librarian: "It involves a full Dubai office" while the pilot was proposed): a line
+# that says what the decision is about names the decision, never its full option ("It involves a Dubai office")
+_ABOUT_FULL = re.compile(
+    r"\b(?P<verb>involves|is about|concerns|covers|means|is whether to open)\s+(?P<art>a|an|the)\s+full(?:-scale)?\s+",
+    re.I,
+)
+
+
+def about_the_decision(sentence: str) -> str:
+    return _ABOUT_FULL.sub(lambda m: f"{m['verb']} {'a' if m['art'].lower() == 'an' else m['art']} ", sentence)
+
+
 def statements(agent: Any) -> list[str]:
     """The agent's own checked sentences that can be said: statements (no questions), short, and with a figure only
     when every figure is one the engine gave it."""
@@ -156,7 +188,7 @@ def statements(agent: Any) -> list[str]:
     for sentence in plain:
         # Fix round 8: through the one output gate first (no citation marks, no model talk about switching, models,
         # keys or limits, the app's "no new revenue" caveat once and never restated).
-        sentence = gate.clean(sentence.strip(), caveat_said=caveat_said)
+        sentence = about_the_decision(gate.clean(sentence.strip(), caveat_said=caveat_said))
         caveat_said = caveat_said or gate.caveat(sentence)
         if len(sentence) < 12 or sentence.endswith("?") or sentence.endswith(":"):
             continue
@@ -530,10 +562,16 @@ class Charter:
         }
 
 
-def door(reversibility: str | None, decision_type: str | None) -> str:
-    """One-way or two-way door: the planner's reversibility, else the decision type (an office, a hire, a raise)."""
+def door(reversibility: str | None, decision_type: str | None, objective: str = "") -> str:
+    """One-way or two-way door: the planner's reversibility, else the decision type (an office, a hire, a raise).
+    B3-fix2 item 9 (15 Dec evening: "It's a one-way door" said, "two-way door" on the charter): with no frame yet the
+    type is read from the question itself, as the frame reads it, so the opening and the charter always agree."""
     if reversibility in ("one_way", "two_way"):
         return "one-way door" if reversibility == "one_way" else "two-way door"
+    if not decision_type and objective.strip():
+        from app.agents.decision_frame import classify_decision
+
+        decision_type = classify_decision(objective)
     return "one-way door" if decision_type in _ONE_WAY_TYPES else "two-way door"
 
 
@@ -542,7 +580,7 @@ def charter(objective: str, plan: Any = None, frame: Any = None, depth: str = "q
     goals = [str(getattr(g, "goal", g)) for g in (getattr(frame, "goals", None) or [])]
     return Charter(
         objective=objective.strip() or "the decision",
-        decision_type=door(getattr(plan, "reversibility", None), getattr(frame, "type", None)),
+        decision_type=door(getattr(plan, "reversibility", None), getattr(frame, "type", None), objective),
         done_when=DONE_WHEN,
         time_box=DEPTHS[depth],
         depth=depth,
@@ -717,6 +755,76 @@ def solo_speaker(result: Any) -> str | None:
     return None
 
 
+_CENTS = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)\.\d{2}\b")
+
+
+def spoken_point(sentence: str, currency: str = "USD") -> str:
+    """B3-fix3 item 4d (16 Dec, local: the close summary flagged "card read out"): a sentence of the team's own (a
+    finding, "My proposal…") as said in her summary: its first sentence, no asides in brackets, the figures said the
+    spoken way, and no figure with cents left ("$32,347.24" is never said). The card keeps the exact figures."""
+    text = re.sub(r"\s*\([^)]*\)", "", sentence).split(";")[0].strip()
+    first = re.split(r"(?<=[.!?])\s+", text)[0].strip().rstrip(" .!?:")
+    first = _CENTS.sub(lambda m: f"{round(float(m.group(0).replace(',', ''))):,}", spoken_text(first, currency))
+    return f"{first}."
+
+
+# B3-fix4 A2 (17 Dec, qwen3:8b): the close said "Nothing major is left open." while Market Scout had said "your vault
+# has no market data for this decision" and the Financial Analyst "the cost of this is not modelled yet". What the team
+# could not answer is open, with the agent it belongs to: (what it says, the open item as said).
+_GAPS = (
+    (re.compile(r"\bcosts?\b[^.]{0,40}\bnot (?:modelled|costed|known)\b|\bnot (?:modelled|costed) yet\b", re.I),
+     "the costs"),
+    (re.compile(r"\bno market data\b|\bno data on (?:the )?market\b", re.I), "the market data"),
+    (re.compile(r"\bno (?:\w+ ){0,2}data\b|\bnot enough (?:data|information)\b", re.I), "the missing data"),
+)  # fmt: skip
+_NO_GAP = {"librarian", "devils_advocate"}  # "Nothing on record yet" is a finding: nothing was decided before
+
+
+def open_items(result: Any) -> list[tuple[str, str]]:
+    """B3-fix4 A2: the run's open items, each with its owner: (agent type, item), "the costs" first. Missing data and
+    unmodelled costs from what the agents said (code-written lines), options not costed, unverified or assumed
+    figures. Empty when nothing is open."""
+    items: list[tuple[str, str]] = []
+    for agent in getattr(result, "agents", []) or []:
+        if agent.status != "done" or agent.type in NOT_REPORTING or agent.type in _NO_GAP:
+            continue
+        text = " ".join(statements(agent)) or str(getattr(agent, "text", "") or "")
+        for gap, item in _GAPS:
+            if gap.search(text):
+                items.append((str(agent.type), item))
+                break
+    team = [str(a.type) for a in getattr(result, "agents", []) or []]
+    money = "financial_analyst" if "financial_analyst" in team else (team[0] if team else HOST)
+    leading = leading_option(result)
+    if leading is not None and not getattr(leading, "modelled", True):
+        items.append((money, "the costs"))
+    state = getattr(getattr(result, "verification", None), "state", "verified")
+    if state == "not_verified":
+        items.append((money, "the unverified figures"))
+    elif getattr(result, "assumptions_to_confirm", 0):
+        items.append((money, "the cost assumptions"))
+    seen: set[str] = set()
+    out = []
+    for owner, item in items:
+        if item not in seen:
+            seen.add(item)
+            out.append((owner, item))
+    return sorted(out, key=lambda x: x[1] != "the costs")[:3]
+
+
+def _for(owner: str) -> str:
+    return first_name(owner) or name_of(owner)
+
+
+def still_open_line(items: list[tuple[str, str]]) -> str:
+    """ "Still open: the costs for George, and the market data for Leo." (one sentence; "" when none)."""
+    if not items:
+        return ""
+    said = [f"{item} for {_for(owner)}" for owner, item in items]
+    joined = said[0] if len(said) == 1 else f"{', '.join(said[:-1])}, and {said[-1]}"
+    return f"Still open: {joined}."
+
+
 def closing_summary(result: Any) -> list[str]:
     """§7: a 2-3 sentence summary from code (what was found, the leading option, what is still open), then up to
     three next actions with owners."""
@@ -729,21 +837,130 @@ def closing_summary(result: Any) -> list[str]:
         and len(_words(s)) >= 4  # F125: a bare "OK." from the model is not a finding to sum up
     ]
     lines: list[str] = []
-    if findings:
-        lines.append(f"The team found that {findings[0][0].lower()}{findings[0][1:]}")
     leading = leading_option(result)
+    costliest = _costliest(result, leading)
     if leading is not None:
-        lines.append(f"The leading option is {leading.name}.")
-    elif proposal:
-        lines.append(proposal)
+        # B3-fix item 8: the leading option first, with its own figures; the full office only as the costliest
+        lines.append(f"The leading option is {leading.name}{_option_words(leading, _currency(result))}.")
+        if costliest is not None:
+            lines.append(f"{_the(costliest.name)} is the costliest, at {_cost_words(costliest, _currency(result))}.")
+    currency = _currency(result)
+    gaps = [(o, i) for o, i in open_items(result) if i in ("the costs", "the market data", "the missing data")]
+    findings = [f for f in findings if not any(gap.search(f) for gap, _i in _GAPS)]  # said once, as "Still open"
+    if findings and costliest is None and not _full_finding(findings[0], result):
+        found = spoken_point(findings[0], currency)
+        lines.insert(0, f"The team found that {found[0].lower()}{found[1:]}")
+    if leading is None and proposal:
+        lines.append(spoken_point(proposal, currency))
     state = getattr(getattr(result, "verification", None), "state", "verified")
-    if state == "not_verified":
+    if gaps:
+        lines.append(still_open_line(gaps))  # B3-fix4 A2: what the team could not answer, with its owners
+    elif state == "not_verified":
         lines.append(STILL_OPEN_UNVERIFIED)
     elif getattr(result, "assumptions_to_confirm", 0):
         lines.append(STILL_OPEN_ASSUMED)
     else:
         lines.append(STILL_OPEN_NOTHING)
     return [*lines[:3], next_actions(result)]
+
+
+def memory_figures(result: Any) -> str:
+    """B3-fix items 11, 12: the figures of a memory answer, the leading option first and the full office only as the
+    costliest: "the leading option, Travel-led pilot, would cost about 3 thousand dollars a month, which shortens your
+    runway by about a week. The full office is the costliest, at …." ("" when no option is costed)."""
+    leading = leading_option(result)
+    if leading is None or not getattr(leading, "modelled", True):
+        return ""
+    currency = _currency(result)
+    months = getattr(leading, "runway_change_months", None)
+    text = f"the leading option, {leading.name}, would cost {_cost_words(leading, currency)}{_runway_words(months)}."
+    costliest = _costliest(result, leading)
+    if costliest is not None:
+        text += f" {_the(costliest.name)} is the costliest, at {_cost_words(costliest, currency)}."
+    return text
+
+
+def spoken_options(result: Any) -> str:
+    """B3-fix2 item 13: the Financial Analyst's finding as said: "The travel-led pilot is about 3 thousand dollars a
+    month, which shortens your runway by about a week; the full office is 30 thousand dollars up front and around 32
+    thousand dollars a month." (code's figures, rounded; "" when no option is costed)."""
+    leading = leading_option(result)
+    if leading is None or not getattr(leading, "modelled", True):
+        return ""
+    currency = _currency(result)
+    months = getattr(leading, "runway_change_months", None)
+    name = leading.name if leading.name[:1].isupper() and not leading.name.startswith("Full ") else _the(leading.name)
+    text = f"{_lead_name(name)} is {_cost_words(leading, currency)}{_runway_words(months)}"
+    costliest = _costliest(result, leading)
+    if costliest is not None:
+        full = _the(costliest.name)
+        text += f"; {full[0].lower()}{full[1:]} is {_cost_words(costliest, currency)}"
+    return text + "."
+
+
+def options_so_far(result: Any) -> str:
+    """B3-fix3 item 3 (16 Dec: "What are our options so far?" in a meeting got "Let me check the numbers." and a
+    lookup): the options of this meeting, the leading one first, each with the code's figures rounded ("" when none)."""
+    options = _options(getattr(result, "decision_frame", None))
+    if not options:
+        return ""
+    leading = leading_option(result)
+    rest = [o for o in options if leading is None or o.name != leading.name]
+    rest.sort(key=lambda o: (bool(getattr(o, "is_full", False)), float(o.one_off or 0) + 12 * float(o.monthly or 0)))
+    ordered = [o for o in [leading, *rest] if o is not None]
+    currency = _currency(result)
+
+    def said(option: Any, first: bool) -> str:
+        name = _lead_name(option.name) if first or option.name.startswith("Full ") else option.name
+        if not first:
+            name = f"{name[0].lower()}{name[1:]}"
+        if not getattr(option, "modelled", True):
+            return f"{name}, not costed yet"
+        return f"{name}, {_cost_words(option, currency)}{_runway_words(getattr(option, 'runway_change_months', None))}"
+
+    words = {1: "one option", 2: "two options", 3: "three options", 4: "four options", 5: "five options"}
+    head = f"So far we have {words.get(len(ordered), f'{len(ordered)} options')}. "
+    lead = f"{said(ordered[0], True)}; the team leans towards it."
+    others = [said(o, False) for o in ordered[1:]]
+    if len(others) > 1:
+        others = [*others[:-1], f"and {others[-1]}"]
+    return head + lead + (f" Then {'; '.join(others)}." if others else "")
+
+
+def _lead_name(name: str) -> str:
+    """ "Travel-led pilot" said as "The travel-led pilot" (an option's name reads as a thing, not a title)."""
+    return f"The {name[0].lower()}{name[1:]}" if not name.startswith("The ") else name
+
+
+def _option_words(option: Any, currency: str) -> str:
+    """B3-fix item 8: ": about 3 thousand dollars a month, which shortens your runway by about a week" (code's figures,
+    said the spoken way), or "" when the option is not modelled."""
+    if not getattr(option, "modelled", True):
+        return ""
+    months = getattr(option, "runway_change_months", None)
+    return f": {_cost_words(option, currency)}{_runway_words(months)}"
+
+
+def _costliest(result: Any, leading: Any) -> Any | None:
+    """B3-fix item 8: the full option (or else the dearest modelled one), when it is not the leading option."""
+    options = [o for o in _options(getattr(result, "decision_frame", None)) if getattr(o, "modelled", True)]
+    if leading is None or len(options) < 2:
+        return None
+    full = next((o for o in options if getattr(o, "is_full", False)), None)
+    if full is None:
+        full = max(options, key=lambda o: float(o.one_off or 0) + 12 * float(o.monthly or 0))
+    return None if full.name == leading.name else full
+
+
+def _full_finding(sentence: str, result: Any) -> bool:
+    leading = leading_option(result)
+    full = _costliest(result, leading)
+    return full is not None and full.name.lower() in sentence.lower()
+
+
+def _the(name: str) -> str:
+    """ "Full office" is said as "The full office"; any other name as it is written."""
+    return f"The {name[0].lower()}{name[1:]}" if name.startswith("Full ") else name
 
 
 def next_actions(result: Any) -> str:
@@ -763,6 +980,8 @@ def focus_line(topic: str, agent: str | None) -> str:
     """After about four one-to-one turns, or an off-topic turn (brief item 2)."""
     who = f"the {name_of(agent)}" if agent and "advocate" not in agent else name_of(agent) if agent else "the team"
     subject = topic.strip().rstrip(".?") or "the decision"
+    # B3-fix item 8: the topic, never one option of it ("the full Dubai office" while the pilot leads)
+    subject = re.sub(r"(?i)^(?:(?:the|a|an)\s+)?full\s+", "the ", subject)
     if re.match(r"(?i)^(a|an)\s", subject):
         subject = "the " + subject.split(" ", 1)[1]
     return f"Let's stay focused on {subject}. Anything else you'd like to ask {who} before we move on?"
@@ -776,6 +995,20 @@ def hand_over(agent: str) -> str:
 
 # --- MEETING_SPEC §11: dialogue, raised hands, concurrence before conclusions --------------------------------------
 _FOLLOW_HINT = re.compile(r"\b(if|unless|depends?|assum\w+|provided)\b", re.I)
+_LABEL = re.compile(r"\((?:assumption, confirm|[^)]*\bassum\w*[^)]*)\)", re.I)
+_FIGURE_ROW = re.compile(r"^[^:]{1,60}:\s*[-\u2212]?[$\u20ac\u00a3]?\s*[\d,.]+(?:\s*\w+){0,3}\W*$")
+
+
+def what_would_change(sentence: str) -> bool:
+    """B3-fix2 item 14 (15 Dec: "Market Scout, what would change that?" -> "Rent or desk (assumption, confirm):
+    $5,000.00."): the answer to her follow-up says what would change the finding, in words: never a figure row of the
+    card, and an "(assumption, confirm)" label is no "assume"."""
+    words = _LABEL.sub("", sentence).strip()
+    if _FIGURE_ROW.match(words) or len(re.findall(r"[A-Za-z]{2,}", words)) < 5:
+        return False
+    return bool(_FOLLOW_HINT.search(words))
+
+
 _DISCLAIMER = re.compile(r"\b(not (?:legal|tax|financial) advice|cloud is off|vault only|qualified adviser)\b", re.I)
 ANYTHING_TO_ADD = "Anything to add before I sum up?"
 CONCUR_ASK = "Do you agree with the findings, or should we look into something?"
@@ -873,9 +1106,14 @@ def agenda_lines(
         if own:  # F165: the card lists the points; the agent explains them in other words, never reads them out
             report = " ".join(in_other_words(own, card, str(getattr(agent, "text", "") or "")))
         spoken = _said(report, currency)
+        if agent.type == "financial_analyst" and own:
+            # B3-fix2 item 13 (15 Dec: George read his card out, "$30,000.00 … $32,347.24 a month (assumption,
+            # confirm) … -1.06 months in the low case"): said, the proposed option first, in rounded figures from the
+            # engine; the full office only as the full model. The screen and the card keep the exact figures.
+            spoken = spoken_options(result) or spoken
         lines.append(Line(agent.type, report, "report", spoken, hand=hand, card=card))
         rest = [s for s in statements(agent) if not repeats(s, said) and not _DISCLAIMER.search(s)]
-        why = next((s for s in rest if _FOLLOW_HINT.search(s)), None)
+        why = next((s for s in rest if what_would_change(s)), None)
         if why is not None and not followed and hand is None:
             # §11.5: one short follow-up question to that speaker, where it helps the objective.
             followed = True
@@ -1052,3 +1290,41 @@ def topic_words(question: str) -> str:
     if re.match(r"^(?:this|that|it)(?:\s+\w+)?$", text, re.I) or len(text) < 4:
         return ""
     return text if len(text) <= 70 else text[:67].rsplit(" ", 1)[0] + "…"
+
+
+# --- B3 0.9 (14 Dec evening): every agent whose seat shows done is heard, or the Advisor says it is missing ---------
+def missing_line(agent: str) -> str:
+    """ "Leo couldn't finish; I'll come back to him." (the pronoun from the agent's voice: Kokoro's af_/am_)."""
+    from app.voice.cast import first_name, load_cast
+
+    try:
+        voice = load_cast().voice(agent)
+    except Exception:
+        voice = ""
+    them = "him" if voice[1:2] == "m" else "her" if voice[1:2] == "f" else "them"
+    return f"{first_name(agent) or name_of(agent)} couldn't finish; I'll come back to {them}."
+
+
+def done_agents(result: Any, *, without_finding: bool = False) -> list[str]:
+    """The agents of a run whose seat shows done (status done), who report at the table, in seat order
+    (`without_finding`: only those with nothing to present)."""
+    done = [
+        a.type
+        for a in getattr(result, "agents", []) or []
+        if getattr(a, "status", "") == "done" and a.type not in SEATED_NOT_REPORTING
+        and not (without_finding and finding(a))
+    ]  # fmt: skip
+    done = list(dict.fromkeys(done))
+    order = role_cards.seat_order(done)
+    return sorted(done, key=lambda a: order.index(a) if a in order else len(order))
+
+
+def with_missing(lines: list[Line], result: Any) -> list[Line]:
+    """B3 0.9: the agenda with one Advisor line for each agent marked done that has no line of its own in it (before
+    "Anything to add before I sum up?", else at the end)."""
+    speakers = {line.speaker for line in lines}
+    missing = [Line(HOST, missing_line(a), "missing") for a in done_agents(result) if a not in speakers]
+    if not missing or not lines:
+        return lines
+    at = next((i for i, line in enumerate(lines) if line.kind == "phase" and line.text == ANYTHING_TO_ADD), len(lines))
+    return [*lines[:at], *missing, *lines[at:]]

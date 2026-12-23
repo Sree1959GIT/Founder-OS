@@ -335,3 +335,22 @@ def test_b1f_room_says_the_founders_lines_and_is_a_default_script() -> None:
     cut = [step for step in m.SCRIPTS["b1f_room"] if step.cut]
     assert [s.say for s in cut] == ["Financial Analyst, do you think we have that kind of money to spend?",
                                     "to appoint a remote rep in Dubai?"]  # fmt: skip
+
+
+def test_the_agent_the_owner_named_answers_him_even_right_after_the_agenda_line() -> None:
+    """Windows CI (messy_6dec, also on 2249911): "speed to Prioritiser" said as the agenda's "Let's hear from each of
+    you." was heard; the Prioritiser's line, with the turn's own timestamp, read as an agent called by the agenda
+    ("the agenda went on first", "heard only"). The agent the owner named, speaking after his turn, answers him."""
+    m = sim()
+    meeting = m.Meeting("messy_6dec", 1)
+    lines = [
+        (1.0, 1.0, "advisor", "Our objective: Should we open an office in Dubai? Let's hear from each of you."),
+        (21.1, 21.1, "prioritiser", "Prioritiser here. What shall I help you rank?"),
+    ]
+    for got, at, who, text in lines:
+        meeting.heard.append(m.Heard(at, who, text, at + 1.5, got))
+    meeting.turns = [(21.1, "speed to Prioritiser")]
+    assert meeting.not_first() == []
+    assert meeting.unanswered() == []
+    meeting.turns = []  # nobody named: the agent after the agenda's call is called by it
+    assert meeting._called(meeting.said(), 1)

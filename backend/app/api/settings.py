@@ -189,6 +189,12 @@ def with_local_agents(in_use: dict[str, Any] | None, router: Any) -> dict[str, A
     """F166 (fix round 9): the header, the badge and the spoken line agree. While the Advisor is on the cloud model
     and some agents fell to the local model, the header says so: "Groq · openai/gpt-oss-120b · Market Scout on
     local"."""
+    capped = router.cloud_capped() if in_use and router is not None and hasattr(router, "cloud_capped") else None
+    if capped:
+        # B3-fix2 item 22: the monthly cap stops the cloud: the header says Local, never the cloud row
+        model = getattr(getattr(router, "local", None), "model", "") or "Qwen"
+        return {"preset": "qwen_local", "label": "Local", "model": model, "cooling": True, "local": True,
+                "text": f"Local · {model} · cloud limit reached this month", "capped": True}  # fmt: skip
     if in_use and router is not None and getattr(router, "stay_local", False) is True:
         # F176 (fix round 11): the meeting runs on the local model (the owner asked, or a limit with no list): the
         # header says Local, never the cloud row.
@@ -314,8 +320,24 @@ def _view(request: Request) -> dict[str, Any]:
         # Founder F12: the member's currency and today's rate (US dollars when there is none). The cap stays in USD.
         "fx": fx.info(settings.member_currency) if fx is not None else _usd_info(settings.member_currency),
         "privacy_note": PRIVACY_NOTE,
+        "overrides": overrides(request),
         **_model_mode(request),
     }
+
+
+def overrides(request: Request) -> dict[str, Any]:
+    """B3-fix2 item 23 (15 Dec: CLOUD_MONTHLY_CAP_USD=30 in .env changed nothing, the cap saved in Settings won
+    silently): each value saved in Settings that differs from `.env`, with the `.env` value it overrides."""
+    base: Settings = request.app.state.base_settings
+    out: dict[str, Any] = {}
+    for key, value in _load(base).items():
+        env = getattr(base, key, None)
+        env = env.value if hasattr(env, "value") else env
+        if key == "cloud_allowed" and ModelListStore(base.workspace_data_dir()).load().rows:
+            continue  # the list of models' own "Local only" switch, not a saved choice against `.env`
+        if env != value:
+            out[key] = env
+    return out
 
 
 def _model_mode(request: Request) -> dict[str, Any]:

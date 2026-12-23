@@ -21,11 +21,10 @@ from app.conversation.manager import (
     heard_talk,
     restart_team_question,
 )
-from app.voice import boardroom
 from app.voice.cast import HOST
 from app.voice.session import QUEUE_OFFER, QUEUED
 from tests.test_m7g2b import finance as finance_fixture
-from tests.test_meeting_golden import DUBAI, golden, meeting, no_loops, said_after, say, says, texts
+from tests.test_meeting_golden import DUBAI, floor_to, golden, meeting, no_loops, said_after, say, says, texts
 from tests.test_voice_round2 import wait_for
 
 finance = finance_fixture
@@ -170,7 +169,7 @@ async def test_g35_talk_to_during_the_run_is_answered_at_once(finance: Any, poli
         assert meeting_run is not None
         mark = len(texts(wire))
         await say(session, words)  # the team is still working: the Financial Analyst waits on the gate
-        await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("prioritiser"), 15)
+        await floor_to(wire, mark, "prioritiser", 15)
         assert not manager.orchestrator.runs[meeting_run].task.done()  # answered at once, during the run
         mark = len(texts(wire))
         await say(session, "What should we do first?")
@@ -285,7 +284,7 @@ async def test_g37_a_misheard_talk_to_is_a_talk_to_never_a_decision(finance: Any
         await asyncio.sleep(0.05)
         agent = "librarian" if "Librarian" in words else "prioritiser"
         await say(session, words)
-        await said_after(wire, 0, lambda t: t.startswith(boardroom.hand_over_to(agent)), 15)
+        await floor_to(wire, 0, agent, 15)
         assert not any(DEEPER in t or "Anyone else" in t for t in texts(wire))
         assert not any(r.agree for r in manager.orchestrator.runs.values())
     finally:

@@ -277,7 +277,10 @@ async def test_talk_to_one_agent_and_it_answers_as_itself(finance: Any) -> None:
 
     da = await manager.turn("s", "I want to speak to Devil's Advocate")
     assert da.reply == "Sure, here's Devil's Advocate."
-    assert lines(manager, "s", "talk")[-1]["text"] == "Devil's Advocate here. What would you like me to challenge?"
+    assert (
+        lines(manager, "s", "talk")[-1]["text"]
+        == "Devil's Advocate here. I'll argue the other side of whatever you bring me."
+    )
     back = await manager.turn("s", "I want to talk to the Advisor")
     assert back.talking_to == "advisor" and manager.session("s").talking_to is None
 
@@ -491,11 +494,13 @@ async def test_a_tapped_face_brings_only_that_agent_in_its_own_voice(finance: An
     try:
         await asyncio.sleep(0.05)  # the session is listening to the lane
         await session.control({"type": "talk_to", "agent": "devils_advocate"})
-        await wait_for(lambda: "Devil's Advocate here. What would you like me to challenge?" in said(wire), 10)
+        await wait_for(
+            lambda: "Devil's Advocate here. I'll argue the other side of whatever you bring me." in said(wire), 10
+        )
         line = next(m for m in wire.of("say") if m["text"].startswith("Devil's Advocate here."))
         assert line.get("speaker") == "devils_advocate"
         words = said(wire)
-        opening = "Devil's Advocate here. What would you like me to challenge?"
+        opening = "Devil's Advocate here. I'll argue the other side of whatever you bring me."
         assert words.index("Sure, here's Devil's Advocate.") < words.index(opening)  # the hand-over comes first
     finally:
         await session.close()

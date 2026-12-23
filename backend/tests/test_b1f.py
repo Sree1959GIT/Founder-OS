@@ -398,7 +398,8 @@ def test_item3b_the_limit_is_learned_from_the_429_and_the_window_is_full_until_i
 
 def test_item3c_a_429_at_the_per_minute_limit_is_retried_on_the_same_model_never_another() -> None:
     """13 Dec: each Groq 429 fell over to Gemini mid-meeting. Now the call waits for Groq's stated reset and goes to
-    Groq again: the meeting stays on one model, and the busy notice is given (said once per meeting)."""
+    Groq again: the meeting stays on one model, and the busy notice is given (said once per meeting). B3-fix2 item 1:
+    this is the Advisor's own call; a team call goes to the local model instead (test_b3_fix2)."""
     from app.llm.base import LLMError, Message
     from app.llm.budget import TokenBudget
     from app.llm.fake import FakeProvider
@@ -413,7 +414,9 @@ def test_item3c_a_429_at_the_per_minute_limit_is_retried_on_the_same_model_never
     switched: list[Any] = []
     router.on_busy = busy.append
     router.on_switch = lambda name, **kw: switched.append((name, kw))
-    completion = asyncio.run(router.complete("cloud", [Message.user("What does a remote rep cost?")]))
+    completion = asyncio.run(
+        router.complete("cloud", [Message.user("What does a remote rep cost?")], agent_type="advisor")
+    )
     assert completion.text == "From Groq." and completion.provider == "groq"
     assert len(groq.calls) == 2 and not switched
     assert busy == ["groq"] and clock.slept == [pytest.approx(3.825)]
@@ -438,8 +441,9 @@ def test_item3d_any_switch_of_model_mid_answer_shows_the_badge() -> None:
 
 @pytest.mark.asyncio
 async def test_item3e_the_busy_line_is_said_once_and_the_agent_still_answers_on_the_same_model(finance: Any) -> None:
-    """In a meeting on Groq: the Devil's Advocate's calls hit the per-minute limit twice. It still answers (from
-    Groq, after the wait), "The cloud model is busy; answers may be slower." is said once, and no switch is made."""
+    """In a meeting on Groq: the Devil's Advocate's calls hit the per-minute limit twice. It still answers, and no
+    switch of the meeting is made. B3-fix2 item 1 (15 Dec evening) replaces the wait on Groq for a team call: near the
+    limit the agent answers from the local model (named in the header, nothing said), and the Advisor stays on Groq."""
     from app.conversation.manager import CLOUD_BUSY, SWITCHING_TO
     from app.llm.base import LLMError
     from app.llm.budget import TokenBudget
@@ -466,13 +470,13 @@ async def test_item3e_the_busy_line_is_said_once_and_the_agent_still_answers_on_
         await settled(wire, session)
         assert len(_from(wire, mark, DA)) >= 2, says(wire)[mark:]
         lines = [t for _s, t in says(wire)[mark:]]
-        assert lines.count(CLOUD_BUSY) == 1, lines
+        assert lines.count(CLOUD_BUSY) == 0, lines  # B3-fix2 item 1: a team call never waits on Groq
         assert not refusals["left"]
         badges = [m.get("text", "") for m in wire.messages[shown:] if m.get("type") == "narration"]
         assert not [b for b in badges if b.startswith(SWITCHING_TO.split("{")[0])], badges
         assert router.chain("cloud_allowed", agent_type=DA)[0].name == "groq"
-        on_groq = [c for c in router.cloud.calls if "You are the Devil's Advocate" in str(c["messages"][0].content)]
-        assert len(on_groq) >= 3  # refused twice, then answered: always the same model
+        assert router.chain("cloud", agent_type="advisor")[0].name == "groq" and not router.stay_local
+        assert DA in router.local_agents  # the header names it on local for a while
     finally:
         await session.close()
 

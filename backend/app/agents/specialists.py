@@ -35,7 +35,14 @@ from app.agents.sources import (
     simple_evidence,
     without_unsupported,
 )
-from app.agents.verifier import Fact, extract_figures, number_supported, split_sentences, verify_numbers
+from app.agents.verifier import (
+    Fact,
+    extract_figures,
+    format_money,
+    number_supported,
+    split_sentences,
+    verify_numbers,
+)
 from app.conversation import gate
 from app.engine.calibration import PredictionIn
 from app.vault.manager import NoteExistsError
@@ -886,6 +893,35 @@ def _goal_lines(frame: DecisionFrame | None, chosen: str = "") -> list[str]:
     return lines
 
 
+def context_text(draft: MemoDraft, frame: DecisionFrame | None) -> str:
+    """B3-fix2 item 8 (15 Dec evening: the memo's Context said "reduces runway by 2.07 months", the full office's
+    figure, while it proposed the travel-led pilot). When the proposed option is not the full model, the Context leads
+    with the proposed option's own engine figures; the full office is named only as the full model; a sentence of the
+    writer's with a figure is dropped (its figures are the full model's, already in the Cost model and Options)."""
+    text = gate.findings(draft.context)
+    option = next((o for o in frame.options if o.name == draft.chosen), None) if frame is not None else None
+    full = next((o for o in frame.options if o.is_full), None) if frame is not None else None
+    if frame is None or option is None or option.is_full or full is None:
+        return text
+    kept = [x.strip() for x in split_sentences(text) if x.strip() and not re.search(r"\d", x)]
+    kept = [x for x in kept if not re.search(r"\bfull\b", x, re.I)]
+    effect = (
+        f"changes projected runway by {option.runway_change_months:+.2f} months"
+        if option.modelled and option.runway_change_months is not None
+        else "has a runway effect the model does not show"
+    )
+    lead = (
+        f"The proposed option, {option.name}, costs {format_money(option.one_off, frame.currency)} up front and "
+        f"{format_money(option.monthly, frame.currency)} a month, and {effect}."
+    )
+    full_effect = f", runway {full.runway_change_months:+.2f} months" if full.runway_change_months is not None else ""
+    tail = (
+        f"The full model ({full.name}) is the costliest: {format_money(full.one_off, frame.currency)} up front, "
+        f"{format_money(full.monthly, frame.currency)} a month{full_effect}."
+    )
+    return " ".join([lead, *kept, tail])
+
+
 def render_body(
     draft: MemoDraft,
     upstream: list[Any],
@@ -911,7 +947,7 @@ def render_body(
         [
             f"# {draft.title}",
             f"## Decision\n{gate.findings(draft.decision)}",
-            f"## Context\n{gate.findings(draft.context) or 'None recorded.'}",
+            f"## Context\n{context_text(draft, frame) or 'None recorded.'}",
             f"## Goal check\n{_bullets(_goal_lines(frame, draft.chosen), 'No goals found in profile/company.md.')}",
             f"## Cost model\n{_cost_section(frame)}",
             f"## Options\n{_bullets(_option_lines(draft, frame))}",

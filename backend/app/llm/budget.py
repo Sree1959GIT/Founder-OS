@@ -26,6 +26,24 @@ OUTPUT_TOKENS = 400  # the answer's tokens, before the real usage is known
 # B2 A5: the Advisor's short replies go first. Team calls keep this share of the limit free for her and wait behind
 # any of her calls already waiting; her calls never queue behind the team's.
 PRIORITY_RESERVE = 0.2
+# B3-fix2 item 1 (15 Dec evening): a team run of 5-6 agents filled Groq's 8,000-token minute and her own turn waited
+# behind it (then fell to a cold local model). Her reserve is now sized to her own calls (the largest of her last few,
+# with room for a second turn in the minute), at least 35 % of the limit before her first call, at most 60 %; and a team
+# call that would wait longer than `TEAM_WAIT_S` for room does not queue: it goes to the local model for its own work
+# (`NearLimit`), so team calls never pile up against the limit and her turn always finds room.
+ADVISOR_FIRST_SHARE = 0.35
+ADVISOR_MAX_SHARE = 0.6
+ADVISOR_ROOM = 1.25  # her reserve: this many times her largest recent call
+TEAM_WAIT_S = 2.0
+# B3-fix2 item 1 (simulator, 8,000-token minute): her own understanding calls are 2-3.5 thousand tokens each, so three
+# turns in one minute fill Groq's free tier by themselves. A call of hers that would wait longer than this for room goes
+# to the (kept warm, item 4) local model for that one turn, when the caller has one (`local_ok`), never 4 s of silence.
+ADVISOR_WAIT_S = 1.5
+
+
+class NearLimit(Exception):
+    """B3-fix2 item 1: a team call would have to wait for room under the per-minute limit: the local model takes it."""
+
 
 _LIMIT = re.compile(
     r"\blimit\D{0,12}(\d[\d,]*)\b[^.]{0,60}?tokens?\s+per\s+minute|tokens?\s+per\s+minute\D{0,20}limit\D{0,12}"
@@ -87,6 +105,7 @@ class TokenBudget:
         self.locks: dict[str, asyncio.Lock] = {}
         self.priority_locks: dict[str, asyncio.Lock] = {}
         self.priority_waiting: dict[str, int] = {}
+        self.advisor_sizes: dict[str, deque[int]] = {}  # B3-fix2 item 1: her last calls' tokens, per provider
         self.clock = clock
         self.sleep = sleep
         self.on_busy: Callable[[str, float], None] | None = None  # (provider name, seconds waited)
@@ -113,9 +132,9 @@ class TokenBudget:
         limit = self.limit(provider)
         if limit is None:
             return 0.0
-        if not priority:
-            limit = max(1, int(limit * (1 - PRIORITY_RESERVE)))
         key = self.key(provider)
+        if not priority:
+            limit = max(1, limit - self.reserve(key, limit))
         total = self.in_window(key)
         if total + tokens <= limit:
             return 0.0
@@ -127,6 +146,12 @@ class TokenBudget:
                 return max(0.0, WINDOW_S - (now - at))
         return WINDOW_S
 
+    def reserve(self, key: str, limit: int) -> int:
+        """B3-fix2 item 1: the tokens kept free for the Advisor's own calls (team calls never use them)."""
+        sizes = self.advisor_sizes.get(key)
+        need = int(max(sizes) * ADVISOR_ROOM) if sizes else int(limit * ADVISOR_FIRST_SHARE)
+        return min(int(limit * ADVISOR_MAX_SHARE), max(int(limit * PRIORITY_RESERVE), need))
+
     async def admit(
         self,
         provider: Any,
@@ -134,11 +159,17 @@ class TokenBudget:
         on_busy: Callable[[str, float], None] | None = None,
         *,
         priority: bool = False,
+        local_ok: bool = False,
     ) -> float:
         """Wait (in order, one queue per provider) until the call fits; count it. Returns the seconds waited.
         `on_busy` (else `self.on_busy`) hears of a wait longer than `BUSY_AFTER_S`, before it starts. B2 A5: a
-        `priority` call (the Advisor's short reply) has its own queue, ahead of the team's, and may use the reserve."""
+        `priority` call (the Advisor's short reply) has its own queue, ahead of the team's, and may use the reserve.
+        B3-fix2 item 1: a call with a local model to go to (`local_ok`) that would wait longer than `TEAM_WAIT_S` (hers:
+        `ADVISOR_WAIT_S`) raises `NearLimit` instead of waiting (nothing is counted)."""
         key = self.key(provider)
+        if priority:
+            sizes = self.advisor_sizes.setdefault(key, deque(maxlen=4))
+            sizes.append(tokens)
         locks = self.priority_locks if priority else self.locks
         lock = locks.setdefault(key, asyncio.Lock())
         waited = 0.0
@@ -146,7 +177,7 @@ class TokenBudget:
             self.priority_waiting[key] = self.priority_waiting.get(key, 0) + 1
         try:
             async with lock:
-                return await self._admit_locked(provider, key, tokens, on_busy, priority, waited)
+                return await self._admit_locked(provider, key, tokens, on_busy, priority, waited, local_ok)
         finally:
             if priority:
                 self.priority_waiting[key] -= 1
@@ -159,6 +190,7 @@ class TokenBudget:
         on_busy: Callable[[str, float], None] | None,
         priority: bool,
         waited: float,
+        local_ok: bool = False,
     ) -> float:
         told = False
         while True:
@@ -167,8 +199,11 @@ class TokenBudget:
                 wait = 0.05  # B2 A5: the Advisor's call waiting goes first
             if wait <= 0 or waited >= MAX_WAIT_S:
                 break
+            if local_ok and waited + wait > (ADVISOR_WAIT_S if priority else TEAM_WAIT_S):
+                raise NearLimit(f"{key} needs {wait:.1f} s more for room under its per-minute limit")
             step = min(wait, MAX_WAIT_S - waited)
-            if not told and waited + step > BUSY_AFTER_S:
+            if not told and (priority or not local_ok) and waited + step > BUSY_AFTER_S:
+                # B3-fix2 item 1: a team call with a local model goes there instead: no "the cloud model is busy"
                 told = True
                 self._busy(provider, step, on_busy)
             await self.sleep(step)

@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import httpx
@@ -61,6 +61,13 @@ def _tool_calls(message: dict[str, Any]) -> list[ToolCall]:
     return calls
 
 
+def keep_alive_value(value: str) -> str | int:
+    """Ollama reads a bare number as seconds (negative: keep loaded until unloaded) and a string as a Go duration
+    ("30m"); "-1" as a string would be refused, so plain numbers are sent as numbers (B3-fix2 item 4)."""
+    text = str(value).strip()
+    return int(text) if text.lstrip("-").isdigit() else text
+
+
 class OllamaProvider(LLMProvider):
     name = "ollama"
     is_cloud = False
@@ -109,7 +116,7 @@ class OllamaProvider(LLMProvider):
         if json_schema is not None:
             body["format"] = json_schema
         if self.keep_alive:
-            body["keep_alive"] = self.keep_alive
+            body["keep_alive"] = keep_alive_value(self.keep_alive)
         options: dict[str, Any] = {}
         if self.num_ctx:
             options["num_ctx"] = self.num_ctx
@@ -267,7 +274,7 @@ class OllamaProvider(LLMProvider):
         timer = Timer()
         body: dict[str, Any] = {"model": self.model}
         if self.keep_alive:
-            body["keep_alive"] = self.keep_alive
+            body["keep_alive"] = keep_alive_value(self.keep_alive)
         if self.num_ctx:
             body["options"] = {"num_ctx": self.num_ctx}
         try:
@@ -280,6 +287,30 @@ class OllamaProvider(LLMProvider):
             raise self._error(exc) from exc
         self._loaded_at = time.monotonic()
         return round(timer.ms / 1000, 1)
+
+    async def keep_warm(self, every_s: float = 240.0, sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep) -> None:
+        """B3-fix2 item 4 (15 Dec evening, "Ollama has not loaded qwen3:8b; loading it first" mid-meeting): while the
+        app is open the chat model stays in memory. Every `every_s` the model is touched (`/api/generate` with no
+        prompt: it loads it if Ollama dropped it, else only restarts its idle timer), whatever `OLLAMA_KEEP_ALIVE` says.
+        Runs until cancelled; never raises."""
+        while True:
+            await sleep(every_s)
+            try:
+                if not await self.loaded():
+                    logger.info("Ollama dropped {}; loading it again in the background", self.model)
+                await self.warm_up(self.load_timeout_s)
+            except LLMError as exc:
+                logger.debug("Keeping {} warm failed: {}", self.model, exc)
+
+    async def release(self, timeout_s: float = 3.0) -> None:
+        """B3-fix2 item 4: the app is closing: Ollama may unload the model now (`keep_alive` 0). Never raises."""
+        try:
+            async with httpx.AsyncClient(
+                base_url=self.base_url, timeout=httpx.Timeout(timeout_s, connect=2.0), transport=self._transport
+            ) as client:
+                await client.post("/api/generate", json={"model": self.model, "keep_alive": 0})
+        except httpx.HTTPError as exc:
+            logger.debug("Could not release {}: {}", self.model, exc)
 
     async def loaded_models(self) -> list[dict[str, Any]]:
         """`/api/ps`: models in memory and the VRAM each one uses (the GPU is shared with other apps)."""

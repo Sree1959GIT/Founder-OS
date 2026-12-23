@@ -257,7 +257,15 @@ async def test_after_the_first_time_an_agent_says_only_its_name(finance: Any) ->
     team = wire.of("meet")[0]["team"]
     await wait_for(lambda: any(s.get("speaker") == team[-1] for s in wire.of("say")))
     intro = [s for s in wire.of("say") if s["intro"]]
-    assert all(s["text"] == f"{REGISTRY[s['speaker']].title} here." for s in intro if s["speaker"] != "advisor")
+    from app.conversation.agree import the
+    from app.voice.cast import first_name
+
+    # B3-fix2 item 11: the short form is the B2 name ("George, the Financial Analyst."), never "<Role> here."
+    agents = [s for s in intro if s["speaker"] != "advisor"]
+    assert agents and all(
+        s["text"] == f"{first_name(s['speaker']) or REGISTRY[s['speaker']].title}, {the(REGISTRY[s['speaker']].title)}."
+        for s in agents
+    ), [s["text"] for s in agents]
     assert not any(s.get("about") and s["speaker"] == "advisor" for s in intro)
     provider.release.set()
     await session.close()

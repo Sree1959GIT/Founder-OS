@@ -31,7 +31,10 @@ from tests.test_voice_round2 import wait_for
 
 finance = finance_fixture
 POLICIES = ["always", "cloud_only"]
-CONFIRM = "So the question is whether to open an office in Dubai. Is that right?"
+CONFIRM = (
+    "So the question is whether to open an office in Dubai. Is that right?"  # the model's line (B3 0.4: no re-confirm)
+)
+SUMMED = "Sounds like the real question is whether to open an office in Dubai."  # B3 0.4: what she says instead
 
 
 def owner_turn(messages: list[Any]) -> str:
@@ -66,9 +69,7 @@ def asked(manager: Any, session: Any) -> str:
 
 
 async def to_the_boardroom(session: Any, wire: Any, manager: Any) -> None:
-    await say(session, DUBAI)
-    await wait_for(lambda: asked(manager, session) == "intent", 15)
-    await say(session, "Yes, that's it")
+    await say(session, DUBAI)  # B3 0.4: summed up and offered at once, never "Is that right?"
     await wait_for(lambda: asked(manager, session) == "deeper", 15)
     await say(session, "Sure, go on")
     await wait_for(lambda: asked(manager, session) == "team", 15)
@@ -85,7 +86,8 @@ async def test_g45_confirm_then_that_s_okay_agrees_the_team(finance: Any, policy
         await asyncio.sleep(0.05)
         await to_the_boardroom(session, wire, manager)
         lines = texts(wire)
-        assert CONFIRM in lines  # her own clean words, then "Is that right?"
+        assert any(t.startswith(SUMMED) for t in lines), lines  # B3 0.4: summed up, never "Is that right?"
+        assert not any("Is that right?" in t for t in lines), lines
         assert not any(t.startswith(LEFT_THERE) or "leaving it" in t.lower() for t in lines)
         await wait_for(lambda: manager.session(session.session_id).floor.in_meeting, 15)
         no_loops(wire, voices)
@@ -124,7 +126,7 @@ async def test_g47_a_discussion_with_the_team_is_proposed_not_pasted_into_the_ch
     try:
         await asyncio.sleep(0.05)
         await say(session, DUBAI)
-        await wait_for(lambda: asked(manager, session) == "intent", 15)
+        await wait_for(lambda: asked(manager, session) == "deeper", 15)  # B3 0.4: no re-confirm first
         await say(session, said)
         await wait_for(lambda: asked(manager, session) == "team", 15)
         runs = list(manager.orchestrator.runs.values())

@@ -149,10 +149,69 @@ _NOT_DECIDING = {
 _DECIDING_OBJECT = re.compile(r"\b(?:an?|the|our|my|some|\w+ing|two|three|four|five|\d+)\b", re.I)
 
 
+# B3-fix4 A1 (17 Dec, qwen3:8b): "it running before March" was taken as the decision and pasted into her sum-up
+# ("whether to it running before March") and the thread title ("Go ahead with it running before"). A decision starts
+# with what to do; one that starts with a pronoun or a time word refers to the decision already on the table.
+_REFERS_BACK = frozenset(
+    ["it", "its", "it's", "this", "that", "these", "those", "them", "they", "he", "she", "him", "her", "there", "here",
+     "one", "which", "what", "when", "before", "after", "by", "until", "till", "soon", "later", "now", "then", "next"]
+)  # fmt: skip
+
+
+def broken_decision(decision: str) -> bool:
+    """Is this no decision in clean words ("it running before March", "before March", "that")?"""
+    words = re.findall(r"[a-z']+", (decision or "").lower())
+    words = words[2:] if words[:2] in (["whether", "to"], ["should", "we"]) else words
+    return not words or words[0] in _REFERS_BACK
+
+
+# B3-fix5 C1 (17 Dec): her own "Sorry, I didn't follow that.", heard back through the mic as his line, became the
+# decision "sorry I didn't follow that" and the thread "Go ahead with sorry I didn't". An apology, a "didn't follow" or
+# a line of two words or fewer never starts a decision; "Sorry, should we hire a CFO?" still does (what follows it).
+_APOLOGY = re.compile(
+    r"^(?:(?:oh|ah|um+|uh+|er+|hm+|well|so|no|ok(?:ay)?)[,\s]+)*(?:i'?m\s+)?(?:sorry|pardon(?:\s+me)?|excuse\s+me|"
+    r"my\s+apologies|apologies|come\s+again|what)\b[\s,.!?-]*",
+    re.I,
+)
+_NOT_FOLLOWED = re.compile(
+    r"\b(?:i\s+)?(?:didn'?t|did\s+not|don'?t|do\s+not|couldn'?t|could\s+not)\s+(?:quite\s+)?(?:follow|catch|get|"
+    r"understand|hear)\b|\bnot\s+(?:quite\s+)?(?:sure\s+i\s+)?(?:follow|with\s+you)\b|\blost\s+(?:you|me)\b|"
+    r"\b(?:say|put)\s+(?:it|that)\s+(?:again|another\s+way|differently)\b",
+    re.I,
+)
+# what may follow the apology word and keep it one: "sorry I didn't" (cut off), "sorry, I missed that"; anything else
+# ("Sorry, where were we?", "What about two people?") is a line of its own
+_APOLOGY_TAIL = re.compile(
+    r"^(?:i\s+)?(?:didn'?t|did\s+not|don'?t|do\s+not|couldn'?t|could\s+not|missed\s+(?:that|it|you))\b", re.I
+)
+
+
+def starts_no_decision(text: str) -> bool:
+    """Can this line never start a new decision ("Sorry, I didn't follow that.", "sorry I didn't follow that",
+    "Sorry?", "Okay then")? An apology or a "didn't follow" with no decision question after it, or two words or
+    fewer."""
+    words = re.findall(r"[a-z']+", (text or "").lower())
+    return len(words) <= 2 or apology(text)
+
+
+def apology(text: str) -> bool:
+    """An apology or a "didn't follow" and nothing else ("Sorry, I didn't follow that.", "Sorry?", "What?", "sorry I
+    didn't"). "Sorry, where were we?" or "What about two people?" is not one: what follows is a line of its own."""
+    said = " ".join((text or "").replace("\u2019", "'").split())
+    if _NOT_FOLLOWED.search(said):
+        return True
+    rest = _APOLOGY.sub("", said, count=1).strip()
+    if rest == said.strip():
+        return False
+    return not rest.strip(" .,!?-") or bool(_APOLOGY_TAIL.match(rest))
+
+
 def decision_in(text: str, earlier: str = "") -> str:
     """F141: the decision a turn states, as a clean action ("start an office in Dubai"), or "" when it states none.
     "I have a few customers in Dubai who require support. So I want to start an office over there." -> "start an
     office in Dubai". `earlier`: what was said before, for "over there" when the place was named in an earlier turn."""
+    if starts_no_decision(text):
+        return ""  # B3-fix5 C1: "Sorry, I didn't follow that." is never a decision
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()]
     for sentence in reversed(sentences):
         s = _LEAD.sub("", sentence).strip().rstrip(".!")
@@ -178,6 +237,8 @@ def decision_in(text: str, earlier: str = "") -> str:
             low = action.split()[0].lower()
             if low in {"a", "an", "the", "some", "more", "your", "my", "our", "to"}:
                 continue  # "I'd like a discussion with the team": a request, not a decision
+            if broken_decision(action):
+                continue  # B3-fix4 A1: "We'd want it running before March" is timing, never "it running before March"
             # "start/get/make X" decides only with an object ("start an office"); "know more" never does
             with_object = len(words) > 1 and _DECIDING_OBJECT.match(words[1]) is not None
             if low in _NOT_DECIDING and not (low in {"start", "get", "make"} and with_object):
@@ -372,6 +433,16 @@ def team_answer(text: str, resolve: Callable[[str], str | None]) -> TeamAnswer |
     if named and len(words.split()) <= 6:
         return TeamAnswer("edit", add=named)  # "Devil's Advocate." on its own: add them
     return None
+
+
+def team_edit(text: str, resolve: Callable[[str], str | None]) -> TeamAnswer | None:
+    """B3-fix3 item 4a: an explicit change to the proposed team ("Add People & Ops and Regulatory & Tax.", "Without
+    Market Scout", "Just the Financial Analyst"), read by rule; a name said on its own is not one here."""
+    words = plain(text)
+    if not (_ADD.search(words) or _DROP.search(words) or _JUST.match(words)):
+        return None
+    answer = team_answer(text, resolve)
+    return answer if answer is not None and answer.action == "edit" else None
 
 
 def edited_team(team: list[str], answer: TeamAnswer) -> list[str]:

@@ -22,7 +22,7 @@ from app.voice import boardroom
 from app.voice.cast import HOST
 from app.voice.session import MODEL_LOCAL
 from tests.test_m7g2b import finance as finance_fixture
-from tests.test_meeting_golden import golden, meeting, no_loops, responder, said_after, say, says, texts
+from tests.test_meeting_golden import floor_to, golden, meeting, no_loops, responder, said_after, say, says, texts
 from tests.test_meeting_golden11 import agreed, slow
 from tests.test_voice_round2 import wait_for
 
@@ -119,7 +119,7 @@ async def test_g23_the_team_stays_seated_through_one_to_one_presentation_and_han
         assert all(s == team for s in lane_seats(manager)[-5:])
         # One-to-one (the owner taps a face): the others stay seated.
         await session.control({"type": "talk_to", "agent": "librarian"})
-        await said_after(wire, 0, lambda t: t == boardroom.hand_over_to("librarian"), 15)
+        await floor_to(wire, 0, "librarian", 15)
         assert seats_of(wire)[-1] == team
         mark = len(texts(wire))
         await say(session, "What did we decide last time?")
@@ -139,7 +139,9 @@ async def test_g23_the_team_stays_seated_through_one_to_one_presentation_and_han
         await say(session, "I want other members in the board room")
         await said_after(wire, mark, lambda t: t == boardroom.BACK_AT_TABLE, 10)
         assert floor.seats() == team and seats_of(wire)[-1] == team
-        assert not any(m.get("intro") for m in wire.of("say")[mark:])
+        assert not any(m.get("intro") for m in wire.of("say")[mark:]), [
+            (m.get("speaker"), m["text"][:40]) for m in wire.of("say")[mark:] if m.get("intro")
+        ]
         assert floor.talking_to is None  # the one-to-one is over: everyone is in the conversation
         no_loops(wire, voices)
     finally:
@@ -219,11 +221,13 @@ async def test_g24_hand_over_acknowledgement_from_a_one_to_one(
         mark = len(texts(wire))
         asked = asyncio.get_running_loop().time()
         await say(session, said)
-        await said_after(wire, mark, lambda t: t.startswith(boardroom.hand_over_to("devils_advocate")), 3)
+        # B3 0.3: in the boardroom an agent who is not seated joins through the B2 hand-in, never "Sure, I'll hand
+        # over to <role>."
+        await said_after(wire, mark, lambda t: t.endswith("is joining us."), 3)
         took = asyncio.get_running_loop().time() - asked
         assert took < 1.5, took  # within about a second
-        handed = boardroom.hand_over_to("devils_advocate")
-        at = next(i for i, t in enumerate(texts(wire)[mark:]) if t.startswith(handed))
+        assert boardroom.hand_over_to("devils_advocate") not in texts(wire)[mark:]
+        at = next(i for i, t in enumerate(texts(wire)[mark:]) if t.endswith("is joining us."))
         assert says(wire)[mark + at][0] == HOST  # the Advisor's line
         await wait_for(lambda: any(w == "devils_advocate" for w, _ in says(wire)[mark:]), 15)
         await asyncio.sleep(2.5)  # long enough for Market Scout's answer to have been ready
@@ -245,10 +249,10 @@ async def test_g24_hand_over_during_the_meeting_by_face_and_by_words(finance: An
         await asyncio.sleep(0.05)
         await meeting(session, wire)
         await session.control({"type": "talk_to", "agent": "market_scout"})
-        await said_after(wire, 0, lambda t: t == boardroom.hand_over_to("market_scout"), 10)
+        await floor_to(wire, 0, "market_scout", 10)
         mark = len(texts(wire))
         await say(session, "Can I speak to the Librarian?")
-        await said_after(wire, mark, lambda t: t == boardroom.hand_over_to("librarian"), 3)
+        await floor_to(wire, mark, "librarian", 3)
         assert manager.session(session.session_id).floor.talking_to == "librarian"
         no_loops(wire, voices)
     finally:

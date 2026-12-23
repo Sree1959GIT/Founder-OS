@@ -131,7 +131,10 @@ function SeatView({ seat, speaking, voiceSpeaking, size = 56, order = 0 }: { sea
   const voice = useVoice();
   const color = memberOf(seat.type).color;
   // Talked to by agent type: a proposed seat and the working agent that replaces it are the same face.
-  const talking = voice.talkingTo?.id === seat.type;
+  // B3-fix4 B6: the Advisor's face is "talked to" while hands-free is on with no other agent chosen
+  const talking =
+    voice.talkingTo?.id === seat.type ||
+    (seat.type === "advisor" && !voice.talkingTo && voice.on && voice.mode === "duplex");
   return (
     <div
       className="rise flex w-[124px] flex-col items-center gap-1 text-center"
@@ -526,6 +529,18 @@ function CaptionBar({ line, who, seats, speaking, canClose }: { line: string; wh
       </div>
       {voice.on ? (
         <div className="flex shrink-0 items-center gap-1.5">
+          {/* B3-fix4 B6: hands-free or hold to talk, in words, so a tap on a face visibly changes it */}
+          <span
+            className={cn(
+              "inline-flex h-11 items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold",
+              voice.mode === "duplex" ? "border-signal bg-signal text-on-signal" : "border-border-strong text-foreground",
+            )}
+            aria-live="polite"
+            data-testid="voice-mode"
+          >
+            <Mic aria-hidden="true" className="h-4 w-4" />
+            {voice.mode === "duplex" ? "Listening" : "Hold to talk"}
+          </span>
           <Button
             type="button"
             variant="outline"

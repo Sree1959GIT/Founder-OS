@@ -9,6 +9,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { VoiceClient, type Charter, type PresenterCard, type VoiceBargeIn, type VoiceLine, type VoiceMode, type VoiceState, type VoiceTurnMetric } from "@/lib/voice";
 import { leftBoardroom, type TurnOutcome } from "@/lib/api";
 import { memberOf } from "@/components/boardroom/faces";
+import { onHomeNow } from "@/hooks/useRoute";
 import { seatsIn, useWorkspace } from "@/lib/workspace";
 
 export const STATE_WORDS: Record<VoiceState, string> = {
@@ -68,6 +69,8 @@ export interface VoiceApi {
   continueIntros: () => Promise<void>;
   /** A turn pressed as a button (Close meeting), answered aloud when voice is on. False: voice is off. */
   sendText: (text: string) => boolean;
+  /** B3-fix5 C2: opens a thread by its id on the voice socket (false: no voice; the caller posts it). */
+  openThread: (id: string) => boolean;
   /** The Advisor's opening (once per conversation; the backend keeps count). */
   /** The Advisor's opening, once per conversation: on Home, or "Welcome to the boardroom" (M7g-2a). */
   greet: (place?: "home" | "boardroom") => void;
@@ -227,6 +230,8 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       },
       onSay: (_lane, text, line?: VoiceLine) => {
         setSaying(text);
+        // B3-fix item 2: the line is in the transcript as it is heard, with the name of the agent who said it
+        dispatch({ type: "said", text, who: line && line.speaker !== "advisor" ? line.name : undefined });
         setNote("");
         if (text.startsWith("As I was saying")) restoreMode(); // Join in with nothing said: she carries on
         setSpeaker({ id: line?.speaker ?? "advisor", name: line?.name ?? "Advisor" });
@@ -346,7 +351,12 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     client.current?.skipIntro();
     setIntroducing(false);
   }, []);
-  const greet = useCallback((place: "home" | "boardroom" = "home") => client.current?.greet(undefined, place), []);
+  // B3-fix4 B5 (17 Dec: the Home greeting was spoken in the boardroom and on Settings): her greeting is asked for only
+  // while the address is Home (a component that renders once during a move never greets)
+  const greet = useCallback((place: "home" | "boardroom" = "home") => {
+    if (place === "home" && !onHomeNow()) return;
+    client.current?.greet(undefined, place);
+  }, []);
   const toggleMute = useCallback(() => {
     setMuted((m) => {
       client.current?.setMuted(!m);
@@ -355,7 +365,11 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   }, []);
   const talkTo = useCallback(
     async (id: string, name: string) => {
-      if (talkingRef.current?.id === id && client.current) {
+      // B3-fix4 B6 (17 Dec: tapping a face did not switch hands-free on or off): the same face again, while hands-free
+      // is on for it, turns hands-free off. For the Advisor "talking to her" is hands-free with no agent chosen (a
+      // turn of hers clears `talkingTo`, so it never decides the toggle on its own).
+      const current = talkingRef.current?.id ?? (modeRef.current === "duplex" ? "advisor" : null);
+      if (client.current && modeRef.current === "duplex" && current === id) {
         // The same face again: stop listening hands-free (voice stays on; Space still holds to talk).
         setTalkingTo(null);
         switchMode("ptt");
@@ -415,6 +429,11 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const sendText = useCallback((text: string) => {
     if (!client.current) return false;
     client.current.sendText(text);
+    return true;
+  }, []);
+  const openThread = useCallback((id: string) => {
+    if (!client.current) return false;
+    client.current.openThread(id);
     return true;
   }, []);
   // §11.13 / §11.12: the buttons say what the owner would say (aloud with voice on, typed otherwise).
@@ -517,6 +536,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       introLeft,
       continueIntros,
       sendText,
+      openThread,
       greet,
       note,
       charter,
@@ -530,7 +550,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       depth,
       setDepth,
     }),
-    [charter, hands, thinking, presenting, kept, continueMeeting, costAsk, continueSpend, depth, setDepth, voice, mode, level, heard, lastHeard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, raiseHand, handUp, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, greet, note],
+    [charter, hands, thinking, presenting, kept, continueMeeting, costAsk, continueSpend, depth, setDepth, voice, mode, level, heard, lastHeard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, raiseHand, handUp, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, openThread, greet, note],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

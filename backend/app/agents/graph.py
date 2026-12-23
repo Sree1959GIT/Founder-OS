@@ -295,6 +295,7 @@ class AgentOrchestrator:
         self.dev_team_s = (
             0.0  # B2b item 3 (simulator and tests, fake models only): an agreed team's research takes this
         )
+        self.dev_plan_s = 0.0  # B3-fix5 C4 (simulator and tests, fake models only): planning a decision takes this
         self.graph = self._build()
 
     # ---------------------------------------------------------------- graph
@@ -322,6 +323,8 @@ class AgentOrchestrator:
     async def _plan_node(self, state: GraphState) -> dict[str, Any]:
         run = self.runs[state["run_id"]]
         started = time.perf_counter()
+        if run.agree and run.plan_override is None and self.dev_plan_s > 0:
+            await asyncio.sleep(self.dev_plan_s)  # B3-fix5 C4 (dev only, fake models): qwen3:8b's slow planner
         the_plan = run.plan_override or await plan(state["message"], self.router, self.decisions)
         if run.agree and run.plan_override is None and the_plan.intent != "decision":
             # F55 (founder re-test, 4 Dec): the lane heard a decision ("Can we open dubai office?") and the team

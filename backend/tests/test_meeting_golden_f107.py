@@ -26,7 +26,7 @@ from app.conversation.manager import (
 from app.voice import boardroom
 from app.voice.cast import HOST
 from tests.test_m7g2b import finance as finance_fixture
-from tests.test_meeting_golden import golden, meeting, no_loops, said_after, say, says, texts
+from tests.test_meeting_golden import floor_to, golden, meeting, no_loops, said_after, say, says, texts
 from tests.test_meeting_golden_f98 import no_legacy
 from tests.test_voice_round2 import wait_for
 
@@ -101,7 +101,7 @@ async def test_g38_the_named_agent_answers_the_earlier_question(finance: Any, po
         await asyncio.sleep(0.05)
         await meeting(session, wire)
         await say(session, "I want to speak to the Market Scout")
-        await said_after(wire, 0, lambda t: t == boardroom.hand_over_to("market_scout"), 15)
+        await floor_to(wire, 0, "market_scout", 15)
         mark = len(texts(wire))
         await say(session, "What would three support hires cost us?")
         await wait_for(lambda: lines_of(wire, "market_scout", mark), 20)
@@ -131,7 +131,7 @@ async def test_g38_comment_on_that_goes_to_the_devils_advocate_mid_answer(financ
         await asyncio.sleep(0.05)
         await meeting(session, wire)
         await say(session, "I want to speak to the Financial Analyst")
-        await said_after(wire, 0, lambda t: t == boardroom.hand_over_to("financial_analyst"), 15)
+        await floor_to(wire, 0, "financial_analyst", 15)
         mark = len(texts(wire))
         await say(session, "Can we afford it?")
         turn = len(texts(wire))
@@ -216,7 +216,7 @@ async def test_g40_add_a_member_stops_the_speaker_and_gives_her_the_floor(
         await asyncio.sleep(0.05)
         await meeting(session, wire)
         await say(session, "I want to speak to the Financial Analyst")
-        await said_after(wire, 0, lambda t: t == boardroom.hand_over_to("financial_analyst"), 15)
+        await floor_to(wire, 0, "financial_analyst", 15)
         mark = len(texts(wire))
         await say(session, "Can we afford it?")
         await say(session, words)  # during the Financial Analyst's answer
