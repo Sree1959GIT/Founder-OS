@@ -1149,11 +1149,6 @@ THERE = ["Let's start over there", "Yes, let's begin there", "We can start there
 AHEAD = ["Yeah, let's move ahead", "Yes, let's go ahead", "Let's carry on with it", "Let's go ahead with that",
          "Yes, let's continue", "Let's get going", "Sure, let's proceed", "Let's move forward", "Let's go for it",
          "Okay, let's get back to it", "Let's resume"]  # fmt: skip
-DUBAI_AGAIN = [
-    Step("Should we open an office in Dubai?", "advisor", until="?", before={"type": "dev_restart"}),
-    Step("Our clients there keep asking for local support", "advisor", until="?"),
-    Step("We'd want it running before March", "advisor", until=THREAD_ASK),
-]
 # dev_restart: as the next day, in a new app process (within one process a kept meeting is "Welcome back. …", §11.13)
 CONTINUE_DUBAI = Step("Continue a discussion", "advisor", until=LEFT_OPEN, timeout=30, before={"type": "dev_restart"})
 SCRIPTS["b4_team_all"] = [  # A1: the agreed team is seated, and no team works before he says so
@@ -1178,7 +1173,9 @@ SCRIPTS["b4_start_over_there"] = [  # A3: every wording gives the open item to i
     step for words in THERE for step in (CONTINUE_DUBAI, Step(words, "financial_analyst", timeout=60), *CLOSE_KEEP)
 ]
 SCRIPTS["b4_pickup_move_ahead"] = [  # A6: every wording picks the thread up; no interview starts
-    step for words in AHEAD for step in (*DUBAI_AGAIN, Step(words, "advisor", until=BACK_TO, timeout=60), *CLOSE_KEEP)
+    step
+    for words in AHEAD
+    for step in (Step(words, "advisor", until=BACK_TO, timeout=30, before={"type": "sim_opening"}), *CLOSE_KEEP)
 ]
 SCRIPTS["b4_raw_words"] = [  # A4, A5: what he tells her is context; only the choice he puts is the decision
     Step("Something has been on my mind lately", "advisor", until="?"),
@@ -2633,7 +2630,18 @@ async def run_meeting(
                 m.faults += step.before.get("type") == "dev_fail_turn"
                 if step.before.get("type") == "talk_to":
                     m.tapped.add(len(m.turns) - 1)
-                if step.before.get("type") == "sim_model":  # B4b: this script's fake model goes away, or answers again
+                if step.before.get("type") == "sim_opening":  # B4b: the next day's opening, heard to its end
+                    for control in ("dev_restart", "dev_new_app"):
+                        await ws.send(json.dumps({"type": control}))
+                    await ws.send(json.dumps({"type": "greet", "hour": 9, "place": "home"}))
+                    for _ in range(250):
+                        await asyncio.sleep(0.1)
+                        offer = [h for h in m.heard[mark:] if h.text.endswith("Shall we pick it up?")]
+                        if offer and m.now() > offer[-1].ends + 0.5:
+                            break
+                    mark = len(m.heard)
+                    m.turns[-1] = (m.now(), step.say)
+                elif step.before.get("type") == "sim_model":  # B4b: its fake model goes away, or answers again
                     model.down = bool(step.before["down"])
                 else:
                     await ws.send(json.dumps(step.before))
@@ -3041,6 +3049,8 @@ def main(argv: list[str] | None = None) -> int:
                         if source.is_dir():
                             shutil.copytree(source, data / WORKSPACE / part, dirs_exist_ok=True)
             started.start()
+            if "FOUNDEROS_SIM_THREAD" in env:  # B4b: her opening then offers the thread, instead of asking his name
+                httpx.put(f"{started.base}/api/profile", json={"first_name": "Sreedhar"}, timeout=10).raise_for_status()
             backends[extra] = started
             if args.provider == "strata":
                 print(f"Strata: {wait_for_strata(started.base)}", flush=True)
