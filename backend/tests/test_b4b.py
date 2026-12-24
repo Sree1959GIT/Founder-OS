@@ -725,3 +725,30 @@ def test_7_6_the_badge_says_basic_mode_and_only_then(tmp_path: Path) -> None:
         assert client.get("/api/health").json()["mode"] == ""
         app.state.conversation.basic_badge = True
         assert client.get("/api/health").json()["mode"] == "Basic mode · no chat model"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("said", ["Get the entire team in", "Can you bring everyone back?"])
+async def test_a1_the_team_just_agreed_is_never_started_twice(finance: Any, monkeypatch: Any, said: str) -> None:
+    """Found by Windows CI: the agreed team has its seats a moment before the round opens. "Bring everyone back" said
+    in that moment started the team a second time."""
+    from app.conversation.floor import Floor
+    from app.voice import boardroom
+    from tests.test_meeting_golden import golden, wait_for
+    from tests.test_meeting_golden11 import agreed
+
+    session, wire, manager, _voices = golden(finance, "cloud_only")
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        floor = manager.session(session.session_id).floor
+        monkeypatch.setattr(Floor, "in_meeting", property(lambda self: False))  # the round has not opened yet
+        await agreed(session, wire)
+        await wait_for(lambda: bool(floor.seats()), 15)
+        team, run = floor.seats(), manager.session(session.session_id).run_id
+        floor.remove_member(team[0])
+        outcome = await manager.turn(session.session_id, said)
+        assert manager.session(session.session_id).run_id == run
+        assert outcome.reply == boardroom.BACK_AT_TABLE and outcome.seats == team
+    finally:
+        await session.close()

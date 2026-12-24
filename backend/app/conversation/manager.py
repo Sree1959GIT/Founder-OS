@@ -2422,7 +2422,9 @@ class ConversationManager:
             session.asked is not None and session.asked.kind in ("team", "deeper", "resume")
         ):
             return await self.boardroom_turn(session, text, spoken)  # the proposal (or her offer) is what he answers
-        if floor.in_meeting and floor.seats() is not None:
+        # the agreed team has its seats a moment before the round opens: that is a table too, never a second run
+        opening = floor.state is not FloorState.CLOSED and self._running(session) is not None
+        if (floor.in_meeting or opening) and floor.seats() is not None:
             thread = self.thread_of(session)
             agreed = [a for a in (thread.team if thread is not None else []) if a in REGISTRY]
             back = floor.restore()
