@@ -1169,14 +1169,19 @@ SCRIPTS["b4_drop_restore"] = [
     Step("Bring the others back", "advisor", timeout=60),
     *CLOSE_KEEP,
 ]
-SCRIPTS["b4_start_over_there"] = [  # A3: every wording gives the open item to its owner
-    step for words in THERE for step in (CONTINUE_DUBAI, Step(words, "financial_analyst", timeout=60), *CLOSE_KEEP)
-]
-SCRIPTS["b4_pickup_move_ahead"] = [  # A6: every wording picks the thread up; no interview starts
-    step
-    for words in AHEAD
-    for step in (Step(words, "advisor", until=BACK_TO, timeout=30, before={"type": "sim_opening"}), *CLOSE_KEEP)
-]
+# A3, A6: every wording is a meeting of its own: the open item goes to its owner; the thread is picked up, no interview
+WORDINGS = {
+    "b4_start_over_there": [
+        [CONTINUE_DUBAI, Step(words, "financial_analyst", timeout=60), *CLOSE_KEEP] for words in THERE
+    ],
+    "b4_pickup_move_ahead": [
+        [Step(words, "advisor", until=BACK_TO, timeout=30, before={"type": "sim_opening"}), *CLOSE_KEEP]
+        for words in AHEAD
+    ],
+}
+ALL_WORDINGS = {name: [f"{name}_{n + 1}" for n in range(len(steps))] for name, steps in WORDINGS.items()}
+for _name, _all in WORDINGS.items():
+    SCRIPTS.update(zip(ALL_WORDINGS[_name], _all, strict=True))
 SCRIPTS["b4_raw_words"] = [  # A4, A5: what he tells her is context; only the choice he puts is the decision
     Step("Something has been on my mind lately", "advisor", until="?"),
     Step("Local customers are asking for a place to visit", "advisor", until="?"),
@@ -1214,13 +1219,12 @@ SCRIPTS["b4_reopen_date"] = [  # A10: reopen, look, close: "Kept open on 14 Dec"
     *CLOSE_KEEP,
 ]
 SCRIPTS["b4_kept"] = SCRIPTS["b3_dubai_kept"]  # the day before, in the same backend: the thread the next ones open
-B4B = [
-    "b4_kept",
-    "b4_team_all", "b4_talk_others_stay", "b4_drop_restore", "b4_start_over_there", "b4_reopen_date",
-    "b4_pickup_move_ahead", "b4_raw_words", "b4_no_model", "b4_model_returns", "b4_memory_echo",
+ON_THE_THREAD = [
+    "b4_kept", "b4_reopen_date", "b4_team_all", "b4_talk_others_stay", "b4_drop_restore",
+    *ALL_WORDINGS["b4_start_over_there"], *ALL_WORDINGS["b4_pickup_move_ahead"],
 ]  # fmt: skip
-SEEDED = {"b4_kept", "b4_team_all", "b4_talk_others_stay", "b4_drop_restore", "b4_start_over_there", "b4_reopen_date",
-          "b4_pickup_move_ahead"}  # fmt: skip
+SEEDED = set(ON_THE_THREAD)
+B4B = [*ON_THE_THREAD, "b4_raw_words", "b4_no_model", "b4_model_returns", "b4_memory_echo"]
 for _name in SEEDED:  # one backend for these, with the Dubai thread kept open (b4_kept)
     SCRIPT_ENV[_name] = {"FOUNDEROS_SIM_THREAD": "dubai", "LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS})}
 SCRIPT_ENV["b4_raw_words"] = {"FOUNDEROS_SIM_THREAD": "none"}
@@ -2992,7 +2996,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--llm-url", default="", help="with --provider strata: its address on this computer")
     parser.add_argument("--runs", type=int, default=1, help="meetings per script")
     parser.add_argument(
-        "--script", nargs="*", default=["dubai_5dec"], help=f"scripts: {', '.join(SCRIPTS)}, 'all', or 'b1'"
+        "--script", nargs="*", default=["dubai_5dec"], help=f"scripts: {', '.join(SCRIPTS)}, 'all', 'b1' or 'b4b'"
     )
     parser.add_argument("--approval", default="always", choices=["always", "cloud_only", "never"])
     parser.add_argument("--out", type=Path, help="output folder (default: data/meeting_sim/<time>)")
@@ -3011,6 +3015,10 @@ def main(argv: list[str] | None = None) -> int:
     local = local_env(args.provider, args.model, args.llm_url) if args.local else None
     if args.script == ["all"]:
         args.script = DEFAULT_SCRIPTS
+    # B4b: "b4_start_over_there" is all its wordings; "b4_start_over_there_3" is one of them
+    args.script = [one for name in args.script for one in ALL_WORDINGS.get(name, [name])]
+    if args.script == ["b4b"]:
+        args.script = list(B4B)
     if args.script == ["b1"]:
         # B1 of Context & deliberation: the short set the founder runs with --local on his PC (no keys)
         args.script = [k for k in SCRIPTS if k.startswith(("b1_", "b1d_", "b1e_"))]

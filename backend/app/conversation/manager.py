@@ -4449,13 +4449,6 @@ class ConversationManager:
     def continue_meeting_rule(self, text: str) -> bool:
         return bool(self.spec11 and CONTINUE_MEETING.match(plain(text).replace("\u2019", "'")))
 
-    def _to_options(self, session: Session, text: str) -> bool:
-        """B4b (6.1): a plain yes, in any wording, to "Shall we pick up from the options?"."""
-        asked = session.asked
-        if asked is None or (asked.kind, asked.ref) != ("open", "options"):
-            return False
-        return narrow.read("open_item", text).choice == "accept"
-
     def next_steps_rule(self, session: Session, text: str) -> bool:
         """F168: what `next_steps_run` takes (no side effects here): "next steps", "move on", "the options", or a yes
         to "Shall we move to options, or keep deliberating?"."""
@@ -4463,12 +4456,11 @@ class ConversationManager:
         if not self.spec11 or not floor.in_meeting or self._closing(session):
             return False
         asked = session.asked
-        back = self._to_options(session, text)
-        timed = back or (asked is not None and asked.kind == "time")
+        timed = asked is not None and asked.kind == "time"
         words = plain(text).replace("\u2019", "'")
-        if timed and not back and KEEP_GOING.search(words):
+        if timed and KEEP_GOING.search(words):
             return False
-        yes = back or _YES.match(words) or BARE_YES.match(words) or meet.agrees(text)
+        yes = _YES.match(words) or BARE_YES.match(words) or meet.agrees(text)
         return bool(NEXT_STEPS.search(words) or (timed and (TO_OPTIONS.search(words) or yes)))
 
     def local_rule(self, session: Session, text: str) -> bool:
@@ -6361,7 +6353,6 @@ class ConversationManager:
         self.kept_meeting = None
         self._end_cost()  # a continued meeting starts its own check-in, never a past meeting's
         outcome = self._reply(session, rules, boardroom.recap(run.result), run.run_id)
-        session.asked = Asked(kind="open", ref="options")  # B4b (6.1): her "Shall we pick up from the options?"
         outcome = outcome.model_copy(update={"go_to": "boardroom", "meeting": "open", "kind": "continue"})
         return self._seated(session, outcome)
 
@@ -6374,12 +6365,11 @@ class ConversationManager:
         if not self.spec11 or not floor.in_meeting or self._closing(session):
             return None
         asked = session.asked
-        back = self._to_options(session, text)
-        timed = back or (asked is not None and asked.kind == "time")
+        timed = asked is not None and asked.kind == "time"
         words = plain(text).replace("\u2019", "'")
-        if timed and not back and KEEP_GOING.search(words):
+        if timed and KEEP_GOING.search(words):
             return None  # "keep deliberating": `_time_answered`
-        yes = back or _YES.match(words) or BARE_YES.match(words) or meet.agrees(text)
+        yes = _YES.match(words) or BARE_YES.match(words) or meet.agrees(text)
         if not (NEXT_STEPS.search(words) or (timed and (TO_OPTIONS.search(words) or yes))):
             return None
         run = self._meeting_run(session)
@@ -6453,6 +6443,8 @@ class ConversationManager:
         words = plain(text)
         if CONCUR_YES.match(words) or _YES.match(words) or meet.agrees(text):  # F157: "I'm okay with that." is a yes
             return session.floor.owner_answered()
+        if waiting[1] == "continue" and session.asked is None and narrow.read("open_item", text).choice == "accept":
+            return session.floor.owner_answered()  # B4b (6.1): "Yeah, let's move ahead" to "Shall we pick up from …?"
         if waiting[1] == "continue" and _NO.match(words):
             session.floor.owner_answered()
         return None
