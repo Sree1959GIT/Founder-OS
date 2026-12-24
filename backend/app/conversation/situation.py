@@ -111,6 +111,7 @@ class Thread:
     scenario_runs: dict[str, str] = field(default_factory=dict)  # run -> the follow-up it answers as a scenario
     counsel: Any = None  # §11.31: the exploring conversation on Home, before any team
     limited_said: bool = False  # §12.3: "my understanding is limited" is said once per session
+    recapped: str = ""  # B4b: the run whose "Shall we pick up from the options?" she asked last
     reopened: str = ""  # B4b: the thread this meeting continues: its team is never introduced again
     meant: set[str] = field(default_factory=set)  # B4b (6.3): readings she asked about already (once each)
     meant_under: Any = None  # …and the question that was open under it

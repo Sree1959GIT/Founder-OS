@@ -5482,7 +5482,7 @@ class ConversationManager:
             outcome = self._reply(session, rules, line, session.run_id)
             return outcome.model_copy(update={"go_to": "boardroom", "kind": "continue", "topic": thread.title})
         session.floor.wake()
-        session.reopened = thread.id
+        session.reopened, session.recapped = thread.id, ""
         roster = [a for a in thread.team if a in REGISTRY] or ([i.type for i in run.plan.team] if run.plan else [])
         session.floor.open_round(run.run_id, run.message, session.depth, roster=roster)
         self._open_record(session, run)
@@ -6352,6 +6352,7 @@ class ConversationManager:
         session.run_id = session.decision_run_id = run.run_id
         self.kept_meeting = None
         self._end_cost()  # a continued meeting starts its own check-in, never a past meeting's
+        session.recapped = run.run_id
         outcome = self._reply(session, rules, boardroom.recap(run.result), run.run_id)
         outcome = outcome.model_copy(update={"go_to": "boardroom", "meeting": "open", "kind": "continue"})
         return self._seated(session, outcome)
@@ -6443,7 +6444,8 @@ class ConversationManager:
         words = plain(text)
         if CONCUR_YES.match(words) or _YES.match(words) or meet.agrees(text):  # F157: "I'm okay with that." is a yes
             return session.floor.owner_answered()
-        if waiting[1] == "continue" and session.asked is None and narrow.read("open_item", text).choice == "accept":
+        recap = waiting[1] == "continue" and waiting[0] == session.recapped  # not "Shall we start there?" (a thread)
+        if recap and session.asked is None and narrow.read("open_item", text).choice == "accept":
             return session.floor.owner_answered()  # B4b (6.1): "Yeah, let's move ahead" to "Shall we pick up from …?"
         if waiting[1] == "continue" and _NO.match(words):
             session.floor.owner_answered()
