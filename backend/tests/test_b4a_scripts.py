@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import csv
 import importlib.util
 import sys
 from dataclasses import replace
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -17,7 +16,7 @@ import pytest
 from app.config import PROJECT_ROOT
 from app.conversation.intent_eval import evaluate
 from app.evals import strata_measure
-from app.evals.strata_measure import Measure, Plan
+from app.evals.strata_measure import Measure, Plan, Shot
 from app.llm.local_openai import LocalOpenAIProvider
 from tests.fake_strata import MODEL, FakeStrata
 
@@ -51,12 +50,15 @@ def rows(m: Measure) -> list[dict[str, str]]:
 async def test_a_healthy_server_passes_every_test_and_the_report_is_short(tmp_path: Path) -> None:
     # A busy CI machine adds a few tenths of a second to any answer (Windows, 24 Dec: not steady within 0.1 s for 3 s):
     # the warm-up here is far above what counts as quick, quick is far above that noise, and there is time to get there
-    plan = replace(SMALL, good_s=0.5, calibration_s=60.0)
+    plan = replace(SMALL, good_s=0.5, calibration_s=60.0, live_limit_s=10.0)
     with FakeStrata(reply=WORDS, slow_calls=3, slow_s=1.2, cold_s=0.02, token_s=0.002) as server:
         m = measure(server, tmp_path, plan=plan)
         await m.run()
     results = {v.test: v.passed for v in m.verdicts}
-    assert results == {"calibration": True, "features": None, "speed": True, "cancel": True, "two": True, "soak": True}
+    # Whether the long test's four "minutes" of 0.3 s are alike within 20% is the machine's timer, not the server
+    # (Windows, 24 Dec): that verdict is tested with set times below
+    assert results.pop("soak") is not None and "Errors: 0." in m.verdicts[-1].lines[-1]
+    assert results == {"calibration": True, "features": None, "speed": True, "cancel": True, "two": True}
     report = m.report({"Model": MODEL, "GPU": "a test card"})
     assert (tmp_path / "report.md").read_text(encoding="utf-8") == report
     assert len(report.splitlines()) < 40
@@ -108,18 +110,35 @@ async def test_memory_that_grows_fails_the_long_test(tmp_path: Path) -> None:
     assert m.verdicts[0].passed is False
 
 
-async def test_a_server_that_gets_slower_fails_the_long_test(tmp_path: Path) -> None:
-    with FakeStrata(reply=WORDS) as server:
-        m = measure(server, tmp_path)
+@pytest.mark.parametrize(
+    ("first_s", "per_s", "passed"),
+    [
+        (lambda n: 0.30, lambda n: 50.0, True),  # the same from start to end
+        (lambda n: 0.30 + 0.05 * (n % 2), lambda n: 50.0 - 4 * (n % 2), True),  # up and down, no trend
+        (lambda n: 0.30 if n < 10 else 0.50, lambda n: 50.0, False),  # the first word comes later and later
+        (lambda n: 0.30, lambda n: 50.0 if n < 10 else 35.0, False),  # it writes more slowly
+    ],
+)
+async def test_the_long_test_passes_only_a_server_that_stays_as_fast(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_s: Any, per_s: Any, passed: bool
+) -> None:
+    """Twenty answers with set times over four "minutes" on a clock of its own: nothing depends on this machine."""
+    server = FakeStrata()  # never started: the answers are set below
+    server.url = "http://127.0.0.1:9/v1"
+    m = measure(server, tmp_path, plan=replace(SMALL, minute_s=60.0, soak_gap_s=(0.0, 0.0), deep_every_s=1e6))
+    now = [0.0]
+    count = iter(range(1000))
 
-        async def slower() -> None:
-            await asyncio.sleep(0.6)
-            server.cold_s = server.cached_s = 0.15
+    async def answer(*_args: Any, **_kwargs: Any) -> Shot:
+        n = next(count)
+        now[0] += 12.0  # five answers a minute
+        return Shot(first_s=first_s(n), total_s=first_s(n) + 40 / per_s(n), tokens=41, text="fine")
 
-        task = asyncio.create_task(slower())
-        await m.run(("soak",))
-        await task
-    assert m.verdicts[0].passed is False
+    monkeypatch.setattr(m, "ask", answer)
+    monkeypatch.setattr(strata_measure, "time", SimpleNamespace(perf_counter=lambda: now[0]))
+    await m.soak()
+    assert m.verdicts[0].passed is passed, m.verdicts[0].lines
+    assert next(count) == 20
 
 
 async def test_a_server_that_stops_is_a_result_not_a_crash(tmp_path: Path) -> None:
