@@ -1011,6 +1011,7 @@ export interface ThreadView {
   memos: string[];
   team: string[];
   open_items: string[];
+  context?: string[]; // B4b (6.4): his own words about it, shown as his words, never as the decision
   updated: string;
   meetings: number;
 }

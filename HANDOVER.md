@@ -18,6 +18,7 @@
 - B4b: opening on the first tap (A9: `voice.ts`, `voice/session.py`) and thread date (A10: `ThreadStore.save`) done.
 - B4b: how sure she must be (6.2, 6.3) done: `confidence.py` corrects the model's own number with facts in the words (is the agent named, is there a clear yes); below the need she names her best reading once ("Do you want to speak to Leo?"). A team never starts without a clear yes. `intent_eval.py` prints what the app would do with the answers.
 - B4b: badge "Basic mode · no chat model" done (`/api/health` `mode`, header badge).
+- B4b: browser test for the first tap (`frontend/e2e/b4b.spec.ts`), tests for the clean-up script and a stopped team, "In your words: …" on the Decisions page done.
 - B4b: simulator scripts done (`b4_*`, four new strict counts). They found and fixed: "My full model is back" was made but never spoken; Leo introduced himself again on a continued thread; a fourth unclear turn in basic mode got silence; the warming-up line beside "isn't available".
 
 ## B4a: Strata provider and measurements (Medium), branch `claude/jolly-cannon-e328ly`, based on PR #29's head, draft PR [Sree1959GIT/Founder-OS#30](https://github.com/Sree1959GIT/Founder-OS/pull/30)

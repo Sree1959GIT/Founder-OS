@@ -527,6 +527,52 @@ def test_a8_the_clean_up_lists_first_and_moves_only_when_told(tmp_path: Path) ->
     assert brain_cleanup.bad_entries(vault, []) == []
 
 
+def test_a8_the_script_lists_by_default_and_changes_only_the_workspace_named(tmp_path: Path, capsys: Any) -> None:
+    import importlib.util
+
+    from app.config import Settings
+
+    path = Path(__file__).resolve().parents[2] / "scripts" / "clean_agent_memory.py"
+    spec = importlib.util.spec_from_file_location("clean_agent_memory", path)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    settings = Settings(_env_file=None, data_dir=tmp_path / "data", vault_path=tmp_path / "vault")
+    texts = _old_brains(settings.workspace_vault_dir("acme"))
+    _old_brains(settings.workspace_vault_dir("other"))
+
+    def now(name: str) -> str:
+        return (settings.workspace_vault_dir(name) / "agents" / LEO / "found.md").read_text(encoding="utf-8")
+
+    assert script.main(["--workspace", "acme"], settings) == 0
+    listed = capsys.readouterr().out
+    assert ECHO_QUESTION in listed and "nothing was changed" in listed and now("acme") == texts[LEO]
+    assert script.main(["--workspace", "acme", "--apply"], settings) == 0
+    assert "sorry" not in now("acme") and now("other") == texts[LEO]
+    assert (settings.workspace_data_dir("acme") / "quarantine").is_dir()
+    capsys.readouterr()
+    assert script.main(["--workspace", "acme"], settings) == 0 and "No bad entries" in capsys.readouterr().out
+
+
+@pytest.mark.asyncio
+async def test_a8_a_stopped_team_leaves_nothing_in_its_agents_memory(finance: Any, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from app.knowledge import brains
+
+    manager, _session = _home(finance)
+    orchestrator, vault = manager.orchestrator, _vault(tmp_path)
+    memory = brains.Remembered(thread_id="thr_1", turn_id="run_x", decision="Should we open an office in Dubai?")
+    brains.remember_result(vault, LEO, "", _finding(), memory)
+    found = tmp_path / "agents" / LEO / "found.md"
+    assert "Rent in Dubai" in found.read_text(encoding="utf-8")
+    task = asyncio.create_task(asyncio.sleep(30))
+    orchestrator.runs["run_x"] = SimpleNamespace(task=task, cancel_requested=False)
+    orchestrator.ctx_factory = lambda *_: SimpleNamespace(vault=vault)
+    assert orchestrator.cancel("run_x")
+    assert "Rent in Dubai" not in found.read_text(encoding="utf-8")
+    orchestrator.runs.pop("run_x")
+
+
 # --- A9: the opening on the first tap -------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_a9_blocked_sound_shows_the_opening_and_plays_it_once_on_the_first_tap(finance: Any) -> None:

@@ -109,6 +109,11 @@ export function ThreadList({ threads, onMemo }: { threads: ThreadView[]; onMemo:
               <span className="min-w-0 flex-1">
                 <span className="block font-semibold">{t.title}</span>
                 <span className="block text-[13px] text-muted-foreground">{t.line}</span>
+                {t.context?.length ? (
+                  <span className="block text-[13px] text-muted-foreground" data-testid="thread-context">
+                    In your words: “{t.context[t.context.length - 1]}”
+                  </span>
+                ) : null}
               </span>
               <Pill tone={STATUS[t.status].tone}>{STATUS[t.status].label}</Pill>
               {(t.status === "decided" || t.status === "proposed") && memo ? (
