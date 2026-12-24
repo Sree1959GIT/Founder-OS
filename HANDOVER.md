@@ -10,6 +10,7 @@
 
 ### B4a: progress (one line per item as it lands; a resumed session continues after the last one)
 - B4a: provider done: `LLM_PROVIDER=strata` (`app/llm/local_openai.py`), local class (no filter, key, cost, cap or cloud badge), this computer's addresses only, streaming, thinking off, cancel; states OFF, LOADING, WARMING UP, READY, SLOW (`app/llm/local_health.py`); no qwen3 warm-up; embeddings on the CPU; badge and health; agents wait while it warms up, she says it once. Tests: `tests/test_b4a_strata.py` with a fake server (`tests/fake_strata.py`).
+- B4a: launcher done: `run.bat` ends with `scripts/start_strata.py` (waits for the voice models, then runs `STRATA_START_COMMAND` from `.env`, or says "Now start Strata"; warns when Strata was first); preflight, `setup.bat` and `download_models.py` pass without Ollama for chat.
 
 ## B4 design: the meeting engine on local models (24 Dec, design only, no app code), draft PR [Sree1959GIT/Founder-OS#29](https://github.com/Sree1959GIT/Founder-OS/pull/29)
 **Status: DECISIONS ANSWERED 24 Dec; awaiting CI and merge.** Design: [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md), branch `claude/dazzling-fermat-bnvzoi`. The founder's 11 answers are in its section 12 (all as recommended; background music later). Only docs changed: the design, PRD §12 (founder notes of 16 and 24 Dec, and the B4 proposal) and this file.

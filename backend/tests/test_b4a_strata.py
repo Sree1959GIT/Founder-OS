@@ -30,6 +30,7 @@ from app.vault.service import build_embedder
 from tests.fake_strata import MODEL, FakeStrata
 from tests.test_fix_round11 import at_the_table
 from tests.test_m7g2b import finance as finance_fixture
+from tests.test_packaging_scripts import _run_batch, load
 
 finance = finance_fixture
 
@@ -424,3 +425,107 @@ async def test_embeddings_stay_on_the_cpu_and_ollama_is_optional(settings: Setti
         status = await OllamaProbe(chosen, client).check()
     assert status.state is DependencyState.UNAVAILABLE and "keywords only" in status.detail
     assert (await StrataProbe(strata(settings, "http://127.0.0.1:9/v1")).check()).state is DependencyState.UNAVAILABLE
+
+
+# --- start-up: preflight, downloads, run.bat --------------------------------------------------------------------------
+def on_strata(**changes: Any) -> Settings:
+    return Settings(_env_file=None, llm_provider="strata", **changes)
+
+
+def test_preflight_passes_without_ollama(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    preflight = load("preflight")
+    for name, value in {
+        "LLM_PROVIDER": "strata",
+        "LOCAL_LLM_URL": "http://127.0.0.1:9/v1",
+        "OLLAMA_BASE_URL": "http://127.0.0.1:9",
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(preflight, "check_voice", lambda _s: ["[OK]      Voice models"])
+    monkeypatch.setattr("sys.argv", ["preflight.py", "--strict"])
+    assert preflight.main() == 0
+    out = capsys.readouterr().out
+    assert "[MISSING]" not in out and "Chat: Strata" in out and "Ollama (optional)" in out
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://10.0.0.5:47831/v1")  # one plain line, not a traceback
+    assert preflight.main() == 1 and "on this computer" in capsys.readouterr().out
+
+
+def test_preflight_warns_when_strata_or_ollama_already_holds_the_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    preflight = load("preflight")
+    with FakeStrata() as fake:
+        lines = "\n".join(preflight.check_strata(on_strata(local_llm_url=fake.url)))
+        other = "\n".join(preflight.check_strata(on_strata(local_llm_url=fake.url, local_llm_model="qwen4-8b")))
+    assert "[OK]" in lines and "running before FounderOS" in lines
+    assert "[MISSING] Strata does not list qwen4-8b" in other and MODEL in other
+    assert preflight.check_strata(Settings(_env_file=None, llm_provider="ollama")) == []
+
+    def ollama(url: str, **_: Any) -> httpx.Response:
+        name = "nomic-embed-text:latest" if url.endswith("/api/tags") else "qwen3:8b"
+        body = {"models": [{"name": name, "size_vram": 6 * 2**30}]}
+        return httpx.Response(200, json=body, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", ollama)
+    lines = "\n".join(preflight.check_ollama(on_strata(), load("download_models")))
+    assert "6.0 GB" in lines and "ollama stop qwen3:8b" in lines
+
+
+def test_only_the_embeddings_are_pulled_with_strata() -> None:
+    models = load("download_models")
+    assert models.ollama_models(on_strata(fast_lane_model="qwen3:4b")) == ["nomic-embed-text"]
+    assert models.do_ollama(on_strata(ollama_base_url="http://127.0.0.1:9"), check=False) is True
+
+
+class Pc:
+    """The two addresses start_strata.py looks at: the voice models load on the third look."""
+
+    def __init__(self, strata_up: bool = False, voice: bool = True) -> None:
+        self.strata_up, self.voice, self.looks = strata_up, voice, 0
+        self.started: list[tuple[str, int]] = []
+
+    def get(self, url: str) -> Any:
+        if url.endswith("/models"):
+            return {"data": [{"id": MODEL}]} if self.strata_up else None
+        self.looks += 1
+        if self.looks == 1:
+            return None
+        return {"enabled": self.voice, "load_ms": 900.0 if self.looks >= 3 else None}
+
+    def run(self, settings: Settings) -> str:
+        def launch(command: str) -> None:
+            self.started.append((command, self.looks))
+
+        script = load("start_strata")
+        return "\n".join(script.run(settings, get=self.get, sleep=lambda _s: None, launch=launch))
+
+
+def test_strata_starts_only_after_the_voice_models_have_loaded() -> None:
+    command = r'"C:\Strata\start.bat" --quiet'
+    pc = Pc()
+    out = pc.run(on_strata(strata_start_command=command))
+    assert pc.started == [(command, 3)] and "Strata is starting" in out and "--quiet" not in out
+    by_hand = Pc()
+    assert "Now start Strata" in by_hand.run(on_strata()) and by_hand.started == []
+    first = Pc(strata_up=True)
+    assert "already running" in first.run(on_strata(strata_start_command=command)) and first.started == []
+    assert Pc().run(Settings(_env_file=None, llm_provider="ollama", strata_start_command=command)) == ""
+
+
+def test_the_start_command_example_is_read_as_written(tmp_path: Path) -> None:
+    env = tmp_path / ".env"
+    example = (load("start_strata").ROOT / ".env.example").read_text(encoding="utf-8")
+    line = next(x for x in example.splitlines() if x.startswith("# STRATA_START_COMMAND="))
+    env.write_text(line[2:], encoding="utf-8")
+    command = Settings(_env_file=env).strata_start_command
+    assert command == r'"C:\Path\To\Strata\start-strata.bat"'
+    assert load("start_strata").program_of(command + " --port 1") == r"C:\Path\To\Strata\start-strata.bat"
+
+
+@pytest.mark.parametrize("failing", [set(), {"readyz", "where docker"}, {"api/health"}])
+def test_run_bat_starts_strata_last_and_opens_the_app_either_way(failing: set[str]) -> None:
+    text = (load("start_strata").ROOT / "run.bat").read_bytes().decode("ascii")
+    ran = _run_batch(text, failing)
+    at = [i for i, line in enumerate(ran) if "start_strata.py" in line]
+    browser = next(i for i, line in enumerate(ran) if line.startswith('start "" "http'))
+    backend = next(i for i, line in enumerate(ran) if "uvicorn" in line)
+    assert len(at) == 1 and backend < browser < at[0]

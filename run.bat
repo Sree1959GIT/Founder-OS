@@ -51,7 +51,7 @@ if errorlevel 1 echo [WARN] The Qdrant container did not start ^(docker compose 
 rem --- M7a: the server secret for saved API keys (made once in .env when missing, never printed) ----------------------
 rem Founder F1: at :preflight, so every path (Qdrant running, started, or no Docker) runs it once on every start.
 ".venv\Scripts\python.exe" scripts\ensure_secret.py
-rem --- What is there: Ollama at OLLAMA_BASE_URL, Qdrant, voice models (never stops the start) -----------------------
+rem --- What is there: the chat model (Strata or Ollama), Ollama at OLLAMA_BASE_URL, Qdrant, voice models (never stops the start) -----------------------
 ".venv\Scripts\python.exe" scripts\preflight.py
 
 rem --- Start ------------------------------------------------------------------------------------------------------
@@ -69,6 +69,8 @@ if errorlevel 1 (
   echo Backend is up: http://127.0.0.1:8000/api/health
 )
 start "" "http://127.0.0.1:3000"
+rem --- B4a: Strata last, once the voice models hold their GPU memory (does nothing unless LLM_PROVIDER=strata) --------
+".venv\Scripts\python.exe" scripts\start_strata.py
 echo FounderOS is running at http://127.0.0.1:3000 . Close the two server windows to stop it.
 endlocal
 exit /b 0

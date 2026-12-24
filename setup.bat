@@ -103,9 +103,9 @@ docker compose up -d qdrant
 if errorlevel 1 echo [WARN] Could not start the Qdrant container. Search runs in memory until it starts.
 
 :models
-rem --- Models (once): qwen3:8b and nomic-embed-text through Ollama's HTTP API, Whisper small.en/base.en and Kokoro --
+rem --- Models (once): qwen3:8b (not with LLM_PROVIDER=strata) and nomic-embed-text through Ollama's HTTP API, Whisper small.en/base.en and Kokoro --
 rem A failure never stops setup: FounderOS starts without them and says what is missing.
-echo Downloading models ^(qwen3:8b about 5.2 GB, nomic-embed-text 0.3 GB, voice about 0.9 GB; skipped when present^) ...
+echo Downloading models ^(qwen3:8b about 5.2 GB unless chat runs on Strata, nomic-embed-text 0.3 GB, voice about 0.9 GB; skipped when present^) ...
 ".venv\Scripts\python.exe" scripts\download_models.py
 if errorlevel 1 (
   echo [WARN] Some models are missing. Fix what is named above, then run:
