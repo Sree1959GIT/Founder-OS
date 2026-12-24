@@ -44,25 +44,10 @@ _GO = {
     "get", "do", "dive", "jump", "take"
 }  # fmt: skip
 _GO_WITH = {
-    "pick_thread": set(
-        [
-            "ahead",
-            "forward",
-            "along",
-            "working",
-            "keep",
-            "discussion",
-            "thread",
-            "meeting",
-            "topic",
-            "where",
-            "left",
-            "off",
-            "were",
-        ]
-    ),
-    "open_item": set(["there", "first", "over", "ahead", "keep", "place", "point", "item", "those", "them"]),
-}
+    "pick_thread": {"ahead", "forward", "along", "working", "keep", "discussion", "thread", "meeting", "topic",
+                    "where", "left", "off", "were"},
+    "open_item": {"there", "first", "over", "ahead", "keep", "place", "point", "item", "those", "them"},
+}  # fmt: skip
 _ELSE = {
     "else", "elsewhere", "somewhere", "something", "different", "other", "another", "new"
 }  # fmt: skip

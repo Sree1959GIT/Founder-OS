@@ -986,8 +986,6 @@ class TurnStep:
             return False
         if outcome.talking_to not in (None, "advisor") or is_noise(text) or not plain(text):
             return False
-        if self.manager.basic:
-            return False  # B4b (7.6): after the short list of what works she stays quiet
         floor = session.floor
         # the agenda or the team speaks next
         return not (floor.in_meeting or floor.state.value == "closing" or self.manager._running(session) is not None)
