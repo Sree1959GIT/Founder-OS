@@ -1,6 +1,6 @@
 # B4: the meeting engine on local models (design)
 
-Status: DRAFT for the founder, 24 Dec 2026. Design only; no app code changed. Code read at `main` 8f03ad3.
+Status: DECISIONS ANSWERED by the founder, 24 Dec 2026 (section 12). Design only; no app code changed. Code read at `main` 8f03ad3.
 
 **In one paragraph.** One local model (Qwen4 on Strata) is fast enough to do all the talking and all the analysis, so B4 uses one model with two ways of working, *live* and *deep*, instead of two models. Routing stops being a long list of phrases: when Meera has just asked something, the app asks a narrow question ("did they accept, decline, or say something else?"), and when it is unsure she asks. Agents work in the background through one GPU queue where the owner's live turn always goes first. The conductor, one state machine in code, decides who speaks. Five sessions, B4a to B4e.
 
@@ -147,7 +147,7 @@ Two traps to close: the qwen3:8b warm-up in `main.py` must not run when chat is 
 They stay on Ollama (`nomic-embed-text`), so the search index does not have to be rebuilt. With Strata as chat, the embed call sends `num_gpu: 0`, which keeps them on the CPU and out of the 0.8 GB. Without Ollama, document search falls back to keywords (BM25) and the health page says so. An in-process embedder that removes the need for Ollama is **later**.
 
 ### 4.5 Who can run this
-E6 is one PC: 12 GB GPU and 96 GB RAM. The model file is about 20 GB at this quantisation (estimate), so it spills into normal memory. **An 8 GB card, or a PC with 16–32 GB RAM, is not tested and may not run it.** Strata on Apple Silicon is not checked either. Until measured, those members keep qwen3:8b on Ollama. The 16 Dec voice rule is unchanged; this is only about which chat model they get. Licences of Strata and the model must be checked before selling.
+E6 is one PC: 12 GB GPU and 96 GB RAM. The model file is about 20 GB at this quantisation (estimate), so it spills into normal memory. **An 8 GB card, or a PC with 16–32 GB RAM, is not tested and may not run it.** Strata on Apple Silicon is not checked either. Until measured, those members keep qwen3:8b on Ollama. After B4a the founder tests a second PC: Intel i9, RTX 4070 (8 GB if it is the laptop card, 12 GB if desktop; to confirm), 80 GB RAM, Windows. If Qwen4-35B is slow there, a smaller Qwen on Strata is tried. The 16 Dec voice rule is unchanged; this is only about which chat model they get. Licences of Strata and the model must be checked before selling.
 
 ## 5. The conductor (requirement 8)
 It extends `floor.py`. The floor states (ADVISOR, AGENT, ROUND, CLOSING, CLOSED) stay and still say **who holds the floor**. B4 adds a second, small machine for **what is happening with sound**:
@@ -321,7 +321,7 @@ From the owner's last word to her first sound. The parts marked * are estimates.
 | Kokoro, first sound* | 0.2 s | 0.2 s |
 | **Total** | **about 1.2–1.7 s** | **about 2.3–2.8 s** |
 
-Acceptance: median live turn ≤ 2.5 s, 9 in 10 within 3.5 s, no silence over 3 s without a hold line (chosen quiet excepted). This does not reach the PRD's F5 target (first sound within 900 ms), which the end-of-turn wait alone nearly uses up. I suggest keeping 900 ms as the long-term goal and using the figures here for B4.
+Acceptance: median live turn ≤ 2.5 s, 9 in 10 within 3.5 s, no silence over 3 s without a hold line (chosen quiet excepted). This does not reach the PRD's F5 target (first sound within 900 ms), which the end-of-turn wait alone nearly uses up. Founder decision, 24 Dec: 900 ms stays the long-term goal, and the figures here are the B4 acceptance targets.
 
 ### 8.2 Tests to run
 The founder runs these on the PC; nothing cloud and no key is involved.
@@ -334,6 +334,7 @@ The founder runs these on the PC; nothing cloud and no key is involved.
 | **30 minutes** | A scripted meeting with speech and background jobs; log speed, memory and errors each minute | No crash or reload. Last 5 minutes within 20% of the first 5. Memory flat within 0.3 GB |
 | **Calibration** | Load Strata 5 times and record first word until steady | Sets the numbers in 4.2 |
 | **Cancel** | Close a stream part-way, then send a live line | Live first word ≤ 1 s, so the work really stopped |
+| **Second PC** (i9, RTX 4070, 80 GB RAM) | After B4a: confirm the GPU memory, then calibration, live speed and the 30-minute test with Qwen4-35B; if slow, the same with a smaller Qwen on Strata, plus `intent_eval` | The 8.1 targets, and understanding as in the first row. Decides which model such PCs get |
 | **CPU-only voice** | After B4: the decision of 16 Dec | Reported only |
 
 The "86/99" set has grown to 109 phrases since; results are given for both.
@@ -404,17 +405,20 @@ One session each, in this order. Each ends with a PR, green CI on fakes, and the
 | 0.8 GB of headroom is too tight | One slot, embeddings on CPU, a warning at 11.8 GB. A smaller Whisper is the next step |
 | Old fixes are lost, as feared in B1 | Every existing test and script must still pass; new behaviour replaces a rule only when its test moves over |
 
-## 12. Decisions for the founder
-Please answer by number.
+## 12. Founder decisions (answered 24 Dec 2026, on PR #29)
 
-1. **One Strata model for everything spoken**, with a live and a deep way of working, and no separate light model? *Recommended: yes.*
-2. **Decision layer on Strata** as short fixed choices, with tev1 on the CPU only if B4b shows a need? *Recommended: yes.*
-3. **If a cloud call fails before anything is spoken, start the turn again on local**, with the badge changing first? The other way is to stop and ask. *Recommended: start again. Local to cloud always asks.*
-4. **Live turn cancels background work** when there is only one GPU slot, so the team finishes a little later? *Recommended: yes.*
-5. **When Meera is unsure, she asks once**, offering two readings, then takes the harmless one? *Recommended: yes.*
-6. **Rules-only mode does not interview or run the team**; it saves the decision for later? *Recommended: yes. An honest short service beats a poor meeting.*
-7. **Members below the tested PC keep qwen3:8b on Ollama** until someone measures Strata on an 8 GB card and on a Mac? *Recommended: yes. Do you have such a machine to test on?*
-8. **`run.bat` starts Strata for you** if you give it the start command? *Recommended: yes, after the voice models are loaded.*
-9. **Memory clean-up moves bad entries to a quarantine folder** outside the vault, after you have seen the list? *Recommended: yes. Nothing is deleted.*
-10. **Background music later**, not in B4? *Recommended: later.*
-11. **Five sessions, B4a first** because every other session depends on its measurements? *Recommended: yes.*
+| # | Question | Answer |
+|---|---|---|
+| 1 | One Strata model for everything spoken, with a live and a deep way of working, and no separate light model? | **Yes** |
+| 2 | Decision layer on Strata as short fixed choices, with tev1 on the CPU only if B4b shows a need? | **Yes** |
+| 3 | If a cloud call fails before anything is spoken, start the turn again on local, with the badge changing first? Local to cloud always asks. | **Yes** |
+| 4 | A live turn cancels background work when there is only one GPU slot, so the team finishes a little later? | **Yes** |
+| 5 | When Meera is unsure, she asks once, offering two readings, then takes the harmless one? | **Yes** |
+| 6 | Rules-only mode does not interview or run the team; it saves the decision for later? | **Yes** |
+| 7 | Members below the tested PC keep qwen3:8b on Ollama until Strata is measured on smaller machines? | **Yes.** Test machine: Intel i9, RTX 4070 (8 GB laptop or 12 GB desktop, to confirm), 80 GB RAM, Windows; tested after B4a. If Qwen4-35B is slow there, try a smaller Qwen on Strata |
+| 8 | `run.bat` starts Strata, after the voice models are loaded, if given the start command? | **Yes** |
+| 9 | Memory clean-up moves bad entries to a quarantine folder outside the vault, after the founder has seen the list? | **Yes** |
+| 10 | Background music in B4 or later? | **Later** |
+| 11 | Five sessions, B4a first? | **Yes** |
+
+**Speed targets (same day):** the PRD's 900 ms to first sound stays the long-term goal; the section 8.1 figures are the B4 acceptance targets.
