@@ -364,6 +364,31 @@ async def test_a6_an_unclear_answer_is_asked_about_once_and_starts_no_interview(
         await session.close()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words", ["Yes", "Yeah, let's move ahead", "Yes, let's go ahead", "Let's get going"])
+async def test_a6_reopened_the_same_day_a_plain_yes_goes_to_the_options(finance: Any, words: str) -> None:
+    """Within one app run a kept meeting comes back with "Welcome back. … Shall we pick up from the options?"."""
+    from tests.test_b3_threads import meeting
+    from tests.test_fix_round11 import settled
+    from tests.test_meeting_golden import golden
+
+    session, wire, manager, _ = golden(finance)
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await meeting(session, wire)
+        await _say(session, wire, "Let's park it")
+        await asyncio.sleep(1.0)
+        await settled(wire, session)
+        said = await _say(session, wire, "Continue a discussion")
+        assert said[-1][1].endswith("Shall we pick up from the options?"), said
+        said = await _say(session, wire, words)
+        assert said and any("option" in t.lower() for _w, t in said), said
+        assert manager.session(session.session_id).floor.in_meeting
+    finally:
+        await session.close()
+
+
 # --- A7: no chat model ----------------------------------------------------------------------------------------------
 TEN_TURNS = ["Should we open an office in Dubai?", "Our clients there keep asking for local support",
              "We'd want it running before March", "Yes", "What do you think about it?", "It is mostly for support",

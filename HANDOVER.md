@@ -6,7 +6,7 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch (merge after PR #30)
-**Session start 24 Dec 2026, 16:25 UTC. Status: IN PROGRESS.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+**Session start 24 Dec 2026, 16:25 UTC. Status: BUILT, final checks running.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
 
 ### B4b: progress (one line per item as it lands; a resumed session continues after the last one)
 - B4b: "Repeated question" in messy_6dec done: the owner spoke 0.2 s into her opening, and the cut line was said again from its start, objective included. Now only the rest of the opening is said again (`voice/session.py`). 3 clean strict runs so far; 10 are due on the final code.
@@ -20,6 +20,44 @@
 - B4b: badge "Basic mode · no chat model" done (`/api/health` `mode`, header badge).
 - B4b: browser test for the first tap (`frontend/e2e/b4b.spec.ts`), tests for the clean-up script and a stopped team, "In your words: …" on the Decisions page done.
 - B4b: simulator scripts done (`b4_*`, four new strict counts). They found and fixed: "My full model is back" was made but never spoken; Leo introduced himself again on a continued thread; a fourth unclear turn in basic mode got silence; the warming-up line beside "isn't available".
+
+### B4b: Design deviations and choices
+Nothing in the B4b scope proved impossible. Where the design left room, or was changed:
+- **Basic mode never asks a question** (7.6 says she "asks for one line"): she says "give it to me in one line that starts with Should we", as a statement, so that no question can ever be asked twice.
+- **Basic mode is never silent.** 7.6 says "then quiet" after the second unclear answer. In voice, silence sounds like a crash, so she says one short line ("I'll need my full model for that."), three wordings in turn.
+- **A slow or limited model is not basic mode.** The rules mode for that is as before; basic mode starts only when nothing answers at all.
+- **Confidence:** 0.50, 0.75 and 0.90 as in the design. On the fake qwen: 0 wrong of 108 actions taken. The real check is `intent_eval.py` on Strata (it prints "in the app: … wrong"); if more than 2% are wrong, raise the numbers in `conversation/narrow.py`.
+- **"A team never starts without a clear yes" is a rule in code,** whatever number the model gives. Closing also needs a word about closing in what he said.
+- **An agent's finding on a question that is no decision is not remembered** (a plain question to one agent, for example): there is no clean decision to file it under.
+- **tev1 on the CPU:** no need seen here, so it was not built (decision 2).
+
+### B4b: checks (here, fake providers only)
+CHECKS_HERE
+
+### B4b: Windows checklist (about 40 minutes; Strata as in B4a, or qwen3:8b; PowerShell in the repo, `run.bat`, voice hands-free; say each line exactly)
+1. **A1–A6 by voice.** Start with the Dubai topic kept open (if there is none: "Should we open an office in Dubai?", have the team look at it, "Close the meeting", "Keep it open"), then close and restart the app.
+   - On Home she offers to pick it up. Say **"Yeah, let's move ahead"**. **Expected:** "Back to Dubai office: on … ", no interview.
+   - She ends with "Shall we start there?". Say **"Let's start over there"**. **Expected:** the agent that owns the open point answers.
+   - **"Drop Victor"**, then **"Bring the entire team"**. **Expected:** he leaves; then everyone is back; no new team run starts.
+   - **"Talk to Market Scout with others present"**. **Expected:** Leo speaks; the other seats stay lit.
+   - Close, keep open. On Home say "I have something on my mind", and to her questions **"Local customers are asking for a place to visit"**, then **"It's a local office for customers"**. **Expected:** she never says these back as the decision. She asks for the choice ("… should we do what?"). Then say "Should we open a small office in Dubai?": that is the decision, in those words.
+   - Decisions page: no title or topic with your raw words; they may stand below it as "In your words: …".
+2. **No model at all.** Quit Strata, and `docker stop ollama` (or quit the app). Say ten lines, with "Should we hire a CFO?" and "What is our runway?" among them. **Expected:** "My full model isn't available right now…" once; the badge says "Basic mode · no chat model" within half a minute; the runway is answered; the CFO decision is saved as an open thread; no question at all from her; no team. Then start Strata. **Expected:** "My full model is back. Shall we pick up Hire a CFO?", once. (With Ollama she says it on your next line.)
+3. **Agent memory clean-up.** Close FounderOS. First the list, which changes nothing:
+
+```powershell
+.venv\Scripts\python.exe scripts\clean_agent_memory.py
+```
+
+   **Expected:** the two entries of 17 Dec ("sorry, I didn't follow that"), perhaps more, each with the reason. Read the list. Only if every entry in it is bad:
+
+```powershell
+.venv\Scripts\python.exe scripts\clean_agent_memory.py --apply
+```
+
+   **Expected:** "Done: … moved"; the old files and the entries are in `data\default\quarantine\agent-memory-…`; running the first command again says "No bad entries".
+4. **Opening on the first tap.** Start the app and open it in a new tab with voice on, without clicking. **Expected:** her opening is shown as text. Click anywhere: she says it, once. Reload and click again: not said again.
+5. **Reopen date.** Note the date of a thread on Home. Open it, ask nothing new, "Close the meeting", "Keep it open". **Expected:** the same date.
 
 ## B4a: Strata provider and measurements (Medium), branch `claude/jolly-cannon-e328ly`, based on PR #29's head, draft PR [Sree1959GIT/Founder-OS#30](https://github.com/Sree1959GIT/Founder-OS/pull/30)
 **Session start 24 Dec 2026, 16:04 UTC. Status: BUILT, AWAITING FOUNDER (merge PR #29 first, then the Windows checklist below).** Scope: the B4a row of section 11 and section 4 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). Then B4b (Major) on its own branch and PR, once this PR's CI is green. Fake providers only; `.env` not read. Two messages to continue this session are scheduled (25 Dec, 00:55 and 07:30 IST).
@@ -2133,3 +2171,4 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | Context & deliberation B3 (threads, memory and intent; founder 14 Dec evening findings) | [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) | **Major** (milestone gate) | ACCEPTED (SM, 2026-12-22), Major; tested locally on qwen3:8b (Ollama 0.40.21): records/threads pass after B3-fix5 (title set once + startup repair, Home card opens by id, "Still open … Shall we start there?" opening, Owner-turn log). Cloud checklist skipped: local-first (16 Dec decision). Carried to B4 as acceptance tests: team add/drop by voice ("bring the entire team", "talk to Market Scout with others present"), wording variants ("Let's start over there"), charter pasting the founder's words / table topic "New office", replay the opening on first tap, thread date changing on reopen |
 | B4 the meeting engine on local models (design) | [Sree1959GIT/Founder-OS#29](https://github.com/Sree1959GIT/Founder-OS/pull/29) (draft) | n/a (design only; build B4a Medium, B4b–B4e **Major**) | DECISIONS ANSWERED 24 Dec; awaiting CI and merge |
 | B4a Strata provider and measurements | [Sree1959GIT/Founder-OS#30](https://github.com/Sree1959GIT/Founder-OS/pull/30) (draft) | Medium | AWAITING FOUNDER (24 Dec): built and tested on a fake Strata; the Windows checklist and the measurements are in HANDOVER, "B4a: Windows checklist" |
+| B4b Understanding and memory | B4B_PR (draft) | **Major** | AWAITING FOUNDER (24 Dec): built and tested with fakes; merge after B4a (PR #30); the Windows checklist is in HANDOVER, "B4b: Windows checklist" |
