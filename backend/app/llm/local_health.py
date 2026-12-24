@@ -26,6 +26,7 @@ from loguru import logger
 from app.llm.base import LLMError
 
 PROBE_SENTENCE = "The team reviews cash, costs, hiring, customers and open risks before it decides anything. "
+NOT_CHECKED = "not checked yet"
 PROBE_WORDS = 1500  # about 2,000 tokens
 
 
@@ -61,10 +62,11 @@ class LocalModelHealth:
         self.slow_after_s, self.slow_turn_s = slow_after_s, slow_turn_s
         self.clock, self.sleep = clock, sleep
         self.state = LocalState.OFF
-        self.detail = "not checked yet"
+        self.detail = NOT_CHECKED
         self.cold_s: float | None = None  # the first word of this warm-up's first (cold) probe
         self.last_probe_s: float | None = None
         self.owner_waiting: Callable[[], bool] = lambda: False  # no probe while an owner turn waits
+        self.on_ready: Callable[[], None] = lambda: None  # B4b: "My full model is back."
         self._good = 0
         self._slow_turns = 0
         self._misses = 0
@@ -95,6 +97,15 @@ class LocalModelHealth:
         self.state = state
         self._changed.set()
         self._changed = asyncio.Event()
+        if state is LocalState.READY:
+            try:
+                self.on_ready()
+            except Exception as exc:  # what is said about the model never stops the watch
+                logger.opt(exception=exc).warning("Saying that the local model is ready failed: {}", exc)
+
+    def gone(self) -> bool:
+        """Checked, and off or not loaded: no chat model (a watch that has not looked yet knows nothing)."""
+        return self.state in (LocalState.OFF, LocalState.LOADING) and self.detail != NOT_CHECKED
 
     def _warm_up(self, detail: str) -> None:
         self._good, self._slow_turns, self.cold_s = 0, 0, None

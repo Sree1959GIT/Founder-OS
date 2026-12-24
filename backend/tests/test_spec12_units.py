@@ -187,7 +187,7 @@ def test_brains_are_written_only_when_the_app_turns_them_on(tmp_path: Path) -> N
     remember_result(vault, "market_scout", "Dubai?", result)
     assert not (tmp_path / "agents").exists()
     vault.brains_enabled = True
-    remember_result(vault, "market_scout", "Dubai?", result)
+    remember_result(vault, "market_scout", "Should we open an office in Dubai?", result)  # B4b: a decision only
     needs = SimpleNamespace(text="I don't know; I'd need the rent quotes.", citations=[])
     remember_result(vault, "market_scout", "Rent?", needs)
     assert "Demand looks strong" in brain_block(vault, "market_scout", "Dubai demand")

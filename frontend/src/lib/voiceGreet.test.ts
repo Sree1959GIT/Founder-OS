@@ -90,7 +90,7 @@ describe("F51: the greeting asked for while the mic is being allowed", () => {
     if (!socket) throw new Error("no socket opened");
     expect(socket.sent).toEqual([]);
     socket.ready();
-    expect(socket.sent.map((t) => JSON.parse(t))).toEqual([{ type: "greet", hour: 9, place: "home" }]);
+    expect(socket.sent.map((t) => JSON.parse(t))).toEqual([{ type: "greet", hour: 9, place: "home", sound: true }]);
   });
 
   it("is never sent after voice was turned off again", async () => {
@@ -116,5 +116,70 @@ describe("F58: Voice off always silences her", () => {
     allow();
     await started;
     expect(FakeSocket.last).toBeNull();
+  });
+});
+
+describe("B4b (A9): the browser blocks sound before the first tap", () => {
+  class BlockedContext extends FakeContext {
+    state = "suspended";
+    currentTime = 0;
+    destination = {};
+    resume() {
+      this.state = "running";
+      return Promise.resolve();
+    }
+    createBuffer() {
+      return { duration: 0.1, copyToChannel: () => undefined };
+    }
+    createBufferSource() {
+      return { connect: () => undefined, start: () => undefined, stop: () => undefined };
+    }
+  }
+
+  async function opened() {
+    const allow = stubBrowser();
+    vi.stubGlobal("AudioContext", BlockedContext);
+    const on = { ...handlers(), onOpening: vi.fn() };
+    const client = new VoiceClient(on as never);
+    const started = client.start(null, "duplex");
+    allow();
+    await started;
+    const socket = FakeSocket.last;
+    if (!socket) throw new Error("no socket opened");
+    socket.ready();
+    client.greet(9, "home");
+    const sent = () => socket.sent.map((t) => JSON.parse(t) as Record<string, unknown>);
+    const sound = () =>
+      (socket.onmessage as unknown as (e: { data: ArrayBuffer }) => void)({ data: new Int16Array([1, 2]).buffer });
+    return { client, on, socket, sent, sound };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it("shows the line, asks for it again on the first tap only, and reports when it plays", async () => {
+    window.location.hash = "#/";
+    const { client, on, socket, sent, sound } = await opened();
+    expect(sent()).toEqual([{ type: "greet", hour: 9, place: "home", sound: false }]);
+    socket.onmessage?.({ data: JSON.stringify({ type: "opening", text: "Good morning." }) });
+    expect(on.onOpening).toHaveBeenCalledWith("Good morning.");
+    window.dispatchEvent(new Event("click"));
+    await settle();
+    window.dispatchEvent(new Event("click"));
+    await settle();
+    expect(sent().slice(1)).toEqual([{ type: "greet", hour: 9, place: "home", sound: true }]);
+    sound();
+    sound();
+    expect(sent().slice(2)).toEqual([{ type: "opening_played" }]);
+    client.stop();
+  });
+
+  it("stays quiet when the tap leaves Home", async () => {
+    window.location.hash = "#/";
+    const { client, sent } = await opened();
+    window.location.hash = "#/boardroom";
+    window.dispatchEvent(new Event("click"));
+    await settle();
+    expect(sent()).toHaveLength(1);
+    window.location.hash = "#/";
+    client.stop();
   });
 });

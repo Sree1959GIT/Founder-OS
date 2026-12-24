@@ -206,7 +206,7 @@ async def test_f138_when_the_cloud_is_limited_understanding_uses_local_with_the_
 
 
 async def test_f138_keywords_only_when_no_model_answers_at_all(finance: Any) -> None:
-    from app.conversation.intent import LIMITED
+    from app.conversation.basic_mode import UNAVAILABLE
     from app.conversation.manager import ConversationManager
 
     _session, _wire, golden_manager, _voices = golden(finance, "always")
@@ -223,7 +223,9 @@ async def test_f138_keywords_only_when_no_model_answers_at_all(finance: Any) -> 
                                   spec11=True, agree_team=True, converse=True)  # fmt: skip
     session = manager.session()
     outcome = await manager.turn(session.id, "Should we open an office in Dubai?")
-    assert session.limited_said and LIMITED in outcome.reply, outcome.reply  # no model at all: the rules, said once
+    # B4b (design 7.6) replaces "simpler understanding" here: no model at all is basic mode, said once, no team
+    assert session.basic.said and outcome.reply.startswith(UNAVAILABLE), outcome.reply
+    assert not outcome.run_id and [t.title for t in manager.threads.all()] == ["Dubai office"]
 
 
 # --- M7h-lite item 7 (replaced by F146 on 9 Dec): a row-to-row switch is shown, never said --------------------------

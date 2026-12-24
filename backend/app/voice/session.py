@@ -455,6 +455,8 @@ class VoiceSession:
         self._joined: list[_Say] | None = None  # Join in: the lines to resume once the member has been answered
         self._join_timer: asyncio.Task[Any] | None = None
         self._hand_timer: asyncio.Task[Any] | None = None  # §11.35: the owner's raised hand, until the line ends
+        self._shown_opening: str | None = None  # B4b (A9): her opening, shown while the browser blocks sound
+        self._opening_said = False  # …said (or being said) in this conversation
         self._naming: str | None = None  # asking the member's name: "name", "check" or "say_as"
         self._name_rounds = 0
         self._hour = 12
@@ -637,6 +639,7 @@ class VoiceSession:
             if getattr(self.manager.orchestrator.router.local, "name", "") == "fake":
                 self.meeting.greeted.clear()
                 self.meeting.opened = False
+                self._shown_opening, self._opening_said = None, False
         elif kind == "dev_no_open_items":
             self.manager.dev_no_open_items()  # B3-fix4 B2 (browser tests only, fake models): a close with none open
         elif kind == "dev_thread_title" and isinstance(message.get("title"), str):
@@ -720,7 +723,11 @@ class VoiceSession:
             hour = message.get("hour")
             place = "boardroom" if message.get("place") == "boardroom" else "home"
             self.place = place
-            await self._greet(int(hour) if isinstance(hour, int | float) and 0 <= hour < 24 else 12, place)
+            hour = int(hour) if isinstance(hour, int | float) and 0 <= hour < 24 else 12
+            await self._greet(hour, place, sound=message.get("sound") is not False)
+        elif kind == "opening_played":  # B4b (A9): the browser really started to play it: she has greeted
+            self.meeting.greeted.add(self.session_id)
+            self.meeting.opened = True
         elif kind == "playback_stopped" and self.barge is not None:
             flushed = message.get("flush_ms")
             if isinstance(flushed, int | float):
@@ -3339,6 +3346,9 @@ class VoiceSession:
         if agent and agent != HOST and agent != "advisor":
             await self._say("conversation", opening or talk_opening(agent), None, turn, keep=True, speaker=agent)
 
+    def _took_a_turn(self) -> bool:
+        return self.manager.session(self.session_id).situation.turn > 0
+
     def _intro_playing(self) -> bool:
         """An introduction is being said or waits to be said."""
         if self._current is not None and self._current.intro:
@@ -3353,13 +3363,26 @@ class VoiceSession:
         self.place = "boardroom"
         await self._emit({"type": "go_to", "place": "boardroom"})
 
-    async def _greet(self, hour: int, place: str = "home") -> None:
-        """M7g-1 (brief items 1, 2): entering the Boardroom with nothing open. Once per conversation."""
+    async def _greet(self, hour: int, place: str = "home", *, sound: bool = True) -> None:
+        """M7g-1 (brief items 1, 2): entering the Boardroom with nothing open. Once per conversation.
+
+        B4b (A9): `sound` False: the browser blocks sound until the first tap. The line is shown and nothing is said;
+        the browser asks again on that tap, and she says it then, once. "Greeted" is set when it starts to play
+        (`opening_played`), so a line the browser never played is not lost. Not said if he spoke or left Home first."""
         self._hour = hour
         if place != "home" or self.session_id in self.meeting.greeted or self.meeting.opened:
             return  # B3-fix item 16: once per app start, on Home only (never on the Decisions page or a new socket)
-        self.meeting.greeted.add(self.session_id)
+        if self._opening_said or (self._shown_opening is not None and self._took_a_turn()):
+            return
         profile = self.meeting.profiles.load()
+        if not sound:
+            if self._shown_opening is None:
+                asks = not profile.first_name and not profile.asked
+                waiting = self.manager.greeting_thread(self.session_id)
+                self._shown_opening = ASK_NAME if asks else opening(profile, hour, place, waiting).text
+                await self._emit({"type": "opening", "text": self._shown_opening})
+            return
+        self._opening_said = True
         if not profile.first_name and not profile.asked:
             self.meeting.profiles.update(asked=True)  # asked once, whatever the answer
             self._naming = "name"
@@ -3367,7 +3390,6 @@ class VoiceSession:
             return
         waiting = self.manager.greeting_thread(self.session_id) if place == "home" else ""  # B3-fix5 C3
         line = opening(profile, hour, place, waiting)
-        self.meeting.opened = True
         await self._say("conversation", line.text, None, None, keep=True, spoken=line.spoken)
 
     async def _name_turn(self, text: str) -> bool:

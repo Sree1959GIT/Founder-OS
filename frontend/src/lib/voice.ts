@@ -4,6 +4,7 @@
  * reports how long the flush took. Voice never blocks the canvas: everything here is optional and fails quietly.
  */
 
+import { onHomeNow } from "@/hooks/useRoute";
 import { meetingQuiet, meetingSpeaks } from "@/lib/player";
 import type { TurnOutcome } from "@/lib/api";
 
@@ -106,6 +107,8 @@ export interface VoiceHandlers {
   onMissed: () => void;
   /** The recogniser was unsure of these words: they are read back ("Did you say ...?") before anything is done. */
   onUnsure: (text: string) => void;
+  /** B4b (A9): the browser blocks sound until the first tap: her opening as text; it is said on that tap. */
+  onOpening?: (text: string) => void;
   onTurn: (text: string, outcome: TurnOutcome) => void;
   onSay: (lane: string, text: string, line?: VoiceLine) => void;
   /** M7g-1: the Advisor gave the member the floor ("Yes, Sreedhar, go ahead."). */
@@ -247,6 +250,7 @@ export class VoiceClient {
   stop(): void {
     this.stopped = true;
     this.pending = [];
+    this.untap?.();
     this.flush();
     this.socket?.close();
     this.mic?.getTracks().forEach((t) => t.stop());
@@ -332,7 +336,33 @@ export class VoiceClient {
 
   /** M7g-1: the Advisor's opening, once per conversation, with the member's local time of day. */
   greet(hour: number = new Date().getHours(), place: "home" | "boardroom" = "home"): void {
-    this.control({ type: "greet", hour, place });
+    this.control(() => {
+      // B4b (A9): asked when it is sent: a tab opened with voice on has no sound before the first tap or key
+      const sound = this.playCtx?.state !== "suspended";
+      this.opening = sound;
+      if (!sound && place === "home") this.greetOnTap(hour);
+      return { type: "greet", hour, place, sound };
+    });
+  }
+
+  /** B4b (A9): the first tap or key allows sound; her opening is asked for again then, if the owner is still on Home. */
+  private greetOnTap(hour: number): void {
+    const ctx = this.playCtx;
+    if (!ctx || this.untap) return;
+    const tapped = (): void => {
+      void ctx.resume().then(() => {
+        if (this.stopped || !this.untap || ctx.state === "suspended") return;
+        this.untap();
+        if (onHomeNow()) this.greet(hour, "home");
+      });
+    };
+    window.addEventListener("click", tapped);
+    window.addEventListener("keyup", tapped);
+    this.untap = () => {
+      window.removeEventListener("click", tapped);
+      window.removeEventListener("keyup", tapped);
+      this.untap = null;
+    };
   }
 
   /** MEETING_SPEC §11.19: the owner left the boardroom (during "memo or keep open?" the meeting is kept open). */
@@ -360,13 +390,15 @@ export class VoiceClient {
   }
 
   /** Sent while the socket is still opening (M7g-1: Join in, Meet the team or the greeting right after voice on). */
-  private pending: string[] = [];
+  private pending: (() => string)[] = [];
+  private opening = false; // her opening was asked for with sound on: the first sound played is reported
+  private untap: (() => void) | null = null; // stops waiting for the first tap
   private ready = false;
   private stopped = false;
 
-  private control(message: Record<string, unknown>): void {
-    const text = JSON.stringify(message);
-    if (this.ready && this.socket?.readyState === WebSocket.OPEN) this.socket.send(text);
+  private control(message: Record<string, unknown> | (() => Record<string, unknown>)): void {
+    const text = (): string => JSON.stringify(typeof message === "function" ? message() : message);
+    if (this.ready && this.socket?.readyState === WebSocket.OPEN) this.socket.send(text());
     // F51: while the mic permission is asked there is no socket yet; the greeting (or Join in) waits for "ready"
     // instead of being dropped, and goes out in order. Nothing is kept once the client has stopped.
     else if (!this.stopped && (!this.socket || this.socket.readyState <= WebSocket.OPEN)) this.pending.push(text);
@@ -382,7 +414,7 @@ export class VoiceClient {
       case "ready":
         this.ready = true;
         this.on.onReady(String(m.session_id), (m.status as Record<string, unknown>) ?? {});
-        for (const text of this.pending.splice(0)) this.socket?.send(text);
+        for (const text of this.pending.splice(0)) this.socket?.send(text());
         break;
       case "state":
         this.on.onState(m.state as VoiceState);
@@ -396,6 +428,9 @@ export class VoiceClient {
         break;
       case "missed":
         this.on.onMissed();
+        break;
+      case "opening":
+        this.on.onOpening?.(String(m.text ?? ""));
         break;
       case "unsure":
         this.on.onUnsure(String(m.text ?? ""));
@@ -501,6 +536,10 @@ export class VoiceClient {
     const at = Math.max(ctx.currentTime + 0.02, this.nextTime);
     source.start(at);
     this.nextTime = at + audio.duration;
+    if (this.opening && ctx.state !== "suspended") {
+      this.opening = false;
+      this.control({ type: "opening_played" }); // B4b (A9): only now has she greeted
+    }
     this.sources.add(source);
     meetingSpeaks(() => this.hush()); // F48: one voice in the app; a sample playing stops, and a new one hushes this
     source.onended = () => {

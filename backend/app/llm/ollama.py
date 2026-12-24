@@ -156,6 +156,19 @@ class OllamaProvider(LLMProvider):
             return True
         return False
 
+    async def alive(self) -> bool:
+        """B4b: does Ollama answer at all? False only when nothing listens there."""
+        if time.monotonic() - self._loaded_at < 60:
+            return True
+        try:
+            async with self._client() as client:
+                await client.get("/api/version", timeout=1.5)
+        except httpx.ConnectError:
+            return False
+        except Exception:
+            return True
+        return True
+
     async def ensure_loaded(self) -> None:
         """Load the chat model first when Ollama has unloaded it (idle `keep_alive`, restart, another app's model).
 

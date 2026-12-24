@@ -368,7 +368,9 @@ def _no_model(manager: Any) -> None:
     def gone(*_: Any) -> Any:
         raise LLMUnavailable("connection refused")
 
-    manager.router = IntentRouter(lambda: FakeProvider(default=gone), 2.0, find=named_in)
+    # one model for understanding and for her own lines, as on the founder's PC: none of it answers
+    manager.fast = FakeProvider(default=gone)
+    manager.router = IntentRouter(lambda: manager.fast, 2.0, find=named_in)
 
 
 @pytest.mark.asyncio
@@ -511,7 +513,9 @@ async def test_a9_blocked_sound_shows_the_opening_and_plays_it_once_on_the_first
         for _tap in range(2):
             await session.control({"type": "greet", "hour": 9, "place": "home", "sound": True})
             await settled(wire, session)
-        assert [t for _w, t in says(wire)[mark:]] == shown
+        said = [t for _w, t in says(wire)[mark:]]  # sentence by sentence, with the model notice between
+        for sentence in shown[0].replace(". ", ".|").split("|"):
+            assert said.count(sentence) == 1, (sentence, said)
         await session.control({"type": "opening_played"})
         assert session.session_id in session.meeting.greeted
     finally:

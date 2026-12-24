@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.conversation import gate
 from app.conversation.agree import agrees, decision_in
-from app.llm.base import LLMError, Message, parse_json_text
+from app.llm.base import LLMError, LLMUnavailable, Message, parse_json_text
 
 ACTIONS: tuple[str, ...] = (
     "chat",
@@ -294,6 +294,12 @@ def system_prompt() -> str:
         return "Return the owner's intent as JSON with an action from the closed list."
 
 
+def no_model(exc: BaseException) -> bool:
+    """B4b (7.6): nothing answers at all: not a slow answer, a limit or a refused request."""
+    slow = "timed out" in str(exc) or "in time" in str(exc)
+    return isinstance(exc, LLMUnavailable) and exc.status != 429 and not slow
+
+
 class IntentRouter:
     """One model call per owner turn. `pick()` returns the provider to use (fast cloud when privacy allows, else
     local) or None; any failure or a slow answer returns None, and the caller falls back to the §1-11 rules."""
@@ -304,6 +310,12 @@ class IntentRouter:
         self.find = find  # F116: the agent a turn names, to fill what the model left out (`mend`)
         self.failures = 0
         self.calls = 0
+        self.unavailable = False  # B4b (7.6): the last call found no model at all (not a slow or limited one)
+
+    async def reachable(self) -> bool:
+        """B4b (7.6): is there a model to ask? True when it cannot tell: only a sure "no" turns basic mode on."""
+        check = getattr(self.pick(), "reachable", None)
+        return bool(await check()) if check is not None else True
 
     async def understand(self, text: str, state: TurnState, *, talk: str = "", layers: str = "",
                          record: str = "", situation: str = "") -> Understood | None:  # fmt: skip
@@ -324,6 +336,7 @@ class IntentRouter:
         parts.append(f"## The owner just said\n{text}\n\nReturn the JSON object only.")
         messages = [Message.system(system_prompt()), Message.user("\n\n".join(parts))]
         self.calls += 1
+        self.unavailable = False
         try:
             completion = await asyncio.wait_for(provider.complete(messages, json_schema=SCHEMA), self.timeout_s)
             raw = parse_json_text(completion.text or "")
@@ -333,6 +346,7 @@ class IntentRouter:
             return mend(understood, text, state, self.find) if self.find is not None else understood
         except (TimeoutError, LLMError, ValueError, ValidationError, json.JSONDecodeError) as exc:
             self.failures += 1
+            self.unavailable = no_model(exc)
             logger.info("Understanding step unavailable ({}): falling back to the rules", type(exc).__name__)
             return None
         except Exception as exc:  # the conversation never depends on the model

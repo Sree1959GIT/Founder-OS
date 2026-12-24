@@ -622,6 +622,8 @@ class AgentRunner:
         self.cloud_started: float | None = None
         # MEETING_SPEC §11.20: inside a meeting, the meeting record (charter, findings, challenge, options, last turns)
         self.meeting = ""
+        # B4b (7.7): what this agent's finding is remembered under (thread, turn, clean decision), read at the job's end
+        self.memory: Callable[[], brains.Remembered] | None = None
 
     def _emit(self, type_: Any, agent_id: str, **data: Any) -> None:
         self.bus.emit(type_, self.run_id, agent_id, **data)
@@ -722,7 +724,8 @@ class AgentRunner:
         self._finish_specialist(spec, inst, result)
         result.text = brains.attribute_borrowed(result.text, spec.name)  # F148: another agent's brain, attributed
         _keep_used_sources(result, vault_checker(self.ctx_factory(inst.id)))
-        brains.remember_result(self.ctx_factory(inst.id).vault, spec.name, user_message, result)  # §12.11
+        brains.remember_result(self.ctx_factory(inst.id).vault, spec.name, user_message, result,
+                               self.memory() if self.memory is not None else None)  # §12.11, B4b  # fmt: skip
         return self._finish(inst, result, started)
 
     def _meeting_block(self) -> str:

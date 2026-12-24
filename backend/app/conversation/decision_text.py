@@ -115,6 +115,9 @@ def _sound(action: str, *, stated: bool) -> bool:
     return bool(set(after) - _EMPTY)
 
 
+_THERE = re.compile(r"\s+(?:over\s+|out\s+)?there(?=[\s.,!?]*$)", re.I)
+
+
 def _one(sentence: str, place: str) -> str:
     s = _LEAD.sub("", " ".join(sentence.replace("\u2019", "'").split())).strip().strip("\"'").rstrip(".!?;:, ")
     if not s or apology(s):
@@ -152,6 +155,12 @@ def clean(text: str, place: str = "") -> str:
     if not said:
         return ""
     for sentence in reversed([s for s in re.split(r"(?<=[.!?])\s+", said) if s.strip()]):
+        there = _THERE.search(sentence)
+        if there is not None and not place_in(sentence):
+            where = place_in(said) or place
+            if not where:
+                continue  # "start an office over there": where?
+            sentence = _THERE.sub(f" in {where}", sentence)  # the place he named a sentence earlier
         question = _one(sentence, place)
         if question:
             return question

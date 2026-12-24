@@ -26,6 +26,8 @@ from typing import Any, Literal
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.conversation.basic_mode import Basic
+
 Place = Literal["home", "meeting", "one_to_one"]
 MeetingState = Literal["none", "open", "closing", "closed", "kept"]
 LINES_KEPT = 20
@@ -109,6 +111,8 @@ class Thread:
     scenario_runs: dict[str, str] = field(default_factory=dict)  # run -> the follow-up it answers as a scenario
     counsel: Any = None  # §11.31: the exploring conversation on Home, before any team
     limited_said: bool = False  # §12.3: "my understanding is limited" is said once per session
+    basic: Basic = field(default_factory=Basic)  # B4b (7.6): no chat model at all: what was said and saved
+    back_now: bool = False  # …it is back, and this turn's reply says so
     limited_now: bool = False  # …and this turn's reply carries it
     confirmed: set[str] = field(default_factory=set)  # decision runs whose intent was confirmed
     last_team: list[str] = field(default_factory=list)  # §11.27: the team of the last meeting agreed
