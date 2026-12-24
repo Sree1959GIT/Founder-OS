@@ -49,10 +49,14 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from stall_watch import MARK, StallWatch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -1311,6 +1315,30 @@ def log_errors(log: Path) -> list[str]:
     ]
 
 
+LIVE: dict[str, Meeting] = {}  # the meeting being played, for the watcher
+
+
+def unanswered(base: str) -> tuple[float, str, str] | None:
+    """The owner's last turn while nothing has been heard after it: (seconds, "meeting n: words", the backend)."""
+    m = LIVE.get("meeting")
+    if m is None or not m.turns:
+        return None
+    at, words = m.turns[-1]
+    if any(h.at >= at for h in list(m.heard)[-5:]):
+        return None
+    return m.now() - at, f"meeting {m.number} turn {len(m.turns)}: {words}", base
+
+
+def late_moments(log: Path) -> list[str]:
+    """What the watcher in the backend wrote (scripts/stall_watch.py): the machine paused, the loop was held, or where
+    a slow turn was waiting. Shown in the report, never counted."""
+    try:
+        text = log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return [f"{line.strip()[:2000]} ({log.name})" for line in text.splitlines() if line.startswith(MARK)]
+
+
 # Fix round 8: `--local` runs the scripts against the founder's own Ollama qwen3:8b, nothing cloud. Every key is
 # blanked (an empty value overrides the one in .env) and cloud use is off; the workspace is the simulator's own fresh
 # folder, so no AI model list or saved key is read. Text only: the voice models are not needed.
@@ -1405,6 +1433,9 @@ class Backend:
             CONVERSATION_AGREE_TEAM="true",
             VOICE_SPEC11="true",
             PYTHONUTF8="1",
+            PYTHONPATH=os.pathsep.join(  # scripts/stall_watch.py: the app itself, with a watcher for late moments
+                [str(ROOT / "backend"), str(ROOT / "scripts"), *filter(None, [os.environ.get("PYTHONPATH")])]
+            ),
         )
         if self.fake:
             env.update(
@@ -1424,7 +1455,7 @@ class Backend:
         env.update(self.extra)
         python = ROOT / ".venv" / "Scripts" / "python.exe"
         exe = str(python if python.is_file() else sys.executable)
-        args = [exe, "-m", "uvicorn", "--factory", "app.main:create_app", "--host", "127.0.0.1"]
+        args = [exe, "-m", "uvicorn", "--factory", "stall_watch:create_app", "--host", "127.0.0.1"]
         self.proc = subprocess.Popen(
             [*args, "--port", str(self.port)],
             cwd=ROOT / "backend",
@@ -1510,6 +1541,7 @@ class Meeting:
     script: str
     number: int
     started: float = field(default_factory=time.perf_counter)
+    clock: str = field(default_factory=lambda: f"{datetime.now():%H:%M:%S.%f}"[:-3])  # as in the backend's log
     heard: list[Heard] = field(default_factory=list)
     turns: list[tuple[float, str]] = field(default_factory=list)  # (when, the founder's words)
     misroutes: list[str] = field(default_factory=list)
@@ -2568,7 +2600,7 @@ async def run_meeting(
     while the simulator was still "hearing" the close question at 0.35 s a word: owner not answered first)."""
     import websockets  # uvicorn[standard] installs it
 
-    m = Meeting(script, number)
+    m = LIVE["meeting"] = Meeting(script, number)
     opened_at: int | None = None
     async with websockets.connect(ws_url, max_size=None) as ws:
         reader_done = asyncio.Event()
@@ -2913,7 +2945,13 @@ def transcript(m: Meeting) -> str:
     return f"# Simulated meeting {m.number}: {m.script}\n\n" + "\n".join(rows) + "\n"
 
 
-def report(meetings: list[Meeting], backend: str, out: Path, errors: list[str] | None = None) -> tuple[str, int]:
+def report(
+    meetings: list[Meeting],
+    backend: str,
+    out: Path,
+    errors: list[str] | None = None,
+    late: list[str] | None = None,
+) -> tuple[str, int]:
     """`errors`: lines of the backend's log where a turn failed (F117/F118); each one fails --strict."""
     totals = {
         "turn errors": len(errors or []),
@@ -2968,6 +3006,11 @@ def report(meetings: list[Meeting], backend: str, out: Path, errors: list[str] |
     details += [f"- backend log: {line}" for line in errors or []]
     if details:
         lines += ["## Details", "", *details, ""]
+    if late:
+        slow = [m for m in meetings if m.silences]
+        lines += ["## Late moments (why a line came late; clock times, never counted)", ""]
+        lines += [f"- meeting {m.number} ({m.script}) began at {m.clock}" for m in slow]
+        lines += [f"- {line}" for line in late] + [""]
     lines += [f"Transcripts: `{out}`", ""]
     strict_failures = sum(v for k, v in totals.items() if k not in ("silences > 3 s",))
     if "slow close" in totals and not backend.startswith("started here (fake"):
@@ -3064,6 +3107,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Strata: {wait_for_strata(started.base)}", flush=True)
         return backends[extra]
 
+    late: list[str] = []
+    watch = StallWatch(late.append, "simulator")
     try:
         if args.url and not args.use_its_workspace:
             parser.error(
@@ -3080,6 +3125,7 @@ def main(argv: list[str] | None = None) -> int:
                 kind = "fake models" if args.fake else f"{local_name(local)} only, no cloud"
             label = f"started here ({kind}, approval {args.approval})"
         meetings: list[Meeting] = []
+        watch.start()
         number = 0
         for script in args.script:
             if script in RESTART_BEFORE and not args.url:
@@ -3087,6 +3133,7 @@ def main(argv: list[str] | None = None) -> int:
                 restarted.stop()  # B3 B2: the same data folder, a new process: threads and memory come from disk
                 restarted.start()
             base = args.url.rstrip("/") if args.url else backend_for(script).base
+            watch.unanswered = partial(unanswered, base)
             ws_url = base.replace("http", "ws", 1) + "/ws/voice?mode=ptt"
             for _ in range(args.runs):
                 number += 1
@@ -3113,11 +3160,13 @@ def main(argv: list[str] | None = None) -> int:
                 if meetings_dir.is_dir():
                     shutil.copytree(meetings_dir, out / "data" / WORKSPACE / "meetings", dirs_exist_ok=True)
             errors += log_errors(backend.log)
-        text, failures = report(meetings, label, out, errors)
+            late += late_moments(backend.log)
+        text, failures = report(meetings, label, out, errors, late)
         (out / "report.md").write_text(text, encoding="utf-8")
         print(text)
         return 1 if args.strict and failures else 0
     finally:
+        watch.stop()
         for backend in backends.values():
             backend.stop()
         for server in servers:

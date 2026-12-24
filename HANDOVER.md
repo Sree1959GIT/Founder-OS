@@ -36,6 +36,7 @@ Nothing in the B4b scope proved impossible. Where the design left room, or was c
 - `intent_eval.py --fake-qwen`: 109/109; in the app 0 of 108 actions wrong. Frontend: lint, tsc, build, 234 tests; `e2e/b4b.spec.ts` passed.
 - Backend suite on 27515de: 3171 passed, 2 failed (the wider "yes" also took "start there" on a thread); fixed in the next commit, those tests pass.
 - Windows CI on 331f0b7: 2 failed, 3171 passed. A real fault: "bring everyone back" said just after the team was agreed, before the round opened, started the team again. Fixed, with a test that failed on the old code.
+- CI on 450cb87: 4 of 5 green. Windows: all 3175 tests passed; the simulator failed on "slow first words 1" (`b3fix2_tpm`, one answer after 3.5 s, limit 2.5 s); a second pause (4.8 s, `f128_ask_agent`) is not a strict count. Both turns answer in 0.0 s on Ubuntu and here, also with every core busy. **Cause not known yet.** `scripts/stall_watch.py` now watches the simulator's backend, and the report's "Late moments" says whether the machine paused, the loop was held (and where) or a turn waited (and where). No count or limit changed.
 - The full suite and ten strict runs of `messy_6dec` on the fixed code, and CI: the results are in the PR description.
 
 ### B4b: Windows checklist (about 40 minutes; Strata as in B4a, or qwen3:8b; PowerShell in the repo, `run.bat`, voice hands-free; say each line exactly)
