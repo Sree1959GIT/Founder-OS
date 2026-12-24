@@ -5,7 +5,7 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
-## B4 design: the meeting engine on local models (24 Dec, design only, no app code), draft PR PRLINK
+## B4 design: the meeting engine on local models (24 Dec, design only, no app code), draft PR [Sree1959GIT/Founder-OS#29](https://github.com/Sree1959GIT/Founder-OS/pull/29)
 **Status: AWAITING FOUNDER.** Design: [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md), branch `claude/dazzling-fermat-bnvzoi`. Its section 12 has 11 numbered questions, each with a recommendation. Only docs changed: the design, PRD §12 (founder notes of 16 and 24 Dec, and the B4 proposal) and this file.
 
 - **Proposal:** one Strata model (Qwen4-35B-A3B) for all talk and analysis, with a live and a deep profile; a local and a cloud harness, never mixed in a turn; the conductor in code decides who speaks; one GPU queue where the owner's live turn goes first; narrow choices run on Strata, never open intent on a small model.
@@ -936,7 +936,7 @@ All on this branch's head (612b5a9, plus HANDOVER-only commits):
 
 ## Quick status
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
-- **Next milestone:** **B4: the meeting engine on local models** (design in `docs/design/B4_MEETING_ENGINE.md`, draft PR PRLINK, awaiting the founder's answers; then build session B4a, Medium gate). Context & deliberation B1–B3 are done: B3 ACCEPTED 2026-12-22 (PR #28 merged). M7c comes after B4. M7g-2b ACCEPTED (2026-12-10). M7b ACCEPTED. v1 (M0–M6) ACCEPTED, tagged `v1.0-local`.
+- **Next milestone:** **B4: the meeting engine on local models** (design in `docs/design/B4_MEETING_ENGINE.md`, draft PR [Sree1959GIT/Founder-OS#29](https://github.com/Sree1959GIT/Founder-OS/pull/29), awaiting the founder's answers; then build session B4a, Medium gate). Context & deliberation B1–B3 are done: B3 ACCEPTED 2026-12-22 (PR #28 merged). M7c comes after B4. M7g-2b ACCEPTED (2026-12-10). M7b ACCEPTED. v1 (M0–M6) ACCEPTED, tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
 - **Last updated:** 2026-12-24 (B4 design session, branch `claude/dazzling-fermat-bnvzoi`)
 
@@ -2043,4 +2043,4 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | Context & deliberation B2 (founder B1f findings, raised hands, names) | [Sree1959GIT/Founder-OS#26](https://github.com/Sree1959GIT/Founder-OS/pull/26) | Medium | OPEN (13 Dec): Parts 0, A, B, C done; D next session; awaiting CI and the founder's Windows checklist (HANDOVER B2). PR #25 (names) superseded: can be closed |
 | Context & deliberation B2b (founder B2 findings: natural hands, straight answers, agents prepared, bringing agents in, past findings) | [Sree1959GIT/Founder-OS#27](https://github.com/Sree1959GIT/Founder-OS/pull/27) | Medium | OPEN (14 Dec): items 1-5 done with tests that fail on main; CI 5/5 green on 12c99b0; awaiting the founder's Windows checklist (HANDOVER B2b). B2 (PR #26) merged |
 | Context & deliberation B3 (threads, memory and intent; founder 14 Dec evening findings) | [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) | **Major** (milestone gate) | ACCEPTED (SM, 2026-12-22), Major; tested locally on qwen3:8b (Ollama 0.40.21): records/threads pass after B3-fix5 (title set once + startup repair, Home card opens by id, "Still open … Shall we start there?" opening, Owner-turn log). Cloud checklist skipped: local-first (16 Dec decision). Carried to B4 as acceptance tests: team add/drop by voice ("bring the entire team", "talk to Market Scout with others present"), wording variants ("Let's start over there"), charter pasting the founder's words / table topic "New office", replay the opening on first tap, thread date changing on reopen |
-| B4 the meeting engine on local models (design) | PRLINK (draft) | n/a (design only; build B4a Medium, B4b–B4e **Major**) | AWAITING FOUNDER (24 Dec): 11 numbered decisions in section 12 of the design. Then B4a |
+| B4 the meeting engine on local models (design) | [Sree1959GIT/Founder-OS#29](https://github.com/Sree1959GIT/Founder-OS/pull/29) (draft) | n/a (design only; build B4a Medium, B4b–B4e **Major**) | AWAITING FOUNDER (24 Dec): 11 numbered decisions in section 12 of the design. Then B4a |
