@@ -7,6 +7,7 @@ import asyncio
 import csv
 import importlib.util
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -48,8 +49,11 @@ def rows(m: Measure) -> list[dict[str, str]]:
 
 # --- the measurements -----------------------------------------------------------------------------------------------
 async def test_a_healthy_server_passes_every_test_and_the_report_is_short(tmp_path: Path) -> None:
-    with FakeStrata(reply=WORDS, slow_calls=3, slow_s=0.25, cold_s=0.02, token_s=0.002) as server:
-        m = measure(server, tmp_path)
+    # A busy CI machine adds a few tenths of a second to any answer (Windows, 24 Dec: not steady within 0.1 s for 3 s):
+    # the warm-up here is far above what counts as quick, quick is far above that noise, and there is time to get there
+    plan = replace(SMALL, good_s=0.5, calibration_s=60.0)
+    with FakeStrata(reply=WORDS, slow_calls=3, slow_s=1.2, cold_s=0.02, token_s=0.002) as server:
+        m = measure(server, tmp_path, plan=plan)
         await m.run()
     results = {v.test: v.passed for v in m.verdicts}
     assert results == {"calibration": True, "features": None, "speed": True, "cancel": True, "two": True, "soak": True}
@@ -62,7 +66,7 @@ async def test_a_healthy_server_passes_every_test_and_the_report_is_short(tmp_pa
     assert list(found[0]) == strata_measure.COLUMNS
     assert {r["test"] for r in found} == set(strata_measure.TESTS)
     slow = [float(r["first_word_s"]) for r in found if r["test"] == "calibration"]
-    assert slow[0] >= 0.25 and slow[-1] < 0.1  # the warm-up is in the table
+    assert slow[0] >= 1.2 and slow[-1] <= 0.5  # the warm-up is in the table
     assert [r["item"] for r in found if r["item"].startswith("minute")] == [f"minute {i}" for i in range(1, 5)]
     assert all(b["chat_template_kwargs"] == {"enable_thinking": False} for b in server.requests)
     assert all("max_tokens" in b for b in server.requests)
