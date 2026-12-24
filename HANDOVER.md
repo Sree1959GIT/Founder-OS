@@ -5,6 +5,17 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
+## B4 design: the meeting engine on local models (24 Dec, design only, no app code), draft PR PRLINK
+**Status: AWAITING FOUNDER.** Design: [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md), branch `claude/dazzling-fermat-bnvzoi`. Its section 12 has 11 numbered questions, each with a recommendation. Only docs changed: the design, PRD §12 (founder notes of 16 and 24 Dec, and the B4 proposal) and this file.
+
+- **Proposal:** one Strata model (Qwen4-35B-A3B) for all talk and analysis, with a live and a deep profile; a local and a cloud harness, never mixed in a turn; the conductor in code decides who speaks; one GPU queue where the owner's live turn goes first; narrow choices run on Strata, never open intent on a small model.
+- **B3 carry-overs:** causes in section 1.2, each marked as run on today's code or read from it; acceptance tests A1–A10 in section 9, all in B4b. Two shared causes: fixed phrases standing in for understanding, and raw words reaching decision text through several doors.
+- **Found while reading:** pointed at Strata, today's OpenAI-compatible provider would treat it as cloud (cost check, privacy filter, cloud badge) and would not stream; the qwen3:8b warm-up would take the GPU memory Strata needs; only the system prompt can be reused from the cache, because the changing state comes before the meeting record.
+- **Not measured, so not assumed:** two requests at once, 30 minutes of use, understanding accuracy on Strata, JSON schema and cancel on Strata, any PC other than the founder's (12 GB GPU, 96 GB RAM). B4a measures the first four.
+- **Build plan:** B4a Strata provider and measurements (Medium) → B4b understanding and memory (**Major**) → B4c harnesses and prompts (**Major**) → B4d conductor and queue (**Major**) → B4e deep mode and bridge talk (**Major**, milestone gate).
+
+**Next step:** the founder answers the 11 questions on the PR; the answers go into the design and PRD §12; the founder merges; then session B4a starts from the latest `main`. No Windows check is needed for this PR.
+
 ## B3-fix5: founder's live test (17 Dec, real qwen3:8b, Local only, head 59bf965), same branch and PR [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28)
 **Status (17 Dec, UTC): C1-C5 fixed, each with failing-first tests (backend `tests/test_b3_fix5.py`: 16 tests, each fails on 59bf965 except the one marked guard; Playwright `e2e/b3fix5.spec.ts`: Home card → boardroom → "Still open … Shall we start there?" → "Yes, let's start there." → the owner), committed and pushed item by item in the founder's order (C2, C1, C5, C4, C3). CI 5/5 green on d28a95d. Awaiting the founder's local re-test ("B3-fix5: Windows checklist"). Bug-fix only; floor queue, raised hands, latency and warm models are B4 and untouched. Fake providers only; `.env` not read.**
 
@@ -925,9 +936,9 @@ All on this branch's head (612b5a9, plus HANDOVER-only commits):
 
 ## Quick status
 - **Branching:** `main` is stable. Each session works on its own assigned branch, created from `main`, and ends by opening a PR into `main`. The founder reviews and merges that PR before starting the next session.
-- **Next milestone:** **Context & deliberation** (design in `docs/design/CONTEXT_DELIBERATION.md`, draft PR [Sree1959GIT/Founder-OS#23](https://github.com/Sree1959GIT/Founder-OS/pull/23); founder decisions recorded 10 Dec; next is build session B1, Major gate). M7g-2b ACCEPTED (2026-12-10, PR #22 merged at fe8306b). Then M7c. M7g-2a PASSED (2026-12-03). M7b ACCEPTED. v1 (M0–M6) ACCEPTED, tagged `v1.0-local`.
+- **Next milestone:** **B4: the meeting engine on local models** (design in `docs/design/B4_MEETING_ENGINE.md`, draft PR PRLINK, awaiting the founder's answers; then build session B4a, Medium gate). Context & deliberation B1–B3 are done: B3 ACCEPTED 2026-12-22 (PR #28 merged). M7c comes after B4. M7g-2b ACCEPTED (2026-12-10). M7b ACCEPTED. v1 (M0–M6) ACCEPTED, tagged `v1.0-local`.
 - **Review:** every PR must pass the 4 gates in "Review gates" below
-- **Last updated:** 2026-12-10 (B1 build session, branch `claude/nifty-gauss-ne9dnn`; before that the Context & deliberation design session, PR #23)
+- **Last updated:** 2026-12-24 (B4 design session, branch `claude/dazzling-fermat-bnvzoi`)
 
 ## Fix round 11 (latest session, PR #22: F169, F173-F179; founder test 10 Dec ~11:00-11:15 IST on 18cd4bb, voice hands-free, Groq; branch `claude/sleepy-faraday-x1dmt2`)
 Round 10 verified on the PC (F170, F172 pass). Tests: `backend/tests/test_fix_round11.py` (voice path through the fake recogniser, `VoiceSession._utterance`, and typed path, per item), vitest `fixround11.test.tsx` (3). Simulator scripts `f173_same_agent`, `f175_keep_deliberating`, `f176_local_on_request`, `f178_one_to_one_home`, and strict counts "repeated hand-over line", "agent turn answered by the Advisor", "local request not switched". Fake providers and fake keys only; no real key, `.env` not read.
@@ -2032,3 +2043,4 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | Context & deliberation B2 (founder B1f findings, raised hands, names) | [Sree1959GIT/Founder-OS#26](https://github.com/Sree1959GIT/Founder-OS/pull/26) | Medium | OPEN (13 Dec): Parts 0, A, B, C done; D next session; awaiting CI and the founder's Windows checklist (HANDOVER B2). PR #25 (names) superseded: can be closed |
 | Context & deliberation B2b (founder B2 findings: natural hands, straight answers, agents prepared, bringing agents in, past findings) | [Sree1959GIT/Founder-OS#27](https://github.com/Sree1959GIT/Founder-OS/pull/27) | Medium | OPEN (14 Dec): items 1-5 done with tests that fail on main; CI 5/5 green on 12c99b0; awaiting the founder's Windows checklist (HANDOVER B2b). B2 (PR #26) merged |
 | Context & deliberation B3 (threads, memory and intent; founder 14 Dec evening findings) | [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) | **Major** (milestone gate) | ACCEPTED (SM, 2026-12-22), Major; tested locally on qwen3:8b (Ollama 0.40.21): records/threads pass after B3-fix5 (title set once + startup repair, Home card opens by id, "Still open … Shall we start there?" opening, Owner-turn log). Cloud checklist skipped: local-first (16 Dec decision). Carried to B4 as acceptance tests: team add/drop by voice ("bring the entire team", "talk to Market Scout with others present"), wording variants ("Let's start over there"), charter pasting the founder's words / table topic "New office", replay the opening on first tap, thread date changing on reopen |
+| B4 the meeting engine on local models (design) | PRLINK (draft) | n/a (design only; build B4a Medium, B4b–B4e **Major**) | AWAITING FOUNDER (24 Dec): 11 numbered decisions in section 12 of the design. Then B4a |
