@@ -38,6 +38,7 @@ class Waiting(BaseModel):
     kind: str  # stop | amendment | queue | number | said | open | offer | team | deeper | close_next | who | …
     ref: str = ""  # the run, amendment, queued question or agent on offer
     text: str = ""  # what yes takes as the owner's words (a number read back, the question an offer hands on)
+    tries: int = 0  # B4b (6.3): times an unclear answer was asked about (once per subject)
     opened_turn: int = 0  # the owner turn it was asked on (set by the record)
 
     def yes_does(self) -> str:
@@ -124,6 +125,8 @@ class Thread:
     agenda_held: list[Any] = field(default_factory=list)  # §11.5: the agenda paused for the owner, resumed after
     moderating: str | None = None  # §11.10: "Shall we come back to <agent> after?" asked about this agent
     paused: bool = False  # B1d item 7: "talk to you later": no agenda and no prompt until the owner speaks
+    # B4b (6.4): what he said about a decision not yet put as a choice, in his own words: context, never the decision
+    context: list[str] = field(default_factory=list)
     no_decision: bool = False  # B1d item 2: this turn is a complaint's: the model call may not make it a decision
 
 

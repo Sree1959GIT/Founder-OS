@@ -79,6 +79,7 @@ class TopicThread(BaseModel):
     memos: list[str] = Field(default_factory=list)
     open_items: list[str] = Field(default_factory=list)
     owners: dict[str, str] = Field(default_factory=dict)  # B3-fix4 A2: open item -> the agent it belongs to
+    context: list[str] = Field(default_factory=list)  # B4b (6.4): his own words about it, never the decision
     stands: str = ""  # where it stands, one sentence
     created: str = Field(default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds"))
     updated: str = Field(default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds"))
@@ -122,6 +123,10 @@ class TopicThread(BaseModel):
                 continue
             last = [*theirs.found, *theirs.said][-1:] if (theirs.found or theirs.said) else []
             lines.extend(f"- {called(other)} said ({e.on}): {e.text}" for e in last)
+        if self.context:
+            lines.append(
+                "- The owner's own words about it (context, not the decision): " + " / ".join(self.context[-3:])
+            )
         if not lines:
             return ""
         head = f'Your memory of the thread "{self.title}" (from earlier meetings; figures as the engine gave them):'
@@ -272,6 +277,11 @@ _PLACES = frozenset(
         "africa",
     ]
 )
+
+
+def known_place(text: str) -> str:
+    """A place named in lower case ("the one in dubai" -> "Dubai"), or ""."""
+    return next((w.title() for w in re.findall(r"[a-z]+", text.lower()) if w in _PLACES and w not in ("us", "abu")), "")
 
 
 _WHEN = re.compile(

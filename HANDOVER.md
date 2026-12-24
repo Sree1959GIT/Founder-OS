@@ -5,6 +5,15 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
+## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch (merge after PR #30)
+**Session start 24 Dec 2026, 16:25 UTC. Status: IN PROGRESS.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+
+### B4b: progress (one line per item as it lands; a resumed session continues after the last one)
+- B4b: "Repeated question" in messy_6dec done: the owner spoke 0.2 s into her opening, and the cut line was said again from its start, objective included. Now only the rest of the opening is said again (`voice/session.py`). 3 clean strict runs so far; 10 are due on the final code.
+- B4b: acceptance tests A1–A10 written first (`backend/tests/test_b4b.py`) and run on the old code: 76 of 83 failed.
+- B4b: one door for decision text done (A4, A5): `conversation/decision_text.py`; `restate()` never returns raw words, "go ahead with …" is gone; his words are kept as context on the thread; "New office" gets "Which office?".
+- B4b: narrow read of the pending question (A3, A6: `conversation/narrow.py`) and team by voice (A1, A2: `conversation/team_voice.py`) done; an unclear answer is asked about once, then left, and never starts the interview.
+
 ## B4a: Strata provider and measurements (Medium), branch `claude/jolly-cannon-e328ly`, based on PR #29's head, draft PR [Sree1959GIT/Founder-OS#30](https://github.com/Sree1959GIT/Founder-OS/pull/30)
 **Session start 24 Dec 2026, 16:04 UTC. Status: BUILT, AWAITING FOUNDER (merge PR #29 first, then the Windows checklist below).** Scope: the B4a row of section 11 and section 4 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). Then B4b (Major) on its own branch and PR, once this PR's CI is green. Fake providers only; `.env` not read. Two messages to continue this session are scheduled (25 Dec, 00:55 and 07:30 IST).
 

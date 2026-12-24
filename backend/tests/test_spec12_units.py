@@ -12,8 +12,9 @@ from typing import Any
 
 import pytest
 
+from app.conversation.decision_text import clean  # B4b: the one door (was manager.as_question)
 from app.conversation.intent import ACTIONS, IntentRouter, TurnState, Understood, check, safety
-from app.conversation.manager import as_question, keeps_figures
+from app.conversation.manager import keeps_figures
 from app.conversation.speech import Speech, is_fixed, keeps_facts
 from app.knowledge.brains import AgentBrain, advisor_summary, brain_block, remember_result
 from app.knowledge.layers import AdvisorBrain
@@ -113,10 +114,10 @@ async def test_a_slow_model_falls_back() -> None:
 
 
 def test_decisions_become_clean_questions_and_replies_keep_given_figures() -> None:
-    assert as_question("whether to open a Dubai office with two engineers") == (
+    assert clean("whether to open a Dubai office with two engineers") == (
         "Should we open a Dubai office with two engineers?"
     )
-    assert as_question("Should we hire three people?") == "Should we hire three people?"
+    assert clean("Should we hire three people?") == "Should we hire three people?"
     assert keeps_figures("Your runway is 14 months.", "Runway: 14 months (engine)")
     assert not keeps_figures("Your runway is 15 months.", "Runway: 14 months (engine)")
 

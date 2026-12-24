@@ -924,7 +924,7 @@ class VoiceSession:
         …" was being heard. A line cut there is said again from its start, so the objective was asked twice. Once its
         start has been heard, only the rest of the opening is said again."""
         begun = self._opening_heard_at.get(item.run_id or "")
-        if item.kind != "open" or begun is None:
+        if begun is None or getattr(item, "kind", "") != "open":
             return item
         if begun > heard_until:
             self._opening_heard_at.pop(item.run_id or "", None)  # cut before it was heard: said whole, later
