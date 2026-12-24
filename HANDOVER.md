@@ -5,7 +5,7 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
-## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch (merge after PR #30)
+## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch, draft PR [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (merge after PR #30)
 **Session start 24 Dec 2026, 16:25 UTC. Status: BUILT, final checks running.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
 
 ### B4b: progress (one line per item as it lands; a resumed session continues after the last one)
@@ -32,7 +32,10 @@ Nothing in the B4b scope proved impossible. Where the design left room, or was c
 - **tev1 on the CPU:** no need seen here, so it was not built (decision 2).
 
 ### B4b: checks (here, fake providers only)
-CHECKS_HERE
+- Simulator, every default script with `--strict` (85 meetings, on 27515de): all strict counts 0; one silence of 3.1 s (reported, not strict).
+- `intent_eval.py --fake-qwen`: 109/109; in the app 0 of 108 actions wrong. Frontend: lint, tsc, build, 234 tests; `e2e/b4b.spec.ts` passed.
+- Backend suite on 27515de: 3171 passed, 2 failed (the wider "yes" also took "start there" on a thread); fixed in the next commit, those tests pass.
+- The full suite and ten strict runs of `messy_6dec` on the fixed code, and CI: the results are in the PR description.
 
 ### B4b: Windows checklist (about 40 minutes; Strata as in B4a, or qwen3:8b; PowerShell in the repo, `run.bat`, voice hands-free; say each line exactly)
 1. **A1–A6 by voice.** Start with the Dubai topic kept open (if there is none: "Should we open an office in Dubai?", have the team look at it, "Close the meeting", "Keep it open"), then close and restart the app.
@@ -60,7 +63,7 @@ CHECKS_HERE
 5. **Reopen date.** Note the date of a thread on Home. Open it, ask nothing new, "Close the meeting", "Keep it open". **Expected:** the same date.
 
 ## B4a: Strata provider and measurements (Medium), branch `claude/jolly-cannon-e328ly`, based on PR #29's head, draft PR [Sree1959GIT/Founder-OS#30](https://github.com/Sree1959GIT/Founder-OS/pull/30)
-**Session start 24 Dec 2026, 16:04 UTC. Status: BUILT, AWAITING FOUNDER (merge PR #29 first, then the Windows checklist below).** Scope: the B4a row of section 11 and section 4 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). Then B4b (Major) on its own branch and PR, once this PR's CI is green. Fake providers only; `.env` not read. Two messages to continue this session are scheduled (25 Dec, 00:55 and 07:30 IST).
+**Session start 24 Dec 2026, 16:04 UTC. Status: BUILT, CI 5/5 green on 656f07d, AWAITING FOUNDER (merge PR #29 first, then the Windows checklist below).** Scope: the B4a row of section 11 and section 4 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). Then B4b (Major) on its own branch and PR, once this PR's CI is green. Fake providers only; `.env` not read. Two messages to continue this session are scheduled (25 Dec, 00:55 and 07:30 IST).
 
 ### B4a: progress (one line per item as it lands; a resumed session continues after the last one)
 - B4a: provider done: `LLM_PROVIDER=strata` (`app/llm/local_openai.py`), local class (no filter, key, cost, cap or cloud badge), this computer's addresses only, streaming, thinking off, cancel; states OFF, LOADING, WARMING UP, READY, SLOW (`app/llm/local_health.py`); no qwen3 warm-up; embeddings on the CPU; badge and health; agents wait while it warms up, she says it once. Tests: `tests/test_b4a_strata.py` with a fake server (`tests/fake_strata.py`).
@@ -2171,4 +2174,4 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | Context & deliberation B3 (threads, memory and intent; founder 14 Dec evening findings) | [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) | **Major** (milestone gate) | ACCEPTED (SM, 2026-12-22), Major; tested locally on qwen3:8b (Ollama 0.40.21): records/threads pass after B3-fix5 (title set once + startup repair, Home card opens by id, "Still open … Shall we start there?" opening, Owner-turn log). Cloud checklist skipped: local-first (16 Dec decision). Carried to B4 as acceptance tests: team add/drop by voice ("bring the entire team", "talk to Market Scout with others present"), wording variants ("Let's start over there"), charter pasting the founder's words / table topic "New office", replay the opening on first tap, thread date changing on reopen |
 | B4 the meeting engine on local models (design) | [Sree1959GIT/Founder-OS#29](https://github.com/Sree1959GIT/Founder-OS/pull/29) (draft) | n/a (design only; build B4a Medium, B4b–B4e **Major**) | DECISIONS ANSWERED 24 Dec; awaiting CI and merge |
 | B4a Strata provider and measurements | [Sree1959GIT/Founder-OS#30](https://github.com/Sree1959GIT/Founder-OS/pull/30) (draft) | Medium | AWAITING FOUNDER (24 Dec): built and tested on a fake Strata; the Windows checklist and the measurements are in HANDOVER, "B4a: Windows checklist" |
-| B4b Understanding and memory | B4B_PR (draft) | **Major** | AWAITING FOUNDER (24 Dec): built and tested with fakes; merge after B4a (PR #30); the Windows checklist is in HANDOVER, "B4b: Windows checklist" |
+| B4b Understanding and memory | [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (draft) | **Major** | AWAITING FOUNDER (24 Dec): built and tested with fakes; merge after B4a (PR #30); the Windows checklist is in HANDOVER, "B4b: Windows checklist" |
