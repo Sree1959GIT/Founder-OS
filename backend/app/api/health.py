@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from app import __version__
 from app.api.settings import ai_model_in_use, cloud_usable, with_local_agents
+from app.conversation import basic_mode
 from app.deps import ProbesDep, SettingsDep
 from app.llm.local_health import LocalState
 from app.llm.local_openai import LocalOpenAIProvider
@@ -48,6 +49,7 @@ class HealthResponse(BaseModel):
     boot: str = BOOT_ID
     # B4a: Strata as the chat model: its badge ("Local · Qwen4", "Local · warming up"). None with Ollama.
     local_model: LocalModelView | None = None
+    mode: str = ""  # B4b (7.6): "Basic mode · no chat model" while no chat model answers, else ""
 
 
 def overall_status(dependencies: list[DependencyStatus]) -> OverallStatus:
@@ -114,8 +116,10 @@ async def health(request: Request, settings: SettingsDep, probes: ProbesDep) -> 
         if isinstance(local, LocalOpenAIProvider)
         else None
     )
+    conversation = getattr(request.app.state, "conversation", None)
     return HealthResponse(
         local_model=local_model,
+        mode=basic_mode.BADGE if getattr(conversation, "basic_badge", False) is True else "",
         status=overall_status(dependencies),
         version=__version__,
         workspace_id=settings.workspace_id,

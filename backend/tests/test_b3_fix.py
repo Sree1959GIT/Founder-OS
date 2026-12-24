@@ -437,6 +437,7 @@ async def test_item16_she_greets_once_per_app_start_and_only_on_home(finance: An
     await first.start()
     await first.control({"type": "greet", "hour": 15, "place": "home"})
     await wait_for(lambda: any(t.startswith("Good afternoon") for t in said(wire)), 10)
+    await first.control({"type": "opening_played"})  # B4b (A9): the browser says so when the line starts to play
     await first.close()
     for place in ("home", "boardroom"):  # a second connection (the Decisions page, the boardroom)
         again, wire2, *_ = with_meeting(finance, m)

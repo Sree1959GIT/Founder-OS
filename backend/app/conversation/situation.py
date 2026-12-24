@@ -111,6 +111,9 @@ class Thread:
     scenario_runs: dict[str, str] = field(default_factory=dict)  # run -> the follow-up it answers as a scenario
     counsel: Any = None  # §11.31: the exploring conversation on Home, before any team
     limited_said: bool = False  # §12.3: "my understanding is limited" is said once per session
+    reopened: str = ""  # B4b: the thread this meeting continues: its team is never introduced again
+    meant: set[str] = field(default_factory=set)  # B4b (6.3): readings she asked about already (once each)
+    meant_under: Any = None  # …and the question that was open under it
     basic: Basic = field(default_factory=Basic)  # B4b (7.6): no chat model at all: what was said and saved
     back_now: bool = False  # …it is back, and this turn's reply says so
     limited_now: bool = False  # …and this turn's reply carries it

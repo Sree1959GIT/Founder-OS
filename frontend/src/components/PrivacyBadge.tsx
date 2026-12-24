@@ -9,6 +9,15 @@ export function PrivacyBadge({ health }: { health: HealthState }) {
     // Never claim a privacy state we have not confirmed with the backend.
     return <Badge variant="muted">Privacy status unknown</Badge>;
   }
+  if (health.data.mode) {
+    // B4b (design 7.6): no chat model answers. Said in words, not by colour alone.
+    return (
+      <Badge variant="signal" title="She can still show numbers, past decisions and open threads." data-testid="basic-mode">
+        <Lock aria-hidden="true" className="h-3 w-3" />
+        {health.data.mode}
+      </Badge>
+    );
+  }
   const cloud = health.data.dependencies.find((d) => d.name === "cloud");
   const cloudAllowed = cloud?.info["cloud_allowed"] === true;
   // Allowed but with no key, nothing can leave this PC: the badge says so, as the health strip does.

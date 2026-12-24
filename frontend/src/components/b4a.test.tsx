@@ -42,6 +42,12 @@ describe("B4a: the local model's badge", () => {
     expect(screen.getByTestId("privacy-cloud")).toHaveTextContent("Local · Qwen4 · cloud on approval");
   });
 
+  it("says in words that no chat model answers (B4b, basic mode)", () => {
+    const state = health(null) as Extract<HealthState, { kind: "ready" }>;
+    render(<PrivacyBadge health={{ ...state, data: { ...state.data, mode: "Basic mode · no chat model" } }} />);
+    expect(screen.getByTestId("basic-mode")).toHaveTextContent("Basic mode · no chat model");
+  });
+
   it("shows it on the Welcome page", () => {
     render(<KeyChip health={health({ state: "warming_up", text: "Local · warming up" })} />);
     expect(screen.getByText(/Private · Local · warming up/)).toBeInTheDocument();

@@ -46,6 +46,7 @@ class FakeStrata:
         self.one_at_a_time = one_at_a_time  # one slot: the next request waits for the one before
         self.requests: list[dict[str, Any]] = []
         self.headers: list[dict[str, str]] = []
+        self.down = False  # as if nothing were running: every request is refused (B4b's basic mode)
         self.dropped = 0  # answers the client stopped
         self.finished = 0
         self.running = 0
@@ -80,11 +81,15 @@ class FakeStrata:
         app = FastAPI()
 
         @app.get("/v1/models")
-        async def models() -> dict[str, Any]:
+        async def models() -> Any:
+            if self.down:
+                return JSONResponse({"error": {"message": "not running"}}, status_code=503)
             return {"object": "list", "data": [{"id": m, "object": "model"} for m in self.models]}
 
         @app.post("/v1/chat/completions")
         async def chat(request: Request) -> Any:
+            if self.down:
+                return JSONResponse({"error": {"message": "not running"}}, status_code=503)
             body = await request.json()
             self.requests.append(body)
             self.headers.append(dict(request.headers))

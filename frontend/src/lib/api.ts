@@ -25,6 +25,8 @@ export interface HealthResponse {
   dependencies: DependencyStatus[];
   /** M7g-2b (F43): new each time the backend starts. */
   boot?: string;
+  /** B4b: "Basic mode · no chat model" while no chat model answers; "" otherwise. */
+  mode?: string;
   /** B4a: Strata as the chat model, with its state from the probes ("Local · Qwen4", "Local · warming up"). */
   local_model?: {
     provider: string;

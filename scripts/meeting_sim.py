@@ -46,6 +46,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1135,6 +1136,100 @@ SCRIPTS["b4_warming_up"] = [
     Step("We'd want it running before March", "advisor", until=DEEPER),
 ]
 SCRIPT_ENV["b4_warming_up"] = {"LLM_PROVIDER": "strata", "VOICE_INTENT_ON_FAKE": "true"}
+
+# --- B4b (design section 9, A1-A10): the founder's lines of 17 Dec, each fails --strict -----------------------------
+LEFT_OPEN = "Shall we start there?"
+CLOSE_KEEP = [
+    Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=120),
+    Step("Keep it open", "advisor", until=THANKS, timeout=120),
+]
+THERE = ["Let's start over there", "Yes, let's begin there", "We can start there", "Let's go there first",
+         "Sure, let's begin with that", "Start from there", "Go with that one first", "Okay, let's do that first",
+         "Right, let's get into it", "Let's dive in", "That's a good place to start"]  # fmt: skip
+AHEAD = ["Yeah, let's move ahead", "Yes, let's go ahead", "Let's carry on with it", "Let's go ahead with that",
+         "Yes, let's continue", "Let's get going", "Sure, let's proceed", "Let's move forward", "Let's go for it",
+         "Okay, let's get back to it", "Let's resume"]  # fmt: skip
+DUBAI_AGAIN = [
+    Step("Should we open an office in Dubai?", "advisor", until="?", before={"type": "dev_restart"}),
+    Step("Our clients there keep asking for local support", "advisor", until="?"),
+    Step("We'd want it running before March", "advisor", until=THREAD_ASK),
+]
+# dev_restart: as the next day, in a new app process (within one process a kept meeting is "Welcome back. …", §11.13)
+CONTINUE_DUBAI = Step("Continue a discussion", "advisor", until=LEFT_OPEN, timeout=30, before={"type": "dev_restart"})
+SCRIPTS["b4_team_all"] = [  # A1: the agreed team is seated, and no team works before he says so
+    CONTINUE_DUBAI,
+    Step("Drop Victor", "advisor", timeout=60),
+    Step("Bring the entire team", "advisor", timeout=60),
+    *CLOSE_KEEP,
+]
+SCRIPTS["b4_talk_others_stay"] = [  # A2
+    CONTINUE_DUBAI,
+    Step("Talk to Market Scout with others present", "market_scout", timeout=60),
+    Step("Back to the Advisor", "advisor", timeout=60),
+    *CLOSE_KEEP,
+]
+SCRIPTS["b4_drop_restore"] = [
+    CONTINUE_DUBAI,
+    Step("Drop Victor", "advisor", timeout=60),
+    Step("Bring the others back", "advisor", timeout=60),
+    *CLOSE_KEEP,
+]
+SCRIPTS["b4_start_over_there"] = [  # A3: every wording gives the open item to its owner
+    step for words in THERE for step in (CONTINUE_DUBAI, Step(words, "financial_analyst", timeout=60), *CLOSE_KEEP)
+]
+SCRIPTS["b4_pickup_move_ahead"] = [  # A6: every wording picks the thread up; no interview starts
+    step for words in AHEAD for step in (*DUBAI_AGAIN, Step(words, "advisor", until=BACK_TO, timeout=60), *CLOSE_KEEP)
+]
+SCRIPTS["b4_raw_words"] = [  # A4, A5: what he tells her is context; only the choice he puts is the decision
+    Step("Something has been on my mind lately", "advisor", until="?"),
+    Step("Local customers are asking for a place to visit", "advisor", until="?"),
+    Step("It's a local office for customers", "advisor", until="?"),
+    Step("Our clients would love it", "advisor", until="?"),
+    Step("Should we open a small office in Dubai?", "advisor", until="whether to open a small office in Dubai"),
+    Step("Not now, thanks.", "advisor"),
+]
+NO_MODEL = "My full model isn't available right now"
+SCRIPTS["b4_no_model"] = [  # A7: ten turns with nothing answering: honest, no question twice, no team
+    Step("Should we open an office in Dubai?", "advisor", until=NO_MODEL, before={"type": "sim_model", "down": True}),
+    *[
+        Step(words, "advisor", timeout=30)
+        for words in (
+            "Our clients there keep asking for local support", "We'd want it running before March", "Yes",
+            "What do you think about it?", "It is mostly for support", "Should we hire a CFO?", "Tell me more",
+            "I think it would help", "So what now?",
+        )
+    ],
+]  # fmt: skip
+SCRIPTS["b4_model_returns"] = [  # requirement 9: said once, and the saved thread is offered; no meeting by itself
+    Step("Should we sponsor a trade fair?", "advisor", until=NO_MODEL, before={"type": "sim_model", "down": True}),
+    # the model answers again a moment later: her own line comes from the health watch, not from a turn of his
+    Step("It would be in March", "advisor", until="My full model is back", timeout=90,
+         before={"type": "sim_model", "down": False}),
+    Step("Not now", "advisor", timeout=30),
+]  # fmt: skip
+SCRIPTS["b4_memory_echo"] = [  # A8: her own line heard back while the team is at the table, then the vault is read
+    *SCRIPTS["b3fix5_echo"][:-2],
+    *CLOSE_KEEP,
+]
+SCRIPTS["b4_reopen_date"] = [  # A10: reopen, look, close: "Kept open on 14 Dec" stays
+    CONTINUE_DUBAI,
+    Step("Yes, let's start there.", "financial_analyst", timeout=60),
+    *CLOSE_KEEP,
+]
+SCRIPTS["b4_kept"] = SCRIPTS["b3_dubai_kept"]  # the day before, in the same backend: the thread the next ones open
+B4B = [
+    "b4_kept",
+    "b4_team_all", "b4_talk_others_stay", "b4_drop_restore", "b4_start_over_there", "b4_reopen_date",
+    "b4_pickup_move_ahead", "b4_raw_words", "b4_no_model", "b4_model_returns", "b4_memory_echo",
+]  # fmt: skip
+SEEDED = {"b4_kept", "b4_team_all", "b4_talk_others_stay", "b4_drop_restore", "b4_start_over_there", "b4_reopen_date",
+          "b4_pickup_move_ahead"}  # fmt: skip
+for _name in SEEDED:  # one backend for these, with the Dubai thread kept open (b4_kept)
+    SCRIPT_ENV[_name] = {"FOUNDEROS_SIM_THREAD": "dubai", "LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS})}
+SCRIPT_ENV["b4_raw_words"] = {"FOUNDEROS_SIM_THREAD": "none"}
+SCRIPT_ENV["b4_no_model"] = {"LLM_PROVIDER": "strata", "VOICE_INTENT_ON_FAKE": "true", "FOUNDEROS_SIM_MODEL": "1"}
+SCRIPT_ENV["b4_model_returns"] = {**SCRIPT_ENV["b4_no_model"], "FOUNDEROS_SIM_MODEL": "2"}
+SCRIPT_ENV["b4_memory_echo"] = SCRIPT_ENV["b3fix5_echo_qwen17"]
 DEFAULT_SCRIPTS = [
     "dubai_5dec",
     "dubai_talk_to",
@@ -1166,6 +1261,8 @@ DEFAULT_SCRIPTS = [
     "b3fix5_echo_qwen17",
     # B4a: Strata still warming up
     "b4_warming_up",
+    # B4b: section 9's carry-overs
+    *B4B,
 ]
 
 
@@ -1193,6 +1290,12 @@ def seed_records(data_dir: Path) -> Path:
     record.note("financial_analyst", "Shall I model a smaller team?")
     record.save()
     return folder
+
+
+def threads_now(base: str) -> dict[str, dict[str, Any]]:
+    with contextlib.suppress(httpx.HTTPError, ValueError, KeyError):
+        return {t["id"]: t for t in httpx.get(f"{base}/api/threads", timeout=10).json()["threads"]}
+    return {}
 
 
 def log_errors(log: Path) -> list[str]:
@@ -1237,11 +1340,15 @@ def local_env(provider: str = "ollama", model: str = "", url: str = "") -> dict[
     return {**LOCAL_ONLY_ENV, **{k: v for k, v in chosen.items() if v}}
 
 
-def warming_strata() -> Any:
+def warming_strata(switchable: bool = False) -> Any:
     """A fake Strata on this computer that never finishes calibrating (1.5 s to every first word)."""
     sys.path.insert(0, str(ROOT / "backend"))
     from tests.fake_strata import FakeStrata
 
+    if switchable:  # B4b: a quick one that the script takes away and gives back
+        fake = FakeStrata(reply="That is worth a careful look.")
+        fake.down = True  # not running yet, as when the founder forgot to start it
+        return fake.__enter__()
     return FakeStrata(reply="That is worth a careful look.", slow_calls=1_000_000, slow_s=1.5).__enter__()
 
 
@@ -1410,6 +1517,9 @@ class Meeting:
     timeouts: list[str] = field(default_factory=list)
     meeting_open: list[tuple[int, int]] = field(default_factory=list)  # heard-index ranges while a meeting is open
     asked_agents: list[tuple[float, str]] = field(default_factory=list)  # (when, agent) a turn asked one agent
+    threads_before: dict[str, dict[str, Any]] = field(default_factory=dict)  # B4b: /api/threads around the script
+    threads_after: dict[str, dict[str, Any]] = field(default_factory=dict)
+    vault: Path | None = None
     faults: int = 0  # owner turns the script made fail inside (dev_fail_turn): their recovery line is expected
     tapped: set[int] = field(default_factory=set)  # owner turns said right after a face was tapped (B1d)
     seats: list[tuple[float, list[str] | None, str]] = field(default_factory=list)  # (when, outcome seats, go_to)
@@ -1940,6 +2050,48 @@ class Meeting:
             asked.append((h.at, question))
         return out
 
+    def raw_decisions(self) -> list[str]:
+        """B4b (6.4): a decision, a topic or a title that is not a clean choice (his raw words, her own line)."""
+        sys.path.insert(0, str(ROOT / "backend"))
+        from app.conversation.decision_text import clean
+
+        out = [
+            f"thread {t['title']!r}: {t['question']!r}"
+            for key, t in self.threads_after.items()
+            if key not in self.threads_before and t["question"] and not clean(t["question"])
+        ]
+        out += [
+            h.text for h in self.said() if re.search(r"\bgo ahead with (?:it's|that|sorry|our|local)\b", h.text, re.I)
+        ]
+        return out
+
+    def asked_twice(self) -> list[str]:
+        """B4b (7.6): in basic mode and with an unclear answer, the very same question said twice."""
+        if self.script not in ("b4_no_model", "b4_model_returns", "b4_raw_words"):
+            return []
+        asked = Counter(
+            q.strip() for h in self.said() if h.speaker == "advisor" and not h.cut
+            for q in re.split(r"(?<=[.!?])\s+", h.text) if q.strip().endswith("?")
+        )  # fmt: skip
+        return [f"{q!r} {n} times" for q, n in asked.items() if n > 1]
+
+    def bad_memories(self) -> list[str]:
+        """B4b (7.7): an entry in an agent's memory under a question that is no decision."""
+        sys.path.insert(0, str(ROOT / "backend"))
+        from app.knowledge.brain_cleanup import bad_entries
+
+        return [f"{e.agent}: {e.question!r}" for e in bad_entries(self.vault)] if self.vault else []
+
+    def moved_dates(self) -> list[str]:
+        """B4b (7.8): reopened, looked at and closed: the thread keeps its date."""
+        if self.script != "b4_reopen_date":
+            return []
+        return [
+            f"{t['title']}: {t['updated']} -> {self.threads_after[key]['updated']}"
+            for key, t in self.threads_before.items()
+            if key in self.threads_after and self.threads_after[key]["updated"] != t["updated"]
+        ]
+
     def slow_first_words(self) -> list[str]:
         """B3-fix2 item 1: in a script timed for it, her (or the agent's) first words after every owner turn come within
         `TIMED_FIRST_WORDS` seconds, however busy the cloud model is."""
@@ -2402,7 +2554,13 @@ def _similar(a: set[str], b: set[str]) -> bool:
 
 
 async def run_meeting(
-    ws_url: str, script: str, number: int, settle: float, fake: bool = False, fake_voice: bool = False
+    ws_url: str,
+    script: str,
+    number: int,
+    settle: float,
+    fake: bool = False,
+    fake_voice: bool = False,
+    model: Any = None,
 ) -> Meeting:
     """`fake`: fake models (template wording); `fake_voice`: the backend's fake TTS (60 ms a word, as `--fake` and
     `--local` start it), so a line is heard at that pace, not at a person's (B1c: the 20 s close reminder fired
@@ -2475,7 +2633,10 @@ async def run_meeting(
                 m.faults += step.before.get("type") == "dev_fail_turn"
                 if step.before.get("type") == "talk_to":
                     m.tapped.add(len(m.turns) - 1)
-                await ws.send(json.dumps(step.before))
+                if step.before.get("type") == "sim_model":  # B4b: this script's fake model goes away, or answers again
+                    model.down = bool(step.before["down"])
+                else:
+                    await ws.send(json.dumps(step.before))
                 await asyncio.sleep(0.3)
             sent = time.perf_counter()
             # §11.28: with end of speech at about 1.2 s, two sentences said with a short pause are one turn.
@@ -2698,7 +2859,14 @@ ROUNDB3 = {
     "memory contradicted": "memory_contradicted",
 }
 ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10, **ROUND11}
-ROUND2 = {**ROUND2, **ROUNDB1, **ROUNDB1D, **ROUNDB1E, **ROUNDB1F, **ROUNDB3, **ROUNDB3FIX2}
+# B4b (design section 8.3): each fails --strict
+ROUNDB4B = {
+    "decision text not clean": "raw_decisions",
+    "question asked twice": "asked_twice",
+    "refused memory written": "bad_memories",
+    "thread date moved without a change": "moved_dates",
+}
+ROUND2 = {**ROUND2, **ROUNDB1, **ROUNDB1D, **ROUNDB1E, **ROUNDB1F, **ROUNDB3, **ROUNDB3FIX2, **ROUNDB4B}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------
@@ -2841,12 +3009,15 @@ def main(argv: list[str] | None = None) -> int:
     unknown = [s for s in args.script if s not in SCRIPTS]
     if unknown:
         parser.error(f"unknown script(s): {', '.join(unknown)}")
+    if args.fake and SEEDED & set(args.script) and "b4_kept" not in args.script:
+        args.script.insert(0, "b4_kept")  # they open the thread it leaves
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     out: Path = args.out or (ROOT / "data" / "meeting_sim" / stamp)
     out.mkdir(parents=True, exist_ok=True)
     settle = args.settle if args.settle is not None else (1.0 if args.fake else 3.0)
     backends: dict[tuple[tuple[str, str], ...], Backend] = {}
     servers: list[Any] = []  # B4a: fake Strata servers
+    models: dict[tuple[tuple[str, str], ...], Any] = {}  # B4b: …by the backend that asks them
 
     def backend_for(script: str) -> Backend:
         """The fake backend for this script: one for all, plus one per extra setting (SCRIPT_ENV)."""
@@ -2857,7 +3028,8 @@ def main(argv: list[str] | None = None) -> int:
             log = out / ("backend.log" if not n else f"backend-{n}.log")
             env = dict(extra)
             if env.get("LLM_PROVIDER") == "strata":
-                servers.append(warming_strata())
+                servers.append(warming_strata("FOUNDEROS_SIM_MODEL" in env))
+                models[extra] = servers[-1]
                 env["LOCAL_LLM_URL"] = servers[-1].url
             started = Backend(data, log, fake=args.fake, approval=args.approval, extra=env, local=local)
             if args.fake:
@@ -2885,10 +3057,10 @@ def main(argv: list[str] | None = None) -> int:
             wait_for_health(args.url.rstrip("/"))
             label = f"{args.url.rstrip('/')} (running)"
         else:
-            models = "real local model"
+            kind = "real local model"
             if args.fake or args.local:
-                models = "fake models" if args.fake else f"{local_name(local)} only, no cloud"
-            label = f"started here ({models}, approval {args.approval})"
+                kind = "fake models" if args.fake else f"{local_name(local)} only, no cloud"
+            label = f"started here ({kind}, approval {args.approval})"
         meetings: list[Meeting] = []
         number = 0
         for script in args.script:
@@ -2902,9 +3074,16 @@ def main(argv: list[str] | None = None) -> int:
                 number += 1
                 print(f"meeting {number}: {script} …", flush=True)
                 url = f"{ws_url}&session_id=sim{stamp.replace('-', '')}{number}"
+                before = threads_now(base)
+                model = models.get(tuple(sorted(SCRIPT_ENV.get(script, {}).items())))
                 m = asyncio.run(
-                    run_meeting(url, script, number, settle, fake=args.fake, fake_voice=args.fake or args.local)
+                    run_meeting(
+                        url, script, number, settle, fake=args.fake, fake_voice=args.fake or args.local, model=model
+                    )
                 )
+                m.threads_before, m.threads_after = before, threads_now(base)
+                if not args.url:
+                    m.vault = backend_for(script).data_dir / "vault"
                 m.earlier = list(meetings)  # B3: "memory contradicted" reads what each agent said before
                 m.engine = engine_figures(base, m.run_ids)  # B3-fix2 item 15: before a restart forgets the runs
                 (out / f"sim-{number}-{script}.md").write_text(transcript(m), encoding="utf-8")

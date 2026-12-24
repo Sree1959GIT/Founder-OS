@@ -33,6 +33,8 @@ ONE_LINE = "If you have a decision in mind, give it to me in one line that start
 WHAT_WORKS = "What does work now: a number from your books, a past decision, your open threads, and saving a decision."
 RETRY_S = 15.0  # how long "no model" is believed before the next turn tries again
 _NOTED = ("I've noted that with {t}.", "I've added that to {t}.", "That's on {t} too.", "Kept with {t}.")
+_WAITS = ("That has to wait for my full model.", "I'll need my full model for that.",
+          "I can't take that further without my full model.")  # fmt: skip
 _THREADS = re.compile(r"\b(?:open|kept|saved|my|our|the)\s+(?:threads|discussions|topics|decisions)\b", re.I)
 
 
@@ -114,7 +116,8 @@ def turn(manager: ConversationManager, session: Session, text: str) -> TurnOutco
             lines.append(ONE_LINE)
         elif basic.unclear == 2:
             lines.append(WHAT_WORKS)
-        # then quiet: the badge says the mode, and nothing is asked or said again
+        else:  # never silent, never a question: a short line, in turn
+            lines.append(_WAITS[basic.unclear % len(_WAITS)])
     session.counsel = session.asked = None
     running = manager._running(session)
     if manager._pending_agreement(running) and running is not None:

@@ -3530,7 +3530,14 @@ class VoiceSession:
                 # other events are never held up behind it)
                 self._spawn(self._notice_after_reply(str(event.data.get("text", "")), event.run_id))
                 continue
-            if kind in ("explore_question", "focus", "time", "resume", "ask_decided"):  # §11.39: at the next pause
+            if kind in (
+                "explore_question",
+                "focus",
+                "time",
+                "resume",
+                "ask_decided",
+                "model_back",
+            ):  # §11.39: at the next pause
                 await self._answers_idle.wait()  # after the short answer, never over it
                 await self._say("conversation", str(event.data.get("text", "")), event.run_id, None, keep=True)
                 continue

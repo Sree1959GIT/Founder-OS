@@ -181,6 +181,17 @@ async def test_a2_leo_answers_and_the_other_seats_stay(finance: Any, words: str)
 
 
 @pytest.mark.asyncio
+async def test_a2_on_a_continued_thread_leo_is_not_introduced_again(finance: Any, tmp_path: Path) -> None:
+    session, wire, _manager, _thread = await _kept(finance, tmp_path)
+    try:
+        await _say(session, wire, "Continue a discussion")
+        said = await _say(session, wire, "Talk to Market Scout with others present")
+        assert [who for who, _t in said] == [LEO] and "Market Scout here" not in said[0][1], said
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
 async def test_a2_drop_one_and_bring_the_others_back(finance: Any) -> None:
     """The table of section 6.5: seats change, the work already done is kept."""
     from tests.test_fix_round11 import at_the_table
@@ -414,6 +425,28 @@ async def test_a7_when_the_model_is_back_she_says_so_once_and_offers_the_saved_t
     assert session.asked is not None and session.asked.kind == "pick_thread" and not session.floor.in_meeting
 
 
+@pytest.mark.asyncio
+async def test_a7_that_the_model_is_back_is_heard_not_only_logged(finance: Any) -> None:
+    """Found by the simulator (24 Dec): the line was made, and the voice left it out."""
+    from tests.test_fix_round11 import settled
+    from tests.test_meeting_golden import golden, says
+
+    session, wire, manager, _ = golden(finance)
+    manager.converse = True
+    _no_model(manager)
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await _say(session, wire, "Should we open an office in Dubai?")
+        mark = len(says(wire))
+        manager.model_back()
+        await asyncio.sleep(0.4)
+        await settled(wire, session)
+        assert says(wire)[mark:] == [("advisor", "My full model is back. Shall we pick up Dubai office?")]
+    finally:
+        await session.close()
+
+
 # --- A8: agent memory -----------------------------------------------------------------------------------------------
 def _vault(root: Path) -> Any:
     from types import SimpleNamespace
@@ -513,7 +546,7 @@ async def test_a9_blocked_sound_shows_the_opening_and_plays_it_once_on_the_first
         for _tap in range(2):
             await session.control({"type": "greet", "hour": 9, "place": "home", "sound": True})
             await settled(wire, session)
-        said = [t for _w, t in says(wire)[mark:]]  # sentence by sentence, with the model notice between
+        said = " ".join(t for _w, t in says(wire)[mark:])  # with the model notice between two sentences
         for sentence in shown[0].replace(". ", ".|").split("|"):
             assert said.count(sentence) == 1, (sentence, said)
         await session.control({"type": "opening_played"})
@@ -563,3 +596,61 @@ async def test_a10_reopen_look_and_close_keeps_the_date(finance: Any, tmp_path: 
         assert thread.updated != then
     finally:
         await session.close()
+
+
+# --- 6.2, 6.3: how sure she must be ---------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("action", "agent", "sure", "text", "acts"),
+    [
+        ("talk_to", LEO, 0.6, "Can I hear from Market Scout?", True),  # named in the words
+        ("talk_to", LEO, 0.8, "What would people there pay?", False),  # nobody named: only a sure model may choose
+        ("agree_team", "", 0.99, "It is mostly for support", False),  # never without a clear yes
+        ("agree_team", "", 0.6, "Yes, go ahead", True),
+        ("close_meeting", "", 0.99, "Our clients keep asking", False),
+        ("close_meeting", "", 0.9, "Let's wrap this up", True),
+        ("chat", "", 0.55, "Hello there", True),
+    ],
+)
+def test_6_2_costly_actions_need_facts_not_the_models_own_number(
+    action: str, agent: str, sure: float, text: str, acts: bool
+) -> None:
+    from app.conversation.confidence import needed, score
+    from app.conversation.intent import Understood
+    from app.conversation.manager import named_in
+
+    u = Understood.model_validate({"action": action, "agent": agent, "confidence": sure, "by": "model"})
+    assert (score(u, text, named_in) >= needed(action)) is acts
+
+
+@pytest.mark.asyncio
+async def test_6_3_an_unsure_reading_is_named_and_asked_once(finance: Any) -> None:
+    from app.conversation.intent import IntentRouter
+    from app.conversation.manager import named_in
+    from app.llm.fake import FakeProvider
+
+    manager, session = _home(finance)
+    guess = '{"action": "talk_to", "agent": "market_scout", "confidence": 0.7, "reply": ""}'
+    manager.router = IntentRouter(lambda: FakeProvider(default=lambda *_: guess), 2.0, find=named_in)
+    first = await manager.turn(session.id, "People there would maybe pay more")
+    assert first.reply == "Do you want to speak to Market Scout?" and session.floor.talking_to is None, first.reply
+    again = await manager.turn(session.id, "They would maybe pay a lot more")
+    assert "Do you want" not in again.reply and session.floor.talking_to is None, again.reply
+    session.meant.clear()
+    await manager.turn(session.id, "Perhaps they would pay double")
+    yes = await manager.turn(session.id, "Yes, please")
+    assert yes.talking_to == LEO, yes
+
+
+def test_7_6_the_badge_says_basic_mode_and_only_then(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.config import Settings
+    from app.main import create_app
+
+    settings = Settings(_env_file=None, data_dir=tmp_path, vault_path=tmp_path / "vault", llm_provider="fake",
+                        embed_provider="fake", qdrant_url="", voice_stt="fake", voice_tts="fake")  # fmt: skip
+    app = create_app(settings)
+    with TestClient(app) as client:
+        assert client.get("/api/health").json()["mode"] == ""
+        app.state.conversation.basic_badge = True
+        assert client.get("/api/health").json()["mode"] == "Basic mode · no chat model"

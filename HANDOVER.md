@@ -16,6 +16,9 @@
 - B4b: basic mode done (A7: `conversation/basic_mode.py`): with no chat model she says so once, saves decisions as open threads, runs no team, asks nothing; "My full model is back. Shall we pick up …?" on READY. The rules mode with a *slow or limited* model is unchanged.
 - B4b: agent memory guard and clean-up done (A8: `knowledge/brains.py`, `knowledge/brain_cleanup.py`, `scripts/clean_agent_memory.py`; dry run by default).
 - B4b: opening on the first tap (A9: `voice.ts`, `voice/session.py`) and thread date (A10: `ThreadStore.save`) done.
+- B4b: how sure she must be (6.2, 6.3) done: `confidence.py` corrects the model's own number with facts in the words (is the agent named, is there a clear yes); below the need she names her best reading once ("Do you want to speak to Leo?"). A team never starts without a clear yes. `intent_eval.py` prints what the app would do with the answers.
+- B4b: badge "Basic mode · no chat model" done (`/api/health` `mode`, header badge).
+- B4b: simulator scripts done (`b4_*`, four new strict counts). They found and fixed: "My full model is back" was made but never spoken; Leo introduced himself again on a continued thread; a fourth unclear turn in basic mode got silence; the warming-up line beside "isn't available".
 
 ## B4a: Strata provider and measurements (Medium), branch `claude/jolly-cannon-e328ly`, based on PR #29's head, draft PR [Sree1959GIT/Founder-OS#30](https://github.com/Sree1959GIT/Founder-OS/pull/30)
 **Session start 24 Dec 2026, 16:04 UTC. Status: BUILT, AWAITING FOUNDER (merge PR #29 first, then the Windows checklist below).** Scope: the B4a row of section 11 and section 4 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). Then B4b (Major) on its own branch and PR, once this PR's CI is green. Fake providers only; `.env` not read. Two messages to continue this session are scheduled (25 Dec, 00:55 and 07:30 IST).
