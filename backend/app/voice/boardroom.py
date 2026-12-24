@@ -530,6 +530,11 @@ DECIDE_ASK = "Would you like to decide, ask more, or park it?"
 _ONE_WAY_TYPES = {"new_office", "hire", "fundraise"}
 
 
+def after_objective(opening: str) -> str:
+    """Her opening without its first sentence, "Our objective: Should we …?" (B4b: never asked twice)."""
+    return re.sub(r"^Our objective: [^?]*\?\s+(?=\S)", "", opening)
+
+
 @dataclass(frozen=True)
 class Charter:
     """Set by the Advisor when the meeting opens, shown on screen (§2). She uses it to bring talk back on track."""
