@@ -34,12 +34,16 @@ class FakeStrata:
         cached_s: float = 0.0,
         token_s: float = 0.0,
         native_tools: bool = True,
+        schema: bool = True,
+        logprobs: bool = True,
+        one_at_a_time: bool = False,
     ) -> None:
         self.models = [model]
         self.reply = reply
         self.slow_calls, self.slow_s = slow_calls, slow_s  # the calibration: this many calls take slow_s
         self.cold_s, self.cached_s, self.token_s = cold_s, cached_s, token_s
-        self.native_tools = native_tools
+        self.native_tools, self.schema, self.logprobs = native_tools, schema, logprobs
+        self.one_at_a_time = one_at_a_time  # one slot: the next request waits for the one before
         self.requests: list[dict[str, Any]] = []
         self.headers: list[dict[str, str]] = []
         self.dropped = 0  # answers the client stopped
@@ -47,6 +51,7 @@ class FakeStrata:
         self.running = 0
         self.most_running = 0
         self._seen: set[str] = set()
+        self._busy = False
         self.app = self._build()
         self._server: uvicorn.Server | None = None
         self._thread: threading.Thread | None = None
@@ -66,6 +71,9 @@ class FakeStrata:
             first = {"index": 0, "id": "call_1", "function": {"name": name, "arguments": '{"city": '}}
             return [{"tool_calls": [first]}, {"tool_calls": [{"index": 0, "function": {"arguments": '"Paris"}'}}]}]
         text = self.reply(body) if callable(self.reply) else self.reply
+        if body.get("response_format") and self.schema:
+            fields = body["response_format"]["json_schema"]["schema"]["properties"]
+            text = json.dumps({name: (spec.get("enum") or [""])[0] for name, spec in fields.items()})
         return [{"content": piece} for piece in re.findall(r"\s*\S+", text)][: int(body["max_tokens"])]
 
     def _build(self) -> FastAPI:
@@ -87,12 +95,18 @@ class FakeStrata:
             async def events() -> AsyncIterator[str]:
                 self.running += 1
                 self.most_running = max(self.most_running, self.running)
-                done = False
+                done = mine = False
                 try:
+                    while self.one_at_a_time and self._busy:
+                        await asyncio.sleep(0.002)
+                    self._busy = mine = True
                     await asyncio.sleep(wait)
                     deltas = self._deltas(body)
                     for delta in deltas:
-                        yield f"data: {json.dumps({'choices': [{'index': 0, 'delta': delta}]})}\n\n"
+                        choice: dict[str, Any] = {"index": 0, "delta": delta}
+                        if body.get("logprobs") and self.logprobs:
+                            choice["logprobs"] = {"content": [{"token": "yes", "logprob": -0.1}]}
+                        yield f"data: {json.dumps({'choices': [choice]})}\n\n"
                         await asyncio.sleep(self.token_s)
                     usage = {"prompt_tokens": 7, "completion_tokens": len(deltas)}
                     yield f"data: {json.dumps({'choices': [], 'usage': usage})}\n\n"
@@ -100,6 +114,7 @@ class FakeStrata:
                     done = True
                 finally:
                     self.running -= 1
+                    self._busy = self._busy and not mine
                     self.finished += done
                     self.dropped += not done
 
