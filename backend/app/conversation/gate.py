@@ -45,7 +45,7 @@ _CLAUSE_START = re.compile(r"(?:[,;:\u2013\u2014]\s*|\s+)(?:and|but|so|while|wit
 
 # --- F146 model talk about switching, local mode, providers, keys or limits -------------------------------------------
 _PROVIDERS = (  # B1e item 6: "Groq" as the recogniser hears it too (Grok, Grokki)
-    r"groq|grok|grokk?i|gemini|openai|open\s?router|anthropic|ollama|qwen|llama|mistral|deepseek|claude"
+    r"groq|grok|grokk?i|gemini|openai|open\s?router|anthropic|ollama|strata|qwen|llama|mistral|deepseek|claude"
 )
 MODEL_TALK = re.compile(
     r"\b(?:switch|shift|mov|chang|fall|go|going|went|drop|hand)\w*\b[^.!?]{0,40}?"

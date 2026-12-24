@@ -5,6 +5,12 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
+## B4a: Strata provider and measurements (Medium), branch `claude/jolly-cannon-e328ly`, based on PR #29's head
+**Session start 24 Dec 2026, 16:04 UTC. Status: IN PROGRESS.** Scope: the B4a row of section 11 and section 4 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). Then B4b (Major) on its own branch and PR, once this PR's CI is green. Fake providers only; `.env` not read. Two messages to continue this session are scheduled (25 Dec, 00:55 and 07:30 IST).
+
+### B4a: progress (one line per item as it lands; a resumed session continues after the last one)
+- B4a: provider done: `LLM_PROVIDER=strata` (`app/llm/local_openai.py`), local class (no filter, key, cost, cap or cloud badge), this computer's addresses only, streaming, thinking off, cancel; states OFF, LOADING, WARMING UP, READY, SLOW (`app/llm/local_health.py`); no qwen3 warm-up; embeddings on the CPU; badge and health; agents wait while it warms up, she says it once. Tests: `tests/test_b4a_strata.py` with a fake server (`tests/fake_strata.py`).
+
 ## B4 design: the meeting engine on local models (24 Dec, design only, no app code), draft PR [Sree1959GIT/Founder-OS#29](https://github.com/Sree1959GIT/Founder-OS/pull/29)
 **Status: DECISIONS ANSWERED 24 Dec; awaiting CI and merge.** Design: [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md), branch `claude/dazzling-fermat-bnvzoi`. The founder's 11 answers are in its section 12 (all as recommended; background music later). Only docs changed: the design, PRD §12 (founder notes of 16 and 24 Dec, and the B4 proposal) and this file.
 

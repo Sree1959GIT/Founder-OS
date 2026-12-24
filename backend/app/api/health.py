@@ -12,6 +12,8 @@ from pydantic import BaseModel
 from app import __version__
 from app.api.settings import ai_model_in_use, cloud_usable, with_local_agents
 from app.deps import ProbesDep, SettingsDep
+from app.llm.local_health import LocalState
+from app.llm.local_openai import LocalOpenAIProvider
 from app.llm.model_list import ModelListStore
 from app.probes import DependencyState, DependencyStatus, run_probes
 
@@ -27,6 +29,15 @@ class OverallStatus(StrEnum):
 BOOT_ID = uuid.uuid4().hex[:12]
 
 
+class LocalModelView(BaseModel):
+    provider: str
+    model: str
+    label: str
+    state: str
+    text: str
+    detail: str
+
+
 class HealthResponse(BaseModel):
     status: OverallStatus
     version: str
@@ -35,6 +46,8 @@ class HealthResponse(BaseModel):
     checked_at: datetime
     dependencies: list[DependencyStatus]
     boot: str = BOOT_ID
+    # B4a: Strata as the chat model: its badge ("Local · Qwen4", "Local · warming up"). None with Ollama.
+    local_model: LocalModelView | None = None
 
 
 def overall_status(dependencies: list[DependencyStatus]) -> OverallStatus:
@@ -82,7 +95,27 @@ async def health(request: Request, settings: SettingsDep, probes: ProbesDep) -> 
                 dependency.state = DependencyState.DEGRADED
                 dependency.detail = "Cloud is allowed, but no provider has a key: every agent runs locally"
 
+    local = getattr(getattr(orchestrator, "router", None), "local", None)
+    if isinstance(local, LocalOpenAIProvider):
+        for dependency in dependencies:  # "it answers" is not "it is ready": warming up and slow are said (B4a)
+            if dependency.name == "strata" and dependency.state is DependencyState.OK:
+                if local.health.state is not LocalState.READY:
+                    dependency.state = DependencyState.DEGRADED
+                dependency.detail += f" ({local.health.state.value.replace('_', ' ')}: {local.health.detail})"
+    local_model = (
+        LocalModelView(
+            provider=local.name,
+            model=local.model,
+            label=local.label,
+            state=local.health.state.value,
+            text=local.badge,
+            detail=local.health.detail,
+        )
+        if isinstance(local, LocalOpenAIProvider)
+        else None
+    )
     return HealthResponse(
+        local_model=local_model,
         status=overall_status(dependencies),
         version=__version__,
         workspace_id=settings.workspace_id,

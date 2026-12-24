@@ -13,6 +13,17 @@ export function PrivacyBadge({ health }: { health: HealthState }) {
   const cloudAllowed = cloud?.info["cloud_allowed"] === true;
   // Allowed but with no key, nothing can leave this PC: the badge says so, as the health strip does.
   const usable = cloud?.info["cloud_usable"] !== false;
+  const local = health.data.local_model;
+  if (local && (!cloudAllowed || !usable)) {
+    // B4a: Strata: "Local · Qwen4", or "Local · warming up" until its probes say it is ready.
+    const ready = local.state === "ready";
+    return (
+      <Badge variant={ready ? "ok" : "signal"} title={local.detail} data-testid="local-model" data-state={local.state}>
+        <Lock aria-hidden="true" className="h-3 w-3" />
+        {local.text}
+      </Badge>
+    );
+  }
   if (!cloudAllowed || !usable) {
     return (
       <Badge variant="ok">
@@ -31,7 +42,7 @@ export function PrivacyBadge({ health }: { health: HealthState }) {
     ? aiModel.cooling
       ? aiModel.text
       : `Cloud: ${aiModel.text}`
-    : "Local · cloud on approval";
+    : `${local?.text ?? "Local"} · cloud on approval`;
   return (
     <Badge variant="signal" data-testid="privacy-cloud">
       <Cloud aria-hidden="true" className="h-3 w-3" />

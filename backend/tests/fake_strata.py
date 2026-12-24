@@ -1,0 +1,126 @@
+"""A fake Strata for tests: a small OpenAI-style server on 127.0.0.1 (`/v1/models`, streaming `/v1/chat/completions`).
+
+It can be slow first and fast later (Strata calibrates after a load), remembers prompts it has seen (the cache), leaks
+thinking, and counts requests that the client dropped. No model, no GPU, nothing outside this process.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import socket
+import threading
+import time
+from collections.abc import AsyncIterator, Callable
+from typing import Any
+
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+
+MODEL = "qwen4-35b-a3b-ud-q4_k_xl"
+
+
+class FakeStrata:
+    def __init__(
+        self,
+        model: str = MODEL,
+        *,
+        reply: str | Callable[[dict[str, Any]], str] = "Hello there.",
+        slow_calls: int = 0,
+        slow_s: float = 0.0,
+        cold_s: float = 0.0,
+        cached_s: float = 0.0,
+        token_s: float = 0.0,
+        native_tools: bool = True,
+    ) -> None:
+        self.models = [model]
+        self.reply = reply
+        self.slow_calls, self.slow_s = slow_calls, slow_s  # the calibration: this many calls take slow_s
+        self.cold_s, self.cached_s, self.token_s = cold_s, cached_s, token_s
+        self.native_tools = native_tools
+        self.requests: list[dict[str, Any]] = []
+        self.headers: list[dict[str, str]] = []
+        self.dropped = 0  # answers the client stopped
+        self.finished = 0
+        self.running = 0
+        self.most_running = 0
+        self._seen: set[str] = set()
+        self.app = self._build()
+        self._server: uvicorn.Server | None = None
+        self._thread: threading.Thread | None = None
+        self.url = ""
+
+    # ------------------------------------------------------------------------------------------- the answers
+    def _wait(self, body: dict[str, Any]) -> float:
+        prompt = json.dumps(body["messages"])
+        cached, _ = prompt in self._seen, self._seen.add(prompt)
+        if len(self.requests) <= self.slow_calls:
+            return self.slow_s
+        return self.cached_s if cached else self.cold_s
+
+    def _deltas(self, body: dict[str, Any]) -> list[dict[str, Any]]:
+        if body.get("tools") and self.native_tools:
+            name = body["tools"][0]["function"]["name"]
+            first = {"index": 0, "id": "call_1", "function": {"name": name, "arguments": '{"city": '}}
+            return [{"tool_calls": [first]}, {"tool_calls": [{"index": 0, "function": {"arguments": '"Paris"}'}}]}]
+        text = self.reply(body) if callable(self.reply) else self.reply
+        return [{"content": piece} for piece in re.findall(r"\s*\S+", text)][: int(body["max_tokens"])]
+
+    def _build(self) -> FastAPI:
+        app = FastAPI()
+
+        @app.get("/v1/models")
+        async def models() -> dict[str, Any]:
+            return {"object": "list", "data": [{"id": m, "object": "model"} for m in self.models]}
+
+        @app.post("/v1/chat/completions")
+        async def chat(request: Request) -> Any:
+            body = await request.json()
+            self.requests.append(body)
+            self.headers.append(dict(request.headers))
+            if body["model"] not in self.models:
+                return JSONResponse({"error": {"message": f"model {body['model']} is not loaded"}}, status_code=404)
+            wait = self._wait(body)
+
+            async def events() -> AsyncIterator[str]:
+                self.running += 1
+                self.most_running = max(self.most_running, self.running)
+                done = False
+                try:
+                    await asyncio.sleep(wait)
+                    deltas = self._deltas(body)
+                    for delta in deltas:
+                        yield f"data: {json.dumps({'choices': [{'index': 0, 'delta': delta}]})}\n\n"
+                        await asyncio.sleep(self.token_s)
+                    usage = {"prompt_tokens": 7, "completion_tokens": len(deltas)}
+                    yield f"data: {json.dumps({'choices': [], 'usage': usage})}\n\n"
+                    yield "data: [DONE]\n\n"
+                    done = True
+                finally:
+                    self.running -= 1
+                    self.finished += done
+                    self.dropped += not done
+
+            return StreamingResponse(events(), media_type="text/event-stream")
+
+        return app
+
+    # ------------------------------------------------------------------------------------------- start and stop
+    def __enter__(self) -> FakeStrata:
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{sock.getsockname()[1]}/v1"
+        self._server = uvicorn.Server(uvicorn.Config(self.app, log_level="error", lifespan="off"))
+        self._thread = threading.Thread(target=self._server.run, kwargs={"sockets": [sock]}, daemon=True)
+        self._thread.start()
+        while not self._server.started:
+            time.sleep(0.01)
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        assert self._server is not None and self._thread is not None
+        self._server.should_exit = True
+        self._server.force_exit = True
+        self._thread.join(10)

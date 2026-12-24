@@ -51,9 +51,13 @@ class OllamaProbe:
     def __init__(self, settings: Settings, client: httpx.AsyncClient) -> None:
         self._settings = settings
         self._client = client
+        # B4a: with Strata as the chat model Ollama only makes the search embeddings, and the app runs without it
+        self._embeddings_only = settings.llm_provider == "strata"
+        self.required = not self._embeddings_only
 
     async def check(self) -> DependencyStatus:
         url = f"{self._settings.ollama_base_url}/api/tags"
+        without = "; document search uses keywords only" if self._embeddings_only else ""
         try:
             response = await self._client.get(url, timeout=self._settings.health_probe_timeout_s)
             response.raise_for_status()
@@ -64,9 +68,11 @@ class OllamaProbe:
                 name=self.name,
                 required=self.required,
                 state=DependencyState.UNAVAILABLE,
-                detail=f"Ollama not reachable at {self._settings.ollama_base_url} ({type(exc).__name__})",
+                detail=f"Ollama not reachable at {self._settings.ollama_base_url} ({type(exc).__name__}){without}",
             )
-        wanted = [self._settings.ollama_chat_model, self._settings.ollama_embed_model]
+        wanted = [self._settings.ollama_embed_model]
+        if not self._embeddings_only:
+            wanted.insert(0, self._settings.ollama_chat_model)
         missing = [m for m in wanted if not _model_present(m, models)]
         loaded = await self._loaded()
         in_vram = ", ".join("{} {} GB".format(m["name"], m["vram_gb"]) for m in loaded)
@@ -74,14 +80,16 @@ class OllamaProbe:
         if missing:
             return DependencyStatus(
                 name=self.name,
+                required=self.required,
                 state=DependencyState.DEGRADED,
-                detail=f"Ollama is running but these models are not pulled: {', '.join(missing)}",
+                detail=f"Ollama is running but these models are not pulled: {', '.join(missing)}{without}",
                 info={"missing_models": missing, "loaded": loaded},
             )
         return DependencyStatus(
             name=self.name,
+            required=self.required,
             state=DependencyState.OK,
-            detail=f"Ollama is running{vram}",
+            detail=f"Ollama is running{' (search embeddings, on the CPU)' if self._embeddings_only else ''}{vram}",
             info={"models": wanted, "loaded": loaded},
         )
 
@@ -101,6 +109,33 @@ class OllamaProbe:
             for m in raw
             if isinstance(m, dict)
         ]
+
+
+class StrataProbe:
+    """B4a: is Strata answering, with the configured model? (`/api/health` adds warming up, ready or slow.)"""
+
+    name = "strata"
+    required = True
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+
+    async def check(self) -> DependencyStatus:
+        from app.llm.base import LLMError
+        from app.llm.router import build_strata_provider
+
+        provider = build_strata_provider(self._settings)
+        state, info = DependencyState.OK, {"model": provider.model}
+        try:
+            models = await provider.models(self._settings.health_probe_timeout_s)
+        except LLMError as exc:
+            state, detail = DependencyState.UNAVAILABLE, str(exc)
+        else:
+            detail = f"Strata is running {provider.model}"
+            if provider.model not in models:
+                state = DependencyState.DEGRADED
+                detail = f"Strata does not list {provider.model}; it lists: {', '.join(models) or 'nothing yet'}"
+        return DependencyStatus(name=self.name, state=state, detail=detail, required=self.required, info=info)
 
 
 def _model_present(model: str, available: set[str]) -> bool:

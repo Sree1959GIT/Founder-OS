@@ -82,7 +82,7 @@ export function AnswerCard({ run }: { run: RunView }) {
   const result = run.result;
   const finished = run.status !== "running";
   const provider = result?.advisor_provider ?? "";
-  const where = provider === "rules" ? "written by code" : provider === "ollama" ? "local" : provider;
+  const where = provider === "rules" ? "written by code" : provider === "ollama" || provider === "strata" ? "local" : provider;
   const unfinishedWithoutAnswer = finished && !run.answer;
   return (
     <article
