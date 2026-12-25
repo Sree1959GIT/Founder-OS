@@ -55,7 +55,7 @@ describe("B3 A4: Decisions lists the threads with status; a decided one links it
     render(
       <ThreadList
         threads={[
-          thread({}),
+          thread({ context: ["Local customers are asking for a place to visit"] }),
           thread({ id: "thr_2", title: "CFO hire", status: "decided", memos: ["decisions/2026-12-14-cfo.md"] }),
         ]}
         onMemo={onMemo}
@@ -64,6 +64,9 @@ describe("B3 A4: Decisions lists the threads with status; a decided one links it
     const rows = screen.getAllByTestId("thread-row");
     expect(rows[0]).toHaveTextContent("Kept open");
     expect(rows[1]).toHaveTextContent("Decided");
+    // B4b (6.4): his own words, marked as his, beside the title and never in it
+    expect(screen.getAllByTestId("thread-context")).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent("In your words: “Local customers are asking for a place to visit”");
     expect(screen.getAllByTestId("thread-memo")).toHaveLength(1);
     fireEvent.click(screen.getByTestId("thread-memo"));
     expect(onMemo).toHaveBeenCalledWith("decisions/2026-12-14-cfo.md");

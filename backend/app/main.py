@@ -32,6 +32,7 @@ from app.engine.ingest import IngestError, ingest_directory
 from app.engine.metrics import MetricError
 from app.engine.sql_guard import SqlGuardError
 from app.llm.base import LLMError
+from app.llm.local_openai import LocalOpenAIProvider
 from app.llm.model_list import ModelListStore
 from app.llm.ollama import OllamaProvider
 from app.llm.spend import FxRates
@@ -124,7 +125,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Agents ready: local LLM {}:{} (thinking {}), deep provider {}, team approval {}",
             orchestrator.router.local.name,
             orchestrator.router.local.model,
-            "on" if settings.ollama_think else "off",
+            "on" if settings.ollama_think and settings.llm_provider == "ollama" else "off",
             orchestrator.router.cloud.name if orchestrator.router.cloud else "none (local only)",
             settings.team_approval,
         )
@@ -136,6 +137,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if settings.ollama_warmup and isinstance(orchestrator.router.local, OllamaProvider)
             else None
         )
+        # B4a: Strata's state (off, loading, warming up, ready, slow) from its probes; nothing is loaded in Ollama
+        strata = orchestrator.router.local
+        watching = None
+        if isinstance(strata, LocalOpenAIProvider):
+            strata.health.owner_waiting = lambda: orchestrator.router.gate.owner > 0
+            strata.health.on_ready = app.state.conversation.model_back  # B4b: said once, after basic mode
+            watching = asyncio.create_task(strata.watch())
         # B3-fix2 item 4: the local model(s) stay loaded while the app is open, and are released when it closes
         local_models = [
             p
@@ -158,6 +166,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             if warmup is not None:
                 warmup.cancel()
+            if watching is not None:
+                watching.cancel()
             for task in keep_warm:
                 task.cancel()
             if keep_warm:

@@ -208,6 +208,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         setHeard("");
         setMissed(true);
       },
+      onOpening: (text) => setSaying(text),
       onUnsure: (text) => {
         setHeard("");
         setUnsure(text);

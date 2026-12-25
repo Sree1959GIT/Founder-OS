@@ -91,6 +91,7 @@ class Counsel:
     limit: str = ""  # B3 C1: a limit he gave ("under 40 lakh")
     fact: str = ""  # B3 C1: one useful fact from the workspace, said once in her first reply ("" when none)
     fact_said: bool = False
+    thing: str = ""  # B4b (6.4): "office" after "New office": she asked "Which office?"
     round: int = 0  # B3-fix item 15: how many exploring conversations came before this one in the session
 
     def hear(self, text: str, decision: bool, place: str = "") -> None:
@@ -129,6 +130,15 @@ class Counsel:
         if self.limit and self.limit.lower() not in action.lower():
             action = f"{action}, {self.limit}"  # B3 C1: his own limit, in his own words (no figure of hers)
         return f"whether to {action}" if match else action
+
+    def decision(self) -> str:
+        """The decision with his time and limit in it, as a question ("" when none is stated yet)."""
+        if not self.question:
+            return ""
+        said = self.whether()
+        if said.startswith("whether to "):
+            return f"Should we {said.removeprefix('whether to ')}?"
+        return f"{said[:1].upper()}{said[1:]}?"
 
     def confirm_line(self) -> str:
         """B2b-fix item 2 (founder rule, 14 Dec: no re-confirm): she sums it up; the deeper look is offered next."""

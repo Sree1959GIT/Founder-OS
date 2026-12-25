@@ -56,6 +56,7 @@ export function KeyChip({ health }: { health: HealthState }) {
     | { text?: string; verified?: boolean; cooling?: boolean }
     | null
     | undefined;
+  const local = health.kind === "ready" ? health.data.local_model : null;
   const on =
     cloud?.info["cloud_allowed"] === true &&
     cloud?.info["cloud_usable"] !== false &&
@@ -75,7 +76,9 @@ export function KeyChip({ health }: { health: HealthState }) {
         ? model?.cooling
           ? model.text
           : `Key verified · ${model?.text}`
-        : "Private · Qwen on our server"}
+        : local
+          ? `Private · ${local.text}`
+          : "Private · Qwen on our server"}
     </a>
   );
 }

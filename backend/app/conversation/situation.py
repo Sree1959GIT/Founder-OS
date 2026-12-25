@@ -26,6 +26,8 @@ from typing import Any, Literal
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.conversation.basic_mode import Basic
+
 Place = Literal["home", "meeting", "one_to_one"]
 MeetingState = Literal["none", "open", "closing", "closed", "kept"]
 LINES_KEPT = 20
@@ -38,6 +40,7 @@ class Waiting(BaseModel):
     kind: str  # stop | amendment | queue | number | said | open | offer | team | deeper | close_next | who | …
     ref: str = ""  # the run, amendment, queued question or agent on offer
     text: str = ""  # what yes takes as the owner's words (a number read back, the question an offer hands on)
+    tries: int = 0  # B4b (6.3): times an unclear answer was asked about (once per subject)
     opened_turn: int = 0  # the owner turn it was asked on (set by the record)
 
     def yes_does(self) -> str:
@@ -108,6 +111,12 @@ class Thread:
     scenario_runs: dict[str, str] = field(default_factory=dict)  # run -> the follow-up it answers as a scenario
     counsel: Any = None  # §11.31: the exploring conversation on Home, before any team
     limited_said: bool = False  # §12.3: "my understanding is limited" is said once per session
+    recapped: str = ""  # B4b: the run whose "Shall we pick up from the options?" she asked last
+    reopened: str = ""  # B4b: the thread this meeting continues: its team is never introduced again
+    meant: set[str] = field(default_factory=set)  # B4b (6.3): readings she asked about already (once each)
+    meant_under: Any = None  # …and the question that was open under it
+    basic: Basic = field(default_factory=Basic)  # B4b (7.6): no chat model at all: what was said and saved
+    back_now: bool = False  # …it is back, and this turn's reply says so
     limited_now: bool = False  # …and this turn's reply carries it
     confirmed: set[str] = field(default_factory=set)  # decision runs whose intent was confirmed
     last_team: list[str] = field(default_factory=list)  # §11.27: the team of the last meeting agreed
@@ -124,6 +133,8 @@ class Thread:
     agenda_held: list[Any] = field(default_factory=list)  # §11.5: the agenda paused for the owner, resumed after
     moderating: str | None = None  # §11.10: "Shall we come back to <agent> after?" asked about this agent
     paused: bool = False  # B1d item 7: "talk to you later": no agenda and no prompt until the owner speaks
+    # B4b (6.4): what he said about a decision not yet put as a choice, in his own words: context, never the decision
+    context: list[str] = field(default_factory=list)
     no_decision: bool = False  # B1d item 2: this turn is a complaint's: the model call may not make it a decision
 
 

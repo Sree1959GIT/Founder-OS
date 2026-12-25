@@ -58,6 +58,7 @@ from app.agents.verification import Verification, not_run, verification
 from app.agents.verifier import extract_figures, number_supported, verify_numbers
 from app.decision.base import DecisionService
 from app.engine.metrics import METRICS
+from app.knowledge import brains
 from app.llm.base import Usage
 from app.llm.router import LLMRouter
 from app.llm.spend import SpendReport, money, spend_of, usd_text
@@ -229,6 +230,9 @@ class RunContext:
     include: list[str] = field(default_factory=list)
     # F53, MEETING_SPEC §9: an exploring lookup or a one-to-one question. Not a team, so never waits for approval.
     lookup: bool = False
+    # B4b (7.7): the thread this run belongs to and its decision in clean words: what an agent's memory is kept under
+    thread_id: str = ""
+    decision: str = ""
 
 
 class TeamEdit(BaseModel):
@@ -455,6 +459,7 @@ class AgentOrchestrator:
             runner.slow_after_s, runner.slow_min_s = self.slow_after_s, self.slow_min_s
             # MEETING_SPEC §11.20: an agent turn inside a meeting reads the meeting record.
             runner.meeting = str(getattr(getattr(run, "context", None), "meeting", "") or "")
+            runner.memory = lambda: brains.Remembered(run.thread_id, run.run_id, run.decision or run.message)
         async with slots:
             return await runner.run(inst, state["message"], state.get("results", []), state["plan"].frame)
 
@@ -869,6 +874,10 @@ class AgentOrchestrator:
             return False
         run.cancel_requested = True
         run.task.cancel()
+        try:  # B4b (7.7): the turn is dropped: what its agents already kept goes with it
+            brains.withdraw(self.ctx_factory("cancel").vault, run_id)
+        except Exception as exc:  # a memory never stops a stop
+            logger.warning("Agent memory of {} not withdrawn: {}", run_id, exc)
         return True
 
     def cancel_agent(self, run_id: str, agent_id: str) -> bool:

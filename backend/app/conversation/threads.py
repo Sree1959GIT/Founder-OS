@@ -79,6 +79,9 @@ class TopicThread(BaseModel):
     memos: list[str] = Field(default_factory=list)
     open_items: list[str] = Field(default_factory=list)
     owners: dict[str, str] = Field(default_factory=dict)  # B3-fix4 A2: open item -> the agent it belongs to
+    context: list[str] = Field(default_factory=list)  # B4b (6.4): his own words about it, never the decision
+    asked: list[str] = Field(default_factory=list)  # B4b (7.6): what she already asked about it (never twice)
+    later: bool = False  # saved in basic mode, never discussed yet
     stands: str = ""  # where it stands, one sentence
     created: str = Field(default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds"))
     updated: str = Field(default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds"))
@@ -122,6 +125,10 @@ class TopicThread(BaseModel):
                 continue
             last = [*theirs.found, *theirs.said][-1:] if (theirs.found or theirs.said) else []
             lines.extend(f"- {called(other)} said ({e.on}): {e.text}" for e in last)
+        if self.context:
+            lines.append(
+                "- The owner's own words about it (context, not the decision): " + " / ".join(self.context[-3:])
+            )
         if not lines:
             return ""
         head = f'Your memory of the thread "{self.title}" (from earlier meetings; figures as the engine gave them):'
@@ -274,6 +281,11 @@ _PLACES = frozenset(
 )
 
 
+def known_place(text: str) -> str:
+    """A place named in lower case ("the one in dubai" -> "Dubai"), or ""."""
+    return next((w.title() for w in re.findall(r"[a-z]+", text.lower()) if w in _PLACES and w not in ("us", "abu")), "")
+
+
 _WHEN = re.compile(
     r"\b(?:before|by|after|until|in|within|this|next)\s+(?:the\s+)?(?:january|february|march|april|may|june|july|"
     r"august|september|october|november|december|q[1-4]|spring|summer|autumn|winter|year|quarter|month|\d{4})\b",
@@ -352,6 +364,17 @@ def _day(iso: str) -> str:
     return f"{d.day} {d.strftime('%b')}"
 
 
+def _substance(thread: TopicThread) -> str:
+    """B4b (A10): what makes a thread's date move: the decision, what is open, the team, and what the agents found or
+    was decided. Opening it, looking, talking and closing it as it was do not ("open" and "kept" are the same)."""
+    status = "open" if thread.status in ("open", "kept") else thread.status
+    kept = {a: [[e.text for e in m.found], [e.text for e in m.decided]] for a, m in sorted(thread.memory.items())
+            if m.found or m.decided}  # fmt: skip
+    return json.dumps(
+        [thread.question, thread.decision, thread.proposed, status, thread.open_items, sorted(thread.team), kept]
+    )
+
+
 def spoken_day(iso: str) -> str:
     """ "14 Dec" """
     return _day(iso)
@@ -364,6 +387,7 @@ class ThreadStore:
         self.directory = directory
         self._lock = threading.Lock()
         self._cache: dict[str, TopicThread] = {}
+        self._marks: dict[str, str] = {}  # B4b (A10): each thread's substance as last read or saved
         self._titles: dict[str, str] = {}  # B3-fix5 C1: each thread's title as first framed (set once)
 
     def _path(self, thread_id: str) -> Path | None:
@@ -371,10 +395,11 @@ class ThreadStore:
             return None
         return self.directory / f"{thread_id}.json"
 
-    def save(self, thread: TopicThread, *, touch: bool = True, retitle: bool = False) -> TopicThread:
-        """`touch`: the thread changed (decided, kept open, something added), so its date moves; B3-fix4 B3: opening it
-        (Continue) saves with touch=False and Home keeps its date. B3-fix5 C1: the title is set once, when the decision
-        is first framed; a later save never changes it (`retitle`: the startup repair and the dev control only)."""
+    def save(self, thread: TopicThread, *, touch: bool | None = None, retitle: bool = False) -> TopicThread:
+        """`touch` None: the date moves when the thread's substance changed since it was last read or saved (B4b, A10;
+        `_substance`); True: it moves (a new meeting, a note); False: it never does (B3-fix4 B3: opening it).
+        B3-fix5 C1: the title is set once, when the decision is first framed; a later save never
+        changes it (`retitle`: the startup repair and the dev control only)."""
         known = self._titles.get(thread.id)
         if known is not None and thread.title != known and not retitle:
             logger.warning("Thread {}: title {!r} kept; a later line never renames it (was given {!r})", thread.id,
@@ -385,7 +410,9 @@ class ThreadStore:
         elif thread.title != known:
             logger.info("Thread {} title changed: {!r} -> {!r}", thread.id, known, thread.title)
         self._titles[thread.id] = thread.title
-        if touch:
+        now, before = _substance(thread), self._marks.get(thread.id)
+        self._marks[thread.id] = now
+        if touch or (touch is None and now != before):
             thread.updated = datetime.now(UTC).isoformat(timespec="seconds")
         self._cache[thread.id] = thread
         path = self._path(thread.id)
@@ -415,6 +442,7 @@ class ThreadStore:
             logger.warning("Thread {} not read: {}", thread_id, exc)
             return None
         self._cache[thread.id] = thread
+        self._marks[thread.id] = _substance(thread)
         self._titles.setdefault(thread.id, thread.title)
         return thread
 
@@ -459,6 +487,9 @@ class ThreadStore:
 
     def create(self, question: str, team: list[str] | None = None) -> TopicThread:
         return self.save(TopicThread(title=self.distinct_title(question), question=question, team=list(team or [])))
+
+    def waiting(self) -> list[TopicThread]:
+        return [x for x in self.all() if x.status in ("open", "kept", "proposed")]
 
     def distinct_title(self, question: str) -> str:
         """B3-fix4 B4 (17 Dec: two threads both titled "Dubai office"): a title no other thread has; a second thread

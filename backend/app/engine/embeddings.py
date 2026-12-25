@@ -49,11 +49,13 @@ def task_prefixes(model: str) -> tuple[str, str]:
 class OllamaEmbedder:
     """`POST /api/embed` on Ollama, with the task prefixes each model expects."""
 
-    def __init__(self, base_url: str, model: str, timeout_s: float = 60.0) -> None:
+    def __init__(self, base_url: str, model: str, timeout_s: float = 60.0, *, on_cpu: bool = False) -> None:
+        """`on_cpu` (B4a, design 4.4): `num_gpu: 0` keeps the embeddings out of the GPU memory Strata needs."""
         self.name = f"ollama:{model}"
         self._url = f"{base_url.rstrip('/')}/api/embed"
         self._model = model
         self._timeout = timeout_s
+        self._options = {"options": {"num_gpu": 0}} if on_cpu else {}
         self._doc_prefix, self._query_prefix = task_prefixes(model)
 
     def _embed(self, inputs: list[str]) -> list[list[float]]:
@@ -62,7 +64,7 @@ class OllamaEmbedder:
             for start in range(0, len(inputs), EMBED_BATCH):
                 batch = inputs[start : start + EMBED_BATCH]
                 try:
-                    response = client.post(self._url, json={"model": self._model, "input": batch})
+                    response = client.post(self._url, json={"model": self._model, "input": batch, **self._options})
                     response.raise_for_status()
                     embeddings = response.json()["embeddings"]
                 except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:

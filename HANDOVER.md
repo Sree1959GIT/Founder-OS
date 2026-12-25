@@ -5,6 +5,136 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
+## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch, draft PR [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (merge after PR #30)
+**Session start 24 Dec 2026, 16:25 UTC. Status: FINISHED, AWAITING FOUNDER (CI 5/5 green on 09cec8e, 25 Dec; only this file changed after it).** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+
+### B4b: progress (one line per item as it lands; a resumed session continues after the last one)
+- B4b: "Repeated question" in messy_6dec done: the owner spoke 0.2 s into her opening, and the cut line was said again from its start, objective included. Now only the rest of the opening is said again (`voice/session.py`). 10 clean strict runs (65329f1).
+- B4b: acceptance tests A1–A10 written first (`backend/tests/test_b4b.py`) and run on the old code: 76 of 83 failed.
+- B4b: one door for decision text done (A4, A5): `conversation/decision_text.py`; `restate()` never returns raw words, "go ahead with …" is gone; his words are kept as context on the thread; "New office" gets "Which office?".
+- B4b: narrow read of the pending question (A3, A6: `conversation/narrow.py`) and team by voice (A1, A2: `conversation/team_voice.py`) done; an unclear answer is asked about once, then left, and never starts the interview.
+- B4b: basic mode done (A7: `conversation/basic_mode.py`): with no chat model she says so once, saves decisions as open threads, runs no team, asks nothing; "My full model is back. Shall we pick up …?" on READY. The rules mode with a *slow or limited* model is unchanged.
+- B4b: agent memory guard and clean-up done (A8: `knowledge/brains.py`, `knowledge/brain_cleanup.py`, `scripts/clean_agent_memory.py`; dry run by default).
+- B4b: opening on the first tap (A9: `voice.ts`, `voice/session.py`) and thread date (A10: `ThreadStore.save`) done.
+- B4b: how sure she must be (6.2, 6.3) done: `confidence.py` corrects the model's own number with facts in the words (is the agent named, is there a clear yes); below the need she names her best reading once ("Do you want to speak to Leo?"). A team never starts without a clear yes. `intent_eval.py` prints what the app would do with the answers.
+- B4b: badge "Basic mode · no chat model" done (`/api/health` `mode`, header badge).
+- B4b: browser test for the first tap (`frontend/e2e/b4b.spec.ts`), tests for the clean-up script and a stopped team, "In your words: …" on the Decisions page done.
+- B4b: simulator scripts done (`b4_*`, four new strict counts). They found and fixed: "My full model is back" was made but never spoken; Leo introduced himself again on a continued thread; a fourth unclear turn in basic mode got silence; the warming-up line beside "isn't available".
+
+### B4b: Design deviations and choices
+Nothing in the B4b scope proved impossible. Where the design left room, or was changed:
+- **Basic mode never asks a question** (7.6 says she "asks for one line"): she says "give it to me in one line that starts with Should we", as a statement, so that no question can ever be asked twice.
+- **Basic mode is never silent.** 7.6 says "then quiet" after the second unclear answer. In voice, silence sounds like a crash, so she says one short line ("I'll need my full model for that."), three wordings in turn.
+- **A slow or limited model is not basic mode.** The rules mode for that is as before; basic mode starts only when nothing answers at all.
+- **Confidence:** 0.50, 0.75 and 0.90 as in the design. On the fake qwen: 0 wrong of 108 actions taken. The real check is `intent_eval.py` on Strata (it prints "in the app: … wrong"); if more than 2% are wrong, raise the numbers in `conversation/narrow.py`.
+- **"A team never starts without a clear yes" is a rule in code,** whatever number the model gives. Closing also needs a word about closing in what he said.
+- **An agent's finding on a question that is no decision is not remembered** (a plain question to one agent, for example): there is no clean decision to file it under.
+- **tev1 on the CPU:** no need seen here, so it was not built (decision 2).
+
+### B4b: checks (here, fake providers only)
+- Simulator, every default script with `--strict` (85 meetings, on 27515de): all strict counts 0; one silence of 3.1 s (reported, not strict).
+- `intent_eval.py --fake-qwen`: 109/109; in the app 0 of 108 actions wrong. Frontend: lint, tsc, build, 234 tests; `e2e/b4b.spec.ts` passed.
+- Backend suite on 27515de: 3171 passed, 2 failed (the wider "yes" also took "start there" on a thread); fixed in the next commit, those tests pass.
+- Windows CI on 331f0b7: 2 failed, 3171 passed. A real fault: "bring everyone back" said just after the team was agreed, before the round opened, started the team again. Fixed, with a test that failed on the old code.
+- CI on 450cb87: 4 of 5 green. Windows: all 3175 tests passed; the simulator failed on "slow first words 1" (`b3fix2_tpm`, one answer after 3.5 s, limit 2.5 s); a second pause (4.8 s, `f128_ask_agent`) is not a strict count. Both turns answer in 0.0 s on Ubuntu and here, also with every core busy. **Cause not known yet.** `scripts/stall_watch.py` now watches the simulator's backend, and the report's "Late moments" says whether the machine paused, the loop was held (and where) or a turn waited (and where). No count or limit changed.
+- Windows CI on 621aaae: 1 failed, 3177 passed: `test_b4a_scripts` (a B4a test) judged "steady within 20%" over "minutes" of 0.3 s, which is the machine's timer, not the server. The verdict is now tested with set times (two steady, two slowing). The fix is on this branch only, so PR #30's own CI can still fail on that test. The simulator did not run on Windows this time, so it said nothing about the 3.5 s pause.
+- Ten strict runs of `messy_6dec` on 65329f1: all clean, every strict count 0.
+- **CI on 09cec8e: 5/5 green** (3181 backend tests and every simulator script with `--strict`, on Ubuntu and Windows). The 3.5 s pause did not come back, so its cause was never seen. If it returns, read "Late moments" in the simulator's report.
+
+### B4b: Windows checklist (about 40 minutes; Strata as in B4a, or qwen3:8b; PowerShell in the repo, `run.bat`, voice hands-free; say each line exactly)
+1. **A1–A6 by voice.** Start with the Dubai topic kept open (if there is none: "Should we open an office in Dubai?", have the team look at it, "Close the meeting", "Keep it open"), then close and restart the app.
+   - On Home she offers to pick it up. Say **"Yeah, let's move ahead"**. **Expected:** "Back to Dubai office: on … ", no interview.
+   - She ends with "Shall we start there?". Say **"Let's start over there"**. **Expected:** the agent that owns the open point answers.
+   - **"Drop Victor"**, then **"Bring the entire team"**. **Expected:** he leaves; then everyone is back; no new team run starts.
+   - **"Talk to Market Scout with others present"**. **Expected:** Leo speaks; the other seats stay lit.
+   - Close, keep open. On Home say "I have something on my mind", and to her questions **"Local customers are asking for a place to visit"**, then **"It's a local office for customers"**. **Expected:** she never says these back as the decision. She asks for the choice ("… should we do what?"). Then say "Should we open a small office in Dubai?": that is the decision, in those words.
+   - Decisions page: no title or topic with your raw words; they may stand below it as "In your words: …".
+2. **No model at all.** Quit Strata, and `docker stop ollama` (or quit the app). Say ten lines, with "Should we hire a CFO?" and "What is our runway?" among them. **Expected:** "My full model isn't available right now…" once; the badge says "Basic mode · no chat model" within half a minute; the runway is answered; the CFO decision is saved as an open thread; no question at all from her; no team. Then start Strata. **Expected:** "My full model is back. Shall we pick up Hire a CFO?", once. (With Ollama she says it on your next line.)
+3. **Agent memory clean-up.** Close FounderOS. First the list, which changes nothing:
+
+```powershell
+.venv\Scripts\python.exe scripts\clean_agent_memory.py
+```
+
+   **Expected:** the two entries of 17 Dec ("sorry, I didn't follow that"), perhaps more, each with the reason. Read the list. Only if every entry in it is bad:
+
+```powershell
+.venv\Scripts\python.exe scripts\clean_agent_memory.py --apply
+```
+
+   **Expected:** "Done: … moved"; the old files and the entries are in `data\default\quarantine\agent-memory-…`; running the first command again says "No bad entries".
+4. **Opening on the first tap.** Start the app and open it in a new tab with voice on, without clicking. **Expected:** her opening is shown as text. Click anywhere: she says it, once. Reload and click again: not said again.
+5. **Reopen date.** Note the date of a thread on Home. Open it, ask nothing new, "Close the meeting", "Keep it open". **Expected:** the same date.
+
+## B4a: Strata provider and measurements (Medium), branch `claude/jolly-cannon-e328ly`, based on PR #29's head, draft PR [Sree1959GIT/Founder-OS#30](https://github.com/Sree1959GIT/Founder-OS/pull/30)
+**Session start 24 Dec 2026, 16:04 UTC. Status: BUILT, CI 5/5 green on 656f07d, AWAITING FOUNDER (merge PR #29 first, then the Windows checklist below).** Scope: the B4a row of section 11 and section 4 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). Then B4b (Major) on its own branch and PR, once this PR's CI is green. Fake providers only; `.env` not read. Two messages to continue this session are scheduled (25 Dec, 00:55 and 07:30 IST).
+
+### B4a: progress (one line per item as it lands; a resumed session continues after the last one)
+- B4a: provider done: `LLM_PROVIDER=strata` (`app/llm/local_openai.py`), local class (no filter, key, cost, cap or cloud badge), this computer's addresses only, streaming, thinking off, cancel; states OFF, LOADING, WARMING UP, READY, SLOW (`app/llm/local_health.py`); no qwen3 warm-up; embeddings on the CPU; badge and health; agents wait while it warms up, she says it once. Tests: `tests/test_b4a_strata.py` with a fake server (`tests/fake_strata.py`).
+- B4a: launcher done: `run.bat` ends with `scripts/start_strata.py` (waits for the voice models, then runs `STRATA_START_COMMAND` from `.env`, or says "Now start Strata"; warns when Strata was first); preflight, `setup.bat` and `download_models.py` pass without Ollama for chat.
+- B4a: scripts done: `--provider strata` in `intent_eval.py`, `bakeoff_providers.py` and `meeting_sim.py --local`; `scripts/measure_strata.py` (CSV and report); simulator script `b4_warming_up`; README. Tests: `tests/test_b4a_scripts.py`, `b4a.test.tsx`.
+
+### B4a: Design deviations and choices
+Nothing in the B4a scope proved impossible. Where the design left room, or was changed:
+- **Tools and JSON go into the prompt** until the measurements show that Strata honours them; then set `LOCAL_LLM_TOOLS=native` and `LOCAL_LLM_JSON=schema` (the report says so).
+- **Probe:** each warm-up starts its test prompt with new random characters, so the first probe is always cold. A PC whose cold first word is already within 400 ms counts as ready without the "half of cold" test.
+- **SLOW** keeps probing (every 30 s) and can still become READY. Only owner turns that had the GPU to themselves count towards "two slow turns".
+- **`FAST_LANE_MODEL` is ignored with Strata** (decision 1: one model for everything spoken).
+- **The browser opens before Strata starts**, so waiting for the voice models never delays the app.
+- **"Both prompt layouts" in the understanding test:** only today's layout exists; the second one is built in B4c (7.1), so `intent_eval` is run again then.
+- **Port:** 47831 is the founder's; Strata's own default may differ. No start command was invented: `STRATA_START_COMMAND` is empty until the founder fills it in.
+- **Not tested here:** the real Strata, a GPU, Windows. Everything ran against a fake server.
+
+### B4a: Windows checklist (about 30 minutes, then the measurements)
+In `.env` set these lines (no key is needed):
+
+```
+LLM_PROVIDER=strata
+LOCAL_LLM_URL=http://127.0.0.1:47831/v1
+LOCAL_LLM_MODEL=qwen4-35b-a3b-ud-q4_k_xl
+```
+
+Optional: `STRATA_START_COMMAND='...'` with the command you start Strata with yourself.
+1. **`run.bat` first, then Strata.** Close Strata and run `.\run.bat`. **Expected:** preflight says "Chat: Strata … Not running yet" and nothing is MISSING for Ollama. After the voice models have loaded it starts Strata, or says "Now start Strata". The badge goes "Local · model off" → "Local · loading" or "warming up" → "Local · Qwen4".
+2. **One Dubai meeting.** While the badge still says "warming up", say "Should we open an office in Dubai?". **Expected:** "My full model is still warming up; I can start with the basics.", once only. When it says "Local · Qwen4", go on: the deeper look, the team, the boardroom, close. No cloud badge and no cost.
+3. **Without Ollama.** `docker stop ollama` (or quit the app), restart with `run.bat`, start Strata, ask something. **Expected:** chat and agents work; Settings → system status says that document search uses keywords only. Start Ollama again afterwards.
+4. **Strata first.** With Strata running, run `.\run.bat`. **Expected:** a `[WARN]` that Strata was already running and took its GPU memory first. The app opens anyway and Strata is not stopped.
+5. **Measurements.** FounderOS open, the badge at "Local · Qwen4", nobody talking. The first command takes about 45 minutes (30 of them the long test). Paste `report.md` from each.
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --strata-version 0.2.34 --slots 1
+```
+
+Restart Strata with 2 slots, if it has that setting, and wait for "Local · Qwen4":
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --strata-version 0.2.34 --slots 2 --only two
+```
+
+Calibration, five times: close FounderOS, restart Strata, and run this as soon as it has loaded:
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --strata-version 0.2.34 --only calibration
+```
+
+Understanding (109 phrasings; the old 99 are shown apart; qwen3:8b had 86 of 99), then the agents beside qwen3:8b (Ollama running):
+
+```powershell
+.venv\Scripts\python.exe scripts\intent_eval.py --provider strata
+```
+
+```powershell
+.venv\Scripts\python.exe scripts\bakeoff_providers.py --provider strata --models qwen3:8b
+```
+
+Optional, the meeting scripts on Strata (FounderOS closed):
+
+```powershell
+.venv\Scripts\python.exe scripts\meeting_sim.py --local --provider strata --script b1
+```
+
+**Second PC (i9, RTX 4070, 80 GB RAM), later:** the report's "GPU" line settles 8 GB or 12 GB. Run the first command there; if it is slow, load a smaller Qwen in Strata and add `--model <its id>` (the id that `http://127.0.0.1:47831/v1/models` lists), also to `intent_eval.py`.
+
 ## B4 design: the meeting engine on local models (24 Dec, design only, no app code), draft PR [Sree1959GIT/Founder-OS#29](https://github.com/Sree1959GIT/Founder-OS/pull/29)
 **Status: DECISIONS ANSWERED 24 Dec; awaiting CI and merge.** Design: [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md), branch `claude/dazzling-fermat-bnvzoi`. The founder's 11 answers are in its section 12 (all as recommended; background music later). Only docs changed: the design, PRD §12 (founder notes of 16 and 24 Dec, and the B4 proposal) and this file.
 
@@ -2047,3 +2177,5 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | Context & deliberation B2b (founder B2 findings: natural hands, straight answers, agents prepared, bringing agents in, past findings) | [Sree1959GIT/Founder-OS#27](https://github.com/Sree1959GIT/Founder-OS/pull/27) | Medium | OPEN (14 Dec): items 1-5 done with tests that fail on main; CI 5/5 green on 12c99b0; awaiting the founder's Windows checklist (HANDOVER B2b). B2 (PR #26) merged |
 | Context & deliberation B3 (threads, memory and intent; founder 14 Dec evening findings) | [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) | **Major** (milestone gate) | ACCEPTED (SM, 2026-12-22), Major; tested locally on qwen3:8b (Ollama 0.40.21): records/threads pass after B3-fix5 (title set once + startup repair, Home card opens by id, "Still open … Shall we start there?" opening, Owner-turn log). Cloud checklist skipped: local-first (16 Dec decision). Carried to B4 as acceptance tests: team add/drop by voice ("bring the entire team", "talk to Market Scout with others present"), wording variants ("Let's start over there"), charter pasting the founder's words / table topic "New office", replay the opening on first tap, thread date changing on reopen |
 | B4 the meeting engine on local models (design) | [Sree1959GIT/Founder-OS#29](https://github.com/Sree1959GIT/Founder-OS/pull/29) (draft) | n/a (design only; build B4a Medium, B4b–B4e **Major**) | DECISIONS ANSWERED 24 Dec; awaiting CI and merge |
+| B4a Strata provider and measurements | [Sree1959GIT/Founder-OS#30](https://github.com/Sree1959GIT/Founder-OS/pull/30) (draft) | Medium | AWAITING FOUNDER (24 Dec): built and tested on a fake Strata; the Windows checklist and the measurements are in HANDOVER, "B4a: Windows checklist" |
+| B4b Understanding and memory | [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (draft) | **Major** | AWAITING FOUNDER (24 Dec): built and tested with fakes; merge after B4a (PR #30); the Windows checklist is in HANDOVER, "B4b: Windows checklist" |

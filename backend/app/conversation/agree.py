@@ -119,7 +119,40 @@ def _as_action(what: str) -> str:
         return f"open {what}"
     if _HIRES.search(low):
         return f"hire {what}"
-    return f"go ahead with {what}"
+    # B4b (6.4): the thing's own plain verb, or nothing. The old fallback, "go ahead with {the words}", pasted any words
+    # into a decision ("Go ahead with it's a local office …") and hid them from every check.
+    verb = next((v for v, thing in _THINGS if thing.search(low)), "")
+    return f"{verb} {what}" if verb else ""
+
+
+# What one does with a thing named on its own ("I'm thinking of a loan" -> "take a loan").
+_THINGS = [
+    (verb, re.compile(rf"\b(?:{things})\b"))
+    for verb, things in (
+        ("form", "partnerships?|joint venture"),
+        ("take", "loans?|mortgage"),
+        ("raise", "(?:funding |seed |series \\w )?rounds?"),
+        ("launch", "products?|subscriptions?|tiers?|plans?|apps?|campaigns?|pilots?|service"),
+        ("offer", "discounts?|trials?"),
+        ("sign", "contracts?|deals?|leases?"),
+        ("buy", "vehicles?|equipment|software|tools?|vans?|cars?"),
+        ("change", "prices?|pricing"),
+        ("enter", "markets?"),
+        ("make", "investments?|acquisitions?"),
+    )
+]
+
+
+def _place_fixed(action: str, text: str, place: str = "") -> str:
+    """The place in an action, written as a name and never missing: "dubai" -> "Dubai", "a small office" + Dubai."""
+    place = place or place_in(text)
+    if place and place.lower() in action.lower() and place not in action:
+        action = re.sub(rf"\b{re.escape(place.lower())}\b", place, action, flags=re.I)  # "dubai" -> "Dubai"
+    # B2b-fix item 2: "starting Dubai office" -> "open an office in Dubai" (a place's name, capitalised)
+    action = re.sub(r"^(?:open|start) ([A-Z][a-z]+(?: [A-Z][a-z]+)?) office$", r"open an office in \1", action)
+    if place and place.lower() not in action.lower():
+        action = f"{action} in {place}"
+    return action
 
 
 # F141 (8 Dec): a decision stated in the owner's own words, found sentence by sentence (the last one wins).
@@ -162,6 +195,7 @@ def broken_decision(decision: str) -> bool:
     """Is this no decision in clean words ("it running before March", "before March", "that")?"""
     words = re.findall(r"[a-z']+", (decision or "").lower())
     words = words[2:] if words[:2] in (["whether", "to"], ["should", "we"]) else words
+    words = words[3:] if words[:3] == ["go", "ahead", "with"] else words  # B4b: the old wrapper hid what follows it
     return not words or words[0] in _REFERS_BACK
 
 
@@ -234,6 +268,8 @@ def decision_in(text: str, earlier: str = "") -> str:
             action = _as_action(what)
         else:
             action = _as_action(what) if words[0].lower().endswith("ing") else what
+            if not action:
+                continue
             low = action.split()[0].lower()
             if low in {"a", "an", "the", "some", "more", "your", "my", "our", "to"}:
                 continue  # "I'd like a discussion with the team": a request, not a decision
@@ -243,6 +279,8 @@ def decision_in(text: str, earlier: str = "") -> str:
             with_object = len(words) > 1 and _DECIDING_OBJECT.match(words[1]) is not None
             if low in _NOT_DECIDING and not (low in {"start", "get", "make"} and with_object):
                 continue
+        if not action:
+            continue  # B4b: a thing with no plain verb of its own is no decision yet
         place = place_in(text) or place_in(earlier)
         if place and place.lower() in action.lower() and place not in action:
             action = re.sub(rf"\b{re.escape(place.lower())}\b", place, action, flags=re.I)
@@ -259,24 +297,18 @@ class Restated:
 
 
 def restate(text: str, place: str = "") -> Restated:
-    """The decision in one line (brief item 2). `place`: what the founder explored just before ("Dubai"), so "I'm
+    """The decision in one line (brief item 2), through the one door (B4b): both parts are "" when the words state no
+    clean decision, never the words themselves. `place`: what the founder explored just before ("Dubai"), so "I'm
     thinking of a small office" after "What's the situation in Dubai?" is about a small office in Dubai."""
-    what = thinking_of(text)
-    if what is None:
-        should = _SHOULD.match(text.strip())
-        if should is None:
-            question = text.strip()
-            return Restated(question, f"So the question is: {question.rstrip('.!? ')}. {WORTH_IT}")
-        what = should["what"]
-    action = _as_action(what)
-    place = place or place_in(text)
-    if place and place.lower() in action.lower() and place not in action:
-        action = re.sub(rf"\b{re.escape(place.lower())}\b", place, action, flags=re.I)  # "dubai" -> "Dubai"
-    # B2b-fix item 2: "starting Dubai office" -> "open an office in Dubai" (a place's name, capitalised)
-    action = re.sub(r"^(?:open|start) ([A-Z][a-z]+(?: [A-Z][a-z]+)?) office$", r"open an office in \1", action)
-    if place and place.lower() not in action.lower():
-        action = f"{action} in {place}"
-    return Restated(f"Should we {action}?", f"So the question is whether to {action}. {WORTH_IT}")
+    from app.conversation.decision_text import clean
+
+    question = clean(text, place)
+    if not question:
+        return Restated("", "")
+    asked = question.rstrip("?")
+    if question.startswith("Should we "):
+        return Restated(question, f"So the question is whether to {asked.removeprefix('Should we ')}. {WORTH_IT}")
+    return Restated(question, f"So the question is: {asked}. {WORTH_IT}")
 
 
 CHECKING = "Let me check the numbers."  # F52: the only line while an exploring lookup runs (no team is announced)

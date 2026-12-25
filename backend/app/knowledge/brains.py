@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 import threading
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ FOLDER = "agents"
 FILES = ("role.md", "found.md", "missing.md", "notes.md")
 KEEP_FOUND = 40  # entries kept in found.md (the oldest drop off; the meeting records keep the full history)
 IN_PROMPT = 5  # past findings shown to the agent at the top of a turn
+_MARK = re.compile(r"\n?<!-- .*? -->")
 _ENTRY = re.compile(r"^## (?P<date>\d{4}-\d{2}-\d{2}) · (?P<q>.+)$", re.M)
 _NEED = re.compile(r"I don't know;? I'?d need (?P<need>[^.]+)", re.I)
 _lock = threading.Lock()
@@ -119,8 +121,11 @@ class AgentBrain:
             if not (self.folder / name).exists():
                 self._write(name, f"---\nagent: {self.agent}\n---\n# {title}: {head}\n\n")
 
-    def add_found(self, question: str, finding: str, sources: list[str], when: date | None = None) -> None:
-        """One finding, dated, with its question and sources. The oldest entries drop off past `KEEP_FOUND`."""
+    def add_found(
+        self, question: str, finding: str, sources: list[str], when: date | None = None, mark: str = ""
+    ) -> None:
+        """One finding, dated, with its question and sources. The oldest entries drop off past `KEEP_FOUND`.
+        `mark` (B4b): the thread and the turn it came from, as a comment, so the entry can be withdrawn."""
         if not finding.strip():
             return
         when = when or date.today()
@@ -129,6 +134,7 @@ class AgentBrain:
             text = self._read("found.md")
             src = ", ".join(f"[[{s.removesuffix('.md')}]]" for s in dict.fromkeys(sources) if s) or "the books"
             entry = f"## {when.isoformat()} · {_one_line(question, 120)}\n{_one_line(finding, 600)}\nSources: {src}\n"
+            entry += f"<!-- {mark} -->\n" if mark else ""
             head, *rest = text.split("\n## ")
             entries = [f"## {e.rstrip()}\n" for e in rest if e.strip()][-(KEEP_FOUND - 1) :]
             self._write("found.md", head.rstrip("\n") + "\n\n" + "\n".join([*entries, entry]))
@@ -150,7 +156,7 @@ class AgentBrain:
         text = self._read("found.md")
         out = []
         for match in _ENTRY.finditer(text):
-            body = text[match.end() :].split("\n## ", 1)[0].strip()
+            body = _MARK.sub("", text[match.end() :].split("\n## ", 1)[0]).strip()
             out.append(Snippet(text=f"{match['q']}: {body}", source=f"{FOLDER}/{self.agent}/found.md",
                                title=self.agent, date=match["date"], layer="agent"))  # fmt: skip
         return out
@@ -199,9 +205,45 @@ class AgentBrain:
         return "; ".join(parts)
 
 
-def remember_result(vault: Any, agent: str, question: str, result: Any) -> None:
-    """After an agent's turn: its finding (with the sources it named) into found.md, and what it said it would need
-    into missing.md. Only when brains are on; a disk problem never breaks the run."""
+@dataclass(frozen=True)
+class Remembered:
+    """B4b (design 7.7): what an agent's finding is kept under: the thread, the turn (run) and the clean decision."""
+
+    thread_id: str = ""
+    turn_id: str = ""
+    decision: str = ""
+
+    def mark(self) -> str:
+        return f"{self.thread_id or 'no thread'} · {self.turn_id}" if self.thread_id or self.turn_id else ""
+
+
+def withdraw(vault: Any, turn_id: str) -> int:
+    """B4b (7.7): the turn was dropped later: what the agents kept from it goes with it. How many entries went."""
+    root = _root(vault)
+    if not enabled(vault) or root is None or not turn_id or not (root / FOLDER).is_dir():
+        return 0
+    gone = 0
+    for path in sorted((root / FOLDER).glob("*/found.md")):
+        with _lock:
+            try:
+                head, *entries = path.read_text(encoding="utf-8").split("\n## ")
+                kept = [e for e in entries if not re.search(rf"<!-- .* · {re.escape(turn_id)} -->", e)]
+                if len(kept) < len(entries):
+                    gone += len(entries) - len(kept)
+                    path.write_text("\n## ".join([head, *kept]).rstrip("\n") + "\n", encoding="utf-8")
+            except OSError as exc:
+                logger.warning("{} not updated: {}", path, exc)
+    if gone:
+        logger.info("Agent memory: {} entries of the dropped turn {} withdrawn", gone, turn_id)
+    return gone
+
+
+def remember_result(vault: Any, agent: str, question: str, result: Any, memory: Remembered | None = None) -> None:
+    """When an agent's job ends: its finding (with the sources it named) into found.md, and what it said it would need
+    into missing.md. Only when brains are on; a disk problem never breaks the run.
+
+    B4b (7.7), the guard: kept under the thread's clean decision (`memory`), never the raw message, and only when
+    that decision is one and the Verifier passed the finding. An echo or an apology is nobody's memory."""
     if not enabled(vault) or agent in ("memo_writer", "verifier", "planner"):
         return
     brain = AgentBrain.of(vault, agent)
@@ -213,7 +255,16 @@ def remember_result(vault: Any, agent: str, question: str, result: Any) -> None:
         sources = [c.path for c in getattr(result, "citations", []) or [] if borrowed_from(c.path, agent) is None]
         needs = [m["need"] for m in _NEED.finditer(text)]
         if len(re.findall(r"[A-Za-z]+", text)) >= 3 and not needs:  # F128: a bare "OK." is not a finding
-            brain.add_found(question, text, sources)
+            memory = memory or Remembered(decision=question)
+            from app.conversation.decision_text import clean  # here: the conversation package imports the agents
+
+            decision = clean(memory.decision)
+            if not decision:
+                logger.info("Agent memory: refused for {} (no clean decision: {!r})", agent, memory.decision[:120])
+            elif not getattr(result, "verified", True):
+                logger.info("Agent memory: refused for {} (the Verifier did not pass the finding)", agent)
+            else:
+                brain.add_found(decision, text, sources, mark=memory.mark())
         brain.note_missing(needs)
     except OSError as exc:
         logger.warning("{}'s brain not updated: {}", agent, exc)

@@ -622,6 +622,8 @@ class AgentRunner:
         self.cloud_started: float | None = None
         # MEETING_SPEC §11.20: inside a meeting, the meeting record (charter, findings, challenge, options, last turns)
         self.meeting = ""
+        # B4b (7.7): what this agent's finding is remembered under (thread, turn, clean decision), read at the job's end
+        self.memory: Callable[[], brains.Remembered] | None = None
 
     def _emit(self, type_: Any, agent_id: str, **data: Any) -> None:
         self.bus.emit(type_, self.run_id, agent_id, **data)
@@ -722,7 +724,8 @@ class AgentRunner:
         self._finish_specialist(spec, inst, result)
         result.text = brains.attribute_borrowed(result.text, spec.name)  # F148: another agent's brain, attributed
         _keep_used_sources(result, vault_checker(self.ctx_factory(inst.id)))
-        brains.remember_result(self.ctx_factory(inst.id).vault, spec.name, user_message, result)  # §12.11
+        brains.remember_result(self.ctx_factory(inst.id).vault, spec.name, user_message, result,
+                               self.memory() if self.memory is not None else None)  # §12.11, B4b  # fmt: skip
         return self._finish(inst, result, started)
 
     def _meeting_block(self) -> str:
@@ -1145,6 +1148,7 @@ class AgentRunner:
         """The model call. A cloud call that runs well past its usual time is named on the card and to the Advisor
         (`agent.slow`); the member may then continue this agent on Qwen (founder F8). Nothing switches on its own."""
         privacy: Any = "local" if self.on_local else spec.privacy
+        await self.router.wait_warm(privacy, needs_tools=bool(tools), agent_type=spec.name)  # B4a
         if self.router.pool is not None and inst.is_cloud and not self.on_local and self.slow_after_s > 0:
             moved = await self._next_row_when_slow(spec, inst, privacy, messages, tools)
             if moved is not None:
@@ -2351,7 +2355,7 @@ async def advise(
 def template_answer(results: list[AgentResult]) -> str:
     done = [r for r in results if r.status == "done" and r.text]
     if not done:
-        return "The language model is unavailable and there are no findings yet. Check that Ollama is running."
+        return "The language model is unavailable and there are no findings yet. Check that the local model is running."
     return " ".join(r.text for r in done) + " (Answer assembled without the language model.)"
 
 

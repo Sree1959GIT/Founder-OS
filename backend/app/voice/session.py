@@ -455,6 +455,8 @@ class VoiceSession:
         self._joined: list[_Say] | None = None  # Join in: the lines to resume once the member has been answered
         self._join_timer: asyncio.Task[Any] | None = None
         self._hand_timer: asyncio.Task[Any] | None = None  # §11.35: the owner's raised hand, until the line ends
+        self._shown_opening: str | None = None  # B4b (A9): her opening, shown while the browser blocks sound
+        self._opening_said = False  # …said (or being said) in this conversation
         self._naming: str | None = None  # asking the member's name: "name", "check" or "say_as"
         self._name_rounds = 0
         self._hour = 12
@@ -462,6 +464,7 @@ class VoiceSession:
         # M7g-2b
         self._challenged: set[str] = set()  # decisions (their topic) that have had their one challenge round
         self._intro_left: list[str] = []  # F47: the agents a skipped introduction did not reach
+        self._opening_heard_at: dict[str, float] = {}  # B4b (messy_6dec): when each run's opening starts to be heard
         self._leads_begun: set[tuple[str | None, str]] = set()  # B1e: "Let me bring in the team on …" lines begun
         self._intro_run: str | None = None
         self._opened: set[str] = set()  # B2b item 3: meetings whose opening the Advisor said while the team worked
@@ -636,6 +639,7 @@ class VoiceSession:
             if getattr(self.manager.orchestrator.router.local, "name", "") == "fake":
                 self.meeting.greeted.clear()
                 self.meeting.opened = False
+                self._shown_opening, self._opening_said = None, False
         elif kind == "dev_no_open_items":
             self.manager.dev_no_open_items()  # B3-fix4 B2 (browser tests only, fake models): a close with none open
         elif kind == "dev_thread_title" and isinstance(message.get("title"), str):
@@ -719,7 +723,11 @@ class VoiceSession:
             hour = message.get("hour")
             place = "boardroom" if message.get("place") == "boardroom" else "home"
             self.place = place
-            await self._greet(int(hour) if isinstance(hour, int | float) and 0 <= hour < 24 else 12, place)
+            hour = int(hour) if isinstance(hour, int | float) and 0 <= hour < 24 else 12
+            await self._greet(hour, place, sound=message.get("sound") is not False)
+        elif kind == "opening_played":  # B4b (A9): the browser really started to play it: she has greeted
+            self.meeting.greeted.add(self.session_id)
+            self.meeting.opened = True
         elif kind == "playback_stopped" and self.barge is not None:
             flushed = message.get("flush_ms")
             if isinstance(flushed, int | float):
@@ -899,6 +907,7 @@ class VoiceSession:
         if self._current is not None and self._current.epoch == self.epoch and not any(self._current is c for c in cut):
             cut.append(self._current)
         cut += [s for s in _drain(self._says) if s.epoch == self.epoch]
+        cut = [self._rest_of_opening(s, heard_until) for s in cut]
         if any(_asks_owner(s) for s in cut):
             self._owner_asked = None  # §11.42: a question cut before it was heard was never asked
         self._playing.clear()
@@ -916,6 +925,19 @@ class VoiceSession:
         if was_speaking or reason == "barge-in":
             await self._set_state("interrupted")
         return cut
+
+    def _rest_of_opening(self, item: _Say, heard_until: float) -> _Say:
+        """B4b (messy_6dec, Windows CI, 23 Dec): the owner spoke while "Our objective: Should we …? It's a one-way door
+        …" was being heard. A line cut there is said again from its start, so the objective was asked twice. Once its
+        start has been heard, only the rest of the opening is said again."""
+        begun = self._opening_heard_at.get(item.run_id or "")
+        if begun is None or getattr(item, "kind", "") != "open":
+            return item
+        if begun > heard_until:
+            self._opening_heard_at.pop(item.run_id or "", None)  # cut before it was heard: said whole, later
+            return item
+        rest = boardroom.after_objective(item.text)
+        return dataclasses.replace(item, text=rest, words="", spoken="") if rest != item.text else item
 
     async def _resume(self, seq: int | None = None) -> None:
         # Newer speech began after the stretch this verdict is about: that speech owns the pause now. Resuming here
@@ -3014,6 +3036,8 @@ class VoiceSession:
             self.manager.decide_asked(self.session_id, item.run_id)  # the owner's next turn may decide
         if self.config.spec11 and item.kind in ("open", "call") and item.run_id:
             self._agenda_heard = item.run_id
+        if item.kind == "open" and item.run_id:
+            self._opening_heard_at.setdefault(item.run_id, now + starts_in)
         if self.config.spec11 and _asks_owner(item):
             # §11.42: a question to the owner: the room waits for the answer (from when its audio ends)
             ends = self.speaking_until + len((item.spoken or item.text).split()) * 0.35
@@ -3322,6 +3346,9 @@ class VoiceSession:
         if agent and agent != HOST and agent != "advisor":
             await self._say("conversation", opening or talk_opening(agent), None, turn, keep=True, speaker=agent)
 
+    def _took_a_turn(self) -> bool:
+        return self.manager.session(self.session_id).situation.turn > 0
+
     def _intro_playing(self) -> bool:
         """An introduction is being said or waits to be said."""
         if self._current is not None and self._current.intro:
@@ -3336,13 +3363,26 @@ class VoiceSession:
         self.place = "boardroom"
         await self._emit({"type": "go_to", "place": "boardroom"})
 
-    async def _greet(self, hour: int, place: str = "home") -> None:
-        """M7g-1 (brief items 1, 2): entering the Boardroom with nothing open. Once per conversation."""
+    async def _greet(self, hour: int, place: str = "home", *, sound: bool = True) -> None:
+        """M7g-1 (brief items 1, 2): entering the Boardroom with nothing open. Once per conversation.
+
+        B4b (A9): `sound` False: the browser blocks sound until the first tap. The line is shown and nothing is said;
+        the browser asks again on that tap, and she says it then, once. "Greeted" is set when it starts to play
+        (`opening_played`), so a line the browser never played is not lost. Not said if he spoke or left Home first."""
         self._hour = hour
         if place != "home" or self.session_id in self.meeting.greeted or self.meeting.opened:
             return  # B3-fix item 16: once per app start, on Home only (never on the Decisions page or a new socket)
-        self.meeting.greeted.add(self.session_id)
+        if self._opening_said or (self._shown_opening is not None and self._took_a_turn()):
+            return
         profile = self.meeting.profiles.load()
+        if not sound:
+            if self._shown_opening is None:
+                asks = not profile.first_name and not profile.asked
+                waiting = self.manager.greeting_thread(self.session_id)
+                self._shown_opening = ASK_NAME if asks else opening(profile, hour, place, waiting).text
+                await self._emit({"type": "opening", "text": self._shown_opening})
+            return
+        self._opening_said = True
         if not profile.first_name and not profile.asked:
             self.meeting.profiles.update(asked=True)  # asked once, whatever the answer
             self._naming = "name"
@@ -3350,7 +3390,6 @@ class VoiceSession:
             return
         waiting = self.manager.greeting_thread(self.session_id) if place == "home" else ""  # B3-fix5 C3
         line = opening(profile, hour, place, waiting)
-        self.meeting.opened = True
         await self._say("conversation", line.text, None, None, keep=True, spoken=line.spoken)
 
     async def _name_turn(self, text: str) -> bool:
@@ -3491,7 +3530,14 @@ class VoiceSession:
                 # other events are never held up behind it)
                 self._spawn(self._notice_after_reply(str(event.data.get("text", "")), event.run_id))
                 continue
-            if kind in ("explore_question", "focus", "time", "resume", "ask_decided"):  # §11.39: at the next pause
+            if kind in (
+                "explore_question",
+                "focus",
+                "time",
+                "resume",
+                "ask_decided",
+                "model_back",
+            ):  # §11.39: at the next pause
                 await self._answers_idle.wait()  # after the short answer, never over it
                 await self._say("conversation", str(event.data.get("text", "")), event.run_id, None, keep=True)
                 continue

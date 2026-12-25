@@ -27,7 +27,7 @@ from loguru import logger
 
 from app.agents.registry import REGISTRY
 from app.conversation import agree as meet
-from app.conversation import room
+from app.conversation import room, team_voice
 from app.conversation.classifier import addressed, by_rules, is_filler, is_noise, plain
 from app.conversation.handoff import named_agents
 from app.conversation.situation import Situation, SituationLog, Waiting
@@ -71,7 +71,7 @@ _MORE_THAN_THANKS = re.compile(
 # switch over to the local model?", "Now I want you to change over to the local LLM, that is AI model.", "Use Ollama",
 # "Can we save on API cost?". Never "the local model is slow" (no request) or "local suppliers" (not the model).
 _LOCAL_NOUN = (
-    r"(?:local\s+(?:llm|ai|model|mode|one|qwen|version)\b|ollama\b|qwen\b|offline\s+model\b|local\b(?=\s*(?:[.,!?;]|$|now|"
+    r"(?:local\s+(?:llm|ai|model|mode|one|qwen|version)\b|ollama\b|strata\b|qwen\s?4?\b|offline\s+model\b|local\b(?=\s*(?:[.,!?;]|$|now|"
     r"please|instead|for\s+now|mode)))"
 )
 LOCAL_REQUEST = re.compile(
@@ -380,6 +380,8 @@ RULES = (
     "close",  # close, memo or keep open
     "boardroom",  # B3 0.2: "Take me to the boardroom." with the team proposed agrees that team
     "thanks",
+    "entire_team",  # B4b 6.5: "Bring the entire team": the thread's agreed team is seated, or one is proposed
+    "narrow",  # B4b 6.1: her pending question ("Shall we pick it up?") answered: accept, decline, a new subject
     "thread",  # B3 A2: "Continue a discussion" / "Let's continue Dubai" / "Start something new"
     "meet_team",  # "meet the team" / "introduce the rest": the voice introduces them (its presentation)
     "status",  # "are you on the local model?": the record's model status (B1b item 3)
@@ -407,6 +409,7 @@ RULES = (
     "repeat",
     "answer",  # a yes or no to her open question
     "not_followed",  # B3-fix5 C1: "Sorry, I didn't follow that.": "No problem. Which part shall I go over again?"
+    "unclear",  # B4b 6.3: no answer to "Shall we pick it up?": the two readings offered once, then the harmless one
     "held",  # the one-to-one keeps its agent (part 2.3)
 )
 
@@ -550,7 +553,8 @@ class TurnStep:
         sit.model.mode = "local" if (router.stay_local or not router.cloud_allowed) else "cloud"
         cloud = getattr(router, "cloud", None)
         sit.model.provider = "" if sit.model.mode == "local" else str(getattr(cloud, "name", "") or "")
-        sit.model.model = str(getattr(cloud if sit.model.mode == "cloud" else router.local, "model", "") or "")
+        used = cloud if sit.model.mode == "cloud" else router.local
+        sit.model.model = str(getattr(used, "label", "") or getattr(used, "model", "") or "")  # B4a: "Qwen4"
         sit.cost_usd = float(getattr(router, "spent_usd", 0.0) or 0.0)
         return sit
 
@@ -573,6 +577,11 @@ class TurnStep:
             return Rule("close")
         if m.spec11 and self.to_boardroom(session, said):
             return Rule("boardroom")  # B3 0.2: the team proposed is agreed, never a room with no agreed team
+        if m.spec11 and team_voice.entire_team(said):
+            return Rule("entire_team")  # B4b (6.5): seats only; work still needs his yes
+        narrow = m.narrow_answer(session, said) if m.spec11 else None
+        if narrow is not None:
+            return narrow  # B4b (6.1): her pending question read against its declared answers, before anything else
         wanted = m.thread_request(session, said) if m.spec11 else None
         if wanted is not None:
             return Rule("thread", f"{wanted[0]}:{wanted[1]}")
@@ -655,6 +664,9 @@ class TurnStep:
             return Rule("rerun", again)
         if m.spec11 and record_repeat(said) and m.repeat_rule(session, said):
             return Rule("repeat")  # B3-fix2 item 16: "George, please repeat.": from the record, before talk-to
+        alone = team_voice.without_others(said)
+        if m.spec11 and alone != said and (request := m.talk_request(alone)) is not None:
+            return Rule("talk_to", request[0])  # B4b (6.5): "… with others present": the others keep their seats
         named = self.first_name(said) or self.name_alone(said)
         if named is not None:
             return Rule("talk_to", named)
@@ -682,6 +694,8 @@ class TurnStep:
         if m.spec11 and not session.floor.talking_to and meet.apology(said):
             # B3-fix5 C1: "Sorry, I didn't follow that." (his, or her own heard back): never a decision, no model call
             return Rule("not_followed")
+        if m.spec11 and m.unclear_answer(session, said):
+            return Rule("unclear", session.asked.kind)  # B4b (6.3): never an interview: she offers the two readings
         held = self.held(session, said)
         if held is not None:
             return Rule("held", held)  # last: the one-to-one's own record rules (repeat, continue) come first

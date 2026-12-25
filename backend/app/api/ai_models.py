@@ -177,7 +177,7 @@ def view(request: Request) -> dict[str, Any]:
         "rows": rows,
         "local": {
             "provider": "Local",
-            "model": settings.ollama_chat_model,
+            "model": settings.local_chat_model,
             "title": "Qwen on our server",
             "status": "ready",
             "status_text": "Ready",

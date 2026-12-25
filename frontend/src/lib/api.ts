@@ -25,6 +25,17 @@ export interface HealthResponse {
   dependencies: DependencyStatus[];
   /** M7g-2b (F43): new each time the backend starts. */
   boot?: string;
+  /** B4b: "Basic mode · no chat model" while no chat model answers; "" otherwise. */
+  mode?: string;
+  /** B4a: Strata as the chat model, with its state from the probes ("Local · Qwen4", "Local · warming up"). */
+  local_model?: {
+    provider: string;
+    model: string;
+    label: string;
+    state: "off" | "loading" | "warming_up" | "ready" | "slow";
+    text: string;
+    detail: string;
+  } | null;
 }
 
 export interface SourceRef {
@@ -1000,6 +1011,7 @@ export interface ThreadView {
   memos: string[];
   team: string[];
   open_items: string[];
+  context?: string[]; // B4b (6.4): his own words about it, shown as his words, never as the decision
   updated: string;
   meetings: number;
 }

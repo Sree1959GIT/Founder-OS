@@ -186,9 +186,30 @@ async def test_g49_closing_words_close_at_once_without_the_model(finance: Any, p
         await session.close()
 
 
-async def test_g50_without_the_model_the_rules_carry_on_and_she_says_so_once(finance: Any) -> None:
+async def test_g50_with_no_model_at_all_she_says_so_once_and_no_team_runs(finance: Any) -> None:
+    """B4b (design 7.6): with no chat model she keeps the decision for later; no interview, no team."""
+    from app.conversation.basic_mode import UNAVAILABLE
+
     session, wire, manager, _voices = golden(finance, "always")
-    manager.router = IntentRouter(lambda: FakeProvider(default=lambda *_: LLMUnavailable("down")), timeout_s=1.0)
+    manager.fast = FakeProvider(default=lambda *_: LLMUnavailable("down"))
+    manager.router = IntentRouter(lambda: manager.fast, timeout_s=1.0)
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await say(session, DUBAI)
+        await said_after(wire, 0, lambda t: "saved Dubai" in t, 15)
+        assert not manager.orchestrator.runs and not any("deeper look" in t for t in texts(wire))
+        await say(session, "What's our runway?")
+        await asyncio.sleep(0.5)
+        assert sum(UNAVAILABLE in t for t in texts(wire)) == 1  # said once
+        assert len(manager.orchestrator.runs) == 1  # the figure still comes from the books
+    finally:
+        await session.close()
+
+
+async def test_g50_with_a_limited_model_the_rules_carry_on_and_she_says_so_once(finance: Any) -> None:
+    session, wire, manager, _voices = golden(finance, "always")
+    manager.router = IntentRouter(lambda: FakeProvider(default=lambda *_: "not json at all"), timeout_s=1.0)
     await session.start()
     try:
         await asyncio.sleep(0.05)
