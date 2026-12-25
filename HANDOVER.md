@@ -6,10 +6,10 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch, draft PR [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (merge after PR #30)
-**Session start 24 Dec 2026, 16:25 UTC. Status: BUILT, final checks running.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+**Session start 24 Dec 2026, 16:25 UTC. Status: FINISHED, AWAITING FOUNDER (CI 5/5 green on 09cec8e, 25 Dec; only this file changed after it).** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
 
 ### B4b: progress (one line per item as it lands; a resumed session continues after the last one)
-- B4b: "Repeated question" in messy_6dec done: the owner spoke 0.2 s into her opening, and the cut line was said again from its start, objective included. Now only the rest of the opening is said again (`voice/session.py`). 3 clean strict runs so far; 10 are due on the final code.
+- B4b: "Repeated question" in messy_6dec done: the owner spoke 0.2 s into her opening, and the cut line was said again from its start, objective included. Now only the rest of the opening is said again (`voice/session.py`). 10 clean strict runs (65329f1).
 - B4b: acceptance tests A1–A10 written first (`backend/tests/test_b4b.py`) and run on the old code: 76 of 83 failed.
 - B4b: one door for decision text done (A4, A5): `conversation/decision_text.py`; `restate()` never returns raw words, "go ahead with …" is gone; his words are kept as context on the thread; "New office" gets "Which office?".
 - B4b: narrow read of the pending question (A3, A6: `conversation/narrow.py`) and team by voice (A1, A2: `conversation/team_voice.py`) done; an unclear answer is asked about once, then left, and never starts the interview.
@@ -37,8 +37,9 @@ Nothing in the B4b scope proved impossible. Where the design left room, or was c
 - Backend suite on 27515de: 3171 passed, 2 failed (the wider "yes" also took "start there" on a thread); fixed in the next commit, those tests pass.
 - Windows CI on 331f0b7: 2 failed, 3171 passed. A real fault: "bring everyone back" said just after the team was agreed, before the round opened, started the team again. Fixed, with a test that failed on the old code.
 - CI on 450cb87: 4 of 5 green. Windows: all 3175 tests passed; the simulator failed on "slow first words 1" (`b3fix2_tpm`, one answer after 3.5 s, limit 2.5 s); a second pause (4.8 s, `f128_ask_agent`) is not a strict count. Both turns answer in 0.0 s on Ubuntu and here, also with every core busy. **Cause not known yet.** `scripts/stall_watch.py` now watches the simulator's backend, and the report's "Late moments" says whether the machine paused, the loop was held (and where) or a turn waited (and where). No count or limit changed.
-- Windows CI on 621aaae: 1 failed, 3177 passed: `test_b4a_scripts` (a B4a test) judged "steady within 20%" over "minutes" of 0.3 s, which is the machine's timer, not the server. The verdict is now tested with set times (two steady, two slowing). The fix is on this branch only, so PR #30's own CI can still fail on that test. The simulator did not run on Windows this time, so the 3.5 s pause is still open.
-- The full suite and ten strict runs of `messy_6dec` on the fixed code, and CI: the results are in the PR description.
+- Windows CI on 621aaae: 1 failed, 3177 passed: `test_b4a_scripts` (a B4a test) judged "steady within 20%" over "minutes" of 0.3 s, which is the machine's timer, not the server. The verdict is now tested with set times (two steady, two slowing). The fix is on this branch only, so PR #30's own CI can still fail on that test. The simulator did not run on Windows this time, so it said nothing about the 3.5 s pause.
+- Ten strict runs of `messy_6dec` on 65329f1: all clean, every strict count 0.
+- **CI on 09cec8e: 5/5 green** (3181 backend tests and every simulator script with `--strict`, on Ubuntu and Windows). The 3.5 s pause did not come back, so its cause was never seen. If it returns, read "Late moments" in the simulator's report.
 
 ### B4b: Windows checklist (about 40 minutes; Strata as in B4a, or qwen3:8b; PowerShell in the repo, `run.bat`, voice hands-free; say each line exactly)
 1. **A1–A6 by voice.** Start with the Dubai topic kept open (if there is none: "Should we open an office in Dubai?", have the team look at it, "Close the meeting", "Keep it open"), then close and restart the app.
