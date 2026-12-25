@@ -2,6 +2,7 @@
 
     python scripts/bakeoff_providers.py                                  qwen3:8b and phi4-mini (about 30 minutes)
     python scripts/bakeoff_providers.py --models qwen3:8b,mistral:latest
+    python scripts/bakeoff_providers.py --provider strata --models qwen3:8b    Strata beside qwen3:8b
     python scripts/bakeoff_providers.py --cloud gemini:gemini-3.8-flash  also a configured cloud model (paid)
     python scripts/bakeoff_providers.py --calls-only                     just the table from llm_calls.jsonl
 
@@ -35,12 +36,32 @@ from app.evals.provider_bakeoff import (
     summarise_calls,
 )
 from app.evals.vault_eval import make_sample_vault, sample_finance
+from app.llm.base import LLMProvider
 from app.llm.costs import CostLedger
 from app.llm.fake import FakeProvider
 from app.llm.names import name_sources
 from app.llm.ollama import OllamaProvider
 from app.llm.privacy import NameIndex
-from app.llm.router import LLMRouter, build_named_provider
+from app.llm.router import LLMRouter, build_named_provider, build_strata_provider
+
+
+def models_of(args: argparse.Namespace) -> list[str]:
+    """The Ollama models, then Strata's (so Ollama is measured before Strata's requests start)."""
+    ollama = [m.strip() for m in args.models.split(",") if m.strip()]
+    return [*ollama, f"strata:{args.strata_model}"] if args.provider == "strata" else ollama
+
+
+def local_providers(args: argparse.Namespace, model: str) -> tuple[LLMProvider, LLMProvider]:
+    """The model for the agents, and the same model for the lane (with its shorter time limit)."""
+    if model.startswith("strata:"):
+        given = {"llm_provider": "strata", "local_llm_url": args.strata_url, "local_llm_model": args.strata_model}
+        settings = Settings(**given)  # tools and JSON as .env sets them (LOCAL_LLM_TOOLS, LOCAL_LLM_JSON)
+        return tuple(  # type: ignore[return-value]
+            build_strata_provider(settings.model_copy(update={"llm_timeout_s": t})) for t in (args.timeout, 60.0)
+        )
+    return tuple(  # type: ignore[return-value]
+        OllamaProvider(args.ollama_url, model, think=False, keep_alive="5m", timeout_s=t) for t in (args.timeout, 60.0)
+    )
 
 
 async def bakeoff(args: argparse.Namespace) -> int:
@@ -56,9 +77,8 @@ async def bakeoff(args: argparse.Namespace) -> int:
         root = Path(tmp)
         finance = sample_finance(root / "finance")
         vault = make_sample_vault(root / "vault")
-        for model in [m.strip() for m in args.models.split(",") if m.strip()]:
-            provider = OllamaProvider(args.ollama_url, model, think=False, keep_alive="5m", timeout_s=args.timeout)
-            lane_provider = OllamaProvider(args.ollama_url, model, think=False, keep_alive="5m", timeout_s=60.0)
+        for model in models_of(args):
+            provider, lane_provider = local_providers(args, model)
             lanes.append(await run_lane(lane_provider))
             print(f"{model} lane: {lanes[-1].cells()}", flush=True)
             rows += await run_provider(provider, finance, vault, per_agent=args.per_agent, on_run=progress)
@@ -106,6 +126,9 @@ def main() -> int:
     parser.add_argument("--cloud", default="", help="comma-separated provider:model, for example openai:gpt-6-luna")
     parser.add_argument("--per-agent", type=int, default=3)
     parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
+    parser.add_argument("--provider", choices=["strata"], help="also measure Strata on this PC")
+    parser.add_argument("--strata-url", default=Settings.model_fields["local_llm_url"].default)
+    parser.add_argument("--strata-model", default=Settings.model_fields["local_llm_model"].default)
     parser.add_argument("--timeout", type=float, default=300.0)
     parser.add_argument("--calls", default=str(PROJECT_ROOT / "data" / "default" / "llm_calls.jsonl"))
     parser.add_argument("--calls-only", action="store_true")

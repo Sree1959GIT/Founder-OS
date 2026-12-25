@@ -86,6 +86,8 @@ from app.conversation.turn_step import (
 )
 from app.knowledge.layers import AdvisorBrain
 from app.llm.base import LLMError, LLMProvider, LLMUnavailable, LocalChosen, Message, Usage
+from app.llm.local_health import LocalModelHealth, LocalState
+from app.llm.local_openai import local_badge
 from app.llm.model_list import OWNER_TURN
 from app.llm.router import fallback_reason
 from app.llm.spend import symbol
@@ -910,6 +912,7 @@ LIMIT_SWITCH = gate.app_line("I'm switching to local mode for now.")
 LOCAL_AGENT_S = 120.0  # F166: how long the header names an agent that fell to the local model
 # F146: a move to the next row (same provider or another) is shown, never said: a badge by the Advisor's face (~4 s)
 SWITCHING_TO = "Switching to {to}"
+WARMING_UP = gate.app_line("My full model is still warming up; I can start with the basics.")  # B4a, said once
 CLOUD_BUSY = gate.app_line("The cloud model is busy; answers may be slower.")  # B1f item 3, once per meeting
 # B3-fix2 item 5: notices said at most once per meeting (once on Home), whichever path sends them
 ONCE_A_MEETING = frozenset({CLOUD_BUSY, TIME_OFFER, LIMIT_SWITCH})
@@ -1383,6 +1386,7 @@ class _UnderstandingModel(LLMProvider):
                             getattr(router.cloud, "name", "cloud"), to=router.local, agent="advisor"
                         )
             local = self.manager.fast or router.local
+            self.manager._local_warming(local)
             return await asyncio.wait_for(
                 router.local_call(local, messages, json_schema), self.manager.local_understanding_s
             )
@@ -1525,6 +1529,7 @@ class ConversationManager:
         orchestrator.router.on_busy = self._cloud_busy
         orchestrator.router.on_switch = self._model_switched
         self.busy_announced: set[str] = set()
+        self.warming_said = False  # B4a: "My full model is still warming up", once per warm-up
         # B1f: per session, (the agent asked to answer another's points, that other agent): "X, respond." answers it
         self.points_asked: dict[str, tuple[str, str]] = {}
         # F151: a "not checked yet" row is tried once, quietly, before Local only while a meeting is on
@@ -5424,8 +5429,8 @@ class ConversationManager:
         if local and not advisor:
             router.local_agents[agent] = time.time() + LOCAL_AGENT_S  # the header names it; nothing is said
             return
-        local_model = getattr(to if to is not None and not to.is_cloud else router.local, "model", "") or "Qwen"
-        target = f"Local · {local_model}" if local or to is None else f"{provider_label(to.name)} · {to.model}"
+        local_model = to if to is not None and not to.is_cloud else router.local
+        target = local_badge(local_model) if local or to is None else f"{provider_label(to.name)} · {to.model}"
         for session in meeting:
             self._switch_badge(session, target)
             if not local or session.floor.meeting in self.limit_announced:
@@ -5445,12 +5450,27 @@ class ConversationManager:
             logger.info("{} is at its per-minute limit: answers wait for it (same model)", provider)
             self._say(session, CLOUD_BUSY, kind="limit")
 
+    def _local_warming(self, provider: LLMProvider) -> None:
+        """B4a (design 4.2): an owner turn on a local model that is still warming up: she says so once per warm-up; the
+        call goes ahead, slowly."""
+        health = getattr(provider, "health", None)
+        if not isinstance(health, LocalModelHealth):
+            return
+        if health.state is not LocalState.WARMING_UP:
+            self.warming_said = self.warming_said and not health.usable
+            return
+        if not self.warming_said and self.sessions:
+            self.warming_said = True
+            sessions = [s for s in self.sessions.values() if s.floor.in_meeting] or list(self.sessions.values())[-1:]
+            for session in sessions:
+                self._say(session, WARMING_UP, kind="limit")
+
     def _model_switched(self, provider: str, to: LLMProvider | None = None, agent: str = "") -> None:
         """B1f item 3: a call moved to another model for a reason `_usage_limit` does not announce (a refused key, a
         busy or failed call): the badge by the Advisor's face, so a switch mid-answer is always seen (no line)."""
         if not self.spec11 or to is None:
             return
-        local = f"Local · {getattr(to, 'model', '') or 'Qwen'}"
+        local = local_badge(to)
         target = local if not to.is_cloud else f"{provider_label(to.name)} · {to.model}"
         for session in [s for s in self.sessions.values() if s.floor.in_meeting]:
             self._switch_badge(session, target)
@@ -6854,8 +6874,7 @@ class ConversationManager:
         router = self.orchestrator.router
         router.stay_local = True
         self.local_since = None  # the owner's choice: never switched back quietly when a limit clears
-        model = getattr(router.local, "model", "") or "Qwen"
-        self._switch_badge(session, f"Local · {model}")
+        self._switch_badge(session, local_badge(router.local))
         meeting = session.floor.meeting or ""
         if meeting in self.limit_announced:
             return ""

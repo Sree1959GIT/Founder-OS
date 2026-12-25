@@ -5,6 +5,75 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
+## B4a: Strata provider and measurements (Medium), branch `claude/jolly-cannon-e328ly`, based on PR #29's head, draft PR [Sree1959GIT/Founder-OS#30](https://github.com/Sree1959GIT/Founder-OS/pull/30)
+**Session start 24 Dec 2026, 16:04 UTC. Status: BUILT, AWAITING FOUNDER (merge PR #29 first, then the Windows checklist below).** Scope: the B4a row of section 11 and section 4 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). Then B4b (Major) on its own branch and PR, once this PR's CI is green. Fake providers only; `.env` not read. Two messages to continue this session are scheduled (25 Dec, 00:55 and 07:30 IST).
+
+### B4a: progress (one line per item as it lands; a resumed session continues after the last one)
+- B4a: provider done: `LLM_PROVIDER=strata` (`app/llm/local_openai.py`), local class (no filter, key, cost, cap or cloud badge), this computer's addresses only, streaming, thinking off, cancel; states OFF, LOADING, WARMING UP, READY, SLOW (`app/llm/local_health.py`); no qwen3 warm-up; embeddings on the CPU; badge and health; agents wait while it warms up, she says it once. Tests: `tests/test_b4a_strata.py` with a fake server (`tests/fake_strata.py`).
+- B4a: launcher done: `run.bat` ends with `scripts/start_strata.py` (waits for the voice models, then runs `STRATA_START_COMMAND` from `.env`, or says "Now start Strata"; warns when Strata was first); preflight, `setup.bat` and `download_models.py` pass without Ollama for chat.
+- B4a: scripts done: `--provider strata` in `intent_eval.py`, `bakeoff_providers.py` and `meeting_sim.py --local`; `scripts/measure_strata.py` (CSV and report); simulator script `b4_warming_up`; README. Tests: `tests/test_b4a_scripts.py`, `b4a.test.tsx`.
+
+### B4a: Design deviations and choices
+Nothing in the B4a scope proved impossible. Where the design left room, or was changed:
+- **Tools and JSON go into the prompt** until the measurements show that Strata honours them; then set `LOCAL_LLM_TOOLS=native` and `LOCAL_LLM_JSON=schema` (the report says so).
+- **Probe:** each warm-up starts its test prompt with new random characters, so the first probe is always cold. A PC whose cold first word is already within 400 ms counts as ready without the "half of cold" test.
+- **SLOW** keeps probing (every 30 s) and can still become READY. Only owner turns that had the GPU to themselves count towards "two slow turns".
+- **`FAST_LANE_MODEL` is ignored with Strata** (decision 1: one model for everything spoken).
+- **The browser opens before Strata starts**, so waiting for the voice models never delays the app.
+- **"Both prompt layouts" in the understanding test:** only today's layout exists; the second one is built in B4c (7.1), so `intent_eval` is run again then.
+- **Port:** 47831 is the founder's; Strata's own default may differ. No start command was invented: `STRATA_START_COMMAND` is empty until the founder fills it in.
+- **Not tested here:** the real Strata, a GPU, Windows. Everything ran against a fake server.
+
+### B4a: Windows checklist (about 30 minutes, then the measurements)
+In `.env` set these lines (no key is needed):
+
+```
+LLM_PROVIDER=strata
+LOCAL_LLM_URL=http://127.0.0.1:47831/v1
+LOCAL_LLM_MODEL=qwen4-35b-a3b-ud-q4_k_xl
+```
+
+Optional: `STRATA_START_COMMAND='...'` with the command you start Strata with yourself.
+1. **`run.bat` first, then Strata.** Close Strata and run `.\run.bat`. **Expected:** preflight says "Chat: Strata … Not running yet" and nothing is MISSING for Ollama. After the voice models have loaded it starts Strata, or says "Now start Strata". The badge goes "Local · model off" → "Local · loading" or "warming up" → "Local · Qwen4".
+2. **One Dubai meeting.** While the badge still says "warming up", say "Should we open an office in Dubai?". **Expected:** "My full model is still warming up; I can start with the basics.", once only. When it says "Local · Qwen4", go on: the deeper look, the team, the boardroom, close. No cloud badge and no cost.
+3. **Without Ollama.** `docker stop ollama` (or quit the app), restart with `run.bat`, start Strata, ask something. **Expected:** chat and agents work; Settings → system status says that document search uses keywords only. Start Ollama again afterwards.
+4. **Strata first.** With Strata running, run `.\run.bat`. **Expected:** a `[WARN]` that Strata was already running and took its GPU memory first. The app opens anyway and Strata is not stopped.
+5. **Measurements.** FounderOS open, the badge at "Local · Qwen4", nobody talking. The first command takes about 45 minutes (30 of them the long test). Paste `report.md` from each.
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --strata-version 0.2.34 --slots 1
+```
+
+Restart Strata with 2 slots, if it has that setting, and wait for "Local · Qwen4":
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --strata-version 0.2.34 --slots 2 --only two
+```
+
+Calibration, five times: close FounderOS, restart Strata, and run this as soon as it has loaded:
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --strata-version 0.2.34 --only calibration
+```
+
+Understanding (109 phrasings; the old 99 are shown apart; qwen3:8b had 86 of 99), then the agents beside qwen3:8b (Ollama running):
+
+```powershell
+.venv\Scripts\python.exe scripts\intent_eval.py --provider strata
+```
+
+```powershell
+.venv\Scripts\python.exe scripts\bakeoff_providers.py --provider strata --models qwen3:8b
+```
+
+Optional, the meeting scripts on Strata (FounderOS closed):
+
+```powershell
+.venv\Scripts\python.exe scripts\meeting_sim.py --local --provider strata --script b1
+```
+
+**Second PC (i9, RTX 4070, 80 GB RAM), later:** the report's "GPU" line settles 8 GB or 12 GB. Run the first command there; if it is slow, load a smaller Qwen in Strata and add `--model <its id>` (the id that `http://127.0.0.1:47831/v1/models` lists), also to `intent_eval.py`.
+
 ## B4 design: the meeting engine on local models (24 Dec, design only, no app code), draft PR [Sree1959GIT/Founder-OS#29](https://github.com/Sree1959GIT/Founder-OS/pull/29)
 **Status: DECISIONS ANSWERED 24 Dec; awaiting CI and merge.** Design: [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md), branch `claude/dazzling-fermat-bnvzoi`. The founder's 11 answers are in its section 12 (all as recommended; background music later). Only docs changed: the design, PRD §12 (founder notes of 16 and 24 Dec, and the B4 proposal) and this file.
 
@@ -2047,3 +2116,4 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | Context & deliberation B2b (founder B2 findings: natural hands, straight answers, agents prepared, bringing agents in, past findings) | [Sree1959GIT/Founder-OS#27](https://github.com/Sree1959GIT/Founder-OS/pull/27) | Medium | OPEN (14 Dec): items 1-5 done with tests that fail on main; CI 5/5 green on 12c99b0; awaiting the founder's Windows checklist (HANDOVER B2b). B2 (PR #26) merged |
 | Context & deliberation B3 (threads, memory and intent; founder 14 Dec evening findings) | [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) | **Major** (milestone gate) | ACCEPTED (SM, 2026-12-22), Major; tested locally on qwen3:8b (Ollama 0.40.21): records/threads pass after B3-fix5 (title set once + startup repair, Home card opens by id, "Still open … Shall we start there?" opening, Owner-turn log). Cloud checklist skipped: local-first (16 Dec decision). Carried to B4 as acceptance tests: team add/drop by voice ("bring the entire team", "talk to Market Scout with others present"), wording variants ("Let's start over there"), charter pasting the founder's words / table topic "New office", replay the opening on first tap, thread date changing on reopen |
 | B4 the meeting engine on local models (design) | [Sree1959GIT/Founder-OS#29](https://github.com/Sree1959GIT/Founder-OS/pull/29) (draft) | n/a (design only; build B4a Medium, B4b–B4e **Major**) | DECISIONS ANSWERED 24 Dec; awaiting CI and merge |
+| B4a Strata provider and measurements | [Sree1959GIT/Founder-OS#30](https://github.com/Sree1959GIT/Founder-OS/pull/30) (draft) | Medium | AWAITING FOUNDER (24 Dec): built and tested on a fake Strata; the Windows checklist and the measurements are in HANDOVER, "B4a: Windows checklist" |

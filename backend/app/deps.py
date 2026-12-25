@@ -12,7 +12,15 @@ from app.engine.calibration import CalibrationStore
 from app.engine.duckdb_engine import FinanceDB
 from app.engine.metrics import MetricsEngine
 from app.engine.scenario import ScenarioEngine
-from app.probes import CloudProvidersProbe, DependencyProbe, GpuProbe, OllamaProbe, QdrantProbe, StorageProbe
+from app.probes import (
+    CloudProvidersProbe,
+    DependencyProbe,
+    GpuProbe,
+    OllamaProbe,
+    QdrantProbe,
+    StorageProbe,
+    StrataProbe,
+)
 from app.vault.service import VaultService
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -28,6 +36,7 @@ def get_probes(
     settings: SettingsDep, client: Annotated[httpx.AsyncClient, Depends(get_http_client)]
 ) -> list[DependencyProbe]:
     return [
+        *([StrataProbe(settings)] if settings.llm_provider == "strata" else []),
         OllamaProbe(settings, client),
         QdrantProbe(settings, client),
         CloudProvidersProbe(settings),

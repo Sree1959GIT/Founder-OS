@@ -152,7 +152,7 @@ def detect_preset(key: str, shapes: list[KeyShape] | None = None) -> str | None:
 def default_model(preset: Preset, settings: Settings) -> str:
     """The configured model, used only when the provider cannot list its models (see `ai_model.pick_models`)."""
     return {
-        LOCAL_PRESET: settings.ollama_chat_model,
+        LOCAL_PRESET: settings.local_chat_model,
         "claude": settings.claude_model,
         "gemini": settings.gemini_model,
         "openai": settings.openai_model,

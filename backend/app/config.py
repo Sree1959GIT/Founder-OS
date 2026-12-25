@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # backend/app/config.py -> parents[2] is the repository root.
@@ -62,8 +62,26 @@ class Settings(BaseSettings):
     ollama_num_ctx: int | None = Field(default=8192, ge=2048, le=131072)
     # Load the chat model into VRAM in the background at startup (a cold load can take minutes on a slow disk).
     ollama_warmup: bool = True
-    # ollama: the local provider is OLLAMA_CHAT_MODEL. fake: scripted offline replies (tests, demos without Ollama).
-    llm_provider: Literal["ollama", "fake"] = "ollama"
+    # ollama: the local provider is OLLAMA_CHAT_MODEL. strata: a chat model on this computer that speaks OpenAI's API
+    # (LOCAL_LLM_URL, LOCAL_LLM_MODEL; B4a). fake: scripted offline replies (tests, demos without Ollama).
+    llm_provider: Literal["ollama", "strata", "fake"] = "ollama"
+    # B4a: Strata. Only an address on this computer is accepted; anything else is refused at start-up.
+    local_llm_url: str = "http://127.0.0.1:47831/v1"
+    local_llm_model: str = "qwen4-35b-a3b-ud-q4_k_xl"
+    local_llm_label: str = ""  # the name on the badge ("Qwen4"); empty: from the model id
+    local_llm_max_tokens: int = Field(default=2048, ge=16, le=32768)
+    # native / schema only once scripts/measure_strata.py has shown that the server honours them; until then the tools
+    # and the schema are written into the prompt
+    local_llm_tools: Literal["prompt", "native"] = "prompt"
+    local_llm_json: Literal["prompt", "schema"] = "prompt"
+    # Warming up is over after two probes whose first word took at most this long and at most this share of the cold
+    # one (design 4.2; to be set again from the founder's measurements)
+    local_probe_good_ms: float = Field(default=400.0, gt=0, le=10000)
+    local_probe_share: float = Field(default=0.5, gt=0, le=1)
+    local_warm_up_s: float = Field(default=180.0, gt=0, le=3600)  # still slow after this long: the state is "slow"
+    local_slow_turn_s: float = Field(default=2.0, gt=0, le=60)  # two owner turns in a row slower: warming up again
+    # The command that starts Strata, run by run.bat once the voice models have loaded. Empty: run.bat asks for it.
+    strata_start_command: str = ""
     # The meeting simulator only: what the fake model answers to a free-text call (default "OK.").
     llm_fake_text: str = ""
     # The meeting simulator only (F141): the JSON the fake model gives the understanding step (default: none).
@@ -303,6 +321,20 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @model_validator(mode="after")
+    def _strata_is_on_this_computer(self) -> Settings:
+        """B4a: with Strata as the chat model, an address that is not this computer stops the start-up."""
+        if self.llm_provider == "strata":
+            from app.llm.local_openai import local_url
+
+            local_url(self.local_llm_url)
+        return self
+
+    @property
+    def local_chat_model(self) -> str:
+        """The local chat model's id, whichever server runs it."""
+        return self.local_llm_model if self.llm_provider == "strata" else self.ollama_chat_model
 
     @field_validator("ollama_base_url")
     @classmethod
