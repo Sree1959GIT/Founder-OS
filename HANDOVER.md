@@ -6,10 +6,10 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch, draft PR [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (merge after PR #30)
-**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, and B4-fix1 (below) is IN PROGRESS.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, and B4-fix1 (below) answers that test: FINISHED, AWAITING FOUNDER.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
 
 ### B4-fix1: the founder's Windows findings on B4a and B4b (session start 27 Dec 2026), same branch and PR
-**Status: IN PROGRESS.** Every fix goes on this branch (PR #31, which contains B4a); PR #30's branch is not touched. B4c is not started. Fake providers only; `.env` not read. **Strata's context is set to 32K** on the founder's PC.
+**Status: FINISHED, AWAITING FOUNDER** (the Windows re-test below). CI: the checks of the newest commit on PR #31. All 16 findings and the live-turn-first rule are done, each with a test that failed on the old code. Every fix is on this branch (PR #31, which contains B4a); PR #30's branch is not touched. B4c is not started. Fake providers only; `.env` not read. **Strata's context is set to 32K** on the founder's PC.
 
 ### B4-fix1: Founder feedback (25-27 Dec, Windows, RTX 4080 12 GB, Strata 0.2.34, Qwen4-35B-A3B UD-Q4_K_XL)
 Tick a box when the fix is committed with its failing-first test.
@@ -54,6 +54,12 @@ Live turn first (small form, pulled forward from B4d's queue at the founder's re
 - **Expected wait (F16):** how long agents' work took in this run of the app, 12 s before anything is known; work that is already longer than usual is expected to last as long again. She speaks about the piano once per team run; after an interruption it plays on without a second line.
 - **"Never while the mic is listening to the owner"** is read as: never while you speak or hold push-to-talk. In hands-free the microphone stays open under the music, or you could not interrupt it; your first word stops it.
 - **Volume is 7 %** (`PIANO_VOLUME`). The app's real voice detector (Silero v6), run here once on the loop at 5 to 100 % volume with no echo cancelling, never took it for speech. The simple stand-in detector stays quiet at 7 %, which the test checks; it does not at 10 %.
+
+### B4-fix1: checks (here, fake providers only; nothing here ran on Windows, a GPU or the real Strata)
+- Backend suite: 3255 passed, 1 skipped, before the last F12 fix (its own tests: 3 of 3 failed on the old code, pass now); CI runs the whole suite again.
+- Simulator, every default script with `--strict` (88 scripts, in six groups): all strict counts 0 at the end. New scripts: `b4fix1_basic_mode` (F9), `b4fix1_each_line_once` (F12), `b4fix1_piano` (F16). New counts: "line in two wordings", "piano at the wrong time". On the way the first count was made exact: two agents, two options with their own costs, "is joining us" then "has joined" (founder rule, 13 Dec) and an older thread offered are not repeats.
+- `intent_eval.py --fake-qwen`: 109/109, 0 of 108 actions wrong. Frontend: lint, tsc, build, 257 tests.
+- Browser test changed on purpose: `b1e.spec.ts` item 2 now speaks after "Shall I continue?" has been heard to its end. Spoken over in the same moment, it is asked once (F12).
 
 ### B4-fix1: Windows re-test (about 45 minutes; Strata at 32K context; `run.bat`, then Strata; voice hands-free)
 **Do F6 first; it is the one that matters most.**

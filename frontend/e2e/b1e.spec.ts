@@ -152,6 +152,8 @@ test("B1e item 2: the spend check-in, then Continue: the waiting agent's answer 
   // The meeting's spend check-in comes now; the fake model's calls wait at its gate, as cloud calls do.
   await send(wire, { type: "dev_cost_check" });
   await heard(wire, has("Shall I continue?"));
+  // Heard to its end first: spoken over in the same moment it is asked once, not twice (B4-fix1 F12, test_b4_fix1.py).
+  await page.waitForTimeout(3000);
   await read(wire);
   let mark = wire.lines.length;
   await say(wire, "Devil's Advocate, are you okay with our priorities?");
