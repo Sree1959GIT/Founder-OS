@@ -71,6 +71,7 @@ CLOSE_ASK = "Shall I write the memo, or keep this open for later?"
 THREAD_ASK = "Pick that up, or is this new?"  # B3 A3: a new topic that matches an open or kept thread
 BACK_TO = "Back to "  # B3 A2: Continue says where the thread stands ("Back to Dubai office: on 14 Dec …")
 THANKS = "Thank you, everyone."
+MUSIC_LINE = "I'll play some quiet piano while the team works."
 TIME_ASK = "We're near our time. Shall we move to options, or keep deliberating?"  # §2 (F168)
 CLOSING = "Thanks, let's close."  # §11.43: the closing has started
 RECOVERY = "I lost my thread"  # F117/F118: the Advisor's line when a turn failed inside the backend
@@ -1242,6 +1243,17 @@ SCRIPTS["b4fix1_basic_mode"] = [  # F9: ten lines with nothing answering: figure
         )
     ],
 ]  # fmt: skip
+NO_MUSIC, MUSIC_AGAIN = "Okay, no music.", "I'll play it while the team works."
+SCRIPTS["b4fix1_piano"] = [  # F16: a slow team: one line, quiet piano, and "No music" is a wish, not a "no" or a "stop"
+    *intent("Should we open an office in Dubai?"),
+    Step("Yes", "advisor", until=PROPOSAL),
+    Step("That's okay.", "advisor", until=MUSIC_LINE, timeout=120, linger=2.5,
+         before={"type": "dev_team", "delay_s": 25}),
+    Step("No music", "advisor", until=NO_MUSIC, timeout=30),
+    Step("Meera, how long will the team take?", "advisor", until=CONCUR, timeout=300),
+    Step("Play the music again", "advisor", until=MUSIC_AGAIN, timeout=30),  # the next scripts have it as it was
+    *CLOSE_KEEP,
+]  # fmt: skip
 SCRIPTS["b4_kept"] = SCRIPTS["b3_dubai_kept"]  # the day before, in the same backend: the thread the next ones open
 ON_THE_THREAD = [
     "b4_kept", "b4_reopen_date", "b4_team_all", "b4_talk_others_stay", "b4_drop_restore",
@@ -1294,6 +1306,7 @@ DEFAULT_SCRIPTS = [
     *B4B,
     # B4-fix1: the founder's Windows findings of 25-27 Dec
     "b4fix1_each_line_once",
+    "b4fix1_piano",
 ]
 
 
@@ -1590,6 +1603,7 @@ class Meeting:
     records: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
     # B1f: the backend's "dropped" notices (an agent's computed answer to the owner that was not said, and why)
     dropped: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
+    music: list[tuple[float, bool]] = field(default_factory=list)  # B4-fix1 F16: the piano on, off
     # B3 0.9: (when, the agents whose seats show done) for each meeting run's result
     team_done: list[tuple[float, list[str]]] = field(default_factory=list)
     shown: list[tuple[float, list[str]]] = field(default_factory=list)
@@ -2158,6 +2172,28 @@ class Meeting:
                 out.append(f"twice in one line: {h.text!r}")
         return out
 
+    def wrong_piano(self) -> list[str]:
+        """B4-fix1 F16: the piano plays only after her one line about it, never while anyone is heard or after "No
+        music"; in its own script it must have played."""
+        out: list[str] = []
+        lines = [h for h in self.said() if h.text == MUSIC_LINE]
+        off = [t for t, words in self.turns if words == "No music"]
+        back = [t for t, words in self.turns if words == "Play the music again"]
+        played = [
+            (at, next((t for t, on in self.music[i:] if not on), self.now()))
+            for i, (at, on) in enumerate(self.music)
+            if on
+        ]
+        for start, end in played:
+            if not any(h.at < start for h in lines):
+                out.append(f"played at {start:.1f} s with no line about it")
+            if any(t < start and not any(t < b < start for b in back) for t in off):
+                out.append(f'played at {start:.1f} s after "No music"')
+            out += [f"played over {h.text!r}" for h in self.said() if start + 0.05 < h.got < end - 0.3]
+        if self.script == "b4fix1_piano" and (not played or len(lines) != 1):
+            out.append(f"played {len(played)} times, her line said {len(lines)} times")
+        return out
+
     def asked_twice(self) -> list[str]:
         """B4b (7.6): in basic mode and with an unclear answer, the very same question said twice."""
         if self.script not in ("b4_no_model", "b4_model_returns", "b4_raw_words", "b4fix1_basic_mode"):
@@ -2679,6 +2715,8 @@ async def run_meeting(
                             for h in m.heard:  # §11.42: lines not yet heard are flushed by the client
                                 if h.at > now and not h.cut:
                                     h.cut, h.cut_at = True, now
+                        if msg.get("type") == "music":
+                            m.music.append((m.now(), msg.get("on") is True))
                         if msg.get("type") == "dropped":
                             m.dropped.append((m.now(), msg))
                         if msg.get("type") == "team_done" and isinstance(msg.get("done"), list):
@@ -2975,7 +3013,7 @@ ROUNDB4B = {
     "thread date moved without a change": "moved_dates",
 }
 # B4-fix1 (the founder's Windows findings, 25-27 Dec): each fails --strict
-ROUNDB4FIX1 = {"line in two wordings": "in_two_wordings"}
+ROUNDB4FIX1 = {"line in two wordings": "in_two_wordings", "piano at the wrong time": "wrong_piano"}
 ROUND2 = {**ROUND2, **ROUNDB1, **ROUNDB1D, **ROUNDB1E, **ROUNDB1F, **ROUNDB3, **ROUNDB3FIX2, **ROUNDB4B, **ROUNDB4FIX1}
 
 
