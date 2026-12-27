@@ -290,7 +290,14 @@ def test_f12_the_simulator_counts_a_line_in_two_wordings() -> None:
     m.heard = [sim.Heard(0.2, "advisor", one, got=0.2)]
     m.heard.append(sim.Heard(1.0, "advisor", "George couldn't finish; I'll come back to him.", got=1.0))
     assert m.in_two_wordings() == []
-    m.heard[1] = sim.Heard(1.0, "advisor", "Emma couldn't finish, so I'll come back to her later.", got=1.0)
+    dear = "Hire 2 as asked is the costliest, at around 23 thousand dollars a month."
+    cheap = "The leading option is Hire one first: around 11 thousand dollars a month."
+    m.heard = [sim.Heard(0.2, "advisor", f"{cheap} {dear}", got=0.2)]  # two options, each with its own cost
+    m.heard.append(sim.Heard(1.0, "advisor", "The Perspective lens is joining us.", got=1.0))
+    m.heard.append(sim.Heard(2.0, "advisor", "Isabel, the Perspective lens, has joined.", got=2.0))
+    assert m.in_two_wordings() == []
+    m.heard = [sim.Heard(0.2, "advisor", one, got=0.2)]
+    m.heard.append(sim.Heard(1.0, "advisor", "Emma couldn't finish, so I'll come back to her later.", got=1.0))
     assert len(m.in_two_wordings()) == 1
 
 

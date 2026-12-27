@@ -1248,7 +1248,7 @@ SCRIPTS["b4fix1_piano"] = [  # F16: a slow team: one line, quiet piano, and "No 
     *intent("Should we open an office in Dubai?"),
     Step("Yes", "advisor", until=PROPOSAL),
     Step("That's okay.", "advisor", until=MUSIC_LINE, timeout=120, linger=2.5,
-         before={"type": "dev_team", "delay_s": 25}),
+         before={"type": "dev_team", "delay_s": 20}),
     Step("No music", "advisor", until=NO_MUSIC, timeout=30),
     Step("Meera, how long will the team take?", "advisor", until=CONCUR, timeout=300),
     Step("Play the music again", "advisor", until=MUSIC_AGAIN, timeout=30),  # the next scripts have it as it was
@@ -2157,6 +2157,11 @@ class Meeting:
         def alike(a: str, b: str) -> bool:
             if who(a) and who(b) and not who(a) & who(b):
                 return False  # "Emma couldn't finish …" and "George couldn't finish …" are two facts
+            x, y = set(re.findall(r"\d[\d,.]*\d|\d", a)), set(re.findall(r"\d[\d,.]*\d|\d", b))
+            if x and y and not x & y:
+                return False  # two options with their own costs, in the close summary
+            if a.endswith("is joining us.") and b.endswith("has joined."):
+                return False  # B2 A1 (founder, 13 Dec): the hand-in, then the seat that lights up
             x, y = words(a), words(b)
             return min(len(x), len(y)) >= 2 and len(x & y) >= 0.65 * min(len(x), len(y))
 
