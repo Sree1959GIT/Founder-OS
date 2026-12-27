@@ -307,6 +307,11 @@ class VoiceConfig:
     cloud_stt_below: float = 0.0
 
 
+def _worded(outcome: Any) -> bool:
+    """B4-fix1 F12: the manager has put this reply in her words (`_spoken_naturally`): it is not worded again."""
+    return bool(outcome.reply) and not outcome.spoken and outcome.talking_to in (None, HOST)
+
+
 @dataclass
 class _Say:
     lane: str  # conversation | answer
@@ -329,6 +334,9 @@ class _Say:
     words: str = ""  # MEETING_SPEC §12.12: the line as said in the moment (`text` stays the gist the logic reads)
     seats: list[str] | None = None  # B1 (part 8 d): the record's seats, shown on the screen as this line is heard
     hold: bool = False  # B1c item 1: the turn step's holding line ("One moment."): said while the turn is worked out
+    # B4-fix1 F12: every line is worded once, and is one line on the screen
+    final: bool = False  # the manager has worded it ("in the moment"): the voice says it as it is
+    shown: str = ""  # the line as the screen may have it already: the words said take its place there
 
 
 @dataclass
@@ -1518,7 +1526,7 @@ class VoiceSession:
             held = outcome.seats if arriving is not None and outcome.reply else None  # B1 (part 8 d)
             if outcome.joined and arriving is not None:
                 held = arriving  # B2 A1: the seat lights with "… has joined.", never with "… is joining us."
-            await self._say("conversation", ack, None, turn, keep=True, first=True, seats=held)
+            await self._say("conversation", ack, None, turn, keep=True, first=True, seats=held, final=_worded(outcome))
             if outcome.joined and run is not None:
                 # B2 A1: "<Name>, the <role>, has joined." when the agent is ready (its answer begun, or a moment),
                 # its seat lighting with that line; then its answer to the owner's pending question
@@ -1554,6 +1562,7 @@ class VoiceSession:
                     keep=True,
                     first=True,
                     change=key,
+                    final=_worded(outcome),
                 )
         elif outcome.reply and outcome.point_by:
             # B2 Part B: "Go ahead, Victor.": the raised hand's point, in that agent's own voice
@@ -1576,7 +1585,10 @@ class VoiceSession:
             seats = outcome.seats if arriving is not None else None
             if outcome.joined and arriving is not None:
                 seats = arriving  # B2 A1: the seat lights with "… has joined.", never with "… is joining us."
-            await self._say("conversation", reply, outcome.run_id, turn, keep=True, first=True, seats=seats)
+            final = _worded(outcome)
+            await self._say(
+                "conversation", reply, outcome.run_id, turn, keep=True, first=True, seats=seats, final=final
+            )
             if outcome.joined:
                 # B2 A1: nothing pending: the agent is ready at once; its seat lights with "… has joined."
                 await self._say(
@@ -1741,7 +1753,7 @@ class VoiceSession:
                 offer=None,
                 change=None,
             )
-            after = [dataclasses.replace(item, text=rest, spoken=spoken_rest)] if rest else []
+            after = [dataclasses.replace(item, text=rest, spoken=spoken_rest, shown="")] if rest else []
             return [greeting, *after]
         try:
             line = named("Hello, {name}.", self.meeting.profiles.load())
@@ -1753,6 +1765,7 @@ class VoiceSession:
             spoken=f"{line.spoken} {notice}" if line.spoken else "",
             offer=None,
             change=None,
+            shown="",
         )
         return [hello, item]
 
@@ -2706,7 +2719,9 @@ class VoiceSession:
         kind: str = "",
         seats: list[str] | None = None,
         hold: bool = False,
+        final: bool = False,
     ) -> None:
+        shown = text.strip()
         if self.config.spec11:
             # §11.31 (F106): speech, never read-out text: no lists, headings, markdown, source tags or internal notes.
             text, spoken = speakable(text), speakable(spoken)
@@ -2766,6 +2781,8 @@ class VoiceSession:
             kind,
             seats=seats,
             hold=hold,
+            final=final,
+            shown=shown,
         )
         new = [item]
         if self.config.spec11 and not self._model_noticed and lane == "conversation" and speaker == HOST and not intro:
@@ -2778,7 +2795,9 @@ class VoiceSession:
                 new = self._greeting_first(item)
             elif "?" not in text and not _asks_owner(item):
                 self._model_noticed = True
-                notice = dataclasses.replace(item, text=self.model_notice(), spoken="", offer=None, change=None)
+                notice = dataclasses.replace(
+                    item, text=self.model_notice(), spoken="", offer=None, change=None, shown="", final=False
+                )
                 new = [item, notice]
         elif (
             self.config.spec11
@@ -2792,7 +2811,10 @@ class VoiceSession:
         ):
             # B3-fix2 item 22: the cap reached during the session is said once, after her next line that asks nothing
             self._cap_noticed = True
-            new = [item, dataclasses.replace(item, text=CAP_LOCAL, spoken="", offer=None, change=None)]
+            new = [
+                item,
+                dataclasses.replace(item, text=CAP_LOCAL, spoken="", offer=None, change=None, shown="", final=False),
+            ]
         # A reply to what the founder just said comes before narration that was waiting for them to finish.
         for s in [*new, *waiting] if first else [*waiting, *new]:
             self._says.put_nowait(s)
@@ -2862,7 +2884,7 @@ class VoiceSession:
                 continue
             speech = self.manager.speech
             by_rule = item.turn is not None and getattr(item.turn, "id", item.turn) in self._rule_turns
-            if speech is not None and item.lane != "answer" and not item.spoken and not by_rule:
+            if speech is not None and item.lane != "answer" and not item.spoken and not by_rule and not item.final:
                 # §12.12: said in the moment, from the style guide (fixed lines and agents' own findings as they are)
                 who = "the Advisor" if item.speaker == HOST else self.meeting.cast.get(item.speaker).name
                 words = await speech.render(item.text, speaker=who)
@@ -3063,6 +3085,7 @@ class VoiceSession:
                 "gives": item.gives,
                 "lane": item.lane,
                 "text": item.words or item.text,
+                **({"shown": item.shown} if item.shown not in ("", item.words or item.text) else {}),  # F12
                 "run_id": item.run_id,
                 # M7g-1: the caption names the speaker; an introduction lights up the face it is about.
                 "speaker": item.speaker,

@@ -3292,7 +3292,7 @@ class ConversationManager:
         reply = outcome.reply
         if self.speech is not None and reply and not outcome.spoken and outcome.talking_to in (None, "advisor"):
             self.speech.owner_name = self.owner_name()
-            reply = await self.speech.render(reply, situation=f"The owner just said: {text}", hand_on=True)
+            reply = await self.speech.render(reply, situation=f"The owner just said: {text}")
         if session.back_now and outcome.talking_to in (None, "advisor") and reply.strip():
             session.back_now = False
             line, thread = basic_mode.back_line(self, session)

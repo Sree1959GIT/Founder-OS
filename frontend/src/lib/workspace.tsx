@@ -86,6 +86,10 @@ export type Turn =
       lineKey?: string;
       /** B3-fix item 2: who said it aloud ("Priya"), for a line the voice said; the Advisor's own lines have none. */
       who?: string;
+      /** B4-fix1 F12: the line as the app wrote it, when she said it in other words (`text`): one line, not two. */
+      gist?: string;
+      /** It has been said aloud. */
+      heard?: boolean;
     }
   | {
       id: string;
@@ -180,7 +184,7 @@ type Action =
   | { type: "sending"; sending: boolean }
   | { type: "error"; error: string | null }
   | { type: "turn"; turn: Turn }
-  | { type: "said"; text: string; who?: string }
+  | { type: "said"; text: string; who?: string; shown?: string }
   | { type: "run"; runId: string; message: string }
   | { type: "event"; event: AgentEvent }
   | { type: "delta"; runId: string; text: string }
@@ -450,6 +454,8 @@ function laneTurn(original: WorkspaceState, event: AgentEvent): WorkspaceState {
       turns[same] = { ...(turns[same] as Extract<Turn, { role: "lane" }>), text: data.text as string };
       return { ...state, turns };
     }
+    // B4-fix1 F12: she may have said it, in her words, before its event got here
+    if (event.type === "narration" && saidSinceOwner(state.turns, data.text as string, true) >= 0) return state;
     const turn: Turn = { id, role: "lane", text: data.text as string, kind: event.type, lineKey };
     return { ...state, turns: [...state.turns, turn] };
   }
@@ -509,13 +515,23 @@ function openChangeLast(turns: Turn[], runId: string): Turn[] {
 /** On Home (#/ or no hash): the only place a team is agreed before the boardroom opens (M7g-2a). */
 export const onHome = () => ["", "#", "#/"].includes(window.location.hash);
 
-/** B3-fix item 2: the index of a lane line with these words since the owner's last turn, or -1. */
-export function saidSinceOwner(turns: Turn[], text: string): number {
+/** B3-fix item 2: the index of a lane line with these words since the owner's last turn, or -1. B4-fix1 F12: also when
+ * she said it in other words (`gist`). `heard`: only a line that has been said aloud. */
+export function saidSinceOwner(turns: Turn[], text: string, heard = false): number {
   const clean = text.trim();
   for (let i = turns.length - 1; i >= 0; i--) {
     const t = turns[i];
     if (!t || t.role === "you") return -1;
-    if (t.role === "lane" && t.text.trim() === clean) return i;
+    if (t.role === "lane" && (t.text.trim() === clean || t.gist === clean) && (t.heard || !heard)) return i;
+  }
+  return -1;
+}
+
+/** B4-fix1 F12: a line written on the screen before the owner's last turn and said only now, or -1. */
+function unheard(turns: Turn[], text: string): number {
+  for (let i = turns.length - 1; i >= Math.max(0, turns.length - 12); i--) {
+    const t = turns[i];
+    if (t?.role === "lane" && t.kind !== "recap" && !t.heard && t.text.trim() === text) return i;
   }
   return -1;
 }
@@ -554,16 +570,26 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       // was only spoken: five founder turns in a row on screen)
       const text = action.text.trim();
       if (!text) return state;
-      const at = saidSinceOwner(state.turns, text);
-      if (at >= 0) {
-        const same = state.turns[at];
-        if (!same || same.role !== "lane" || !action.who || same.who) return state;
+      // B4-fix1 F12: the words said take the place of the line as the app wrote it ("Want a deeper look?" was on
+      // screen, and "If you want to dig deeper…" came under it)
+      const gist = action.shown?.trim() || undefined;
+      const said = { text, heard: true, ...(gist && gist !== text ? { gist } : {}) };
+      const exact = saidSinceOwner(state.turns, text);
+      const at = exact >= 0 || !gist ? exact : saidSinceOwner(state.turns, gist);
+      const same = state.turns[at];
+      if (same?.role === "lane") {
         const turns = [...state.turns];
-        turns[at] = { ...same, who: action.who };
+        turns[at] = { ...same, ...said, who: same.who ?? action.who };
         return { ...state, turns };
       }
+      const late = unheard(state.turns, gist ?? text);
+      const old = state.turns[late];
+      if (old?.role === "lane") {
+        const moved: Turn = { ...old, ...said, who: old.who ?? action.who };
+        return { ...state, turns: [...state.turns.filter((_, i) => i !== late), moved] };
+      }
       const id = `said-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      return { ...state, turns: [...state.turns, { id, role: "lane", text, kind: "reply", who: action.who }] };
+      return { ...state, turns: [...state.turns, { id, role: "lane", kind: "reply", who: action.who, ...said }] };
     }
     case "run": {
       const existing = state.runs[action.runId];

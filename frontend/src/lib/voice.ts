@@ -46,6 +46,8 @@ export interface VoiceLine {
   card?: PresenterCard | null;
   /** B1 (part 8 d): the situation record's seats, shown as this line is heard (an agent joining with its announcement). */
   seats?: string[] | null;
+  /** B4-fix1 F12: the line as the screen may have it already; `text` (the words said) takes its place. */
+  shown?: string;
 }
 
 /** MEETING_SPEC §11.18 (F81): the presenter card. Figures exactly as the engine gave them; up to three key points. */
@@ -451,6 +453,7 @@ export class VoiceClient {
           gives: typeof m.gives === "string" ? m.gives : null,
           card: presenterCard(m.card),
           seats: Array.isArray(m.seats) ? m.seats.map(String) : null,
+          shown: typeof m.shown === "string" ? m.shown : undefined,
         };
         // §11.4: the face lights up (and the caption changes) when the line is heard, not when it arrives: its audio
         // plays after what is already queued. Cut speech (an interrupt) cancels lines not yet heard.

@@ -6,16 +6,28 @@ from __future__ import annotations
 
 import asyncio
 import json
+from itertools import count
 from typing import Any
 
 import pytest
 
+from app.agents.verifier import split_sentences
+from app.conversation.classifier import Classified
+from app.conversation.manager import TurnOutcome
+from app.conversation.speech import Speech
 from app.llm.base import Message
+from app.llm.fake import FakeProvider
 from app.llm.local_health import LocalModelHealth, LocalState
 from app.llm.local_openai import LocalOpenAIProvider
 from app.llm.model_list import OWNER_TURN
 from tests.fake_strata import MODEL, FakeStrata
+from tests.test_b4a_scripts import script
 from tests.test_b4a_strata import until
+from tests.test_m7g2b import finance as finance_fixture
+from tests.test_meeting_golden import golden, say
+from tests.test_voice_round2 import wait_for
+
+finance = finance_fixture
 
 
 # --- F6: the watch never disturbs Strata ----------------------------------------------------------------------------
@@ -124,3 +136,102 @@ async def test_f4_a_turn_slow_because_the_team_was_working_says_nothing_about_th
 def _no_owner_turn_left() -> Any:
     yield
     assert OWNER_TURN.get() is False
+
+
+# --- F12: she says each line once -----------------------------------------------------------------------------------
+def rewording() -> FakeProvider:
+    """A model that words every gist it is given, as Qwen4 does (never the same words twice)."""
+    n = count(1)
+
+    def answer(messages: list[Any], tools: Any, schema: Any) -> str:
+        gist = str(messages[-1].content).split("The gist of what to say now: ", 1)[-1].rsplit("\nSay it.", 1)[0]
+        return f"Well, for turn number{'e' * next(n)}: {gist[:1].lower()}{gist[1:]}"
+
+    return FakeProvider(default=answer)
+
+
+async def test_f12_a_reply_is_worded_once_and_the_screen_and_the_voice_say_the_same(finance: Any) -> None:
+    """25 Dec: "Go ahead, I'm listening." on screen, then "Alright, you've got the floor. What's on your mind?" said and
+    shown under it: the voice worded the finished reply again when the output gate had changed a word of it."""
+    session, wire, manager, _voices = golden(finance)
+    manager.speech = Speech(rewording, timeout_s=2.0)
+    replies = iter(["Of course. Go ahead, I'm listening.", "Sure. The floor is yours, take your time."])
+
+    async def turn(_session_id: str, text: str, **_: Any) -> TurnOutcome:
+        state = manager.session(session.session_id)
+        rules = Classified(kind="answerable_now", by="rules")
+        outcome = manager._reply(state, rules, manager._generated(next(replies)), None)
+        return await manager._spoken_naturally(state, outcome, text)
+
+    manager.turn = turn
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        session._model_noticed = True  # her greeting and the model notice are another test
+        for words in ("Can I say something?", "One more thing from me"):
+            mark = len(wire.messages)
+            await say(session, words)
+            await wait_for(lambda mark=mark: any(m.get("type") == "say" for m in wire.messages[mark:]), 10)
+            await asyncio.sleep(0.3)
+            new = [m for m in wire.messages[mark:] if isinstance(m, dict)]
+            shown = [m["outcome"]["reply"] for m in new if m.get("type") == "turn"]
+            said = [m for m in new if m.get("type") == "say"]
+            assert len(said) == 1 and len(shown) == 1
+            assert shown[0] in (said[0]["text"], said[0].get("shown")), (shown, said)
+    finally:
+        await session.close()
+
+
+async def test_f12_a_line_of_the_meeting_said_in_other_words_names_the_line_it_replaces(finance: Any) -> None:
+    session, wire, manager, _voices = golden(finance)
+    manager.speech = Speech(rewording, timeout_s=2.0)
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        session._model_noticed = True
+        mark = len(wire.messages)
+        line = "Want a deeper look? I can have the team work on it."
+        manager._say(manager.session(session.session_id), line, kind="deeper")
+        await wait_for(lambda: any(m.get("type") == "say" for m in wire.messages[mark:]), 10)
+        said = next(m for m in wire.messages[mark:] if m.get("type") == "say")
+        assert said["text"] != line and said["shown"] == line  # the screen puts the words said in its place
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize(
+    ("line", "twice"),
+    [
+        ("Go ahead, I'm listening.", "Go ahead, I'm listening. Alright, you've got the floor. What's on your mind?"),
+        (
+            "Want a deeper look? I can have the team work on it.",
+            "Want a deeper look? I can have the team work on it. If you want to dig deeper, just say so.",
+        ),
+        (
+            "Sounds like the real question is whether to open an office in Dubai.",
+            "Sounds like the real question is whether to open a Dubai office. So the real question is whether to open "
+            "an office in Dubai.",
+        ),
+    ],
+)
+async def test_f12_a_model_that_says_the_line_and_then_words_it_again_is_not_used(line: str, twice: str) -> None:
+    out = await Speech(lambda: FakeProvider(default=lambda *_: twice)).render(line)
+    assert len(split_sentences(out)) <= len(split_sentences(line)), out
+
+
+def test_f12_the_simulator_counts_a_line_in_two_wordings() -> None:
+    sim = script("meeting_sim")
+    m = sim.Meeting("x", 1)
+    m.turns = [(0.0, "Can I say something?")]
+    deeper = "Want a deeper look? I can have the team work on it."
+    m.replies = [(0.1, "Of course. Go ahead, I'm listening."), (0.1, deeper)]
+    m.heard = [
+        sim.Heard(0.2, "advisor", "Alright, go ahead now, I'm listening.", got=0.2),
+        sim.Heard(1.0, "advisor", "If you want a deeper look, the team can work on it.", got=1.0),
+    ]
+    assert len(m.in_two_wordings()) == 2
+    m.heard = [
+        sim.Heard(0.2, "advisor", "Alright, go ahead now.", got=0.2, shown="Of course. Go ahead, I'm listening."),
+        sim.Heard(1.0, "advisor", deeper, got=1.0),
+    ]
+    assert m.in_two_wordings() == []

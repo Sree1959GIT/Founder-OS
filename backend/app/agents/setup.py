@@ -74,7 +74,9 @@ def build_conversation(
         converse=settings.voice_converse,
         # §12: the fake provider (demo, browser tests) cannot understand anything, so it keeps the §1-11 rules
         intent=settings.voice_intent and (settings.llm_provider != "fake" or settings.voice_intent_on_fake),
-        natural_speech=settings.voice_natural_speech and settings.llm_provider != "fake",
+        # (the simulator's "reword" fake words every line, as a real model does: B4-fix1 F12)
+        natural_speech=settings.voice_natural_speech
+        and (settings.llm_provider != "fake" or '"reword"' in settings.llm_fake_text),
         speech_timeout_s=settings.voice_speech_timeout_s,
         local_understanding_s=settings.understanding_local_timeout_s,
         hold_s=settings.turn_hold_s,

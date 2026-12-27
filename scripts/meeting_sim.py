@@ -50,6 +50,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -1222,6 +1223,14 @@ SCRIPTS["b4_reopen_date"] = [  # A10: reopen, look, close: "Kept open on 14 Dec"
     Step("Yes, let's start there.", "financial_analyst", timeout=60),
     *CLOSE_KEEP,
 ]
+SCRIPTS["b4fix1_each_line_once"] = [  # F12: with a model that words every line, and sometimes says it twice
+    Step("Can I say something?", "advisor"),
+    *intent("Should we open an office in Dubai?"),
+    Step("Yes", "advisor", until=PROPOSAL),
+    Step("Good to go", "advisor", until=CONCUR, timeout=900),
+    Step("I agree", "advisor", until=DECIDE, timeout=600),
+    *CLOSE_KEEP,
+]
 SCRIPTS["b4_kept"] = SCRIPTS["b3_dubai_kept"]  # the day before, in the same backend: the thread the next ones open
 ON_THE_THREAD = [
     "b4_kept", "b4_reopen_date", "b4_team_all", "b4_talk_others_stay", "b4_drop_restore",
@@ -1232,6 +1241,9 @@ B4B = [*ON_THE_THREAD, "b4_raw_words", "b4_no_model", "b4_model_returns", "b4_me
 for _name in SEEDED:  # one backend for these, with the Dubai thread kept open (b4_kept)
     SCRIPT_ENV[_name] = {"FOUNDEROS_SIM_THREAD": "dubai", "LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS})}
 SCRIPT_ENV["b4_raw_words"] = {"FOUNDEROS_SIM_THREAD": "none"}
+SCRIPT_ENV["b4fix1_each_line_once"] = {
+    "FOUNDEROS_SIM_THREAD": "none", "LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS, "reword": True}),
+}  # fmt: skip
 SCRIPT_ENV["b4_no_model"] = {"LLM_PROVIDER": "strata", "VOICE_INTENT_ON_FAKE": "true", "FOUNDEROS_SIM_MODEL": "1"}
 SCRIPT_ENV["b4_model_returns"] = {**SCRIPT_ENV["b4_no_model"], "FOUNDEROS_SIM_MODEL": "2"}
 SCRIPT_ENV["b4_memory_echo"] = SCRIPT_ENV["b3fix5_echo_qwen17"]
@@ -1268,6 +1280,8 @@ DEFAULT_SCRIPTS = [
     "b4_warming_up",
     # B4b: section 9's carry-overs
     *B4B,
+    # B4-fix1: the founder's Windows findings of 25-27 Dec
+    "b4fix1_each_line_once",
 ]
 
 
@@ -1534,6 +1548,7 @@ class Heard:
     card: dict | None = None  # §11.18/11.41: the presenter card shown while it is heard
     cut: bool = False  # interrupted before it was heard (the client flushed its audio)
     cut_at: float = 0.0  # when it was flushed
+    shown: str = ""  # B4-fix1 F12: the line on the screen that these words replace
 
 
 SECONDS_PER_WORD = 0.35  # a generous speaking pace: a turn is over only once its lines have been heard
@@ -1568,6 +1583,7 @@ class Meeting:
     shown: list[tuple[float, list[str]]] = field(default_factory=list)
     # B2 A2: when an agent's seat showed "thinking…" (the founder's rule: no holding line for a named agent)
     thinking: list[float] = field(default_factory=list)
+    replies: list[tuple[float, str]] = field(default_factory=list)  # B4-fix1 F12: her replies as the screen gets them
     thread_new: bool = False  # B3 A3: the simulator answered "It's new." to her thread question
     earlier: list[Meeting] = field(default_factory=list)  # B3 B: the meetings before this one, on the same backend
     run_ids: set[str] = field(default_factory=set)  # B3-fix2 item 15: every run the meeting's messages named
@@ -2099,6 +2115,35 @@ class Meeting:
         out += [
             h.text for h in self.said() if re.search(r"\bgo ahead with (?:it's|that|sorry|our|local)\b", h.text, re.I)
         ]
+        return out
+
+    def in_two_wordings(self) -> list[str]:
+        """B4-fix1 F12 (25 Dec: "most lines twice, in two wordings"): a reply on the screen and the line said for it are
+        one line (the same words, or `shown` names it); and no line of hers holds the same sentence twice, or follows
+        a line of hers in the same owner turn that says the same."""
+
+        def words(text: str) -> set[str]:
+            return {w for w in re.findall(r"[a-z']+", text.lower()) if len(w) > 3}
+
+        def alike(a: str, b: str) -> bool:
+            x, y = words(a), words(b)
+            return min(len(x), len(y)) >= 2 and len(x & y) >= 0.75 * min(len(x), len(y))
+
+        out: list[str] = []
+        said = [h for h in self.said() if h.speaker == "advisor"]
+        for at, reply in self.replies:
+            after = [h for h in said if at - 2 <= h.got <= self.next_turn(at)]
+            if any(reply in (h.text, h.shown) for h in after):
+                continue
+            out += [f"on screen {reply!r}, said {h.text!r}" for h in after if alike(reply, h.text)][:1]
+        for a, b in pairwise(said):
+            same_turn = self.next_turn(a.got) == self.next_turn(b.got)
+            if same_turn and a.text != b.text and alike(a.text, b.text):
+                out.append(f"{a.text!r} then {b.text!r}")
+        for h in said:
+            parts = [s for s in re.split(r"(?<=[.!?])\s+", h.text) if len(words(s)) >= 3]
+            if any(alike(a, b) for i, a in enumerate(parts) for b in parts[i + 1 :]):
+                out.append(f"twice in one line: {h.text!r}")
         return out
 
     def asked_twice(self) -> list[str]:
@@ -2638,6 +2683,8 @@ async def run_meeting(
                             outcome = msg["outcome"]
                             if outcome.get("run_id"):
                                 m.run_ids.add(str(outcome["run_id"]))
+                            if str(outcome.get("reply") or "").strip():
+                                m.replies.append((m.now(), str(outcome["reply"]).strip()))
                             seats = outcome.get("seats")
                             if isinstance(seats, list):
                                 m.shown.append((m.now(), [str(a) for a in seats]))
@@ -2649,7 +2696,8 @@ async def run_meeting(
                             at = got + float(msg.get("starts_in_ms") or 0) / 1000
                             ends = at + len(text.split()) * (0.06 if fake or fake_voice else SECONDS_PER_WORD)
                             card = msg.get("card") if isinstance(msg.get("card"), dict) else None
-                            m.heard.append(Heard(at, msg.get("speaker") or "advisor", text, ends, got, card))
+                            m.heard.append(Heard(at, msg.get("speaker") or "advisor", text, ends, got, card,
+                                                 shown=str(msg.get("shown") or "")))  # fmt: skip
                             if text.startswith("Our objective:") and opened_at is None:
                                 opened_at = len(m.heard) - 1
                             if THANKS in text and opened_at is not None:
@@ -2913,7 +2961,9 @@ ROUNDB4B = {
     "refused memory written": "bad_memories",
     "thread date moved without a change": "moved_dates",
 }
-ROUND2 = {**ROUND2, **ROUNDB1, **ROUNDB1D, **ROUNDB1E, **ROUNDB1F, **ROUNDB3, **ROUNDB3FIX2, **ROUNDB4B}
+# B4-fix1 (the founder's Windows findings, 25-27 Dec): each fails --strict
+ROUNDB4FIX1 = {"line in two wordings": "in_two_wordings"}
+ROUND2 = {**ROUND2, **ROUNDB1, **ROUNDB1D, **ROUNDB1E, **ROUNDB1F, **ROUNDB3, **ROUNDB3FIX2, **ROUNDB4B, **ROUNDB4FIX1}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------

@@ -122,6 +122,19 @@ def keeps_facts(original: str, new: str, names: list[str]) -> bool:
     return all(n.lower() not in original.lower() or n.lower() in low for n in names)
 
 
+def _parts(text: str) -> list[str]:
+    """The sentences, without a short acknowledgement ("Right.", "Ah, okay.")."""
+    parts = [s.strip() for s in split_sentences(text) if s.strip()]
+    return [s for s in parts if s.endswith("?") or len(s.split()) > 2] or parts
+
+
+def says_more(line: str, new: str) -> bool:
+    """B4-fix1 F12 (founder, 25 Dec: most lines came twice, in two wordings): a small model says the line and then says
+    it again in other words. New words for a line have no more sentences than it has, and no more questions."""
+    before, after = _parts(line), _parts(new)
+    return len(after) > len(before) or new.count("?") > line.count("?")
+
+
 class Speech:
     """One per conversation manager. `pick()` gives the model to speak with (or None: varied gists only)."""
 
@@ -143,7 +156,7 @@ class Speech:
         self.rest_until = 0.0
         self.names = names or []  # agent display names that must survive generation
         self.said: deque[str] = deque(maxlen=MEMORY)  # keys of lines said (newest last)
-        self.rendered: deque[str] = deque(maxlen=MEMORY)  # lines this produced (the voice does not render them twice)
+        self.rendered: deque[str] = deque(maxlen=MEMORY)  # lines already in her words: not worded again
         self.owner_name = ""
         self.name_of: Any = None  # the member's first name, read when a line is said (the voice sets it later)
         # F137 (8 Dec): one greeting per conversation, and the owner's name rarely (at most once every NAME_GAP lines)
@@ -199,12 +212,9 @@ class Speech:
     def _fresh(self, line: str) -> bool:
         return _key(line) not in self.said
 
-    async def render(
-        self, line: str, *, situation: str = "", speaker: str = "the Advisor", hand_on: bool = False
-    ) -> str:
-        """The line said in the moment. Fixed lines come back as they are. `hand_on`: the result goes on to be
-        rendered again (the manager's reply, then the voice that says it), and that second pass keeps it as it is,
-        once; the same gist later is a new line."""
+    async def render(self, line: str, *, situation: str = "", speaker: str = "the Advisor") -> str:
+        """The line said in the moment. Fixed lines come back as they are, and so, once, does a line the
+        understanding step wrote in her words (`rendered`)."""
         if self.already(line):
             self.rendered.remove(line)
             return line
@@ -220,8 +230,6 @@ class Speech:
             self.generated += 1
         out = self._sparing_name(self.no_second_greeting(gate.no_ack_before_sum_up(out)))  # B3-fix item 9
         self.note(out)
-        if hand_on:
-            self.rendered.append(out)
         return out
 
     async def _generate(self, line: str, situation: str, speaker: str) -> str | None:
@@ -260,11 +268,10 @@ class Speech:
         text = speakable((completion.text or "").strip().strip('"'))
         if gate.line(text) != text:
             return None  # fix round 8: the model added what the output gate removes (a switch, a caveat, a citation)
-        limit = max(3, len(split_sentences(line)) + 1)
         if (
             not text
             or _LISTY.search(completion.text or "")
-            or len(split_sentences(text)) > limit
+            or says_more(line, text)  # B4-fix1 F12
             or not keeps_facts(line, text, self.names)
             or _key(text) == _key(line)
             or not self._fresh(text)
