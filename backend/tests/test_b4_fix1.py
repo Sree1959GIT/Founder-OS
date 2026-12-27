@@ -248,6 +248,27 @@ async def test_f12_a_model_that_says_the_line_and_then_words_it_again_is_not_use
     assert len(split_sentences(out)) <= len(split_sentences(line)), out
 
 
+@pytest.mark.parametrize("pause", [0.0, 0.05, 0.3])
+async def test_f12_the_spend_question_is_asked_once_when_he_speaks_at_that_moment(finance: Any, pause: float) -> None:
+    """Simulator b1e_room: "We've used about $0.75 so far. Shall I continue?", then the same in other words."""
+    voice, wire, manager, _voices = await at_the_table(finance)
+    try:
+        await say(voice, "Devil's Advocate, what worries you most?")
+        await asyncio.sleep(0.3)
+        await settled(wire, voice)
+        at = len(says(wire))
+        await voice.control({"type": "dev_cost_check"})
+        await asyncio.sleep(pause)
+        await say(voice, "Devil's Advocate, are you okay with our priorities?")
+        await asyncio.sleep(0.5)
+        await settled(wire, voice)
+        asked = [t for _s, t in says(wire)[at:] if t.endswith("Shall I continue?")]
+        assert len(asked) == 1, asked
+        assert manager.cost_waiting(manager.session(voice.session_id))
+    finally:
+        await voice.close()
+
+
 def test_f12_the_simulator_counts_a_line_in_two_wordings() -> None:
     sim = script("meeting_sim")
     m = sim.Meeting("x", 1)

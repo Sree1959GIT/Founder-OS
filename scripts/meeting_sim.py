@@ -2172,7 +2172,11 @@ class Meeting:
             if same_turn and a.text != b.text and alike(a.text, b.text):
                 out.append(f"{a.text!r} then {b.text!r}")
         for h in said:
-            parts = [s for s in re.split(r"(?<=[.!?])\s+", h.text) if len(words(s)) >= 3]
+            # (an older thread offered after the sum-up names the same subject: it is another fact)
+            parts = [
+                s for s in re.split(r"(?<=[.!?])\s+", h.text)
+                if len(words(s)) >= 3 and not s.endswith("is still open from before.")
+            ]  # fmt: skip
             if any(alike(a, b) for i, a in enumerate(parts) for b in parts[i + 1 :]):
                 out.append(f"twice in one line: {h.text!r}")
         return out

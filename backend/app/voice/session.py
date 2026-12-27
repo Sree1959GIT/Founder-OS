@@ -181,6 +181,7 @@ CUT_KEEP_S = 3.0  # lines cut by a barge-in stay available this long, for a Join
 NAME_ROUNDS = 3  # "Did I say it right?" is asked at most this many times
 # The first advisors met when the member asks to meet the team with no decision open (as on the Welcome screen).
 ROSTER = ["financial_analyst", "market_scout", "librarian", "people_ops", "devils_advocate", "memo_writer"]
+COST_CHECK_IN = re.compile(r"We've used about .+ Shall I continue\?$")
 _NO_MUSIC_OVER = ("say", "turn", "pause", "interrupt")  # B4-fix1 F16: the piano stops before any of these is sent
 MUSIC_AFTER_S = 0.75  # B4-fix1 F16: the quiet after a line before the piano plays
 MAX_ONSET_AGE_S = 2.0  # speech is noticed about 0.1 s after it starts: an older "start" is a clock that went stale
@@ -444,6 +445,7 @@ class VoiceSession:
         self._barge_seq = -1  # the stretch of speech the current barge-in record is about
         self._music_said: set[str] = set()  # B4-fix1 F16: runs whose wait had its line about the piano
         self.music_on = False  # B4-fix1 F16: the screen is playing the quiet piano
+        self._check_in_again = float("-inf")  # F12: when a turn was last answered with the spend question
         self._still_said: set[str] = set()  # runs that have had their one "still working" line
         self._still_started: set[str] = set()  # runs whose "Still working on it." is waiting (one each)
         # Founder re-test S2: each offer is said once. An offer is "said" when its first audio goes out; one that a
@@ -1509,6 +1511,13 @@ class VoiceSession:
         # M7g-1: so does a spoken "stop the team" or "cancel": the member named the work, not the speech.
         spoken = stt_ms is not None and not STOP_WORK.match(plain(text))
         outcome = await self.manager.turn(self.session_id, text, spoken=spoken)
+        check_in = None
+        if self._named == "cost_wait":
+            check_in = self._check_in_out()
+            if check_in is not None:
+                outcome = outcome.model_copy(update={"reply": check_in.text})
+            else:
+                self._check_in_again = self.clock()
         self._last_outcome = outcome
         if self.config.spec11:
             await self._spec11_outcome(outcome, turn)
@@ -1594,6 +1603,8 @@ class VoiceSession:
             asked = self.manager.session(self.session_id).asked
             if asked is not None and asked.kind == "close_next":
                 self._close_remind = self._spawn(self._remind_close(asked.ref))
+        elif check_in is not None:
+            pass  # B4-fix1 F12: she is asking it right now, or is about to: never twice in two wordings
         elif outcome.reply:
             reply = outcome.reply
             if self.config.spec11 and outcome.go_to == "boardroom" and reply == TO_BOARDROOM and self._in_the_room():
@@ -3064,11 +3075,22 @@ class VoiceSession:
             self._hands_said.add(item.hand)
         return True
 
+    def _check_in_out(self) -> _Say | None:
+        """B4-fix1 F12 (simulator b1e_room): "We've used about … so far. Shall I continue?" when it is being heard, or
+        waits to be said: the owner spoke in the same moment, so it is also the answer to that turn."""
+        waiting = _drain(self._says)
+        for s in waiting:
+            self._says.put_nowait(s)
+        out = [s for end, s in self._playing if end > self.clock()] + [s for s in (self._current, *waiting) if s]
+        return next((s for s in out if s.epoch == self.epoch and COST_CHECK_IN.match(s.text)), None)
+
     def _dropped(self, item: _Say) -> bool:
         """A line that must not be said after all: the answer of a run the founder stopped (S1), or an offer that
         has already been said (S2)."""
         if item.lane == "answer" and item.run_id is not None and item.run_id in self._stopped:
             return True
+        if item.turn is None and COST_CHECK_IN.match(item.text) and self.clock() - self._check_in_again < 3.0:
+            return True  # B4-fix1 F12: his turn came first and has just been answered with this same question
         return item.offer is not None and any(s is item.offer for s in self._offers_said)
 
     async def _speak(self, item: _Say, spoken: str) -> None:

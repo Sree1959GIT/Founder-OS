@@ -36,7 +36,7 @@ Live turn first (small form, pulled forward from B4d's queue at the founder's re
 
 ### B4-fix1: what changed (short)
 - **F6:** once Strata has answered, nothing is sent to it but real work; a fixed short prompt before that. Speed is judged from real turns; the "ready" line is no longer 0.75 s.
-- **F12:** a line is worded once; the manager's wording is not worded again by the voice.
+- **F12:** a line is worded once; the manager's wording is not worded again by the voice. "Shall I continue?" is asked once when you speak in the same moment (found by the simulator).
 - **Live turn first:** agents' requests wait or are cut while your turn needs Strata, then start again (`app/llm/local_gate.py`).
 - **F1-F3, F8, F10:** health answers at once; "Now start Strata" and "voice will be slow until Strata is restarted after FounderOS" are shown in the app; pill and badge agree; the header changes without a spoken line.
 - **F4, F5, F13:** a busy model is not "warming up". "Can we get more people…" is answered by name. Whoever is brought in speaks first; only seated agents who will answer are called on.
