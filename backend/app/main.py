@@ -145,6 +145,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             strata.health.on_answering = app.state.conversation.model_back  # B4b: said once, after basic mode
             strata.health.voice_loaded = app.state.voice.settled  # B4-fix1 F3: which took its GPU memory first?
             watching = asyncio.create_task(strata.watch())
+        looking = asyncio.create_task(app.state.conversation.watch_model())  # B4-fix1 F10
         # B3-fix2 item 4: the local model(s) stay loaded while the app is open, and are released when it closes
         local_models = [
             p
@@ -167,6 +168,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             if warmup is not None:
                 warmup.cancel()
+            looking.cancel()
             if watching is not None:
                 watching.cancel()
             for task in keep_warm:

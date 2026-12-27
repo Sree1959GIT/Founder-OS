@@ -87,9 +87,9 @@ from app.conversation.turn_step import (
 )
 from app.knowledge.layers import AdvisorBrain
 from app.llm.base import LLMError, LLMProvider, LLMUnavailable, LocalChosen, Message, Usage
-from app.llm.local_health import LocalModelHealth, LocalState
+from app.llm.local_gate import OWNER_TURN
+from app.llm.local_health import ANSWERING, LocalModelHealth, LocalState
 from app.llm.local_openai import local_badge
-from app.llm.model_list import OWNER_TURN
 from app.llm.router import fallback_reason
 from app.llm.spend import symbol
 from app.voice import boardroom
@@ -1477,6 +1477,7 @@ class ConversationManager:
         )
         if self.speech is not None:
             self.speech.name_of = lambda: self.owner_name()  # F137: the name is read as lines are said
+            self.speech.busy = self._team_on_local
         # §12.10: knowledge (the vault), memory (earlier meetings) and the agents' brains behind every turn.
         self.brain = brain
         # MEETING_SPEC §11 (founder re-test 5 Dec): the proposal names the members only, talk-to from Home goes to the
@@ -2220,8 +2221,25 @@ class ConversationManager:
         if session.basic.said:
             session.back_now = True
 
+    async def watch_model(self, every_s: float = 3.0) -> None:
+        """B4-fix1 F10: in basic mode the model is looked for without a spoken line, so the header changes as soon as
+        it answers. No request while a model is there."""
+        while True:
+            await asyncio.sleep(every_s)
+            if not self.basic_badge or self.router is None:
+                continue
+            health = getattr(self.fast or self.orchestrator.router.local, "health", None)
+            if isinstance(health, LocalModelHealth) and health.state not in ANSWERING:
+                continue  # loaded is not answering
+            try:
+                if await self.router.reachable() and self.basic_badge:
+                    self.model_back()
+            except Exception as exc:  # the watch must never stop (PRD R3)
+                logger.warning("Looking for the chat model failed: {}", exc)
+
     def model_back(self) -> None:
-        """The local model is READY again (B4a's health): said once in each conversation that was told it was gone.
+        """The local model answers again, ready or slow (B4a's health, or `watch_model`): said once in each
+        conversation that was told it was gone.
         A meeting is never restarted by itself."""
         self._basic_until, self.basic_badge = 0.0, False
         for session in self.sessions.values():
@@ -2909,6 +2927,12 @@ class ConversationManager:
         the fallback apply), otherwise the local fast model, else the local model. Never a cloud call while the
         meeting's cost check-in is due or waiting (§11.12)."""
         return _UnderstandingModel(self) if self.orchestrator.router is not None else None
+
+    def _team_on_local(self) -> bool:
+        """Live turn first: the one local model is at work for the team and would word her line too."""
+        router = self.orchestrator.router
+        shared = (self.fast or router.local).cuttable if router is not None else False
+        return shared and router.gate.working and not self._cloud_for_understanding()
 
     def _cloud_for_understanding(self) -> bool:
         router = self.orchestrator.router

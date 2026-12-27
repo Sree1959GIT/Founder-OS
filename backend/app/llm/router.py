@@ -32,9 +32,10 @@ from app.llm.budget import RETRY_WAIT_S, NearLimit, TokenBudget, estimate_tokens
 from app.llm.cloud import AnthropicAPIProvider, GeminiProvider, OpenAICompatibleProvider
 from app.llm.costs import CallRecord, CostLedger
 from app.llm.fake import FakeProvider
+from app.llm.local_gate import LocalGate
 from app.llm.local_health import LocalModelHealth
 from app.llm.local_openai import LocalOpenAIProvider
-from app.llm.model_list import LocalGate, ModelPool
+from app.llm.model_list import ModelPool
 from app.llm.ollama import OllamaProvider
 from app.llm.privacy import FilterReport, NameIndex, NamesUnavailable, StreamRestorer, filter_messages, filter_text
 
@@ -254,8 +255,9 @@ class LLMRouter:
         self, provider: LLMProvider, messages: list[Message], json_schema: dict[str, Any] | None = None
     ) -> Completion:
         """A call on a local model, through the gate (an owner turn goes first, item 9)."""
-        async with self.gate.slot():
-            return await provider.complete(messages, json_schema=json_schema)
+        return await self.gate.run(
+            lambda: provider.complete(messages, json_schema=json_schema), cuttable=getattr(provider, "cuttable", False)
+        )
 
     def _cloud_for(self, agent_type: str) -> LLMProvider | None:
         return self.routes.get(agent_type, self.cloud)
@@ -414,8 +416,10 @@ class LLMRouter:
                     if provider.is_cloud:
                         completion = await provider.complete(payload, tools=tools, json_schema=json_schema)
                     else:
-                        async with self.gate.slot():
-                            completion = await provider.complete(payload, tools=tools, json_schema=json_schema)
+                        completion = await self.gate.run(
+                            lambda: provider.complete(payload, tools=tools, json_schema=json_schema),  # noqa: B023
+                            cuttable=getattr(provider, "cuttable", False),
+                        )
                 except NearLimit as near:
                     if agent_type == "advisor":
                         # B3-fix2 item 1: her own minute is full: this one turn is the local model's (said by nobody;
@@ -498,7 +502,15 @@ class LLMRouter:
                     await self.cloud_gate()
                 payload, report = self._payload(provider, messages)
                 await self._admit(provider, payload, tools, local_ok=self._team_local_ok(chain, i, agent_type))
-                chunks = await provider.complete(payload, tools=tools, json_schema=json_schema, stream=True)
+                if getattr(
+                    provider, "cuttable", False
+                ):  # B4-fix1: a streamed answer waits for the owner's turn too, or is cut for it
+                    chunks = self.gate.stream(
+                        lambda m: provider.complete(m, tools=tools, json_schema=json_schema, stream=True),  # noqa: B023
+                        payload,
+                    )
+                else:
+                    chunks = await provider.complete(payload, tools=tools, json_schema=json_schema, stream=True)
                 async for chunk in chunks:
                     started = True
                     if chunk.done:

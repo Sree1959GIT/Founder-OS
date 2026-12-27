@@ -3,7 +3,7 @@
     python scripts/measure_strata.py                     everything, with the 30-minute test (about 45 minutes)
     python scripts/measure_strata.py --quick             everything but the 30-minute test (about 10 minutes)
     python scripts/measure_strata.py --only calibration  right after Strata has loaded: how long until it is quick
-    python scripts/measure_strata.py --only two --slots 2    two requests at once, with Strata started with 2 slots
+    python scripts/measure_strata.py --only two          a live line beside a long job, which it cuts (live turn first)
     python scripts/measure_strata.py --model <id>        another model that Strata serves (a smaller Qwen, a second PC)
 
 Start FounderOS with run.bat first and then Strata, and leave both open: the graphics memory is then as in a meeting.

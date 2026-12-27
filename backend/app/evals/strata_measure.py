@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import csv
+import functools
 import importlib
 import json
 import math
@@ -27,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from app.llm.base import LLMError, Message, ToolSpec
+from app.llm.local_gate import LocalGate, Rank
 from app.llm.local_openai import LocalOpenAIProvider
 
 PROMPT_SENTENCE = "The team reviews cash, costs, hiring, customers and open risks before it decides anything. "
@@ -131,6 +133,7 @@ class Plan:
     good_share: float = 0.5
     # the pass marks of section 8.2
     live_limit_s: float = 1.0
+    beside_limit_s: float = 2.5  # the first live word beside a long job (the live-turn target, B4-fix1)
     gpu_limit_gb: float = 11.8
     drift: float = 0.2
     gpu_flat_gb: float = 0.3
@@ -214,7 +217,6 @@ class Measure:
         *,
         stop_after: int | None = None,
         extra: dict[str, Any] | None = None,
-        on_piece: Callable[[], None] | None = None,
     ) -> Shot:
         """One request, as the app sends it. `stop_after`: close the connection after that many pieces."""
         body = {**self.provider.body(messages, None, None), "max_tokens": max_tokens, **(extra or {})}
@@ -239,8 +241,6 @@ class Measure:
                             pieces += 1
                             if shot.first_s is None:
                                 shot.first_s = time.perf_counter() - started
-                            if on_piece is not None:
-                                on_piece()
                     if stop_after is not None and pieces >= stop_after:
                         break
         except Exception as exc:  # a failed request is a result, not the end of the measurement
@@ -389,36 +389,33 @@ class Measure:
                      f"Errors: {errors}.")  # fmt: skip
 
     async def two(self) -> None:
-        """One long job always running, and live lines at random moments."""
+        """One long job always running, and live lines at random moments, as the app does it (B4-fix1, live turn
+        first): a live line cuts the job, and the job starts again after it."""
         plan, prefix = self.plan, self.prompt(fresh=False)
         await self.ask(self._live(0, prefix), 5)
         deep: list[Shot] = []
-        pieces = 0
+        gate = LocalGate()
         stop = asyncio.Event()
-
-        def piece() -> None:
-            nonlocal pieces
-            pieces += 1
 
         async def jobs() -> None:
             while not stop.is_set():
                 ask = f"[{uuid.uuid4().hex[:6]}] {DEEP_ASK}"
-                shot = await self.ask([Message.user(ask)], plan.deep_tokens, on_piece=piece)
+                job = functools.partial(self.ask, [Message.user(ask)], plan.deep_tokens)
+                shot = await gate.run(job, cuttable=True, rank=Rank.WORK)
                 deep.append(shot)
                 self.row("two", f"long job {len(deep)}", shot)
                 if shot.error:
                     await asyncio.sleep(0.5)
 
         firsts: list[float] = []
-        errors = together = 0
+        errors = 0
         used: list[float] = []
         running = asyncio.create_task(jobs())
         try:
             for i in range(1, plan.live_lines + 1):
                 await asyncio.sleep(self.random.uniform(*plan.live_gap_s))
-                before = pieces
-                shot = await self.ask(self._live(i, prefix), plan.live_tokens)
-                together += pieces > before  # the long job kept writing while the live line was answered
+                line = functools.partial(self.ask, self._live(i, prefix), plan.live_tokens)
+                shot = await gate.run(line, cuttable=True, rank=Rank.LIVE)
                 now = await self.gpu_now()
                 used += [now] if now is not None else []
                 self.row("two", f"live line {i}", shot, gpu=now)
@@ -430,19 +427,19 @@ class Measure:
             running.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await running
+        whole = sum(not s.error for s in deep)
         errors += sum(bool(s.error) for s in deep)
         late = nine_in_ten(firsts) if firsts else None
         gpu = max(used) if used else None
-        good = late is not None and late <= plan.live_limit_s and not errors
+        good = late is not None and late <= plan.beside_limit_s and not errors
         good = good and (gpu is None or gpu <= plan.gpu_limit_gb)
         self.verdict(
             "two", good,
             f"Live first word beside a long job: middle {_s(_median(firsts))}, 9 in 10 within {_s(late)} "
-            f"(limit {plan.live_limit_s:g} s).",
-            f"Both wrote at the same time in {together} of {plan.live_lines}.",
+            f"(limit {plan.beside_limit_s:g} s).",
+            f"The long job was cut {gate.cuts} times and started again; {whole} finished.",
             f"GPU memory at most {'not measured' if gpu is None else f'{gpu:.1f} GB'} (limit {plan.gpu_limit_gb} GB). "
-            f"Errors: {errors}.",
-            "Use 2 slots." if good else "Use 1 slot.",
+            f"Errors: {errors}. Use 1 slot.",
         )  # fmt: skip
 
     async def soak(self) -> None:

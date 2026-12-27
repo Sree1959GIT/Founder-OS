@@ -108,6 +108,10 @@ class VoiceService:
         """Its models have taken their GPU memory (or never will: voice is off, or they failed)."""
         return self.engines is not None or not self.settings.voice_enabled
 
+    def uses_gpu(self) -> bool:
+        """B4-fix1 F3: is speech meant to run on the GPU? (With a full GPU it can be on the CPU: just as slow.)"""
+        return self.settings.voice_enabled and self.settings.voice_stt_device != "cpu"
+
     # ---------------------------------------------------------------------------------------------------- loading
     async def ensure_loaded(self) -> VoiceEngines:
         if self.engines is not None:

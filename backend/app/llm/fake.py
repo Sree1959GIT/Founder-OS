@@ -120,7 +120,7 @@ class FakeProvider(LLMProvider):
         return str(table["by_turn"][max(found, key=user.rfind)])  # the latest phrase: the turn being answered
 
     def _reworded(self, gist: str) -> str:
-        """B4-fix1 F12: `"reword": true`: a model that puts every line in other words, as Qwen4 does on the founder's PC;
+        """B4-fix1 F12: `"reword": true`: a model that puts every line in other words, as Qwen4 does;
         every third time it says the line and then says it again."""
         self.reworded += 1
         lead = REWORD_LEADS[self.reworded % len(REWORD_LEADS)]

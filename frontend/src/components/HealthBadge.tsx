@@ -7,12 +7,14 @@ const SYSTEM_TEXT: Record<SystemWord, string> = {
   slow: "Slow right now",
   offline: "Can't reach FounderOS",
   checking: "Checking…",
+  no_model: "No chat model",
 };
 const SYSTEM_DOT: Record<SystemWord, string> = {
   ok: "bg-ok",
   slow: "bg-signal",
   offline: "bg-danger",
   checking: "bg-muted-foreground/60",
+  no_model: "bg-signal",
 };
 
 /** The top bar's one line; the details are in Settings → System. */
@@ -40,6 +42,7 @@ const STATE_TEXT: Record<DependencyState, string> = {
   degraded: "degraded",
   unavailable: "down",
   not_configured: "off",
+  checking: "checking",
 };
 
 const DOT: Record<DependencyState, string> = {
@@ -47,6 +50,7 @@ const DOT: Record<DependencyState, string> = {
   degraded: "bg-signal",
   unavailable: "bg-danger",
   not_configured: "bg-muted-foreground/60",
+  checking: "bg-muted-foreground/60",
 };
 
 function dependencyLabel(dep: DependencyStatus): string {

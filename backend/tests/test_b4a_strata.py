@@ -19,9 +19,9 @@ from app.conversation.manager import WARMING_UP
 from app.engine.embeddings import OllamaEmbedder
 from app.llm.base import LLMError, LLMUnavailable, Message, ToolCall, ToolSpec
 from app.llm.costs import CostLedger
+from app.llm.local_gate import OWNER_TURN
 from app.llm.local_health import LocalModelHealth, LocalState
 from app.llm.local_openai import LocalAddressError, LocalOpenAIProvider, ThinkFilter, local_url, model_label
-from app.llm.model_list import OWNER_TURN
 from app.llm.ollama import OllamaProvider
 from app.llm.router import LLMRouter, build_fast_provider, build_router
 from app.main import create_app
@@ -488,7 +488,7 @@ def test_the_start_command_example_is_read_as_written(tmp_path: Path) -> None:
     assert load("start_strata").program_of(command + " --port 1") == r"C:\Path\To\Strata\start-strata.bat"
 
 
-@pytest.mark.parametrize("failing", [set(), {"readyz", "where docker"}, {"api/health"}])
+@pytest.mark.parametrize("failing", [set(), {"readyz", "where docker"}, {"api/live"}])
 def test_run_bat_starts_strata_last_and_opens_the_app_either_way(failing: set[str]) -> None:
     text = (load("start_strata").ROOT / "run.bat").read_bytes().decode("ascii")
     ran = _run_batch(text, failing)

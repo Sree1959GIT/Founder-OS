@@ -5,18 +5,21 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from app import __version__
 from app.api.settings import ai_model_in_use, cloud_usable, with_local_agents
+from app.config import Settings
 from app.conversation import basic_mode
-from app.deps import ProbesDep, SettingsDep
-from app.llm.local_health import LocalState
+from app.deps import ProbesDep, SettingsDep, watched_model
+from app.llm.local_health import NOT_CHECKED, LocalState
 from app.llm.local_openai import LocalOpenAIProvider
 from app.llm.model_list import ModelListStore
-from app.probes import DependencyState, DependencyStatus, run_probes
+from app.probes import DependencyState, DependencyStatus, ProbeBoard
+from app.voice.service import VoiceService
 
 router = APIRouter(tags=["health"])
 
@@ -39,6 +42,11 @@ class LocalModelView(BaseModel):
     detail: str
 
 
+class ModelNotice(BaseModel):
+    kind: Literal["wait_for_voice", "start_strata", "restart_strata"]
+    text: str
+
+
 class HealthResponse(BaseModel):
     status: OverallStatus
     version: str
@@ -49,7 +57,36 @@ class HealthResponse(BaseModel):
     boot: str = BOOT_ID
     # B4a: Strata as the chat model: its badge ("Local · Qwen4", "Local · warming up"). None with Ollama.
     local_model: LocalModelView | None = None
+    notice: ModelNotice | None = None  # B4-fix1 F2, F3: what to do about Strata now
     mode: str = ""  # B4b (7.6): "Basic mode · no chat model" while no chat model answers, else ""
+
+
+def strata_notice(
+    local: LocalOpenAIProvider | None, voice: VoiceService | None, settings: Settings
+) -> ModelNotice | None:
+    """B4-fix1 F2, F3: the launcher's last lines are easy to miss, so the app says when Strata can start, and that a
+    Strata that came first (it takes the GPU memory that is free) makes the voice slow until it is started again."""
+    if local is None:
+        return None
+    health = local.health
+    if health.state is LocalState.OFF:
+        if health.detail == NOT_CHECKED:
+            return None
+        if voice is not None and not voice.settled():
+            return ModelNotice(kind="wait_for_voice", text="The voice models are loading. Start Strata after them.")
+        ready = "The voice models are ready. " if voice is not None and settings.voice_enabled else ""
+        if settings.strata_start_command.strip():
+            text = f"{ready}Strata is starting. If its window does not open, start it yourself."
+        else:
+            text = f"{ready}Now start Strata with {local.model}."
+        return ModelNotice(kind="start_strata", text=text)
+    if health.before_voice and voice is not None and voice.uses_gpu():
+        return ModelNotice(
+            kind="restart_strata",
+            text="Strata started before FounderOS and took the GPU memory first, so voice will be slow. "
+            "Close Strata and start it again, with FounderOS open.",
+        )
+    return None
 
 
 def overall_status(dependencies: list[DependencyStatus]) -> OverallStatus:
@@ -65,10 +102,19 @@ def overall_status(dependencies: list[DependencyStatus]) -> OverallStatus:
     return OverallStatus.OK
 
 
+@router.get("/live")
+async def live() -> dict[str, bool]:
+    """B4-fix1 F1: the backend listens. The launcher waits for this and for no other service."""
+    return {"ok": True}
+
+
 @router.get("/health", response_model=HealthResponse)
 async def health(request: Request, settings: SettingsDep, probes: ProbesDep) -> HealthResponse:
     """Always answers 200 while the backend is up; problems are reported per dependency (PRD R3)."""
-    dependencies = await run_probes(probes, timeout_s=settings.health_probe_timeout_s + 1.0)
+    state = request.app.state
+    if not hasattr(state, "probe_board"):
+        state.probe_board = ProbeBoard()
+    dependencies = await state.probe_board.read(probes, timeout_s=settings.health_probe_timeout_s + 1.0)
     orchestrator = getattr(request.app.state, "orchestrator", None)
     for dependency in dependencies:  # Settings can change this while the app runs: the badge must show what is true
         if dependency.name == "cloud" and orchestrator is not None:
@@ -97,13 +143,7 @@ async def health(request: Request, settings: SettingsDep, probes: ProbesDep) -> 
                 dependency.state = DependencyState.DEGRADED
                 dependency.detail = "Cloud is allowed, but no provider has a key: every agent runs locally"
 
-    local = getattr(getattr(orchestrator, "router", None), "local", None)
-    if isinstance(local, LocalOpenAIProvider):
-        for dependency in dependencies:  # "it answers" is not "it is ready": warming up and slow are said (B4a)
-            if dependency.name == "strata" and dependency.state is DependencyState.OK:
-                if local.health.state is not LocalState.READY:
-                    dependency.state = DependencyState.DEGRADED
-                dependency.detail += f" ({local.health.state.value.replace('_', ' ')}: {local.health.detail})"
+    local = watched_model(request)
     local_model = (
         LocalModelView(
             provider=local.name,
@@ -113,12 +153,13 @@ async def health(request: Request, settings: SettingsDep, probes: ProbesDep) -> 
             text=local.badge,
             detail=local.health.detail,
         )
-        if isinstance(local, LocalOpenAIProvider)
+        if local is not None
         else None
     )
     conversation = getattr(request.app.state, "conversation", None)
     return HealthResponse(
         local_model=local_model,
+        notice=strata_notice(local, getattr(request.app.state, "voice", None), settings),
         mode=basic_mode.BADGE if getattr(conversation, "basic_badge", False) is True else "",
         status=overall_status(dependencies),
         version=__version__,

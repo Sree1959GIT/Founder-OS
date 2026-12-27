@@ -6,6 +6,7 @@ import { BoardroomStage, OptionsPanel, PhoneBar } from "@/components/boardroom/B
 import { CanvasCards } from "@/components/canvas/Canvas";
 import { AdvisorPanel } from "@/components/chat/AdvisorPanel";
 import { ResizeHandle } from "@/components/layout/ResizeHandle";
+import { ModelNotice } from "@/components/ModelNotice";
 import { TopBar } from "@/components/layout/TopBar";
 import { MemoView } from "@/components/memo/MemoView";
 import { DataPanel } from "@/components/panels/DataPanel";
@@ -144,6 +145,7 @@ function Shell({
   return (
     <div className="flex min-h-full flex-col bg-background text-foreground">
       <TopBar health={health} route={route} />
+      <ModelNotice health={health} />
       <div className={cn("relative flex flex-1 flex-wrap items-stretch overflow-x-clip md:flex-nowrap", view === "workspace" && !welcome && "pb-24 md:pb-0")}>
         <Body health={health} agentsOpen={agentsOpen} toggleAgents={toggleAgents} />
       </div>

@@ -61,8 +61,9 @@ if defined CLOUD_SLOW_AFTER_S echo Slow-agent offer from this window: CLOUD_SLOW
 start "FounderOS backend" /d "%~dp0backend" cmd /k ""%~dp0.venv\Scripts\python.exe" -m uvicorn --factory app.main:create_app --host 127.0.0.1 --port 8000"
 start "FounderOS frontend" /d "%~dp0frontend" cmd /k "npm run dev"
 
+rem B4-fix1 F1: /api/live needs no other service, so a closed Ollama or Strata port never holds up the browser.
 echo Waiting for the backend ^(up to 90 s^) ...
-powershell -NoProfile -Command "for ($i = 0; $i -lt 90; $i++) { try { Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/health' -TimeoutSec 2 | Out-Null; exit 0 } catch { Start-Sleep -Seconds 1 } }; exit 1"
+powershell -NoProfile -Command "for ($i = 0; $i -lt 90; $i++) { try { Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/live' -TimeoutSec 2 | Out-Null; exit 0 } catch { Start-Sleep -Seconds 1 } }; exit 1"
 if errorlevel 1 (
   echo [WARN] The backend did not answer within 90 s. Look at the "FounderOS backend" window for the error.
 ) else (

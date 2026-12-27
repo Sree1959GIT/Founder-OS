@@ -37,6 +37,7 @@ from app.llm.base import (
     ToolSpec,
     Usage,
 )
+from app.llm.local_gate import OWNER_TURN
 from app.llm.local_health import LocalModelHealth
 
 _OPEN, _CLOSE = "<think>", "</think>"
@@ -158,6 +159,7 @@ def _calls_in_text(text: str) -> tuple[str, list[ToolCall]]:
 class LocalOpenAIProvider(LLMProvider):
     name = "strata"
     is_cloud = False
+    cuttable = True  # a closed connection stops the work (about 0.5 s, measured)
 
     def __init__(
         self,
@@ -297,8 +299,6 @@ class LocalOpenAIProvider(LLMProvider):
     async def _stream(
         self, messages: list[Message], tools: list[ToolSpec] | None, json_schema: dict[str, Any] | None
     ) -> AsyncIterator[StreamChunk]:
-        from app.llm.model_list import OWNER_TURN
-
         live = OWNER_TURN.get()
         self.stop_probe()  # a real call never waits behind a probe
         timer, started, first = Timer(), time.perf_counter(), None

@@ -21,6 +21,7 @@ import contextlib
 import re
 import time
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -122,10 +123,13 @@ def keeps_facts(original: str, new: str, names: list[str]) -> bool:
     return all(n.lower() not in original.lower() or n.lower() in low for n in names)
 
 
+_LEAD_IN = re.compile(r"^(?:\w+[\s,]+){0,3}(?:good|fair|great)\s+(?:question|point)[.!]$", re.I)
+
+
 def _parts(text: str) -> list[str]:
     """The sentences, without a short acknowledgement ("Right.", "Ah, okay.")."""
     parts = [s.strip() for s in split_sentences(text) if s.strip()]
-    return [s for s in parts if s.endswith("?") or len(s.split()) > 2] or parts
+    return [s for s in parts if s.endswith("?") or (len(s.split()) > 2 and not _LEAD_IN.search(s))] or parts
 
 
 def says_more(line: str, new: str) -> bool:
@@ -157,6 +161,8 @@ class Speech:
         self.names = names or []  # agent display names that must survive generation
         self.said: deque[str] = deque(maxlen=MEMORY)  # keys of lines said (newest last)
         self.rendered: deque[str] = deque(maxlen=MEMORY)  # lines already in her words: not worded again
+        # B4-fix1: the local model is at work for the team. Wording a line would stop that work: said as written.
+        self.busy: Callable[[], bool] = lambda: False
         self.owner_name = ""
         self.name_of: Any = None  # the member's first name, read when a line is said (the voice sets it later)
         # F137 (8 Dec): one greeting per conversation, and the owner's name rarely (at most once every NAME_GAP lines)
@@ -235,6 +241,8 @@ class Speech:
     async def _generate(self, line: str, situation: str, speaker: str) -> str | None:
         if self.clock() < self.rest_until:
             return None  # the model was too slow a moment ago: say it now, as written
+        if self.busy():
+            return None
         if not gate.generation_ok(line):
             return None  # fix round 8 (F146, F120): a line about the model, a switch or the caveat: as written
         from app.conversation.turn_step import CURRENT

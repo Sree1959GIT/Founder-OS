@@ -21,10 +21,10 @@ from app.llm.ai_model import AIModelChoice, AIModelStore, SecretBox, build_provi
 from app.llm.base import LLMError, LLMUnavailable, Message
 from app.llm.costs import CostLedger
 from app.llm.fake import FakeProvider
+from app.llm.local_gate import OWNER_TURN
 from app.llm.model_list import (
     COOL_S,
     MIGRATED_ID,
-    OWNER_TURN,
     ModelListData,
     ModelListStore,
     ModelPool,

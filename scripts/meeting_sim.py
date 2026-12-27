@@ -2127,7 +2127,7 @@ class Meeting:
 
         def alike(a: str, b: str) -> bool:
             x, y = words(a), words(b)
-            return min(len(x), len(y)) >= 2 and len(x & y) >= 0.75 * min(len(x), len(y))
+            return min(len(x), len(y)) >= 2 and len(x & y) >= 0.65 * min(len(x), len(y))
 
         out: list[str] = []
         said = [h for h in self.said() if h.speaker == "advisor"]

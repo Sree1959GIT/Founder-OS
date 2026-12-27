@@ -63,7 +63,7 @@ async def test_a_healthy_server_passes_every_test_and_the_report_is_short(tmp_pa
     assert (tmp_path / "report.md").read_text(encoding="utf-8") == report
     assert len(report.splitlines()) < 40
     assert "LOCAL_LLM_TOOLS=native" in report and "LOCAL_LLM_JSON=schema" in report
-    assert "Use 2 slots." in report
+    assert "Use 1 slot." in report
     found = rows(m)
     assert list(found[0]) == strata_measure.COLUMNS
     assert {r["test"] for r in found} == set(strata_measure.TESTS)
@@ -85,14 +85,14 @@ async def test_what_the_server_does_not_honour_stays_in_the_prompt(tmp_path: Pat
     assert m.thinking > 0
 
 
-async def test_a_server_that_takes_one_request_at_a_time_gets_one_slot(tmp_path: Path) -> None:
-    """The live line waits for the whole long job: over the limit, so one slot."""
-    plan = Plan(**{**vars(SMALL), "live_limit_s": 0.05, "live_lines": 3})
-    with FakeStrata(reply=WORDS, token_s=0.01, one_at_a_time=True) as server:
+async def test_a_server_that_a_cut_does_not_free_fails_the_live_line(tmp_path: Path) -> None:
+    """The live line cuts the long job (B4-fix1), but the server goes on working on it: over the limit."""
+    plan = replace(SMALL, beside_limit_s=0.2, live_lines=3, live_gap_s=(0.1, 0.2))
+    with FakeStrata(reply=WORDS, token_s=0.05, one_at_a_time=True, free_s=0.5) as server:
         m = measure(server, tmp_path, plan=plan)
         await m.run(("two",))
     assert m.verdicts[0].passed is False
-    assert "Use 1 slot." in m.verdicts[0].lines
+    assert "Use 1 slot." in m.verdicts[0].lines[-1]
 
 
 async def test_too_much_graphics_memory_fails_two_at_once(tmp_path: Path) -> None:

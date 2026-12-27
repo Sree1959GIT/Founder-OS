@@ -157,6 +157,7 @@ class LLMProvider(ABC):
     is_cloud: bool = False
     supports_tools: bool = True
     supports_web_search: bool = False
+    cuttable: bool = False  # ending a request frees the model at once (Strata): the live turn cuts the team's calls
 
     @overload
     async def complete(

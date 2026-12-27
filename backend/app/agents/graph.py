@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import operator
 import re
 import time
@@ -60,6 +61,7 @@ from app.decision.base import DecisionService
 from app.engine.metrics import METRICS
 from app.knowledge import brains
 from app.llm.base import Usage
+from app.llm.local_gate import ASKED
 from app.llm.router import LLMRouter
 from app.llm.spend import SpendReport, money, spend_of, usd_text
 from app.vault.decisions import DecisionRecord
@@ -329,7 +331,11 @@ class AgentOrchestrator:
         started = time.perf_counter()
         if run.agree and run.plan_override is None and self.dev_plan_s > 0:
             await asyncio.sleep(self.dev_plan_s)  # B3-fix5 C4 (dev only, fake models): qwen3:8b's slow planner
-        the_plan = run.plan_override or await plan(state["message"], self.router, self.decisions)
+        he_waits = ASKED.set(True)  # for the plan, before the team's own work
+        try:
+            the_plan = run.plan_override or await plan(state["message"], self.router, self.decisions)
+        finally:
+            ASKED.reset(he_waits)
         if run.agree and run.plan_override is None and the_plan.intent != "decision":
             # F55 (founder re-test, 4 Dec): the lane heard a decision ("Can we open dubai office?") and the team
             # must be agreed first. The intent model may still call it "finance", which skipped the agreement and,
@@ -460,7 +466,10 @@ class AgentOrchestrator:
             # MEETING_SPEC §11.20: an agent turn inside a meeting reads the meeting record.
             runner.meeting = str(getattr(getattr(run, "context", None), "meeting", "") or "")
             runner.memory = lambda: brains.Remembered(run.thread_id, run.run_id, run.decision or run.message)
-        async with slots:
+        # B4-fix1 F5, F13: an agent he asked never waits for a seat behind the working team (Arjun stayed on "still
+        # thinking…" for three questions): the local model's gate lets it go first
+        asked = bool(getattr(run, "solo", None)) and not inst.is_cloud
+        async with contextlib.nullcontext() if asked else slots:
             return await runner.run(inst, state["message"], state.get("results", []), state["plan"].frame)
 
     async def _agent_node(self, state: GraphState) -> dict[str, Any]:
@@ -637,6 +646,7 @@ class AgentOrchestrator:
 
     async def _execute(self, run: RunContext) -> ChatResult:
         started = time.perf_counter()
+        ASKED.set(bool(run.solo or run.lookup))  # a one-to-one answer or a look-up goes before the team's work
         self.bus.emit("run.started", run.run_id, message=run.message)
         try:
             slow = float(self.dev_agents.get(run.solo or "", {}).get("delay_s") or 0) if run.solo else 0.0

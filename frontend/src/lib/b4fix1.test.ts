@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { initialState, reducer, type Turn, type WorkspaceState } from "@/lib/workspace";
-import type { AgentEvent } from "@/lib/api";
+import { systemWord, waiting, type HealthState } from "@/hooks/useHealth";
+import type { AgentEvent, HealthResponse } from "@/lib/api";
 
 /** B4-fix1 (the founder's Windows findings, 25-27 Dec). Fakes only. */
 
@@ -32,5 +33,36 @@ describe("F12: each line once in the transcript", () => {
     state = reducer(state, { type: "turn", turn: you("Hold on") });
     state = reducer(state, { type: "said", text: "Shall we dig into it?", shown: "Want a deeper look?" });
     expect(state.turns.map((t) => ("text" in t ? t.text : ""))).toEqual(["Hello", "Hold on", "Shall we dig into it?"]);
+  });
+});
+
+const health = (over: Partial<HealthResponse> = {}, deps: Partial<HealthResponse["dependencies"][number]>[] = []): HealthState => ({
+  kind: "ready",
+  data: {
+    status: "ok",
+    version: "0",
+    workspace_id: "default",
+    currency: "USD",
+    checked_at: "",
+    dependencies: deps.map((d) => ({ name: "strata", state: "ok", detail: "", required: true, info: {}, ...d })),
+    ...over,
+  } as HealthResponse,
+});
+
+describe("F8, F10: the header agrees with itself and follows the model", () => {
+  it("says there is no chat model, as the badge does, not that the app is slow", () => {
+    const basic = health({ mode: "Basic mode · no chat model" }, [{ state: "unavailable" }]);
+    expect(systemWord(basic)).toBe("no_model");
+    expect(systemWord(health({}, [{ state: "unavailable" }]))).toBe("slow");
+    expect(systemWord(health({}, [{ state: "checking" }]))).toBe("ok");
+  });
+
+  it("asks more often while something is about to change", () => {
+    const local = (state: string) => ({ local_model: { state } }) as Partial<HealthResponse>;
+    expect(waiting(health({ mode: "Basic mode · no chat model" }))).toBe(true);
+    expect(waiting(health({ notice: { kind: "start_strata", text: "Now start Strata" } }))).toBe(true);
+    expect(waiting(health(local("warming_up")))).toBe(true);
+    expect(waiting(health(local("ready")))).toBe(false);
+    expect(waiting(health(local("slow")))).toBe(false);
   });
 });

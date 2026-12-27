@@ -6,22 +6,32 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
+from dataclasses import replace
 from itertools import count
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.agents.verifier import split_sentences
+from app.config import Settings
 from app.conversation.classifier import Classified
 from app.conversation.manager import TurnOutcome
 from app.conversation.speech import Speech
+from app.deps import get_probes
 from app.llm.base import Message
 from app.llm.fake import FakeProvider
+from app.llm.local_gate import OWNER_TURN
 from app.llm.local_health import LocalModelHealth, LocalState
 from app.llm.local_openai import LocalOpenAIProvider
-from app.llm.model_list import OWNER_TURN
+from app.llm.router import LLMRouter
+from app.main import create_app
+from app.probes import DependencyState, DependencyStatus
 from tests.fake_strata import MODEL, FakeStrata
-from tests.test_b4a_scripts import script
+from tests.test_b4a_scripts import SMALL, measure, script
 from tests.test_b4a_strata import until
 from tests.test_m7g2b import finance as finance_fixture
 from tests.test_meeting_golden import golden, say
@@ -235,3 +245,210 @@ def test_f12_the_simulator_counts_a_line_in_two_wordings() -> None:
         sim.Heard(1.0, "advisor", deeper, got=1.0),
     ]
     assert m.in_two_wordings() == []
+
+
+# --- the live-turn-first rule (small form) --------------------------------------------------------------------------
+LONG = " ".join(f"This is sentence number {n} of the plan." for n in range(1, 21))
+
+
+def _strata(reply: Any, **how: Any) -> FakeStrata:
+    """Strata on the founder's PC: one request at a time, and about 0.5 s until it is free after a cut."""
+    return FakeStrata(reply=reply, one_at_a_time=True, free_s=0.5, **{"cold_s": 0.2, "token_s": 0.03, **how})
+
+
+def _long_or_short(body: dict[str, Any]) -> str:
+    return "Yes, of course." if "Yes, please" in json.dumps(body) else LONG
+
+
+async def _live_first_word(provider: LocalOpenAIProvider, router: LLMRouter) -> float:
+    token = OWNER_TURN.set(True)
+    started = time.perf_counter()
+    try:
+        await router.local_call(provider, [Message.user("Yes, please")])
+        return time.perf_counter() - started
+    finally:
+        OWNER_TURN.reset(token)
+
+
+async def test_live_first_the_teams_call_is_cut_and_made_again_after_the_owners() -> None:
+    """The long job takes about 5 s; on the old code his line waited for the whole of it."""
+    with _strata(_long_or_short) as fake:
+        provider = LocalOpenAIProvider(fake.url, MODEL)
+        router = LLMRouter(provider)
+        agent = asyncio.create_task(router.complete("local", [Message.user("Write the plan")], agent_type="librarian"))
+        await until(lambda: fake.running == 1)
+        await asyncio.sleep(0.5)
+        assert await _live_first_word(provider, router) < 2.5
+        assert not agent.done()
+        assert (await asyncio.wait_for(agent, 20)).text == LONG  # resumed: the caller only waited
+        assert fake.dropped == 1 and router.gate.cuts == 1
+
+
+async def test_live_first_a_streamed_answer_goes_on_with_its_next_sentence() -> None:
+    """The team's answer is spoken as it is written: after a cut nothing is said twice and no sentence is broken."""
+    first = "The rent is the risk. A pilot costs less. We should wait for the licence before anything is signed."
+    rest = "Then we look again in March."
+
+    def reply(body: dict[str, Any]) -> str:
+        said = json.dumps(body)
+        return "Yes, of course." if "Yes, please" in said else rest if "You were cut off" in said else first
+
+    with _strata(reply, token_s=0.12) as fake:
+        provider = LocalOpenAIProvider(fake.url, MODEL)
+        router = LLMRouter(provider)
+        got: list[str] = []
+        final: list[str] = []
+
+        async def advise() -> None:
+            async for chunk in router.stream("local", [Message.user("Sum up")], agent_type="advisor"):
+                got.append(chunk.delta)
+                if chunk.completion is not None:
+                    final.append(chunk.completion.text)
+
+        answer = asyncio.create_task(advise())
+        await until(lambda: "pilot costs less." in "".join(got))
+        await _live_first_word(provider, router)
+        await asyncio.wait_for(answer, 20)
+    assert "".join(got) == f"The rent is the risk. A pilot costs less. {rest}"
+    assert final == ["".join(got)]
+
+
+async def test_live_first_what_he_asked_goes_before_the_team_and_waits_for_no_seat() -> None:
+    """F5, F13: a one-to-one answer, a look-up and the plan he waits for go before the team's background work."""
+    from app.llm.local_gate import ASKED
+
+    with _strata(_long_or_short) as fake:
+        router = LLMRouter(LocalOpenAIProvider(fake.url, MODEL))
+        team = [
+            asyncio.create_task(router.complete("local", [Message.user(f"Part {n} of the plan")], agent_type="cfo"))
+            for n in range(2)
+        ]
+        await until(lambda: len(fake.requests) == 2)
+        token = ASKED.set(True)
+        started = time.perf_counter()
+        await router.complete("local", [Message.user("Yes, please")], agent_type="regulatory_tax")
+        took = time.perf_counter() - started
+        ASKED.reset(token)
+        assert took < 2.5 and not any(t.done() for t in team)
+        for t in team:
+            t.cancel()
+        await asyncio.gather(*team, return_exceptions=True)
+    assert not router.gate.working
+
+
+async def test_live_first_the_measurement_passes_beside_a_long_job(tmp_path: Path) -> None:
+    """scripts/measure_strata.py, test "two": the first live word within 2.5 s beside a long agent job."""
+    plan = replace(SMALL, deep_tokens=200, live_tokens=3, live_lines=4, live_gap_s=(0.3, 0.8))
+    with _strata(lambda body: LONG) as fake:
+        m = measure(fake, tmp_path, plan=plan)
+        await m.run(("two",))
+    assert m.verdicts[0].passed, m.verdicts[0].lines
+    assert plan.beside_limit_s == 2.5 and "cut" in " ".join(m.verdicts[0].lines)
+
+
+async def test_live_first_a_line_of_hers_never_stops_the_team_for_other_words() -> None:
+    model = FakeProvider(default=lambda *_: "Right, here we go then.")
+    speech = Speech(lambda: model)
+    speech.busy = lambda: True
+    assert await speech.render("Let me bring in the team.") == "Let me bring in the team."
+    assert not model.calls
+
+
+# --- F1: the backend is up as soon as it listens --------------------------------------------------------------------
+class _SlowProbe:
+    """A closed port on Windows: about 2 s until it refuses."""
+
+    name, required = "ollama", False
+
+    def __init__(self) -> None:
+        self.asked = 0
+
+    async def check(self) -> DependencyStatus:
+        self.asked += 1
+        await asyncio.sleep(2.0)
+        return DependencyStatus(name="ollama", state=DependencyState.UNAVAILABLE, detail="refused", required=False)
+
+
+def test_f1_health_answers_at_once_while_a_closed_port_takes_its_time(settings: Settings) -> None:
+    probe = _SlowProbe()
+    app = create_app(settings)
+    app.dependency_overrides[get_probes] = lambda: [probe]
+    with TestClient(app) as client:
+        started = time.perf_counter()
+        first = client.get("/api/health").json()["dependencies"][0]
+        assert time.perf_counter() - started < 1.0 and first["state"] == "checking"
+        assert client.get("/api/live").json() == {"ok": True}
+        client.get("/api/health")
+        assert probe.asked == 1  # the look under way goes on, a second one is not started beside it
+        time.sleep(2.2)
+        started = time.perf_counter()
+        after = client.get("/api/health").json()["dependencies"][0]
+        assert time.perf_counter() - started < 1.0 and (after["state"], after["detail"]) == ("unavailable", "refused")
+
+
+def test_f1_the_launcher_asks_the_address_that_needs_no_service() -> None:
+    text = (script("start_strata").ROOT / "run.bat").read_bytes().decode("ascii")
+    wait = next(line for line in text.splitlines() if "Invoke-RestMethod" in line)
+    assert "/api/live'" in wait and "/api/health" not in wait
+
+
+# --- F2, F3: what to do about Strata is said in the app --------------------------------------------------------------
+def test_f2_f3_the_app_says_when_to_start_strata_and_when_to_start_it_again(settings: Settings) -> None:
+    app = create_app(settings.model_copy(update={"llm_provider": "strata", "local_llm_url": "http://127.0.0.1:9/v1"}))
+    with TestClient(app) as client:
+        voice, health = app.state.voice, app.state.orchestrator.router.local.health
+
+        def notice() -> tuple[str, str]:
+            got = client.get("/api/health").json()["notice"] or {"kind": "", "text": ""}
+            return got["kind"], got["text"]
+
+        voice.settled = lambda: False
+        assert notice()[0] == "wait_for_voice"
+        voice.settled = lambda: True
+        kind, text = notice()
+        assert kind == "start_strata" and "Now start Strata" in text
+        health.listed(MODEL, [MODEL])  # started after the voice models: nothing to say
+        health.answered(0.4)
+        assert notice() == ("", "")
+        health.no_answer()
+        health.voice_loaded = lambda: False
+        health.listed(MODEL, [MODEL])  # F3: it was there first, and took the GPU memory
+        health.voice_loaded = lambda: True
+        health.answered(0.4)
+        kind, text = notice()
+        assert kind == "restart_strata" and "slow" in text and "start it again" in text
+        health.no_answer()  # he closes it
+        assert notice()[0] == "start_strata"
+        health.listed(MODEL, [MODEL])
+        assert notice() == ("", "")
+
+
+# --- F10: basic mode ends as soon as any model answers --------------------------------------------------------------
+async def test_f10_the_badge_changes_when_the_model_answers_slow_or_not(finance: Any) -> None:
+    _session, _wire, manager, _voices = golden(finance)
+    health = LocalModelHealth()
+    health.on_answering = manager.model_back
+    manager._basic_on()
+    assert manager.basic_badge
+    health.listed(MODEL, [MODEL])
+    health.answered(9.0)  # slow, as on 25 Dec
+    assert not manager.basic_badge and not manager.basic
+
+
+async def test_f10_with_ollama_basic_mode_ends_without_a_spoken_line_too(finance: Any) -> None:
+    _session, _wire, manager, _voices = golden(finance)
+    there = [False]
+
+    async def reachable() -> bool:
+        return there[0]
+
+    manager.router = SimpleNamespace(reachable=reachable)
+    manager._basic_on()
+    watch = asyncio.create_task(manager.watch_model(every_s=0.02))
+    try:
+        await asyncio.sleep(0.1)
+        assert manager.basic_badge
+        there[0] = True
+        await until(lambda: not manager.basic_badge, 2)
+    finally:
+        watch.cancel()

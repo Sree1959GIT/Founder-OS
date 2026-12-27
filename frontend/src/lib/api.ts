@@ -6,7 +6,8 @@ export type DependencyState =
   | "ok"
   | "degraded"
   | "unavailable"
-  | "not_configured";
+  | "not_configured"
+  | "checking";
 
 export interface DependencyStatus {
   name: string;
@@ -27,6 +28,8 @@ export interface HealthResponse {
   boot?: string;
   /** B4b: "Basic mode · no chat model" while no chat model answers; "" otherwise. */
   mode?: string;
+  /** B4-fix1 F2, F3: what to do about Strata now ("Now start Strata"), or null. */
+  notice?: { kind: "wait_for_voice" | "start_strata" | "restart_strata"; text: string } | null;
   /** B4a: Strata as the chat model, with its state from the probes ("Local · Qwen4", "Local · warming up"). */
   local_model?: {
     provider: string;
