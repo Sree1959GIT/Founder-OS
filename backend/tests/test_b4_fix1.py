@@ -264,6 +264,13 @@ def test_f12_the_simulator_counts_a_line_in_two_wordings() -> None:
         sim.Heard(1.0, "advisor", deeper, got=1.0),
     ]
     assert m.in_two_wordings() == []
+    one = "Emma couldn't finish; I'll come back to her."  # two agents: two facts, not one line twice
+    m.replies = []
+    m.heard = [sim.Heard(0.2, "advisor", one, got=0.2)]
+    m.heard.append(sim.Heard(1.0, "advisor", "George couldn't finish; I'll come back to him.", got=1.0))
+    assert m.in_two_wordings() == []
+    m.heard[1] = sim.Heard(1.0, "advisor", "Emma couldn't finish, so I'll come back to her later.", got=1.0)
+    assert len(m.in_two_wordings()) == 1
 
 
 # --- the live-turn-first rule (small form) --------------------------------------------------------------------------

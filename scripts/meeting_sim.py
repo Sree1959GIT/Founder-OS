@@ -2151,7 +2151,12 @@ class Meeting:
         def words(text: str) -> set[str]:
             return {w for w in re.findall(r"[a-z']+", text.lower()) if len(w) > 3}
 
+        def who(text: str) -> set[str]:
+            return {n for n in FIRST.values() if re.search(rf"\b{n}\b", text)}
+
         def alike(a: str, b: str) -> bool:
+            if who(a) and who(b) and not who(a) & who(b):
+                return False  # "Emma couldn't finish …" and "George couldn't finish …" are two facts
             x, y = words(a), words(b)
             return min(len(x), len(y)) >= 2 and len(x & y) >= 0.65 * min(len(x), len(y))
 
