@@ -56,7 +56,7 @@ Live turn first (small form, pulled forward from B4d's queue at the founder's re
 - **Volume is 7 %** (`PIANO_VOLUME`). The app's real voice detector (Silero v6), run here once on the loop at 5 to 100 % volume with no echo cancelling, never took it for speech. The simple stand-in detector stays quiet at 7 %, which the test checks; it does not at 10 %.
 
 ### B4-fix1: checks (here, fake providers only; nothing here ran on Windows, a GPU or the real Strata)
-- Backend suite: 3255 passed, 1 skipped, before the last F12 fix (its own tests: 3 of 3 failed on the old code, pass now); CI runs the whole suite again.
+- Backend suite: 3258 passed, 1 skipped. Browser tests: 45 of 45. The first Windows CI run failed 3 tests by their own timing (a closed port takes 2 s to refuse on Windows, which is F1; a live line that came before the long job): the tests wait for it now, no app code changed.
 - Simulator, every default script with `--strict` (88 scripts, in six groups): all strict counts 0 at the end. New scripts: `b4fix1_basic_mode` (F9), `b4fix1_each_line_once` (F12), `b4fix1_piano` (F16). New counts: "line in two wordings", "piano at the wrong time". On the way the first count was made exact: two agents, two options with their own costs, "is joining us" then "has joined" (founder rule, 13 Dec) and an older thread offered are not repeats.
 - `intent_eval.py --fake-qwen`: 109/109, 0 of 108 actions wrong. Frontend: lint, tsc, build, 257 tests.
 - Browser test changed on purpose: `b1e.spec.ts` item 2 now speaks after "Shall I continue?" has been heard to its end. Spoken over in the same moment, it is asked once (F12).

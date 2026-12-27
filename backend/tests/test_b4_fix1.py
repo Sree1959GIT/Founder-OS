@@ -447,7 +447,13 @@ def test_f1_the_launcher_asks_the_address_that_needs_no_service() -> None:
 
 
 # --- F2, F3: what to do about Strata is said in the app --------------------------------------------------------------
-def test_f2_f3_the_app_says_when_to_start_strata_and_when_to_start_it_again(settings: Settings) -> None:
+def test_f2_f3_the_app_says_when_to_start_strata_and_when_to_start_it_again(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def looked_once(self: LocalModelHealth, _server: Any) -> None:
+        self.no_answer()  # the watch itself: on Windows a closed port takes 2 s, and a late look would undo `listed`
+
+    monkeypatch.setattr(LocalModelHealth, "run", looked_once)
     app = create_app(settings.model_copy(update={"llm_provider": "strata", "local_llm_url": "http://127.0.0.1:9/v1"}))
     with TestClient(app) as client:
         voice, health = app.state.voice, app.state.orchestrator.router.local.health
@@ -457,6 +463,9 @@ def test_f2_f3_the_app_says_when_to_start_strata_and_when_to_start_it_again(sett
             return got["kind"], got["text"]
 
         voice.settled = lambda: False
+        by = time.monotonic() + 5.0
+        while not health.gone() and time.monotonic() < by:
+            time.sleep(0.01)
         assert notice()[0] == "wait_for_voice"
         voice.settled = lambda: True
         kind, text = notice()

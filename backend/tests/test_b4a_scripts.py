@@ -87,8 +87,9 @@ async def test_what_the_server_does_not_honour_stays_in_the_prompt(tmp_path: Pat
 
 async def test_a_server_that_a_cut_does_not_free_fails_the_live_line(tmp_path: Path) -> None:
     """The live line cuts the long job (B4-fix1), but the server goes on working on it: over the limit."""
-    plan = replace(SMALL, beside_limit_s=0.2, live_lines=3, live_gap_s=(0.1, 0.2))
-    with FakeStrata(reply=WORDS, token_s=0.05, one_at_a_time=True, free_s=0.5) as server:
+    # (the job has 0.6 s to reach the server before the first line cuts it: a line that comes earlier has no wait)
+    plan = replace(SMALL, beside_limit_s=1.0, live_lines=3, live_gap_s=(0.6, 0.7))
+    with FakeStrata(reply=WORDS, token_s=0.05, one_at_a_time=True, free_s=2.0) as server:
         m = measure(server, tmp_path, plan=plan)
         await m.run(("two",))
     assert m.verdicts[0].passed is False
