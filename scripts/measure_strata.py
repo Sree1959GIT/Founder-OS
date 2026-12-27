@@ -7,7 +7,7 @@
     python scripts/measure_strata.py --model <id>        another model that Strata serves (a smaller Qwen, a second PC)
 
 Start FounderOS with run.bat first and then Strata, and leave both open: the graphics memory is then as in a meeting.
-For --only calibration close FounderOS, because it sends its own test prompts while Strata warms up.
+FounderOS sends one tiny prompt when Strata has loaded and nothing more until you speak, so it does not disturb this.
 
 Writes data/strata_measure/<time>/measurements.csv (one row per answer, and per minute of the long test) and report.md
 (short: paste it). Ctrl+C stops it and still writes the report. Changes no setting.

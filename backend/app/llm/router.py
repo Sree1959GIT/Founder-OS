@@ -616,12 +616,7 @@ def build_strata_provider(settings: Settings) -> LocalOpenAIProvider:
         tools_mode=settings.local_llm_tools,
         json_mode=settings.local_llm_json,
         timeout_s=settings.llm_timeout_s,
-        health=LocalModelHealth(
-            good_s=settings.local_probe_good_ms / 1000,
-            good_share=settings.local_probe_share,
-            slow_after_s=settings.local_warm_up_s,
-            slow_turn_s=settings.local_slow_turn_s,
-        ),
+        health=LocalModelHealth(slow_turn_s=settings.local_slow_turn_s),
     )
 
 

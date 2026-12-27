@@ -37,6 +37,8 @@ class FakeStrata:
         schema: bool = True,
         logprobs: bool = True,
         one_at_a_time: bool = False,
+        remembers: int = 0,
+        free_s: float = 0.0,
     ) -> None:
         self.models = [model]
         self.reply = reply
@@ -44,24 +46,31 @@ class FakeStrata:
         self.cold_s, self.cached_s, self.token_s = cold_s, cached_s, token_s
         self.native_tools, self.schema, self.logprobs = native_tools, schema, logprobs
         self.one_at_a_time = one_at_a_time  # one slot: the next request waits for the one before
+        self.remembers = remembers  # how many prompts its cache holds (0: all of them; 1: as with one slot)
+        self.free_s = free_s  # how long it still works after the client stopped an answer (0.5 s on the founder's PC)
         self.requests: list[dict[str, Any]] = []
+        self.model_lists = 0  # how often `/v1/models` was asked
         self.headers: list[dict[str, str]] = []
         self.down = False  # as if nothing were running: every request is refused (B4b's basic mode)
         self.dropped = 0  # answers the client stopped
         self.finished = 0
         self.running = 0
         self.most_running = 0
-        self._seen: set[str] = set()
+        self._seen: list[str] = []
         self._busy = False
         self.app = self._build()
         self._server: uvicorn.Server | None = None
         self._thread: threading.Thread | None = None
         self.url = ""
 
+    def _free(self) -> None:
+        self._busy = False
+
     # ------------------------------------------------------------------------------------------- the answers
     def _wait(self, body: dict[str, Any]) -> float:
         prompt = json.dumps(body["messages"])
-        cached, _ = prompt in self._seen, self._seen.add(prompt)
+        cached = prompt in self._seen
+        self._seen = [*(p for p in self._seen if p != prompt), prompt][-self.remembers :]
         if len(self.requests) <= self.slow_calls:
             return self.slow_s
         return self.cached_s if cached else self.cold_s
@@ -82,6 +91,7 @@ class FakeStrata:
 
         @app.get("/v1/models")
         async def models() -> Any:
+            self.model_lists += 1
             if self.down:
                 return JSONResponse({"error": {"message": "not running"}}, status_code=503)
             return {"object": "list", "data": [{"id": m, "object": "model"} for m in self.models]}
@@ -119,7 +129,10 @@ class FakeStrata:
                     done = True
                 finally:
                     self.running -= 1
-                    self._busy = self._busy and not mine
+                    if mine and not done and self.free_s:
+                        asyncio.get_running_loop().call_later(self.free_s, self._free)
+                    else:
+                        self._busy = self._busy and not mine
                     self.finished += done
                     self.dropped += not done
 

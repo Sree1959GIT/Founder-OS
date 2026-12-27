@@ -137,12 +137,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if settings.ollama_warmup and isinstance(orchestrator.router.local, OllamaProvider)
             else None
         )
-        # B4a: Strata's state (off, loading, warming up, ready, slow) from its probes; nothing is loaded in Ollama
+        # B4a: Strata's state (off, loading, warming up, ready, slow); nothing is loaded in Ollama
         strata = orchestrator.router.local
         watching = None
         if isinstance(strata, LocalOpenAIProvider):
             strata.health.owner_waiting = lambda: orchestrator.router.gate.owner > 0
-            strata.health.on_ready = app.state.conversation.model_back  # B4b: said once, after basic mode
+            strata.health.on_answering = app.state.conversation.model_back  # B4b: said once, after basic mode
+            strata.health.voice_loaded = app.state.voice.settled  # B4-fix1 F3: which took its GPU memory first?
             watching = asyncio.create_task(strata.watch())
         # B3-fix2 item 4: the local model(s) stay loaded while the app is open, and are released when it closes
         local_models = [

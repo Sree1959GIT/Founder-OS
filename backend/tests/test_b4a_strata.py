@@ -208,76 +208,43 @@ async def test_off_or_the_wrong_model_is_unavailable_so_the_rules_answer() -> No
 
 
 # --- warming up, ready, slow ----------------------------------------------------------------------------------------
-class Clock:
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
-def warm(clock: Clock | None = None) -> LocalModelHealth:
-    health = LocalModelHealth(clock=clock or Clock())
+def warm() -> LocalModelHealth:
+    health = LocalModelHealth()
     health.listed(MODEL, [MODEL])
     return health
 
 
-def test_slow_probes_are_warming_up_and_two_good_ones_are_ready() -> None:
-    health = LocalModelHealth(clock=Clock())
+def test_a_listed_model_is_warming_up_until_its_first_answer() -> None:
+    """B4-fix1 F6: any answer ends it, the probe's or a real call's; nothing tests the speed."""
+    health = LocalModelHealth()
     assert health.state is LocalState.OFF
     health.listed(MODEL, [])
     assert health.state is LocalState.LOADING
     health.listed(MODEL, [MODEL])
-    assert health.state is LocalState.WARMING_UP
-    for seconds in (2.6, 2.4, 2.2, 0.15, 2.3, 0.16):  # calibrating: no use of the cache; one good one is not enough
-        health.probed(seconds)
-        assert health.state is LocalState.WARMING_UP
-    health.probed(0.15)
-    assert health.state is LocalState.READY and "0.15" in health.detail
+    assert health.state is LocalState.WARMING_UP and health.usable
+    health.answered(2.6)
+    assert health.state is LocalState.READY and "2.6" in health.detail
 
 
-def test_ready_needs_both_the_time_and_the_share_of_the_cold_probe() -> None:
+def test_two_slow_owner_turns_in_a_row_are_slow_and_a_quick_one_is_ready() -> None:
     health = warm()
-    for seconds in (0.57, 0.38, 0.38, 0.38):  # under 400 ms, but not half of the cold one: the cache does not work
-        health.probed(seconds)
-    assert health.state is LocalState.WARMING_UP
-    fast = warm()
-    for seconds in (0.2, 0.15, 0.15):  # a PC whose cold probe is already quick has nothing to wait for
-        fast.probed(seconds)
-    assert fast.state is LocalState.READY
-
-
-def test_still_slow_after_three_minutes_is_slow_and_can_still_become_ready() -> None:
-    clock = Clock()
-    health = warm(clock)
-    health.probed(2.5)
-    clock.now = 181.0
-    health.probed(2.4)
-    assert health.state is LocalState.SLOW and health.usable
-    health.probed(0.1)
-    health.probed(0.1)
-    assert health.state is LocalState.READY
-
-
-def test_two_slow_owner_turns_in_a_row_are_warming_up_again() -> None:
-    health = warm()
-    for seconds in (0.6, 0.1, 0.1):
-        health.probed(seconds)
-    for seconds in (2.5, 0.4, 2.5):
+    for seconds in (0.6, 3.0, 0.4, 3.0):
         health.live_turn(seconds)
         assert health.state is LocalState.READY
-    health.live_turn(2.1)
-    assert health.state is LocalState.WARMING_UP and health.cold_s is None
+    health.live_turn(2.6)
+    assert health.state is LocalState.SLOW and health.usable
+    health.live_turn(0.4)
+    assert health.state is LocalState.READY
     health.no_answer()
     assert health.state is LocalState.OFF
 
 
-async def test_the_watch_sees_the_slow_then_fast_server_become_ready() -> None:
-    # the watch's own sleeps are short here; the server's first three answers are slow, then cached ones are quick
+async def test_the_watch_sees_the_model_load_and_give_its_first_answer() -> None:
+    # the watch's own sleeps are short here; the server's first answer is slow
     async def brief(_seconds: float) -> None:
         await asyncio.sleep(0.01)
 
-    with FakeStrata(slow_calls=3, slow_s=1.0, cold_s=1.0, cached_s=0.0) as fake:
+    with FakeStrata(slow_calls=1, slow_s=1.0) as fake:
         fake.models = []
         health = LocalModelHealth(sleep=brief)
         provider = LocalOpenAIProvider(fake.url, MODEL, label="Qwen4", health=health)
@@ -294,8 +261,7 @@ async def test_the_watch_sees_the_slow_then_fast_server_become_ready() -> None:
             assert provider.badge == "Local · Qwen4"
         finally:
             watch.cancel()
-    assert all(r["max_tokens"] == 1 for r in fake.requests)
-    assert len(json.dumps(fake.requests[0]["messages"]).split()) > 1400
+    assert [r["max_tokens"] for r in fake.requests] == [1]
 
 
 async def test_a_real_call_takes_the_place_of_a_running_probe() -> None:
@@ -324,28 +290,25 @@ async def test_agents_wait_while_it_warms_up_and_the_owner_does_not() -> None:
         await asyncio.sleep(0.05)
         assert not agent.done()
         assert (await router.local_call(provider, ASK)).text == "Hello there."
-        for seconds in (2.0, 0.1, 0.1):
-            provider.health.probed(seconds)
-        await asyncio.wait_for(agent, 2)
+        await asyncio.wait_for(agent, 2)  # his answer showed that it is warm
 
 
 async def test_only_an_owner_turn_alone_on_the_gpu_counts_as_a_slow_turn() -> None:
     with FakeStrata(cold_s=0.05, cached_s=0.05) as fake:
-        health = LocalModelHealth(slow_turn_s=0.01, clock=Clock())
+        health = LocalModelHealth(slow_turn_s=0.01)
         health.listed(MODEL, [MODEL])
-        for seconds in (0.6, 0.1, 0.1):
-            health.probed(seconds)
         provider = LocalOpenAIProvider(fake.url, MODEL, health=health)
         for _ in range(3):
             await provider.complete(ASK)  # an agent's calls
         assert health.state is LocalState.READY
+        provider.quiet_since = -1e9  # they ended long ago
         token = OWNER_TURN.set(True)
         try:
             await provider.complete(ASK)
             await provider.complete(ASK)
         finally:
             OWNER_TURN.reset(token)
-        assert health.state is LocalState.WARMING_UP
+        assert health.state is LocalState.SLOW
 
 
 # --- the app ---------------------------------------------------------------------------------------------------------
@@ -385,7 +348,7 @@ def test_the_model_cards_name_the_strata_model(settings: Settings) -> None:
 async def test_she_says_once_that_it_is_warming_up(finance: Any) -> None:
     session, _wire, manager, _ = await at_the_table(finance)
     try:
-        health = LocalModelHealth(clock=Clock())
+        health = LocalModelHealth()
         local = manager.orchestrator.router.local
         local.health = health
         manager._local_warming(local)  # off: nothing is said about warming up
@@ -394,11 +357,15 @@ async def test_she_says_once_that_it_is_warming_up(finance: Any) -> None:
             manager._local_warming(local)
         state = manager.session(session.session_id)
         assert state.narration.count(WARMING_UP) == 1  # said through the voice as the other model notices are
-        for seconds in (2.0, 0.1, 0.1):
-            health.probed(seconds)
-        manager._local_warming(local)  # ready again; a later reload is said once more
+        health.answered(2.0)
+        manager._local_warming(local)  # ready
         health.live_turn(3.0)
         health.live_turn(3.0)
+        manager._local_warming(local)  # slow: nothing is said about warming up (B4-fix1 F4)
+        assert state.narration.count(WARMING_UP) == 1
+        health.no_answer()  # a later reload is said once more
+        manager._local_warming(local)
+        health.listed(MODEL, [MODEL])
         manager._local_warming(local)
         assert state.narration.count(WARMING_UP) == 2
     finally:

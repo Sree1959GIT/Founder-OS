@@ -74,12 +74,9 @@ class Settings(BaseSettings):
     # and the schema are written into the prompt
     local_llm_tools: Literal["prompt", "native"] = "prompt"
     local_llm_json: Literal["prompt", "schema"] = "prompt"
-    # Warming up is over after two probes whose first word took at most this long and at most this share of the cold
-    # one (design 4.2; to be set again from the founder's measurements)
-    local_probe_good_ms: float = Field(default=400.0, gt=0, le=10000)
-    local_probe_share: float = Field(default=0.5, gt=0, le=1)
-    local_warm_up_s: float = Field(default=180.0, gt=0, le=3600)  # still slow after this long: the state is "slow"
-    local_slow_turn_s: float = Field(default=2.0, gt=0, le=60)  # two owner turns in a row slower: warming up again
+    # Two owner turns in a row with a first word slower than this, and nothing else on the GPU: the badge says slow.
+    # 2.5 s is the live-turn target (B4-fix1 F6). The app sends no speed tests of its own to the model.
+    local_slow_turn_s: float = Field(default=2.5, gt=0, le=60)
     # The command that starts Strata, run by run.bat once the voice models have loaded. Empty: run.bat asks for it.
     strata_start_command: str = ""
     # The meeting simulator only: what the fake model answers to a free-text call (default "OK.").

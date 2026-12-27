@@ -27,9 +27,10 @@ from pathlib import Path
 from typing import Any
 
 from app.llm.base import LLMError, Message, ToolSpec
-from app.llm.local_health import PROBE_SENTENCE, PROBE_WORDS
 from app.llm.local_openai import LocalOpenAIProvider
 
+PROMPT_SENTENCE = "The team reviews cash, costs, hiring, customers and open risks before it decides anything. "
+PROMPT_WORDS = 1500  # about 2,000 tokens: the start of a meeting's prompt
 TESTS = ("calibration", "features", "speed", "cancel", "two", "soak")
 COLUMNS = ["time", "test", "item", "first_word_s", "total_s", "tokens", "tokens_per_s", "gpu_gb", "note"]
 
@@ -112,7 +113,7 @@ class Plan:
     """How much of each test. The defaults are the design's; tests use small ones."""
 
     repeats: int = 5
-    prompt_words: int = PROBE_WORDS
+    prompt_words: int = PROMPT_WORDS
     speed_tokens: int = 300
     deep_tokens: int = 600
     live_tokens: int = 60
@@ -133,7 +134,7 @@ class Plan:
     gpu_limit_gb: float = 11.8
     drift: float = 0.2
     gpu_flat_gb: float = 0.3
-    slow_turn_s: float = 2.0
+    slow_turn_s: float = 2.5
 
 
 @dataclass
@@ -204,7 +205,7 @@ class Measure:
     def prompt(self, *, fresh: bool = True) -> str:
         """About 2,000 tokens. `fresh`: new first words, so nothing of it can be in the cache."""
         start = f"[{uuid.uuid4().hex[:8] if fresh else 'meeting'}] "
-        return start + PROBE_SENTENCE * max(1, self.plan.prompt_words // len(PROBE_SENTENCE.split()))
+        return start + PROMPT_SENTENCE * max(1, self.plan.prompt_words // len(PROMPT_SENTENCE.split()))
 
     async def ask(
         self,
@@ -299,16 +300,13 @@ class Measure:
         if steady_at is None:
             self.verdict(
                 "calibration", False,
-                f"Not steady after {plan.calibration_s:.0f} s; first words: {shown} s. The app would show 'slow'.",
+                f"Not steady after {plan.calibration_s:.0f} s; first words: {shown} s. Is another program using it?",
             )  # fmt: skip
             return
         if len(firsts) == 3:
             what = "Already calibrated (to record a warm-up, start this right after Strata has loaded)."
         else:
             what = f"Steady {steady_at:.0f} s after the first probe."
-        steady = max(firsts[-2:])
-        limit = math.ceil(max(0.2, steady * 2) * 20) * 50  # twice the steady time, up to the next 50 ms
-        self.settings["LOCAL_PROBE_GOOD_MS"] = str(limit)
         self.verdict("calibration", True, what, f"First words: {shown} s.")
 
     async def features(self) -> None:
@@ -475,7 +473,7 @@ class Measure:
                     errors += bool(shot.error)
                     slow = shot.first_s is None or shot.first_s > plan.slow_turn_s
                     slow_in_a_row = slow_in_a_row + 1 if slow else 0
-                    reloads += slow_in_a_row == 2  # what the app reads as "Strata loaded again"
+                    reloads += slow_in_a_row == 2  # what the app's badge calls slow
                     await asyncio.sleep(self.random.uniform(*plan.soak_gap_s))
                 gpu = await self.gpu_now()
                 first = _median([s.first_s for s in shots if s.first_s is not None])
@@ -517,7 +515,7 @@ class Measure:
             "GPU memory not measured." if spread is None else
             f"GPU memory {min(used):.1f} to {max(used):.1f} GB (limits: {plan.gpu_flat_gb} GB apart, "
             f"{plan.gpu_limit_gb} GB).",
-            f"Errors: {errors}. Reloads: {reloads}.",
+            f"Errors: {errors}. Slow twice in a row: {reloads}.",
         )  # fmt: skip
 
     # ----------------------------------------------------------------------------------------------- all of it

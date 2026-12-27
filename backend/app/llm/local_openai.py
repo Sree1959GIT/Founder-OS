@@ -40,6 +40,7 @@ from app.llm.base import (
 from app.llm.local_health import LocalModelHealth
 
 _OPEN, _CLOSE = "<think>", "</think>"
+ALONE_S = 5.0  # an owner turn this soon after a call of the team did not have the GPU to itself (F4)
 _TOOL_CALL = re.compile(r"<tool_call>\s*(.*?)\s*(?:</tool_call>|\Z)", re.S)
 
 
@@ -181,7 +182,9 @@ class LocalOpenAIProvider(LLMProvider):
         self.json_mode = json_mode
         self.thinking_removed = 0  # characters of thinking that leaked and were removed, since the start
         self.last_first_word_s: float | None = None
-        self.active = 0  # calls running now (the probes wait while there is one)
+        self.active = 0  # calls running now (the probe waits while there is one)
+        self._calls = 0  # calls begun, ever
+        self.quiet_since = -1e9  # when the last call of the team ended (B4-fix1 F4)
         self._timeout = httpx.Timeout(timeout_s, connect=5.0)
         self._transport = transport
         self._probe: asyncio.Task[float] | None = None
@@ -298,9 +301,13 @@ class LocalOpenAIProvider(LLMProvider):
 
         live = OWNER_TURN.get()
         self.stop_probe()  # a real call never waits behind a probe
-        alone = self.active == 0
-        self.active += 1
         timer, started, first = Timer(), time.perf_counter(), None
+        # F4 (26 Dec): two turns slow because the team was working were read as "loaded again". Only a turn that had the
+        # GPU to itself says how fast the model is: no call beside it, and none of the team's just before it.
+        alone = self.active == 0 and started - self.quiet_since > ALONE_S
+        self.active += 1
+        self._calls += 1
+        mine = self._calls
         think, parts, usage = ThinkFilter(), [], Usage()
         calls: dict[int, dict[str, str]] = {}
         # a reply that may be a tool call is not spoken piece by piece: its text is known at the end
@@ -325,6 +332,7 @@ class LocalOpenAIProvider(LLMProvider):
                         content = str(delta.get("content") or "")
                         if first is None and (content or thought or delta.get("tool_calls")):
                             first = time.perf_counter() - started
+                            alone = alone and mine == self._calls
                         for raw in delta.get("tool_calls") or []:
                             call = calls.setdefault(int(raw.get("index") or 0), {"id": "", "name": "", "arguments": ""})
                             function = raw.get("function") or {}
@@ -352,17 +360,21 @@ class LocalOpenAIProvider(LLMProvider):
             raise
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
             error = self._error(exc)
-            if isinstance(exc, httpx.ConnectError):
-                self.health.no_answer()
+            if isinstance(exc, httpx.ConnectError) or error.status in (404, 502, 503):
+                self.health.no_answer(str(error))  # gone, or loading: the watch asks what is there (it never did, F6)
             raise error from exc
         finally:
             self.active -= 1
+            if not live:
+                self.quiet_since = time.perf_counter()
             if think.removed:
                 self.thinking_removed += think.removed
                 logger.debug("{}: {} characters of thinking removed", self.name, think.removed)
         self.last_first_word_s = first
         if live and alone and first is not None:
             self.health.live_turn(first)
+        else:
+            self.health.answered(first)
         if hold and text:
             yield StreamChunk(delta=text)
         yield StreamChunk(
@@ -393,6 +405,19 @@ class LocalOpenAIProvider(LLMProvider):
                 return [str(m["id"]) for m in response.json().get("data") or []]
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise self._error(exc) from exc
+
+    async def listening(self, timeout_s: float = 1.0) -> bool:
+        """B4-fix1 F6: is its port open? A bare connection, closed again: no request reaches the server."""
+        where = urlsplit(self.base_url)
+        port = where.port or (443 if where.scheme == "https" else 80)
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection(where.hostname, port), timeout_s)
+        except (OSError, TimeoutError):
+            return False
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
+        return True
 
     async def _probe_call(self, prompt: str) -> float:
         body = {**self.body([Message.user(prompt)], None, None), "max_tokens": 1}

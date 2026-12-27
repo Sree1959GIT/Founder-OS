@@ -112,7 +112,7 @@ def run(
             lines.append(f"[OK] Strata is starting ({Path(program_of(command)).name}).")
     else:
         lines.append(f"Now start Strata with {settings.local_llm_model} at {settings.local_llm_url} .")
-    lines.append("The badge in FounderOS says 'Local · warming up' first, then the model's name when it is ready.")
+    lines.append("The badge in FounderOS says 'Local · warming up' first, then the model's name as soon as it answers.")
     return lines
 
 

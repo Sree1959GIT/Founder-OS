@@ -1,13 +1,14 @@
-"""B4a (design section 4.2): is the local model off, loading, warming up, ready or slow?
+"""B4a (design section 4.2), B4-fix1 F6: is the local model off, loading, warming up, ready or slow?
 
-Strata calibrates after each load and is slow until it has finished, so "it answers" is not "it is ready". A fixed
-prompt is sent again and again, one word out: when its repeat comes back quickly the cache works and the model is
-ready. READY can be lost: two slow owner turns in a row mean that Strata probably loaded the model again.
+    OFF --/v1/models answers--> LOADING --model listed--> WARMING UP --its first answer--> READY <--> SLOW
+     ^                                                                                       |
+     +------------------------------ no answer: any state <----------------------------------+
 
-    OFF --/v1/models answers--> LOADING --model listed--> WARMING UP --two good probes--> READY
-     ^                                                        |                             |
-     |                                                        +--3 min, still slow--> SLOW  |
-     +---------------- no answer ------------------ any state <--two slow live turns--------+
+**The watch never disturbs the server** (founder, 27 Dec: with test prompts every 30 s Strata never reached its fast
+state, 3.5 s to the first word against 0.5 s). After a load it sends one fixed, very short prompt, once; when that (or
+any real call) has answered it sends nothing more: it only looks whether the port is still open. Speed is judged from
+the owner's own turns: two slow ones in a row, with nothing else on the GPU, are SLOW; a quick one is READY again. A
+slow turn is never "warming up".
 
 `LocalModelHealth` is the state machine: it makes no call itself and takes its clock, so tests need no real time.
 """
@@ -15,8 +16,7 @@ ready. READY can be lost: two slow owner turns in a row mean that Strata probabl
 from __future__ import annotations
 
 import asyncio
-import time
-import uuid
+import contextlib
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from typing import Any, Protocol
@@ -25,9 +25,10 @@ from loguru import logger
 
 from app.llm.base import LLMError
 
-PROBE_SENTENCE = "The team reviews cash, costs, hiring, customers and open risks before it decides anything. "
 NOT_CHECKED = "not checked yet"
-PROBE_WORDS = 1500  # about 2,000 tokens
+PROBE = "Reply with OK."  # fixed and short: it is read in an instant and pushes no meeting out of the cache
+WAIT_S = 180.0  # the longest an agent's call waits for the first answer after a load
+LOOK_S = 15.0  # once it answers: how often the watch looks whether the port is still open
 
 
 class LocalState(StrEnum):
@@ -38,6 +39,9 @@ class LocalState(StrEnum):
     SLOW = "slow"
 
 
+ANSWERING = (LocalState.READY, LocalState.SLOW)
+
+
 class Probed(Protocol):
     model: str
     base_url: str
@@ -46,32 +50,22 @@ class Probed(Protocol):
 
     async def probe(self, prompt: str) -> float | None: ...
 
+    async def listening(self) -> bool: ...
+
 
 class LocalModelHealth:
-    def __init__(
-        self,
-        *,
-        good_s: float = 0.4,
-        good_share: float = 0.5,
-        slow_after_s: float = 180.0,
-        slow_turn_s: float = 2.0,
-        clock: Callable[[], float] = time.monotonic,
-        sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
-    ) -> None:
-        self.good_s, self.good_share = good_s, good_share
-        self.slow_after_s, self.slow_turn_s = slow_after_s, slow_turn_s
-        self.clock, self.sleep = clock, sleep
+    def __init__(self, *, slow_turn_s: float = 2.5, sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep) -> None:
+        self.slow_turn_s = slow_turn_s
+        self.sleep = sleep
         self.state = LocalState.OFF
         self.detail = NOT_CHECKED
-        self.cold_s: float | None = None  # the first word of this warm-up's first (cold) probe
-        self.last_probe_s: float | None = None
         self.owner_waiting: Callable[[], bool] = lambda: False  # no probe while an owner turn waits
-        self.on_ready: Callable[[], None] = lambda: None  # B4b: "My full model is back."
-        self._good = 0
+        self.on_answering: Callable[[], None] = lambda: None  # B4b, F10: "My full model is back.", ready or slow
+        # F3: were the voice models loaded when it came up? (it takes the GPU memory that is free when it loads)
+        self.voice_loaded: Callable[[], bool] = lambda: True
+        self.before_voice = False
         self._slow_turns = 0
         self._misses = 0
-        self._since = 0.0
-        self._prompt = ""
         self._changed = asyncio.Event()
 
     # --------------------------------------------------------------------------------------------- what is said
@@ -86,7 +80,7 @@ class LocalModelHealth:
 
     @property
     def usable(self) -> bool:
-        return self.state in (LocalState.WARMING_UP, LocalState.READY, LocalState.SLOW)
+        return self.state in (LocalState.WARMING_UP, *ANSWERING)
 
     # --------------------------------------------------------------------------------------------- the changes
     def _to(self, state: LocalState, detail: str) -> None:
@@ -94,95 +88,90 @@ class LocalModelHealth:
         if state is self.state:
             return
         logger.info("Local model: {} -> {} ({})", self.state.value, state.value, detail)
-        self.state = state
+        was, self.state = self.state, state
         self._changed.set()
         self._changed = asyncio.Event()
-        if state is LocalState.READY:
+        if state in ANSWERING and was not in ANSWERING:
+            self._slow_turns = 0
             try:
-                self.on_ready()
+                self.on_answering()
             except Exception as exc:  # what is said about the model never stops the watch
-                logger.opt(exception=exc).warning("Saying that the local model is ready failed: {}", exc)
+                logger.opt(exception=exc).warning("Saying that the local model is back failed: {}", exc)
 
     def gone(self) -> bool:
         """Checked, and off or not loaded: no chat model (a watch that has not looked yet knows nothing)."""
         return self.state in (LocalState.OFF, LocalState.LOADING) and self.detail != NOT_CHECKED
 
-    def _warm_up(self, detail: str) -> None:
-        self._good, self._slow_turns, self.cold_s = 0, 0, None
-        self._since = self.clock()
-        # new first words each time: the first probe of a warm-up is always cold, also when the app was restarted and
-        # the server still remembers the last one
-        self._prompt = f"[{uuid.uuid4().hex[:8]}] " + PROBE_SENTENCE * (PROBE_WORDS // len(PROBE_SENTENCE.split()))
-        self._to(LocalState.WARMING_UP, detail)
-
     def no_answer(self, detail: str = "it does not answer") -> None:
+        self.before_voice = False
         self._to(LocalState.OFF, detail)
 
     def listed(self, model: str, models: list[str]) -> None:
         """What `/v1/models` said."""
         self._misses = 0
+        if self.state is LocalState.OFF:
+            self.before_voice = not self.voice_loaded()
         if model not in models:
             have = ", ".join(models) or "nothing yet"
             self._to(LocalState.LOADING, f"{model} is not loaded; the server lists: {have}")
         elif self.state in (LocalState.OFF, LocalState.LOADING):
-            self._warm_up(f"{model} is loaded and calibrating")
+            self._to(LocalState.WARMING_UP, f"{model} is loaded; waiting for its first answer")
 
-    def probed(self, first_word_s: float) -> None:
-        """One probe's first word. Good: at most `good_s`, and at most `good_share` of the cold one (so the cache
-        works). A PC whose cold probe is already within `good_s` has nothing left to wait for."""
-        if self.state not in (LocalState.WARMING_UP, LocalState.SLOW):
-            return
-        self.last_probe_s = first_word_s
-        if self.cold_s is None:
-            self.cold_s = first_word_s
-            return
-        cached = first_word_s <= self.good_share * self.cold_s or self.cold_s <= self.good_s
-        self._good = self._good + 1 if first_word_s <= self.good_s and cached else 0
-        if self._good >= 2:
-            self._to(LocalState.READY, f"first word {self.cold_s:.2f} s cold, {first_word_s:.2f} s cached")
-        elif self.state is LocalState.WARMING_UP and self.clock() - self._since >= self.slow_after_s:
-            self._to(LocalState.SLOW, f"still {first_word_s:.1f} s to the first word after {self.slow_after_s:.0f} s")
+    def answered(self, first_word_s: float | None = None) -> None:
+        """Any answer, the probe's or a real call's: it is warm."""
+        if self.state not in ANSWERING:
+            took = "" if first_word_s is None else f" (first word {first_word_s:.1f} s)"
+            self._to(LocalState.READY, f"it answers{took}")
 
     def live_turn(self, first_word_s: float) -> None:
-        """An owner turn's first word, when no other call shared the GPU."""
-        if self.state is not LocalState.READY:
+        """An owner turn's first word, when no other call shared the GPU (a model busy with the team is not slow)."""
+        self.answered(first_word_s)
+        if first_word_s <= self.slow_turn_s:
+            self._slow_turns = 0
+            self._to(LocalState.READY, f"first word {first_word_s:.1f} s in the last turn")
             return
-        self._slow_turns = self._slow_turns + 1 if first_word_s > self.slow_turn_s else 0
+        self._slow_turns += 1
         if self._slow_turns >= 2:
-            self._warm_up("two slow turns in a row: the model was probably loaded again")
+            self._to(LocalState.SLOW, f"{first_word_s:.1f} s to the first word in the last turn")
 
     async def wait_warm(self) -> None:
-        """Background work waits here while the model warms up (it ends in READY, SLOW or OFF, never for ever)."""
-        while self.state is LocalState.WARMING_UP:
-            await self._changed.wait()
+        """Background work waits here until the model has given its first answer, `WAIT_S` at most."""
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(WAIT_S):
+                while self.state is LocalState.WARMING_UP:
+                    await self._changed.wait()
 
     # --------------------------------------------------------------------------------------------- the watch
     async def step(self, server: Probed) -> float:
         """One look at the server. Returns the seconds until the next one."""
+        if self.state in ANSWERING:  # no request at all: a bare connection, closed again
+            if await server.listening():
+                self._misses = 0
+                return LOOK_S
+            self._misses += 1
+            if self._misses >= 2:  # one more look first: a full machine can miss one
+                self.no_answer()
+            return 2.0
         try:
             self.listed(server.model, await server.models())
         except LLMError as exc:
             self._misses += 1
-            timed_out = "in time" in str(exc)  # busy with an answer, perhaps: one more look before it counts as off
+            timed_out = "in time" in str(exc)  # busy, perhaps: one more look before it counts as off
             if not timed_out or self._misses >= 2:
                 self.no_answer(str(exc))
-            return 3.0
-        if self.state in (LocalState.OFF, LocalState.LOADING):
-            return 3.0
-        if self.state is LocalState.READY:
-            return 15.0
+            return 2.0
+        if self.state is not LocalState.WARMING_UP:
+            return 2.0
         if self.owner_waiting():
-            return 0.5
+            return 0.5  # his own turn is the first answer
         try:
-            first = await server.probe(self._prompt)
+            first = await server.probe(PROBE)
         except LLMError as exc:
-            self.detail = f"the probe failed: {exc}"
-            if self.state is LocalState.WARMING_UP and self.clock() - self._since >= self.slow_after_s:
-                self._to(LocalState.SLOW, self.detail)
-            return 3.0
-        if first is not None:
-            self.probed(first)
-        return 30.0 if self.state is LocalState.SLOW and not self._good else 1.0
+            self.detail = f"it does not answer yet: {exc}"
+            return 5.0
+        if first is not None:  # None: a real call took its place
+            self.answered(first)
+        return 1.0
 
     async def run(self, server: Probed) -> None:
         while True:
@@ -191,4 +180,7 @@ class LocalModelHealth:
                 wait = await self.step(server)
             except Exception as exc:  # the watch must never stop (PRD R3)
                 logger.warning("Local model check failed: {}", exc)
-            await self.sleep(wait)
+            answering = self.state in ANSWERING
+            while wait > 0 and (self.state in ANSWERING) is answering:  # a failed call wakes it early
+                await self.sleep(min(wait, 1.0))
+                wait -= 1.0

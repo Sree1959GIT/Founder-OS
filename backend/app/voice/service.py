@@ -104,6 +104,10 @@ class VoiceService:
             time_box_s=s.voice_time_box_s,
         )
 
+    def settled(self) -> bool:
+        """Its models have taken their GPU memory (or never will: voice is off, or they failed)."""
+        return self.engines is not None or not self.settings.voice_enabled
+
     # ---------------------------------------------------------------------------------------------------- loading
     async def ensure_loaded(self) -> VoiceEngines:
         if self.engines is not None:

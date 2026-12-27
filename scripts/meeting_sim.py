@@ -1133,7 +1133,7 @@ SCRIPT_ENV["b3fix5_its_new_qwen17"]["FOUNDEROS_PLAN_DELAY_S"] = "6"
 TIMED_FIRST_WORDS["b3fix5_its_new_qwen17"] = 2.5
 # B3-fix3 item 4: the team run of b3fix2_tpm on Local only, as on the founder's PC on 16 Dec
 SCRIPT_ENV["b3fix2_tpm_qwen"] = {**SCRIPT_ENV["b3fix2_tpm_qwen"], "CLOUD_ALLOWED": "false"}
-# B4a (design 4.2): on a fake Strata that is still calibrating: she says it once, and the talk goes on by the rules
+# B4a (design 4.2): on a fake Strata that has only just loaded: she says it once, and the talk goes on by the rules
 SCRIPTS["b4_warming_up"] = [
     Step("Should we open an office in Dubai?", "advisor", until=WARMING_LINE),
     Step("Our clients there keep asking for local support", "advisor", until="?"),
@@ -1370,7 +1370,8 @@ def local_env(provider: str = "ollama", model: str = "", url: str = "") -> dict[
 
 
 def warming_strata(switchable: bool = False) -> Any:
-    """A fake Strata on this computer that never finishes calibrating (1.5 s to every first word)."""
+    """A fake Strata on this computer that has just loaded: the app's own first prompt gets no answer for two minutes,
+    and every later first word takes 1.5 s."""
     sys.path.insert(0, str(ROOT / "backend"))
     from tests.fake_strata import FakeStrata
 
@@ -1378,7 +1379,9 @@ def warming_strata(switchable: bool = False) -> Any:
         fake = FakeStrata(reply="That is worth a careful look.")
         fake.down = True  # not running yet, as when the founder forgot to start it
         return fake.__enter__()
-    return FakeStrata(reply="That is worth a careful look.", slow_calls=1_000_000, slow_s=1.5).__enter__()
+    return FakeStrata(
+        reply="That is worth a careful look.", slow_calls=1, slow_s=120.0, cold_s=1.5, cached_s=1.5
+    ).__enter__()
 
 
 def local_name(env: dict[str, str] | None) -> str:
