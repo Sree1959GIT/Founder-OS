@@ -81,7 +81,7 @@ def test_metric_errors(client: TestClient) -> None:
 
 def test_metrics_index_and_summary(client: TestClient) -> None:
     index = client.get("/api/metrics").json()
-    assert len(index["metrics"]) == 18 and index["months"][-1] == "2026-10"
+    assert len(index["metrics"]) == 21 and index["months"][-1] == "2026-10"
     body = client.get("/api/metrics/summary").json()
     assert body["unavailable"] == {}
     summary = {m["metric"]: m["value"] for m in body["metrics"]}

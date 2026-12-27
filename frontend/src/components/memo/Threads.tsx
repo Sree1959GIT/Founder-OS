@@ -13,9 +13,13 @@ const STATUS: Record<ThreadView["status"], { label: string; tone: "amber" | "ok"
   dropped: { label: "Dropped", tone: "neutral" },
 };
 
+/** How many Home shows before "Show all". */
+const SHOWN = 3;
+
 /**
  * B3 A2 (MEETING_SPEC §11.47): Home offers "Continue a discussion" (the open and kept threads, newest first, each with
  * its one-line status) or "Start something new". The buttons say what the owner would say.
+ * B4-fix1 F11: three new threads pushed both Dubai threads out of sight; "Show all (5)" lists every waiting one.
  */
 export function ContinueDiscussion({
   threads,
@@ -34,10 +38,10 @@ export function ContinueDiscussion({
     const timer = window.setTimeout(() => setOpening(null), 20_000);
     return () => window.clearTimeout(timer);
   }, [opening]);
-  const waiting = threads
-    .filter((t) => t.status === "open" || t.status === "kept" || t.status === "proposed")
-    .slice(0, 3);
+  const [all, setAll] = useState(false);
+  const waiting = threads.filter((t) => t.status === "open" || t.status === "kept" || t.status === "proposed");
   if (!waiting.length) return null;
+  const shown = all ? waiting : waiting.slice(0, SHOWN);
   return (
     <section
       aria-labelledby="continue-title"
@@ -48,8 +52,8 @@ export function ContinueDiscussion({
         <MessagesSquare aria-hidden="true" className="h-4 w-4" />
         Continue a discussion
       </h2>
-      <ul className="flex flex-col gap-1">
-        {waiting.map((t) => (
+      <ul id="continue-list" className="flex flex-col gap-1">
+        {shown.map((t) => (
           <li key={t.id}>
             <button
               type="button"
@@ -79,6 +83,18 @@ export function ContinueDiscussion({
           </li>
         ))}
       </ul>
+      {waiting.length > SHOWN ? (
+        <button
+          type="button"
+          onClick={() => setAll(!all)}
+          aria-expanded={all}
+          aria-controls="continue-list"
+          className="inline-flex min-h-[44px] items-center self-start rounded-lg px-2 text-[13px] font-semibold underline underline-offset-4 hover:bg-accent"
+          data-testid="thread-show-all"
+        >
+          {all ? "Show fewer" : `Show all (${waiting.length})`}
+        </button>
+      ) : null}
       <button
         type="button"
         onClick={onNew}

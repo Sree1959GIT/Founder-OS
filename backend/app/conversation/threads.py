@@ -296,9 +296,10 @@ _WHEN = re.compile(
 def short_title(question: str) -> str:
     """ "Should we open an office in Dubai?" -> "Opening an office in Dubai" is too long for a list; keep the content:
     "Dubai office"; falls back to the question cut to 6 words."""
-    words = [w for w in re.findall(r"[A-Za-z][\w'&-]*", question)]
+    # B4-fix1 F9: an amount is content too: "Raise prices by 10%", never "Raise prices by"
+    words = re.findall(r"[A-Za-z][\w'&-]*|[$€£₹]?\d+(?:[.,]\d+)*(?:%|[kKmM]\b)?", question)
     places = [w for w in words if w.lower() in _PLACES]
-    nouns = [w for w in words if w.lower() not in _STOP and w.lower() not in _PLACES and len(w) > 2]
+    nouns = [w for w in words if w.lower() not in _STOP and w.lower() not in _PLACES and len(w) > 2 and w[0].isalpha()]
     if places and nouns:
         noun = next((n for n in nouns if n.lower() not in ("small", "full", "local", "remote")), nouns[0])
         lower = [w.lower() for w in words]
@@ -312,13 +313,18 @@ def short_title(question: str) -> str:
     return out[:1].upper() + out[1:] if out else "A discussion"
 
 
+_CUT_SHORT = re.compile(r"\b(?:by|to|for|of|with|at|in|on|from|than|about|over|under)$", re.I)
+
+
 def broken_title(title: str) -> bool:
     """B3-fix5 C1: a title made from a line that is no decision: "Go ahead with sorry I didn't" (her echo), "Go ahead
     with it running before" (B3-fix4 A1), "Sorry I didn't follow"."""
-    from app.conversation.agree import apology, broken_decision
+    from app.conversation.agree import about_the_meeting, apology, broken_decision
 
     rest = re.sub(r"(?i)^(?:should\s+we\s+|whether\s+to\s+)?go\s+ahead\s+with\s+", "", (title or "").strip())
-    return bool(rest) and (apology(rest) or (rest != title.strip() and broken_decision(rest)))
+    wrapped = rest != title.strip()
+    raw = broken_decision(f"go ahead with {rest}") if wrapped else about_the_meeting(rest)
+    return bool(rest) and (apology(rest) or raw)
 
 
 _ASKING = frozenset(
@@ -462,6 +468,11 @@ class ThreadStore:
         threads = self.all()
         for thread in threads:
             if not broken_title(thread.title):
+                whole = short_title(thread.question) if thread.question else ""
+                if _CUT_SHORT.search(thread.title) and whole.startswith(f"{thread.title} "):
+                    old, thread.title = thread.title, self.distinct_title(thread.question)  # F9: "Raise prices by"
+                    self.save(thread, touch=False, retitle=True)
+                    repaired.append((thread.id, old, thread.title))
                 continue
             earlier = [t for t in threads if t.id != thread.id and t.updated <= thread.created
                        and not broken_title(t.title)]  # fmt: skip
@@ -469,10 +480,13 @@ class ThreadStore:
             if earlier:
                 sources.append(max(earlier, key=lambda t: t.updated).question)
             clean = next((q for q in sources if q.strip() and not broken_title(short_title(q))), "")
-            if not clean:
-                continue
             old = thread.title
-            thread.title = self.distinct_title(clean)
+            if not clean:  # B4-fix1 F7: nothing clean to name it by: its day, never the raw words
+                made = datetime.fromisoformat(thread.created)
+                day = f"{made.day} {made:%B}"
+                clean, thread.title = f"What did we discuss on {day}?", self._free(f"Discussion on {day}")
+            else:
+                thread.title = self.distinct_title(clean)
             if not thread.question.strip() or broken_title(short_title(thread.question)):
                 thread.question = clean
             self.save(thread, touch=False, retitle=True)
@@ -496,11 +510,15 @@ class ThreadStore:
         on the same topic says what sets it apart ("Dubai office (before March)"), else is numbered."""
         title = short_title(question)
         taken = {t.title.lower() for t in self.all()}
+        when = _WHEN.search(question)
+        if title.lower() in taken and when is not None and f"{title} ({when.group(0)})".lower() not in taken:
+            return f"{title} ({when.group(0)[:1].lower()}{when.group(0)[1:]})"
+        return self._free(title)
+
+    def _free(self, title: str) -> str:
+        taken = {t.title.lower() for t in self.all()}
         if title.lower() not in taken:
             return title
-        when = _WHEN.search(question)
-        if when is not None and f"{title} ({when.group(0)})".lower() not in taken:
-            return f"{title} ({when.group(0)[:1].lower()}{when.group(0)[1:]})"
         n = 2
         while f"{title} ({n})".lower() in taken:
             n += 1

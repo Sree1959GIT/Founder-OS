@@ -1,0 +1,72 @@
+"""B4-fix1 F16 (founder decision, 27 Dec): quiet piano while the team works.
+
+When a wait of more than about 8 s for the team is expected, she says one short line and the screen plays a soft piano
+loop. The voice session decides when (`VoiceSession._quiet_room`); the browser plays it and also stops it by itself.
+Here: the lines, the words that turn it off or on, and how long the wait is expected to be. No model.
+
+The loop is made in code by `scripts/make_piano_loop.py` (source and licence: `frontend/public/audio/README.md`).
+"""
+
+from __future__ import annotations
+
+import re
+import statistics
+from collections import deque
+from collections.abc import Iterable
+
+MUSIC_LINE = "I'll play some quiet piano while the team works."
+MUSIC_OFF = "Okay, no music."
+MUSIC_ON = "Okay. I'll play it while the team works."
+
+WAIT_S = 8.0  # a wait expected to be longer than this has music
+TYPICAL_S = 12.0  # an agent's work, before any has been seen
+AT_ONCE_S = 1.0  # an answer read from the books or a file says nothing about how long the model takes
+WRITING = "writing"  # no agent at work: the answer is being put together
+
+_WHAT = r"(?:(?:the|any|this|that|more|your|some|background|quiet|soft|piano|please)\s+)*(?:music|piano)"
+_ASK = r"(?:(?:no|okay|ok|hey|please|meera|and|just)\s+)*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
+_END = r"(?:\s+(?:please|now|thanks|thank you|meera|again|for me|from now on|any more|anymore))*"
+_NO = re.compile(
+    rf"{_ASK}(?:(?:no|without|no more)\s+{_WHAT}"
+    rf"|(?:turn|switch|shut)\s+off\s+{_WHAT}|(?:turn|switch|shut)\s+{_WHAT}\s+off"
+    rf"|(?:stop|end|mute|cut|kill|drop)\s+(?:playing\s+)?{_WHAT}"
+    rf"|(?:i\s+)?(?:do\s*n'?t|do\s+not)\s+(?:want|need|like|play)\s+{_WHAT}){_END}",
+    re.I,
+)
+_YES = re.compile(
+    rf"{_ASK}(?:(?:turn|switch)\s+(?:back\s+)?on\s+{_WHAT}|(?:turn|switch)\s+{_WHAT}\s+(?:back\s+)?on"
+    rf"|(?:play|bring back|start)\s+{_WHAT}|music\s+on){_END}",
+    re.I,
+)
+
+
+def music_request(text: str) -> str:
+    """ "off" ("No music", "Turn off the music"), "on" ("Play the music again"), or "". The whole turn must say it:
+    "Should we stop the music lessons?" is a question about the business."""
+    words = re.sub(r"[^\w\s']", " ", text.replace("\u2019", "'"))
+    words = re.sub(r"\s+", " ", words).strip()
+    if _NO.fullmatch(words):
+        return "off"
+    return "on" if _YES.fullmatch(words) else ""
+
+
+class TeamWait:
+    """How much longer the team is expected to need: what an agent's work usually takes here (seen, not guessed), less
+    the time this one has had. Work already longer than usual is expected to last about as long again."""
+
+    def __init__(self, seen: deque[float]) -> None:
+        self.seen = seen  # seconds an agent's work took, shared by the meetings of this app run
+        self._since: dict[str, float] = {}
+
+    def left(self, at_work: Iterable[str], now: float) -> float:
+        busy = set(at_work) or {WRITING}
+        for one in [x for x in self._since if x not in busy]:
+            took = now - self._since.pop(one)
+            if one != WRITING and took >= AT_ONCE_S:
+                self.seen.append(took)
+        for one in busy:
+            self._since.setdefault(one, now)
+        usual = statistics.median(self.seen) if self.seen else TYPICAL_S
+        if busy == {WRITING}:
+            usual = 0.0  # short, unless it proves long
+        return max(max(usual - (now - self._since[x]), now - self._since[x]) for x in busy)

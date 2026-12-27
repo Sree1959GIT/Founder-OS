@@ -228,6 +228,34 @@ STAND_INS: dict[str, str] = {
 }
 
 
+# B4-fix1 F9: figures asked for in everyday words, the whole line ("How much cash do we have?"): a word like "cash" or
+# "customers" in a longer question never counts as a metric.
+_NOW = (
+    r"(?:\s+(?:now|right now|today|currently|left|in the bank|a month|per month|this month|last month|at the moment))*"
+)
+_OURS = r"(?:our|my|the)\s+(?:(?:current|total|monthly|latest|active)\s+)*"
+BOOK_LOOKUPS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(rf"^(?:and\s+|so\s+)?(?:{pattern}){_NOW}$", re.I), metric)
+    for pattern, metric in (
+        (r"how much (?:cash|money) (?:do we have|have we got|is there|is)|"
+         rf"(?:what(?:'s| is)|how much is) {_OURS}(?:cash|cash balance|cash position|bank balance)", "cash"),
+        (r"how many (?:active |paying )*(?:customers|clients) (?:do we have|have we got|are there)|"
+         rf"what(?:'s| is) {_OURS}(?:customer count|number of (?:active )?(?:customers|clients))", "customers"),
+        (rf"(?:what(?:'s| is| was| are| were)|how much (?:is|was|are|were)) {_OURS}(?:revenues?|sales|turnover|income)|"
+         r"how much (?:revenue )?(?:do|did) we (?:make|earn)", "revenue"),
+        (rf"(?:what(?:'s| is| was| are| were)|how much (?:is|was|are|were)) {_OURS}(?:costs|expenses|spend|spending|"
+         r"outgoings)|how much (?:do|did|are) we (?:spend|spending)", "gross_burn"),
+        (rf"(?:what(?:'s| is| are)|how much (?:is|are)) {_OURS}(?:salaries|staff costs?|wages)|"
+         r"how much do we (?:spend on|pay in) (?:salaries|wages|people|staff)", "headcount_cost"),
+    )
+]  # fmt: skip
+
+
+def book_lookup(message: str) -> str | None:
+    said = " ".join(message.replace("\u2019", "'").split()).strip(" .?!,")
+    return next((metric for pattern, metric in BOOK_LOOKUPS if pattern.match(said)), None)
+
+
 def _keyword(keyword: str) -> str:
     return rf"(?<![\w:/-]){re.escape(keyword)}(?![\w:/-])"
 
@@ -415,6 +443,8 @@ def single_metric(message: str) -> str | None:
 
     "What's our runway?" is a lookup. "Why is burn up?", "runway in March" and "burn and churn" need the model.
     """
+    if (metric := book_lookup(message)) is not None:
+        return metric
     if not _ASKS_FOR_A_NUMBER.match(message) or re.search(r"\d", message):
         return None
     if len(message.split()) > MAX_LOOKUP_WORDS:

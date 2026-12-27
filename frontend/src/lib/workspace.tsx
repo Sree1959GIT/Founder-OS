@@ -388,6 +388,18 @@ export function inMeeting(data: Record<string, unknown>): boolean {
 }
 
 /**
+ * B4-fix1 F14: what a run id this screen has not seen means. Only a run this turn started gets a card. A reply also
+ * carries the id of the run last talked about; after a reload that is an old thread's, and its card ("Proposed:
+ * Travel-led pilot … waiting for your approval") was shown under a new topic. An old run is followed, with no card,
+ * only when its meeting is open.
+ */
+export function newRun(outcome: Record<string, unknown>, known: boolean, boardroom = false): "card" | "follow" | "none" {
+  if (!outcome.run_id || known) return "none";
+  if (outcome.started_run === true) return "card";
+  return inMeeting(outcome) || boardroom ? "follow" : "none";
+}
+
+/**
  * F118: whether a newly started run gets an "Advisor answer" card in the conversation. With the voice on, a meeting run
  * is presented at the table by its agents, so it gets none; typed (voice off), the card is where its answer is read.
  */
@@ -844,11 +856,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         if (isNewSession && stateRef.current.quiet) {
           await setQuiet(outcome.session_id, true).catch(() => dispatch({ type: "quiet", quiet: false }));
         }
-        const startedRun =
-          outcome.run_id !== null &&
-          outcome.run_id !== stateRef.current.currentRunId &&
-          !stateRef.current.runs[outcome.run_id] &&
-          !followed.current.has(outcome.run_id);
+        const known =
+          outcome.run_id === null ||
+          outcome.run_id === stateRef.current.currentRunId ||
+          Boolean(stateRef.current.runs[outcome.run_id]) ||
+          followed.current.has(outcome.run_id);
+        const started = newRun(outcome as unknown as Record<string, unknown>, known, !onHome());
         // An amendment or a queued question shows its own card, with the same words.
         // A question already queued gets no second card, so its reply ("already queued") is shown instead.
         const queuedBefore =
@@ -895,7 +908,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           seatsIn(outcome as unknown as Record<string, unknown>) ?? stateRef.current.seats,
           !onHome(),
         );
-        if (startedRun && outcome.run_id) follow(outcome.run_id, title, card);
+        if (started !== "none" && outcome.run_id) follow(outcome.run_id, title, card && started === "card");
     },
     [follow],
   );

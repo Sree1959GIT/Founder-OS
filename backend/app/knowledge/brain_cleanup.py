@@ -12,13 +12,14 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from app.conversation.agree import apology, broken_decision
 from app.conversation.decision_text import clean
+from app.conversation.threads import broken_title, short_title
 
 _HEAD = re.compile(r"^(?P<date>\d{4}-\d{2}-\d{2}) · (?P<question>.*)$")
 _THREAD = re.compile(r"<!-- (?P<thread>thr_\w+) · ")
@@ -26,6 +27,9 @@ _SHOULD_WE = re.compile(r"^\W*(?:should|shall)\s+(?:we|i)\b", re.I)
 _REQUEST = re.compile(
     r"^\W*(?:show|give|tell|list|check|compare|find|look|explain|what|how|why|who|when|where)\b", re.I
 )
+
+
+ECHO = "the finding is an echo"
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,8 @@ def why_bad(question: str) -> str:
     said = question.strip()
     if apology(re.sub(r"(?i)^\W*should we (?:go ahead with )?", "", said).rstrip("?")):
         return "an apology or her own line heard back"
+    if not said:
+        return "no question"
     if _SHOULD_WE.match(said):
         return "" if clean(said) and not broken_decision(said.rstrip("?")) else "not a decision in clean words"
     if said.endswith(("?", "…")) or _REQUEST.match(said) or len(said.split()) <= 4 or clean(said):
@@ -71,7 +77,9 @@ def _decision(entry: str, threads: Iterable[Any], agent: str) -> str:
     for thread in threads:
         theirs = [e.text for e in thread.memory[agent].found] if agent in thread.memory else []
         if (marked and marked["thread"] == thread.id) or any(len(t) > 20 and t in flat for t in theirs):
-            return str(clean(thread.question))
+            decision = str(clean(thread.question))
+            # B4-fix1 F7: only a clean decision, under a clean title, may take a finding
+            return "" if why_bad(decision) or broken_title(short_title(decision)) else decision
     return ""
 
 
@@ -90,9 +98,16 @@ def bad_entries(vault: Path, threads: Iterable[Any] = ()) -> list[Entry]:
             echo = apology(finding)
             if why or echo:
                 decision = "" if echo else _decision(entry, threads, agent)
-                why = why or "the finding is an echo"
+                why = ECHO if echo else why
                 out.append(Entry(agent, head["date"], head["question"], entry, why, decision))
-    return out
+    # B4-fix1 F7: findings of one round share its question: they stay together or move out together, whichever agent's
+    # copy still names the thread (the 24 Dec entry stayed for one agent and moved out for another)
+    rounds: dict[tuple[str, str], set[str]] = {}
+    for entry in out:
+        if entry.decision:
+            rounds.setdefault((entry.date, entry.question), set()).add(entry.decision)
+    known = {key: decisions.pop() for key, decisions in rounds.items() if len(decisions) == 1}
+    return [replace(e, decision=known.get((e.date, e.question), "")) if e.why != ECHO else e for e in out]
 
 
 def apply(vault: Path, quarantine: Path, found: list[Entry]) -> Done:

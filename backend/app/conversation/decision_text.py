@@ -19,6 +19,7 @@ from app.conversation.agree import (
     _VERBS,
     _as_action,
     _place_fixed,
+    about_the_meeting,
     apology,
     decision_in,
     place_in,
@@ -48,6 +49,14 @@ _OPEN_QUESTION = re.compile(
     r"able)\s+to\b",
     re.I,
 )
+# B4-fix1 F9 (27 Dec): "What do we decide last week?" (as heard) and "How much cash do we have?" ask for a fact or a
+# past decision: never a decision of their own.
+_ASKS_A_FACT = re.compile(
+    r"^how\s+(?:much|many|long)\b.*\b(?:do|does|did|have|has|is|are|was|were)\b(?!.*\b(?:should|could|can|would)\b)|"
+    r"^(?:what|which|when|how|who|where)\b.*\b(?:do|does|did|have|has)\s+(?:we|i|you)\s+(?:\w+\s+)?(?:decided?|agreed?|have|"
+    r"know|earn|make|owe|say|said|spend|spent|choose|chose|chosen|discuss|discussed)\b",
+    re.I,
+)
 _VERBS_TOO = _VERBS | {
     "accept", "adopt", "appoint", "approve", "automate", "borrow", "bring", "cancel", "charge", "create",
     "delay", "develop", "double", "employ", "end", "extend", "fire", "form", "freeze", "fund", "give", "grow",
@@ -66,6 +75,8 @@ _NO_VERB = _REFERS_BACK | {
     "well", "really", "just", "be",
 }  # fmt: skip
 _POINTS = {"it", "it's", "its", "that", "this", "these", "those", "them", "him", "her", "one", "so", "there", "here"}
+# "go ahead with let's go …", "go ahead with can we …": the start of a sentence, not a thing (B4-fix1 F7)
+_SENTENCE_START = _POINTS | {"let's", "lets", "let", "can", "could", "should", "shall", "would", "will", "may"}
 _EMPTY = _POINTS | {
     "the", "a", "an", "our", "my", "to", "now", "then", "first", "next", "today", "soon", "with", "about", "up", "on",
     "off", "out", "in", "at", "for", "again", "ahead", "something", "anything", "what", "or", "and", "not",
@@ -98,11 +109,11 @@ def _sound(action: str, *, stated: bool) -> bool:
     rest = _AHEAD.sub("", action).strip()
     if rest != action:  # "go ahead with X": X must be a thing, never a sentence or a reference
         named = _words(rest)
-        return bool(named) and named[0] not in _POINTS and not apology(rest) and not _FINITE.search(rest) and (
+        return bool(named) and named[0] not in _SENTENCE_START and not apology(rest) and not _FINITE.search(rest) and (
             bool(set(named) - _EMPTY)
         )  # fmt: skip
     verb, after = words[0], words[1:]
-    if verb in _NO_VERB or apology(action):
+    if verb in _NO_VERB or apology(action) or about_the_meeting(action):
         return False
     known = verb in _VERBS_TOO or verb in _ALONE
     if not known and (not stated or _FINITE.search(action) or verb in _NOT_DECIDING):
@@ -121,6 +132,8 @@ _THERE = re.compile(r"\s+(?:over\s+|out\s+)?there(?=[\s.,!?]*$)", re.I)
 def _one(sentence: str, place: str) -> str:
     s = _LEAD.sub("", " ".join(sentence.replace("\u2019", "'").split())).strip().strip("\"'").rstrip(".!?;:, ")
     if not s or apology(s):
+        return ""
+    if _ASKS_A_FACT.match(s):
         return ""
     if _OPEN_QUESTION.match(s) and sentence.rstrip().endswith("?"):
         return f"{s[:1].upper()}{s[1:]}?"

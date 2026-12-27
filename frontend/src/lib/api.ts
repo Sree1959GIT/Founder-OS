@@ -990,6 +990,8 @@ export interface ProfileView {
   spoken: string;
   asked: boolean;
   introduced: string[];
+  /** B4-fix1 F16: quiet piano while the team works. */
+  music?: boolean;
 }
 
 export interface AgentVoice {
@@ -1001,7 +1003,7 @@ export interface AgentVoice {
 }
 
 export const fetchProfile = () => request<ProfileView>("/api/profile");
-export const putProfile = (update: { first_name?: string; say_as?: string }) =>
+export const putProfile = (update: { first_name?: string; say_as?: string; music?: boolean }) =>
   send<ProfileView>("/api/profile", "PUT", update);
 /** B3 (MEETING_SPEC §11.47): a discussion thread, one topic over days (data/<ws>/threads/<id>.json). */
 export interface ThreadView {

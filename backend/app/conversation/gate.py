@@ -306,6 +306,20 @@ def prose(text: str) -> str:
     return re.sub(r"[ \t]{2,}", " ", out)
 
 
+# B4-fix1 F15 (founder, 27 Dec: "Hmm, I'm not quite tracking there"): no "Hm", "Hmm" or "Mm" in any line, scripted or
+# from a model, at the start of a sentence or inside it. (Small letters after the first: "HM Revenue" is a name.)
+_HUM = r"(?:[Hh]+m+|[Mm]m+(?:-?hm+)?)"
+_HUM_ONLY = re.compile(rf"(^|[.!?\u2026]\s+){_HUM}\s*(?:[.!?\u2026]+(?=\s|$)|$)")
+_HUM_LEAD = re.compile(rf"(^|[.!?\u2026:]\s+|[\"\u201c]){_HUM}(?:\s*[,.!\u2026\u2013\u2014-]+\s*|\s+)(\S)")
+_HUM_INSIDE = re.compile(rf",\s*{_HUM}\s*(?=[,.!?\u2026])|(?<=\s){_HUM}(?:[,\u2026]|\.{{3}})\s*")
+
+
+def no_humming(text: str) -> str:
+    out = _HUM_LEAD.sub(lambda m: m.group(1) + m.group(2).upper(), text)
+    out = _HUM_ONLY.sub(r"\1", out)
+    return re.sub(r"[ \t]{2,}", " ", _HUM_INSIDE.sub("", out)).strip()
+
+
 def clean(text: str, *, replying: bool = True, caveat_said: bool = False, model_talk: bool = True) -> str:
     """The text as the owner may hear or see it: prose (F170 tables as sentences, F172 no stray markdown or inline
     source notes), no citation marks (F159), no claim of an action the app did not do (B1e item 6: the line saying
@@ -361,6 +375,7 @@ def clean(text: str, *, replying: bool = True, caveat_said: bool = False, model_
     out = "".join(kept).strip()
     out = re.sub(r"[ \t]{2,}", " ", out)
     out = re.sub(r"\s+([.,!?;:])", r"\1", out)
+    out = no_humming(out) or ("Okay." if replying and out else "")
     out = no_reconfirm(out)
     out = no_ack_before_sum_up(out)
     # B3 0.5: "Got it." is never said, not even mid-line

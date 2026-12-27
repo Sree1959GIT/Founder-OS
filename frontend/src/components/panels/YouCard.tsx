@@ -117,6 +117,50 @@ export function YouCard() {
   );
 }
 
+/** B4-fix1 F16: the quiet piano while the team works, on or off. Saying "No music" turns the same switch off. */
+export function MusicSwitch() {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchProfile()
+      .then((p) => setOn(p.music !== false))
+      .catch(() => setError("The music setting could not be read"));
+  }, []);
+
+  const change = async (next: boolean) => {
+    setError(null);
+    setOn(next);
+    try {
+      setOn((await putProfile({ music: next })).music !== false);
+    } catch (err) {
+      setOn(!next);
+      setError(err instanceof Error ? err.message : "The music setting could not be saved");
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-1" data-testid="music-setting">
+      <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 text-[13px]">
+        <span>Quiet piano while the team works: {on === null ? "…" : on ? "on" : "off"}</span>
+        <input
+          type="checkbox"
+          data-testid="music-switch"
+          checked={on === true}
+          disabled={on === null}
+          onChange={(e) => void change(e.target.checked)}
+          className="h-5 w-5 accent-signal disabled:opacity-50"
+        />
+      </label>
+      <p className="text-xs text-muted-foreground">
+        It plays softly in the Boardroom when the team needs more than a few seconds, and stops when anyone speaks. You
+        can also say “No music”.
+      </p>
+      {error && <ErrorNote>{error}</ErrorNote>}
+    </div>
+  );
+}
+
 export function AgentVoices() {
   const playing = usePlayingKey();
   const [voices, setVoices] = useState<AgentVoice[]>([]);

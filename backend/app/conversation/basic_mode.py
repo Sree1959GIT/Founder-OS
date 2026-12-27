@@ -11,13 +11,16 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
+from app.agents.runtime import metrics_named, single_metric
 from app.conversation import gate
 from app.conversation.classifier import Classified, plain
 from app.conversation.decision_text import clean
+from app.conversation.threads import content_words, spoken_day
 
 if TYPE_CHECKING:
     from app.conversation.manager import ConversationManager, Session, TurnOutcome
@@ -35,7 +38,42 @@ RETRY_S = 15.0  # how long "no model" is believed before the next turn tries aga
 _NOTED = ("I've noted that with {t}.", "I've added that to {t}.", "That's on {t} too.", "Kept with {t}.")
 _WAITS = ("That has to wait for my full model.", "I'll need my full model for that.",
           "I can't take that further without my full model.")  # fmt: skip
+IN_ROOM = "We're in the boardroom already."
+NO_ROOM = "The boardroom needs my full model, so we'll go there when it's back."
+LATER = "The findings are on the screen. We'll go through them when my full model is back."
+CLOSED = "The meeting is closed, and your decision stays open."
+CLOSED_DECIDED = "The meeting is closed, and that's on record."
+# B4-fix1 F9 (b): any number from the books. The question he asked, in the words the routine answers.
+_ASKS = re.compile(
+    r"^\W*(?:(?:and|so|ok|okay|well|please|now)\W+)*(?:what|how|show|tell|give|can you|could you|do you know|"
+    r"do we know|where|why|our|my|current|i want to know|i'd like to know)\b|\?\s*$",
+    re.I,
+)
+_SUPPOSES = re.compile(r"\b(?:should|would|could|will|if|might|shall)\b", re.I)
+_BOOKS = (
+    ("cash", r"cash|money|bank balance|in the bank", "What's our cash balance?"),
+    ("customers", r"how many (?:\w+ )?(?:customers|clients)|customer count|number of (?:\w+ )?(?:customers|clients)",
+     "How many customers do we have?"),
+    ("revenue", r"revenues?|sales|turnover|income", "What's our revenue?"),
+    ("headcount_cost", r"salar(?:y|ies)|wages|staff costs?", "What's our payroll?"),
+    ("gross_burn", r"costs?|expenses|spend(?:ing)?|outgoings", "What's our gross burn?"),
+)  # fmt: skip
+# F9 (c): what was decided before, also as the recogniser hears it ("What do we decide last week?")
+_DECIDED = re.compile(
+    r"\b(?:what|which|when|did|have|has)\b.*\b(?:decided?|agreed?|decisions?)\b|"
+    r"\b(?:past|last|previous|earlier|recent|made|our)\s+decisions?\b",
+    re.I,
+)
+_WHEN_SAID = (
+    (r"\btoday\b", "today", 0, 0),
+    (r"\byesterday\b", "yesterday", 1, 1),
+    (r"\b(?:last|past|this) week\b", "in the last two weeks", 14, 0),
+    (r"\b(?:last|past|this) month\b", "in the last two months", 62, 0),
+)
 _THREADS = re.compile(r"\b(?:open|kept|saved|my|our|the)\s+(?:threads|discussions|topics|decisions)\b", re.I)
+
+
+_ROOM = re.compile(r"\b(?:go|move|take|get|head|switch|back)\b.*\bboard\s?room\b", re.I)
 
 
 @dataclass
@@ -46,6 +84,67 @@ class Basic:
     unclear: int = 0
     notes: int = 0
     thread: str = ""  # the thread saved last: his next statements are kept with it
+
+
+def statements(text: str) -> str:
+    """A line without its questions (F9 (a)): nothing is asked while no model could follow the answer."""
+    return " ".join(s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s and not s.rstrip("\"')").endswith("?"))
+
+
+def figure_asked(text: str) -> str:
+    """The one-number question this line asks, in words a routine answers ("What's our gross burn?"); "" for none."""
+    said = " ".join(text.replace("\u2019", "'").split())
+    if single_metric(said):
+        return said
+    if not _ASKS.search(said) or _SUPPOSES.search(said) or _DECIDED.search(said):
+        return ""
+    named = metrics_named(said)
+    if named:
+        return f"What's our {named[0][0]}?"
+    return next((ask for _, words, ask in _BOOKS if re.search(rf"\b(?:{words})\b", said, re.I)), "")
+
+
+def asks_what_was_decided(text: str) -> bool:
+    return bool(_DECIDED.search(text)) and not clean(text).startswith("Should we")
+
+
+def decided_line(manager: ConversationManager, text: str, today: date | None = None) -> str:
+    """What was decided before, from the threads and the decision notes, by code."""
+    today = today or date.today()
+    found: dict[str, tuple[str, str]] = {}  # title -> (day, what)
+    for t in manager.threads.all():
+        if t.status == "decided":
+            found[t.title] = (t.updated[:10], t.decision)
+    for r in manager.decision_notes():
+        if r.is_decided:
+            found.setdefault(r.title, (str(r.decided or r.drafted_on() or "")[:10], r.decision))
+    rows = sorted(((day, title, what) for title, (day, what) in found.items()), reverse=True)
+    about = content_words(
+        re.sub(r"(?i)\b(?:decided?|decisions?|agreed?|last|past|week|month|today|yesterday)\b", " ", text)
+    )
+    on_it = [r for r in rows if about & content_words(f"{r[1]} {r[2]}")]
+    when = ""
+    for pattern, words, oldest, newest in _WHEN_SAID:
+        if re.search(pattern, text, re.I):
+            first, last = today - timedelta(days=oldest), today - timedelta(days=newest)
+            inside = [r for r in on_it or rows if r[0] and first.isoformat() <= r[0] <= last.isoformat()]
+            when, on_it = words, inside
+            break
+    chosen = on_it or ([] if when else rows)
+    lead = ""
+    if not chosen:
+        if not rows:
+            return "I have no past decisions on record yet."
+        lead, chosen = f"I have no decision on record from {when.removeprefix('in ')}. ", rows[:1]
+    told = [f"{_day_of(day)}{title}{': ' + what.rstrip('.') if what else ''}" for day, title, what in chosen[:3]]
+    return f"{lead}{'The latest is' if lead else 'On record'}: {'; '.join(told)}."
+
+
+def _day_of(day: str) -> str:
+    try:
+        return f"on {spoken_day(day)}, "
+    except ValueError:
+        return ""
 
 
 def note_of(text: str) -> str:
@@ -88,6 +187,14 @@ def turn(manager: ConversationManager, session: Session, text: str) -> TurnOutco
     if not basic.said:
         basic.said = True
         lines.append(UNAVAILABLE)
+    if asks_what_was_decided(text):
+        basic.unclear = min(basic.unclear, 1)
+        session.asked = None
+        lines.append(decided_line(manager, text))
+        return manager._reply(session, rules, " ".join(lines), session.run_id)
+    if _ROOM.search(text):
+        lines.append(IN_ROOM if session.floor.in_meeting else NO_ROOM)
+        return manager._reply(session, rules, " ".join(lines), session.run_id)
     question = clean(text, session.explored)
     if not question:  # what was on the table when the model went away is kept, not lost
         pending = session.floor.pending

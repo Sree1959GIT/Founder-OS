@@ -107,6 +107,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.conversation = build_conversation(settings, orchestrator, services, vault_service)
         app.state.base_settings = settings
         app.state.voice = VoiceService(settings)
+        app.state.conversation.profiles = app.state.voice.meeting.profiles  # B4-fix1 F16: "No music", typed too
         # Voice models load in a worker thread: the canvas never waits for them (R4).
         voice_loading = (
             asyncio.get_running_loop().run_in_executor(None, app.state.voice.load) if settings.voice_enabled else None

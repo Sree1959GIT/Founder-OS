@@ -34,6 +34,7 @@ class Profile(BaseModel):
     say_as: str = ""
     asked: bool = False
     introduced: list[str] = Field(default_factory=list)
+    music: bool = True  # B4-fix1 F16: quiet piano while the team works ("No music", or the switch in Settings)
 
     @field_validator("first_name", "say_as")
     @classmethod

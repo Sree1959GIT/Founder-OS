@@ -34,6 +34,7 @@ from app.conversation.situation import Situation, SituationLog, Waiting
 from app.voice import boardroom
 from app.voice.cast import first_names
 from app.voice.meeting import FINISH, INTRO_REST, MEET_TEAM, STOP_WORK
+from app.voice.music import music_request
 
 if TYPE_CHECKING:
     from app.conversation.manager import ConversationManager, Session, TurnOutcome
@@ -376,6 +377,7 @@ def app_request(text: str) -> bool:
 
 # The rules, in the order they are checked (design part 2.1). Each name is logged as the record's `last_rule`.
 RULES = (
+    "music",  # B4-fix1 F16: "No music", "Turn off the music", "Play the music again": remembered
     "stop",
     "close",  # close, memo or keep open
     "boardroom",  # B3 0.2: "Take me to the boardroom." with the team proposed agrees that team
@@ -398,6 +400,7 @@ RULES = (
     "last_time",  # B3 Part B: "What did we decide last time about Dubai?": from the thread, with the date
     "still",  # B3 0.3: "Leo, are you still thinking?": the seat status or his answer, never a new question
     "progress",  # B3-fix2: "Meera, how long will the team take?": from the run and the agenda, never a lookup
+    "more_people",  # B4-fix1 F4: "Can we get more people in this boardroom": who can come, by name
     "where_is",  # B3-fix2 item 17: "Where is Priya?" for someone seated: "Priya is here; … Go ahead."
     "no_such",  # B3 0.1: "Is there a political analyst …?": no such agent; the closest ones are offered
     "later",  # "talk to you later, not now": "Of course. I'll be here when you're ready." and pause (B1d item 7)
@@ -571,6 +574,9 @@ class TurnStep:
         words = plain(said)
         if not words:
             return None
+        music = music_request(said) if m.spec11 else ""
+        if music:
+            return Rule("music", music)  # B4-fix1 F16: before "stop" ("Stop the music") and every "no"
         if by_rules(said) == "stop" or STOP_WORK.match(words):
             return Rule("stop")
         if boardroom.meeting_command(said) is not None:
@@ -607,7 +613,9 @@ class TurnStep:
             # ("Continue, please." to an agent holding the floor is this answer); anything else gets her question again
             if m.cost_answer(said) is not None:
                 return Rule("cost")
-            added = self._add(said)  # B2b-fix item 5: bringing someone in is answered before the spend check-in
+            added = self._add(
+                session, said
+            )  # B2b-fix item 5: bringing someone in is answered before the spend check-in
             return Rule("add", added) if added is not None else Rule("cost_wait")
         if m.spec11 and session.floor.in_meeting and boardroom.to_advisor(said) is not None:
             # B3-fix3 item 2 (16 Dec: "Hey Meera, are you there?" was answered by Leo, "Leo, I want Meera to speak to
@@ -655,9 +663,11 @@ class TurnStep:
         which = m.add_which(session, said) if m.spec11 else None
         if which is not None:
             return Rule("add", which)  # B2b-fix item 5: the answer to "People & Ops or Market Scout?"
-        added = self._add(said)
+        added = self._add(session, said)
         if added is not None:
             return Rule("add", added)
+        if m.spec11 and (session.floor.in_meeting or session.in_boardroom) and m.asks_for_more(said):
+            return Rule("more_people")
         rerun = RERUN.match(said) if m.spec11 else None
         again = m.agent_named(rerun["who"]) if rerun is not None else None
         if again not in (None, "advisor") and again in REGISTRY:
@@ -720,13 +730,17 @@ class TurnStep:
         agent = session.floor.talking_to if not who else self.manager.agent_named(who)
         return agent if agent and agent != "advisor" and agent in REGISTRY else None
 
-    def _add(self, said: str) -> str | None:
+    def _add(self, session: Session, said: str) -> str | None:
         """An add request in any sentence of the turn: the agent, "a|b" for a name heard as two agents (B2b-fix item 5),
         or None."""
         m = self.manager
         sentences = [x for x in _SENTENCES.split(said) if x.strip()] or [said]
         for sentence in [said, *sentences] if len(sentences) > 1 else [said]:
-            added = m.add_request(sentence) or self._get_bare(sentence)
+            added = (
+                m.add_request(sentence)
+                or self._get_bare(sentence)
+                or (m.add_them(session, sentence) if m.spec11 else None)
+            )
             if added is not None:
                 return added
             pair = m.add_pair(sentence) if m.spec11 else None
@@ -745,6 +759,8 @@ class TurnStep:
         said = text.strip().replace("\u2019", "'")
         words = plain(said)
         name = base.name if base is not None else ""
+        if name == "music":
+            return None  # B4-fix1 F16: never the "no" to what she had asked
         if thread.closing_choice is not None:
             again = boardroom.meeting_command(said) == "close"
             return Rule("close_choice", "again" if again else (finish_answer(words) or ""), then=base)

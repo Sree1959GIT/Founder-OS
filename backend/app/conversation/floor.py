@@ -435,6 +435,11 @@ class Floor:
         return None
 
     # ------------------------------------------------------------------------------------------------ no loops
+    def may_say(self, speaker: str, line: str) -> bool:
+        """Would `guard` let this line of a script through (without saying it)?"""
+        repeated = bool(self.said) and _key(self.said[-1][1]) == _key(line)
+        return bool(line.strip()) and self.may_speak(speaker) and not self.hushed and not repeated
+
     def guard(
         self, speaker: str, line: str, *, answer: bool = False, question: str = "", asked: bool = False
     ) -> str | None:

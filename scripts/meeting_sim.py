@@ -1231,13 +1231,24 @@ SCRIPTS["b4fix1_each_line_once"] = [  # F12: with a model that words every line,
     Step("I agree", "advisor", until=DECIDE, timeout=600),
     *CLOSE_KEEP,
 ]
+SCRIPTS["b4fix1_basic_mode"] = [  # F9: ten lines with nothing answering: figures and past decisions, never a question
+    Step("What's our current runway?", "advisor", until=NO_MODEL, before={"type": "sim_model", "down": True}),
+    Step("What's our burn?", "advisor", until="burn", timeout=30),
+    *[
+        Step(words, "advisor", timeout=30)
+        for words in (
+            "Let's go to the boardroom", "What do we decide last week?", "Should we raise prices by 10%?",
+            "How much cash do we have?", "What's our MRR?", "Yes, please", "What's our churn?", "I agree",
+        )
+    ],
+]  # fmt: skip
 SCRIPTS["b4_kept"] = SCRIPTS["b3_dubai_kept"]  # the day before, in the same backend: the thread the next ones open
 ON_THE_THREAD = [
     "b4_kept", "b4_reopen_date", "b4_team_all", "b4_talk_others_stay", "b4_drop_restore",
     *ALL_WORDINGS["b4_start_over_there"], *ALL_WORDINGS["b4_pickup_move_ahead"],
 ]  # fmt: skip
 SEEDED = set(ON_THE_THREAD)
-B4B = [*ON_THE_THREAD, "b4_raw_words", "b4_no_model", "b4_model_returns", "b4_memory_echo"]
+B4B = [*ON_THE_THREAD, "b4_raw_words", "b4_no_model", "b4fix1_basic_mode", "b4_model_returns", "b4_memory_echo"]
 for _name in SEEDED:  # one backend for these, with the Dubai thread kept open (b4_kept)
     SCRIPT_ENV[_name] = {"FOUNDEROS_SIM_THREAD": "dubai", "LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS})}
 SCRIPT_ENV["b4_raw_words"] = {"FOUNDEROS_SIM_THREAD": "none"}
@@ -1246,6 +1257,7 @@ SCRIPT_ENV["b4fix1_each_line_once"] = {
 }  # fmt: skip
 SCRIPT_ENV["b4_no_model"] = {"LLM_PROVIDER": "strata", "VOICE_INTENT_ON_FAKE": "true", "FOUNDEROS_SIM_MODEL": "1"}
 SCRIPT_ENV["b4_model_returns"] = {**SCRIPT_ENV["b4_no_model"], "FOUNDEROS_SIM_MODEL": "2"}
+SCRIPT_ENV["b4fix1_basic_mode"] = SCRIPT_ENV["b4_no_model"]
 SCRIPT_ENV["b4_memory_echo"] = SCRIPT_ENV["b3fix5_echo_qwen17"]
 DEFAULT_SCRIPTS = [
     "dubai_5dec",
@@ -2148,13 +2160,14 @@ class Meeting:
 
     def asked_twice(self) -> list[str]:
         """B4b (7.6): in basic mode and with an unclear answer, the very same question said twice."""
-        if self.script not in ("b4_no_model", "b4_model_returns", "b4_raw_words"):
+        if self.script not in ("b4_no_model", "b4_model_returns", "b4_raw_words", "b4fix1_basic_mode"):
             return []
         asked = Counter(
             q.strip() for h in self.said() if h.speaker == "advisor" and not h.cut
             for q in re.split(r"(?<=[.!?])\s+", h.text) if q.strip().endswith("?")
         )  # fmt: skip
-        return [f"{q!r} {n} times" for q, n in asked.items() if n > 1]
+        most = 0 if self.script == "b4fix1_basic_mode" else 1  # B4-fix1 F9: no question at all
+        return [f"{q!r} {n} times" for q, n in asked.items() if n > most]
 
     def bad_memories(self) -> list[str]:
         """B4b (7.7): an entry in an agent's memory under a question that is no decision."""

@@ -5,6 +5,7 @@
  */
 
 import { onHomeNow } from "@/hooks/useRoute";
+import { Piano } from "@/lib/piano";
 import { meetingQuiet, meetingSpeaks } from "@/lib/player";
 import type { TurnOutcome } from "@/lib/api";
 
@@ -191,6 +192,7 @@ export class VoiceClient {
   private mic: MediaStream | null = null;
   private captureCtx: AudioContext | null = null;
   private playCtx: AudioContext | null = null;
+  private readonly piano = new Piano(); // B4-fix1 F16
   private sources = new Set<AudioBufferSourceNode>();
   private nextTime = 0;
   /** §11.4: lines waiting for their audio to be heard. */
@@ -503,7 +505,15 @@ export class VoiceClient {
       case "intro_skipped":
         this.on.onIntroSkipped?.(Array.isArray(m.left) ? m.left.map(String) : []);
         break;
+      case "music":
+        if (m.on !== true) this.piano.stop();
+        else if (this.playCtx && !this.holding && this.sources.size === 0) void this.piano.start(this.playCtx);
+        break;
+      case "vad":
+        if (m.speech === true) this.piano.stop();
+        break;
       case "pause":
+        this.piano.stop();
         void this.playCtx?.suspend();
         break;
       case "resume":
@@ -544,6 +554,7 @@ export class VoiceClient {
       this.control({ type: "opening_played" }); // B4b (A9): only now has she greeted
     }
     this.sources.add(source);
+    this.piano.stop();
     meetingSpeaks(() => this.hush()); // F48: one voice in the app; a sample playing stops, and a new one hushes this
     source.onended = () => {
       this.sources.delete(source);
@@ -554,6 +565,7 @@ export class VoiceClient {
   /** Silence now. Returns how long it took, in ms (reported to the backend as the client's flush time). */
   private flush(): number {
     const started = performance.now();
+    this.piano.stop();
     this.timers.forEach((t) => window.clearTimeout(t));
     this.timers.clear();
     this.sources.forEach((s) => {

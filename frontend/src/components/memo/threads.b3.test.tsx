@@ -49,6 +49,29 @@ describe("B3 A2: Home offers Continue a discussion or Start something new", () =
   });
 });
 
+describe("B4-fix1 F11: older open threads stay reachable on Home", () => {
+  it("shows the three newest, and every waiting one after Show all", () => {
+    const onContinue = vi.fn();
+    const threads = ["Raise prices", "Hire a CFO", "New phones", "Dubai office", "Dubai sales office"].map((title, i) =>
+      thread({ id: `thr_${i}`, title }),
+    );
+    render(<ContinueDiscussion threads={threads} onContinue={onContinue} onNew={vi.fn()} />);
+    expect(screen.getAllByTestId("thread-continue")).toHaveLength(3);
+    const link = screen.getByRole("button", { name: "Show all (5)" });
+    expect(link).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(link);
+    expect(screen.getAllByTestId("thread-continue")).toHaveLength(5);
+    fireEvent.click(screen.getByText("Dubai sales office"));
+    expect(onContinue).toHaveBeenCalledWith(expect.objectContaining({ title: "Dubai sales office" }));
+    expect(screen.getByRole("button", { name: "Show fewer" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("has no link when all of them fit", () => {
+    render(<ContinueDiscussion threads={[thread({})]} onContinue={vi.fn()} onNew={vi.fn()} />);
+    expect(screen.queryByTestId("thread-show-all")).toBeNull();
+  });
+});
+
 describe("B3 A4: Decisions lists the threads with status; a decided one links its memo", () => {
   it("shows each status in words and opens the memo of a decided thread", () => {
     const onMemo = vi.fn();

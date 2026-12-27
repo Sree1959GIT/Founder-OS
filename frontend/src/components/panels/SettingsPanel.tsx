@@ -6,7 +6,7 @@ import { HealthBadge } from "@/components/HealthBadge";
 import { useHealth } from "@/hooks/useHealth";
 import { ModelListCard } from "@/components/panels/ModelListCard";
 import { ModelModeCard } from "@/components/panels/ModelModeCard";
-import { AgentVoices, YouCard } from "@/components/panels/YouCard";
+import { AgentVoices, MusicSwitch, YouCard } from "@/components/panels/YouCard";
 import { Button } from "@/components/ui/button";
 import { leaveTo, setNavigationGuard } from "@/hooks/useRoute";
 import { fetchSettings, putSettings, type SettingsView } from "@/lib/api";
@@ -503,6 +503,9 @@ function LiteSection() {
         </div>
         <p className="text-xs text-muted-foreground">{active ? "Lite mode is on." : "Lite mode is off."}</p>
       </fieldset>
+      <div className="mt-4">
+        <MusicSwitch />
+      </div>
       <div className="mt-4">
         <AgentVoices />
       </div>

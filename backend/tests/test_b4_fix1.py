@@ -6,22 +6,33 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
+import wave
+from collections import deque
 from dataclasses import replace
+from datetime import date
 from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from app.agents.runtime import PROMPTS_DIR, single_metric
 from app.agents.verifier import split_sentences
 from app.config import Settings
+from app.conversation import basic_mode, gate
 from app.conversation.classifier import Classified
-from app.conversation.manager import TurnOutcome
-from app.conversation.speech import Speech
+from app.conversation.decision_text import clean
+from app.conversation.intent import IntentRouter
+from app.conversation.manager import DEEPER, Asked, TurnOutcome, named_in
+from app.conversation.speech import ACKS, Speech
+from app.conversation.threads import ThreadStore, TopicThread, short_title
 from app.deps import get_probes
+from app.knowledge import brain_cleanup
 from app.llm.base import Message
 from app.llm.fake import FakeProvider
 from app.llm.local_gate import OWNER_TURN
@@ -30,11 +41,19 @@ from app.llm.local_openai import LocalOpenAIProvider
 from app.llm.router import LLMRouter
 from app.main import create_app
 from app.probes import DependencyState, DependencyStatus
+from app.profile import ProfileStore
+from app.voice.audio import float_to_pcm16
+from app.voice.music import MUSIC_LINE, MUSIC_OFF, TYPICAL_S, TeamWait, music_request
+from app.voice.session import _drain, _Say
+from app.voice.vad import EnergyVAD
 from tests.fake_strata import MODEL, FakeStrata
 from tests.test_b4a_scripts import SMALL, measure, script
 from tests.test_b4a_strata import until
+from tests.test_b4b import _no_model, _say
+from tests.test_fix_round11 import at_the_table, settled
 from tests.test_m7g2b import finance as finance_fixture
-from tests.test_meeting_golden import golden, say
+from tests.test_meeting_golden import golden, said_after, say, says
+from tests.test_meeting_golden11 import slow
 from tests.test_voice_round2 import wait_for
 
 finance = finance_fixture
@@ -452,3 +471,478 @@ async def test_f10_with_ollama_basic_mode_ends_without_a_spoken_line_too(finance
         await until(lambda: not manager.basic_badge, 2)
     finally:
         watch.cancel()
+
+
+# --- F4, F5, F13: who comes to the table, and who speaks ------------------------------------------------------------
+LEO, VICTOR, EMMA, ARJUN = "market_scout", "devils_advocate", "librarian", "regulatory_tax"
+
+
+async def _table(finance: Any, *away: str) -> tuple[Any, Any, Any, Any]:
+    """An open meeting, its agenda heard, with `away` not at the table."""
+    voice, wire, manager, _voices = await at_the_table(finance)
+    session = manager.session(voice.session_id)
+    for agent in away:
+        session.floor.remove_member(agent)
+    voice._playing.clear()  # the whole agenda has been heard: nothing of it comes back after a turn
+    voice._agenda_held.clear()
+    _drain(voice._says)
+    voice._owner_asked = None
+    return voice, wire, manager, session
+
+
+async def test_f13_the_newcomer_speaks_first(finance: Any) -> None:
+    voice, wire, _manager, session = await _table(finance, LEO, VICTOR)
+    try:
+        said = await _say(voice, wire, "I want to speak to Market Scout with others present")
+        assert [who for who, _t in said] == ["advisor", "advisor", LEO], said
+        assert session.floor.talking_to == LEO and EMMA in (session.floor.seats() or [])
+        said = await _say(voice, wire, "Get me Devil's Advocate into this meeting")  # Leo's line again on 26 Dec
+        assert said[-1][0] == VICTOR and LEO not in [who for who, _t in said], said
+        assert VICTOR in (session.floor.seats() or [])
+        said = await _say(voice, wire, "Librarian, what do we know?")
+        assert said and said[0][0] == EMMA, said
+    finally:
+        await voice.close()
+
+
+async def test_f13_she_calls_on_nobody_who_will_not_answer(finance: Any) -> None:
+    """ "Librarian, what do we know?" and silence: the call is said only when the answer to it follows."""
+    voice, wire, _manager, _session = await _table(finance)
+    voice._waits_for_owner = lambda _line: False  # her "decide, ask more, or park it?" is answered
+    try:
+        mark = len(says(wire))
+        call = _Say("answer", "Librarian, what do we know?", "run_x", None, voice.epoch, script=True, kind="call")
+        after = replace(call, text="Financial Analyst?")
+        report = replace(call, text="Rent has gone up twice this year.", speaker="financial_analyst", kind="report")
+        for line in (call, after, report):
+            voice._says.put_nowait(line)
+        await settled(wire, voice)
+        assert says(wire)[mark:] == [("advisor", "Financial Analyst?"), ("financial_analyst", report.text)]
+    finally:
+        await voice.close()
+
+
+async def test_f5_get_him_here_brings_the_one_spoken_of_and_he_answers(finance: Any) -> None:
+    """Arjun came in and never answered: the whole team was at work in the local model's only two places, and his
+    answer waited behind it."""
+    voice, wire, manager, session = await _table(finance, LEO, ARJUN)
+    slots = manager.orchestrator.local_slots
+    try:
+        while not slots.locked():
+            await slots.acquire()  # the team at work
+        session.local.add("lane", "That one is for Regulatory & Tax.")
+        said = await _say(voice, wire, "Get him here")
+        assert session.floor.talking_to == ARJUN and said[-1][0] == ARJUN, said
+        said = await _say(voice, wire, "Which licence do we need for that?")
+        assert said and said[0][0] == ARJUN and "licence" in said[0][1], said
+    finally:
+        await voice.close()
+
+
+class _Busy(FakeProvider):
+    """Strata while the team works: no answer in time."""
+
+    async def _complete(self, *_args: Any, **_kwargs: Any) -> Any:
+        await asyncio.sleep(30)
+
+
+async def test_f4_she_keeps_understanding_while_the_model_is_busy(finance: Any) -> None:
+    voice, wire, manager, session = await _table(finance, LEO, ARJUN)
+    busy = _Busy()
+    manager.router = IntentRouter(lambda: busy, 0.2, find=named_in)
+    try:
+        session.asked = Asked(kind="open", text="Do you want the costs of a smaller office?")
+        said = await _say(voice, wire, "Yes, please")
+        assert said and said[0][0] == "financial_analyst", said  # his topic; on the old code it decided the option
+        said = await _say(voice, wire, "Can we get more people in this boardroom")
+        assert len(said) == 1 and "Market Scout" in said[0][1] and "Regulatory & Tax" in said[0][1], said
+        said = await _say(voice, wire, "Regulatory & Tax")
+        assert said[-1][0] == ARJUN and ARJUN in (session.floor.seats() or []), said
+        assert not any("follow that" in text or "warming up" in text for _who, text in says(wire))
+    finally:
+        await voice.close()
+
+
+# --- F7: raw words are never a decision, in the agents' memory or as a thread's title -------------------------------
+RAW = "Should we go ahead with let's go to the boardroom?"
+
+
+def _found(vault: Path, agent: str, *entries: str) -> Path:
+    path = vault / "agents" / agent / "found.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(f"# {agent}: what I have found before\n\n## " + "\n## ".join(entries) + "\n", encoding="utf-8")
+    return path
+
+
+def test_f7_findings_stay_only_under_a_clean_decision_and_all_agents_alike(tmp_path: Path) -> None:
+    vault, data = tmp_path / "vault", tmp_path / "data"
+    raw = TopicThread(title="Go ahead with let's go to", question=RAW)
+    dubai = TopicThread(title="Dubai office", question="Should we open an office in Dubai?")
+    under_raw = f"2026-12-25 · {RAW}\nThe cost of this is not modelled yet.\n<!-- {raw.id} · run_1 -->\n"
+    one_round = "2026-12-24 · Should we go ahead with it running before March?\nRent is the largest cost.\n"
+    _found(vault, "financial_analyst", under_raw, f"{one_round}<!-- {dubai.id} · run_2 -->\n")
+    _found(vault, EMMA, under_raw, one_round)  # the same round; this copy does not name the thread
+    found = brain_cleanup.bad_entries(vault, [raw, dubai])
+    kept = {(e.agent, e.date): e.decision for e in found}
+    assert kept == {
+        ("financial_analyst", "2026-12-25"): "",
+        (EMMA, "2026-12-25"): "",
+        ("financial_analyst", "2026-12-24"): dubai.question,
+        (EMMA, "2026-12-24"): dubai.question,
+    }
+    done = brain_cleanup.apply(vault, data / "quarantine", found)
+    assert (done.moved, done.renamed) == (2, 2)
+    assert brain_cleanup.bad_entries(vault, [raw, dubai]) == []  # the second run has nothing left
+
+
+def test_f7_a_finding_filed_under_raw_words_by_an_earlier_run_is_flagged(tmp_path: Path) -> None:
+    _found(tmp_path, "financial_analyst", f"2026-12-25 · {RAW}\nRent is the largest cost.\n")
+    [entry] = brain_cleanup.bad_entries(tmp_path, [])
+    assert entry.why and not entry.decision
+
+
+def test_f7_a_thread_named_by_raw_words_is_repaired_at_the_start(tmp_path: Path) -> None:
+    store = ThreadStore(tmp_path)
+    store.save(TopicThread(title="Go ahead with let's go to", question=RAW, created="2026-12-25T10:00:00+00:00"))
+    store.save(TopicThread(title="Go ahead with plan B", question="Should we go ahead with plan B?"))
+    ThreadStore(tmp_path).repair_titles()
+    titles = {t.title: t.question for t in ThreadStore(tmp_path).all()}
+    assert set(titles) == {"Discussion on 25 December", "Go ahead with plan B"}, titles
+    assert "let's go" not in titles["Discussion on 25 December"]
+    assert ThreadStore(tmp_path).repair_titles() == []
+
+
+@pytest.mark.parametrize(
+    "words", ["Let's go to the boardroom", "Can we get more people in this boardroom?", "Should we join the meeting?"]
+)
+def test_f7_a_request_about_the_meeting_is_no_decision(words: str) -> None:
+    assert clean(words) == "" and clean(f"Should we go ahead with {words}") == ""
+
+
+# --- F9: basic mode ---------------------------------------------------------------------------------------------------
+async def _never() -> bool:
+    return False
+
+
+def _asks(said: list[tuple[str, str]]) -> list[str]:
+    return [text for _who, text in said if "?" in text]
+
+
+async def test_f9_ten_lines_at_home_with_no_chat_model(finance: Any) -> None:
+    voice, wire, manager, _voices = golden(finance)
+    manager.converse = True
+    _no_model(manager)
+    manager.router.reachable = _never  # nothing listens where the model should be
+    manager.threads.save(
+        TopicThread(title="Hire a CFO", question="Should we hire a CFO?", status="decided", decision="Hire one in May")
+    )
+    await voice.start()
+    await voice._greet(9)
+    await settled(wire, voice)
+    heard: dict[str, str] = {"": " ".join(t for _w, t in says(wire))}
+    try:
+        for words in ("What's our current runway?", "What's our burn?", "How much cash do we have?",
+                      "How many customers do we have?", "What was our revenue last month?",
+                      "What are our biggest costs?", "What do we decide last week?",
+                      "Should we raise prices by 10%?", "Yes, please",
+                      "Let's go to the boardroom"):  # fmt: skip
+            heard[words] = " ".join(t for _w, t in await _say(voice, wire, words))
+        assert _asks(says(wire)) == [], heard
+        assert "ten and a half months" in heard["What's our current runway?"]
+        assert "net burn is around" in heard["What's our burn?"]
+        assert "cash in the bank is about" in heard["How much cash do we have?"]
+        assert "active customers is" in heard["How many customers do we have?"]
+        assert "revenue is around" in heard["What was our revenue last month?"]
+        assert "gross burn is around" in heard["What are our biggest costs?"]
+        assert "Hire a CFO: Hire one in May" in heard["What do we decide last week?"]
+        assert "Raise prices by 10%" in heard["Should we raise prices by 10%?"]
+        assert {t.title for t in manager.threads.all()} == {"Hire a CFO", "Raise prices by 10%"}
+        assert all(run.solo or not run.agree for run in manager.orchestrator.runs.values())  # no team
+    finally:
+        await voice.close()
+
+
+async def test_f9_in_the_boardroom_a_figure_is_said_once_and_no_meeting_flow_runs(finance: Any) -> None:
+    from app.voice.boardroom import CONCUR_ASK
+
+    voice, wire, manager, session = await _table(finance)
+    _no_model(manager)
+    session.floor.round_started = -1e9  # near the end of the time box
+    try:
+        said = await _say(voice, wire, "What's our current runway?")
+        await asyncio.sleep(0.3)
+        figures = [t for who, t in says(wire) if who == "financial_analyst" and "ten and a half months" in t]
+        assert len(figures) == 1 and not _asks(said), says(wire)[-4:]
+        mark = len(says(wire))
+        await voice._say("answer", CONCUR_ASK, session.run_id, None, script=True, kind="concur")  # the agenda goes on
+        await voice._say("answer", "The options. One: wait.", session.run_id, None, script=True, kind="options")
+        await settled(wire, voice)
+        assert says(wire)[mark:] == []
+        said = await _say(voice, wire, "What's our MRR?")
+        assert said[-1][0] == "financial_analyst" and "MRR is around" in said[-1][1], said
+        said = await _say(voice, wire, "I agree")
+        assert not _asks(said) and "recommendation" not in str(said), said
+        assert not _asks(says(wire)[mark:])
+    finally:
+        await voice.close()
+
+
+@pytest.mark.parametrize(
+    ("words", "metric"),
+    [
+        ("How much cash do we have?", "cash"),
+        ("what's our bank balance", "cash"),
+        ("How many customers do we have right now?", "customers"),
+        ("What was our revenue last month?", "revenue"),
+        ("How much do we spend a month?", "gross_burn"),
+        ("What's our burn?", "net_burn"),
+        ("How much cash would Dubai cost?", None),
+        ("How many customers would we lose?", None),
+    ],
+)
+def test_f9_everyday_words_for_a_figure(words: str, metric: str | None) -> None:
+    assert single_metric(words) == metric
+
+
+def test_f9_the_new_figures_come_from_the_books_with_their_lineage(finance: Any) -> None:
+    runway, mrr = finance.metrics.compute("runway"), finance.metrics.compute("mrr")
+    cash, customers = finance.metrics.compute("cash"), finance.metrics.compute("customers")
+    assert cash.value == runway.detail["closing_cash"] and customers.value == mrr.detail["active_customers"]
+    assert cash.lineage.source_rows and finance.metrics.compute("revenue").lineage.sql
+
+
+@pytest.mark.parametrize("words", ["What do we decide last week?", "What did we decide?", "How much cash do we have?"])
+def test_f9_a_question_about_the_past_or_the_books_is_no_decision(words: str) -> None:
+    assert clean(words) == ""
+
+
+def test_f9_a_title_keeps_the_amount(tmp_path: Path) -> None:
+    assert short_title("Should we raise prices by 10%?") == "Raise prices by 10%"
+    assert short_title("Should we spend $200k on ads?") == "Spend $200k on ads"
+    store = ThreadStore(tmp_path)
+    store.save(TopicThread(title="Raise prices by", question="Should we raise prices by 10%?"))
+    ThreadStore(tmp_path).repair_titles()
+    assert [t.title for t in ThreadStore(tmp_path).all()] == ["Raise prices by 10%"]
+
+
+def test_f9_what_was_decided_names_its_time_and_topic(finance: Any) -> None:
+    _voice, _wire, manager, _ = golden(finance)
+    for title, on, what in (("Hire a CFO", "2026-12-22", "Hire one in May"), ("Dubai office", "2026-09-01", "Wait")):
+        manager.threads.save(
+            TopicThread(title=title, status="decided", decision=what, updated=f"{on}T10:00:00+00:00"), touch=False
+        )
+    today = date(2026, 12, 27)
+    line = basic_mode.decided_line(manager, "What do we decide last week?", today)
+    assert line == "On record: on 22 Dec, Hire a CFO: Hire one in May."
+    assert "Dubai office: Wait" in basic_mode.decided_line(manager, "What did we decide about Dubai?", today)
+    line = basic_mode.decided_line(manager, "What did we decide yesterday?", today)
+    assert line.startswith("I have no decision on record from yesterday. The latest is: on 22 Dec, Hire a CFO")
+
+
+# --- F15: no humming --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        ("Hmm, I'm not quite tracking there.", "I'm not quite tracking there."),
+        ("Hm. What do you mean?", "What do you mean?"),
+        ("Hmm… let me think.", "Let me think."),
+        ("Right. Hmm, so the rent is the key.", "Right. So the rent is the key."),
+        ("Well, hmm, that's a big step.", "Well, that's a big step."),
+        ("Mm, good. The costs are clear.", "Good. The costs are clear."),
+        ("HM Revenue wants a form 3 mm wide.", "HM Revenue wants a form 3 mm wide."),
+    ],
+)
+def test_f15_no_line_hums(line: str, said: str) -> None:
+    assert gate.line(line) == said and gate.findings(line) == said
+
+
+async def test_f15_a_humming_model_is_never_heard_humming(finance: Any) -> None:
+    voice, wire, manager, _voices = golden(finance)
+    manager.converse = True
+    model = FakeProvider(default="Hmm, I'm not quite tracking there. Hm, what is it about?")
+    manager.fast, manager.speech = model, Speech(lambda: model)
+    await voice.start()
+    try:
+        await _say(voice, wire, "Something has been on my mind lately")
+        await voice._say("answer", "Hmm, the rent is the largest cost.", None, None, speaker=EMMA)
+        await settled(wire, voice)
+        assert says(wire) and not re.search(r"\bh+m+\b", str(says(wire)), re.I), says(wire)
+    finally:
+        await voice.close()
+
+
+def test_f15_no_acknowledgement_or_prompt_hums() -> None:
+    assert not [a for a in ACKS if re.match(r"(?i)h+m+|m+\b", a)]
+    for prompt in ("advisor", "advisor_home", "advisor_style"):
+        assert '"Hm"' in (PROMPTS_DIR / f"{prompt}.md").read_text(encoding="utf-8"), prompt
+
+
+# --- F16: quiet piano while the team works ----------------------------------------------------------------------------
+ROOT = Path(__file__).resolve().parents[2]
+PIANO = ROOT / "frontend" / "public" / "audio" / "piano-loop.wav"
+
+
+def _piano_frames(volume: float) -> Any:
+    """The loop as the microphone hears it with no echo cancelling at all, at the volume the app plays it."""
+    with wave.open(str(PIANO), "rb") as f:
+        assert (f.getnchannels(), f.getframerate(), f.getsampwidth()) == (1, 16000, 2)
+        return np.frombuffer(f.readframes(f.getnframes()), dtype="<i2").astype(np.float32) / 32768 * volume
+
+
+def _piano_volume() -> float:
+    source = (ROOT / "frontend" / "src" / "lib" / "piano.ts").read_text(encoding="utf-8")
+    found = re.search(r"PIANO_VOLUME = ([\d.]+)", source)
+    assert found is not None
+    return float(found.group(1))
+
+
+@pytest.mark.parametrize(
+    ("said", "wanted"),
+    [
+        ("No music", "off"),
+        ("No music, please.", "off"),
+        ("Turn off the music.", "off"),
+        ("Meera, can you turn the music off?", "off"),
+        ("Stop the music", "off"),
+        ("Stop playing the piano please", "off"),
+        ("I don't want any music", "off"),
+        ("Play the music again", "on"),
+        ("Turn the music back on.", "on"),
+        ("Should we stop the music lessons?", ""),
+        ("There is no music shop in Dubai", ""),
+        ("Stop", ""),
+        ("No", ""),
+    ],
+)
+def test_f16_the_words_that_turn_it_off_and_on(said: str, wanted: str) -> None:
+    assert music_request(said) == wanted
+
+
+def test_f16_how_long_the_team_is_expected_to_need() -> None:
+    seen: deque[float] = deque()
+    wait = TeamWait(seen)
+    assert wait.left(["a", "b"], 0.0) == TYPICAL_S  # nothing seen yet
+    assert wait.left(["b"], 3.0) == 3.0 and list(seen) == [3.0]  # "a" took 3 s, so "b" is about done
+    assert TeamWait(seen).left(["c"], 10.0) == 3.0  # agents are quick here: no music
+    long = TeamWait(seen)
+    long.left(["d"], 0.0)
+    assert long.left(["d"], 9.0) == 9.0  # already longer than usual: expected to last about as long again
+    assert long.left([], 10.0) == 0.0  # the answer is being written
+
+
+async def _long_work(finance: Any, seconds: float) -> tuple[Any, Any, Any]:
+    """An agreed team at work for `seconds`, in the room."""
+    voice, wire, manager, _voices = golden(finance)
+    slow(manager, "Market Scout", seconds)
+    await voice.start()
+    await asyncio.sleep(0.05)
+    await say(voice, "Should we open an office in Dubai?")
+    await said_after(wire, 0, lambda t: t.endswith(DEEPER), 15)
+    await say(voice, "Yes")
+    await said_after(wire, 0, lambda t: t.endswith("Anyone else, or fewer?"), 15)
+    manager.team_seconds.append(30.0)  # what an agent's work took last time
+    await say(voice, "That's fine")
+    await said_after(wire, 0, lambda t: t.startswith("Our objective:"), 15)
+    await voice.control({"type": "hush"})  # the long opening is not what is tested
+    return voice, wire, manager
+
+
+def _order(wire: Any) -> list[str]:
+    """What was heard and played, in order: her lines, "on" and "off"."""
+    out = []
+    for m in wire.messages:
+        if isinstance(m, dict) and m.get("type") in ("say", "music"):
+            out.append(m["text"] if m["type"] == "say" else ("on" if m["on"] else "off"))
+    return out
+
+
+async def test_f16_one_line_then_the_piano_until_someone_speaks_or_the_answer_is_ready(finance: Any) -> None:
+    voice, wire, manager = await _long_work(finance, 9.0)
+    try:
+        await wait_for(lambda: voice.music_on, 8)
+        order = _order(wire)
+        assert order[-2:] == [MUSIC_LINE, "on"], order  # the line first, and nobody speaking
+        assert not voice.speaking()
+        # the owner starts to speak: it stops before anything is understood
+        await voice.control({"type": "ptt_start"})
+        assert not voice.music_on and _order(wire)[-1] == "off"
+        await asyncio.sleep(1.5)
+        assert not voice.music_on, "music while the microphone listens to the owner"
+        await voice.control({"type": "ptt_end"})
+        # still a long wait: it plays on, with no second line; it ends with the team's work, before the first word
+        await wait_for(lambda: voice.music_on, 8)
+        await wait_for(lambda: manager._running(manager.sessions[voice.session_id]) is None, 12)
+        await wait_for(lambda: not voice.music_on, 2)
+        await settled(wire, voice)
+        order = _order(wire)
+        assert order.count(MUSIC_LINE) == 1 and not voice.music_on, order
+        playing = False
+        for one in order:
+            assert not (playing and one not in ("on", "off")), order  # nobody speaks over it
+            playing = one == "on" or (playing and one != "off")
+    finally:
+        await voice.close()
+
+
+async def test_f16_no_music_stops_it_and_is_remembered(finance: Any) -> None:
+    voice, wire, manager = await _long_work(finance, 9.0)
+    try:
+        await wait_for(lambda: voice.music_on, 8)
+        await say(voice, "No music")
+        await wait_for(lambda: MUSIC_OFF in _order(wire), 5)
+        assert manager.profiles.load().music is False
+        at = len(_order(wire))
+        await settled(wire, voice)
+        assert "on" not in _order(wire)[at:]
+        assert manager.sessions[voice.session_id].floor.in_meeting  # neither "stop" nor a "no" to a question
+        await say(voice, "Play the music again")
+        await wait_for(lambda: manager.profiles.load().music is True, 5)
+    finally:
+        await voice.close()
+
+
+async def test_f16_a_short_wait_has_no_music(finance: Any) -> None:
+    voice, wire, _manager, _voices = await at_the_table(finance)
+    try:
+        assert not [x for x in _order(wire) if x in ("on", MUSIC_LINE)], _order(wire)
+    finally:
+        await voice.close()
+
+
+async def test_f16_the_piano_alone_never_starts_a_turn(finance: Any) -> None:
+    """All of the loop into an open microphone, at the app's volume and with no echo cancelling: nothing is heard, and
+    the owner's own voice still is."""
+    voice, wire, _manager, _voices = golden(finance, mode="duplex")
+    voice.vad = EnergyVAD()
+    await voice.start()
+    try:
+        voice.music_on = True
+        piano = _piano_frames(_piano_volume())
+        for at in range(0, piano.size - 512, 512):
+            await voice.audio(float_to_pcm16(piano[at : at + 512]))
+        assert voice.music_on and not wire.of("vad") and not wire.of("transcript") and not wire.of("turn")
+        loud = 0.1 * np.sin(2 * np.pi * 220 * np.arange(16000) / 16000).astype(np.float32)
+        for at in range(0, 8192, 512):
+            await voice.audio(float_to_pcm16(loud[at : at + 512]))
+        assert not voice.music_on and wire.of("vad")
+    finally:
+        await voice.close()
+
+
+def test_f16_the_loop_is_made_by_the_script_in_this_repo_and_its_source_is_recorded() -> None:
+    made = script("make_piano_loop").loop()
+    kept = _piano_frames(1.0)
+    assert made.size == kept.size and float(np.max(np.abs(made - kept))) < 0.001
+    assert abs(float(kept[0] - kept[-1])) < 0.01  # no seam
+    record = (PIANO.parent / "README.md").read_text(encoding="utf-8")
+    assert "piano-loop.wav" in record and "make_piano_loop.py" in record and "icence" in record
+
+
+def test_f16_the_switch_in_settings(tmp_path: Path) -> None:
+    store = ProfileStore(tmp_path)
+    app = create_app(Settings(_env_file=None, data_dir=str(tmp_path / "data"), vault_dir=str(tmp_path / "vault")))
+    app.state.voice = SimpleNamespace(meeting=SimpleNamespace(profiles=store))
+    client = TestClient(app)
+    assert client.get("/api/profile").json()["music"] is True
+    assert client.put("/api/profile", json={"music": False}).json()["music"] is False
+    assert store.load().music is False and client.put("/api/profile", json={"say_as": ""}).json()["music"] is False

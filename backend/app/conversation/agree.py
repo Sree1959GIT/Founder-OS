@@ -191,12 +191,31 @@ _REFERS_BACK = frozenset(
 )  # fmt: skip
 
 
+# B4-fix1 F7 (founder, 25 Dec): "Let's go to the boardroom" became the decision "Should we go ahead with let's go to the
+# boardroom?" and stayed one. Going to the room, or who sits in it, is a request about this meeting, never a decision.
+_ABOUT_THE_MEETING = re.compile(
+    r"^(?:go|move|get|come|bring|take|join|enter|open|return|call|invite|add|have|be|head|switch|meet)\b.*"
+    r"\b(?:board\s?room|meeting\s+room|(?:this|the|our)\s+(?:meeting|room|table))\b"
+    r"|^(?:get|bring|call|invite|have)\s+(?:me\s+)?(?:him|her|them)\b",
+    re.I,
+)
+
+
+def about_the_meeting(action: str) -> bool:
+    """ "go to the boardroom", "let's go to the boardroom", "get more people in this meeting"."""
+    said = re.sub(r"^\W*(?:let'?s|let\s+us)\s+", "", (action or "").replace("\u2019", "'").strip(), flags=re.I)
+    return bool(_ABOUT_THE_MEETING.match(said))
+
+
 def broken_decision(decision: str) -> bool:
     """Is this no decision in clean words ("it running before March", "before March", "that")?"""
-    words = re.findall(r"[a-z']+", (decision or "").lower())
+    words = re.findall(r"[a-z']+", (decision or "").lower().replace("\u2019", "'"))
     words = words[2:] if words[:2] in (["whether", "to"], ["should", "we"]) else words
-    words = words[3:] if words[:3] == ["go", "ahead", "with"] else words  # B4b: the old wrapper hid what follows it
-    return not words or words[0] in _REFERS_BACK
+    wrapped = words[:3] == ["go", "ahead", "with"]  # B4b: the old wrapper hid what follows it
+    words = words[3:] if wrapped else words
+    if wrapped and words[:1] in (["let's"], ["lets"], ["let"]):
+        return True
+    return not words or words[0] in _REFERS_BACK or about_the_meeting(" ".join(words))
 
 
 # B3-fix5 C1 (17 Dec): her own "Sorry, I didn't follow that.", heard back through the mic as his line, became the
