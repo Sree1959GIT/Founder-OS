@@ -58,6 +58,7 @@ class HealthResponse(BaseModel):
     # B4a: Strata as the chat model: its badge ("Local · Qwen4", "Local · warming up"). None with Ollama.
     local_model: LocalModelView | None = None
     notice: ModelNotice | None = None  # B4-fix1 F2, F3: what to do about Strata now
+    chat_on_this_pc: bool = False  # B4-fix2 F17: the chat model shares this PC's graphics card with the page
     mode: str = ""  # B4b (7.6): "Basic mode · no chat model" while no chat model answers, else ""
 
 
@@ -157,7 +158,9 @@ async def health(request: Request, settings: SettingsDep, probes: ProbesDep) -> 
         else None
     )
     conversation = getattr(request.app.state, "conversation", None)
+    router = getattr(orchestrator, "router", None)
     return HealthResponse(
+        chat_on_this_pc=router is not None and router.primary("cloud_allowed", agent_type="advisor").on_this_pc,
         local_model=local_model,
         notice=strata_notice(local, getattr(request.app.state, "voice", None), settings),
         mode=basic_mode.BADGE if getattr(conversation, "basic_badge", False) is True else "",

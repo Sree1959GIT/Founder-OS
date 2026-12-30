@@ -486,7 +486,8 @@ export function SettingsPanel() {
   );
 }
 
-/** M7b: Lite mode (no blur, no motion). Automatic on reduced motion or a slow device; here it can be set by hand. */
+/** M7b: Lite mode (no blur, no motion). Automatic on reduced motion, a slow device or a chat model on this PC; here it
+ *  can be set by hand. */
 function LiteSection() {
   const { choice, active, setChoice } = useLite();
   return (
@@ -501,7 +502,10 @@ function LiteSection() {
             </label>
           ))}
         </div>
-        <p className="text-xs text-muted-foreground">{active ? "Lite mode is on." : "Lite mode is off."}</p>
+        <p className="text-xs text-muted-foreground">
+          {active ? "Lite mode is on." : "Lite mode is off."} Automatic turns it on while the AI model runs on this PC, because
+          both use the same graphics card.
+        </p>
       </fieldset>
       <div className="mt-4">
         <MusicSwitch />

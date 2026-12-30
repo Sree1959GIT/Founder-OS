@@ -777,6 +777,8 @@ class VoiceSession:
         to end it) and a voice paused for it plays on: the team's lines go on while the owner is muted."""
         self.muted = muted
         if not muted:
+            if self.state == "interrupted" and not self.speaking():  # B4-fix2 F21: the screen says it listens again
+                await self._set_state("listening" if self.config.mode == "duplex" else "idle")
             return
         self._reset_endpointer()
         self.utterance = []

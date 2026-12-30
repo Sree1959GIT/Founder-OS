@@ -155,6 +155,7 @@ class LLMProvider(ABC):
     name: str = "provider"
     model: str = ""
     is_cloud: bool = False
+    on_this_pc: bool = False  # B4-fix2 F17: it uses this computer's own graphics card
     supports_tools: bool = True
     supports_web_search: bool = False
     cuttable: bool = False  # ending a request frees the model at once (Strata): the live turn cuts the team's calls

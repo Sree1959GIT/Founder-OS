@@ -12,6 +12,7 @@ import json
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from loguru import logger
@@ -68,6 +69,9 @@ def keep_alive_value(value: str) -> str | int:
     return int(text) if text.lstrip("-").isdigit() else text
 
 
+THIS_PC = ("localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal")
+
+
 class OllamaProvider(LLMProvider):
     name = "ollama"
     is_cloud = False
@@ -86,6 +90,7 @@ class OllamaProvider(LLMProvider):
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
+        self.on_this_pc = (urlsplit(self.base_url).hostname or "") in THIS_PC
         self.model = model
         self.embed_model = embed_model
         self.think = think

@@ -18,6 +18,7 @@ import { useRoute } from "@/hooks/useRoute";
 import { fetchSettings, putSettings } from "@/lib/api";
 import { browserCurrency, currencyMissing } from "@/lib/currency";
 import { LEFT, maxWidth, railShown, RIGHT, shownWidths, usePanelLayout, useViewportWidth } from "@/lib/layout";
+import { noteLocalModel } from "@/lib/lite";
 import { cn } from "@/lib/utils";
 import { useRestartReload } from "@/lib/restart";
 import { VoiceProvider } from "@/lib/voiceContext";
@@ -113,6 +114,10 @@ export default function App() {
   // Founder F12: until the member picks a currency in Settings, the browser's region decides (silently, once).
   // Founder F12b: `member_currency` is null until chosen (the check for "" never matched, so prices stayed in US$).
   const ready = health.kind === "ready";
+  const localModel = ready ? health.data.chat_on_this_pc : undefined;
+  useEffect(() => {
+    if (localModel !== undefined) noteLocalModel(localModel); // B4-fix2 F17
+  }, [localModel]);
   useEffect(() => {
     if (!ready) return;
     fetchSettings()

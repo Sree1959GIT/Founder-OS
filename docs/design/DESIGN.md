@@ -167,9 +167,6 @@ motion:
   surface-exit:
     duration: 200ms
     timingFunction: ease-in
-  speaking-glow:
-    duration: 1800ms
-    timingFunction: ease-in-out
   speaking-blink:
     duration: 3200ms
     timingFunction: linear
@@ -474,7 +471,8 @@ The pages:
 - Glass is `rgba(255,255,255,0.06)` in Dark (ink at 4 % in Light) with a 13 % white border (ink at 12 % in Light) and an 18 px blur at 140 % saturation. The header glass is
   86 % solid panel, so its text reads over anything scrolled beneath it.
 - **Lite mode** (`html[data-lite="1"]`): no blur, no glows, no animation. Glass becomes a solid panel. It turns on
-  automatically on `prefers-reduced-motion` or a slow device, and there is a Settings toggle. Every screen must
+  automatically on `prefers-reduced-motion`, on a slow device, and while the chat model runs on this PC's graphics
+  card (founder decision, 30 Dec 2026: the normal look made the model about 5 times slower). There is a Settings toggle. Every screen must
   look finished in Lite mode.
 
 ## Shapes
@@ -493,7 +491,8 @@ The pages:
 
 - Use CSS and Framer Motion only. Motion is short and purposeful: 150 ms for a state change, 450 ms "rise" for new
   content.
-- **Speaking**: the speaking agent's seat has a pulsing tomato glow (1.8 s) and its eyes blink (3.2 s). Only one
+- **Speaking**: the speaking agent's seat has a still tomato glow and its eyes blink (3.2 s). Never animate
+  `box-shadow`, `filter` or `backdrop-filter`: they are drawn again on every frame. Only one
   agent glows at a time.
 - `prefers-reduced-motion` and Lite mode remove all of it (durations go to about 0).
 

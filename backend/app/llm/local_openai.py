@@ -159,6 +159,7 @@ def _calls_in_text(text: str) -> tuple[str, list[ToolCall]]:
 class LocalOpenAIProvider(LLMProvider):
     name = "strata"
     is_cloud = False
+    on_this_pc = True  # only an address on this computer is accepted
     cuttable = True  # a closed connection stops the work (about 0.5 s, measured)
 
     def __init__(
