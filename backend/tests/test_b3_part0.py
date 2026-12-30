@@ -339,6 +339,6 @@ def test_0_9_every_done_agent_is_heard_or_said_to_be_missing() -> None:
     assert [x.text for x in out] == [
         "George, what do we know?",
         "Runway is 11 months.",
-        "Leo couldn't finish; I'll come back to him.",
+        "Nothing solid from me yet; I'd need local market data for this.",  # B4-fix2 F22: he says why himself
         ANYTHING_TO_ADD,
     ]

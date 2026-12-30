@@ -18,6 +18,7 @@ from app.deps import ProbesDep, SettingsDep, watched_model
 from app.llm.local_health import NOT_CHECKED, LocalState
 from app.llm.local_openai import LocalOpenAIProvider
 from app.llm.model_list import ModelListStore
+from app.llm.router import LLMRouter
 from app.probes import DependencyState, DependencyStatus, ProbeBoard
 from app.voice.service import VoiceService
 
@@ -103,7 +104,7 @@ def overall_status(dependencies: list[DependencyStatus]) -> OverallStatus:
     return OverallStatus.OK
 
 
-def _chat_on_this_pc(router_: ModelRouter | None) -> bool:
+def _chat_on_this_pc(router_: LLMRouter | None) -> bool:
     """B4-fix2 F17: does the Advisor answer on this PC's graphics card? With the cloud's cap reached: the local model
     (asked before the chain, which would log the skipped cloud model at every poll)."""
     if router_ is None:

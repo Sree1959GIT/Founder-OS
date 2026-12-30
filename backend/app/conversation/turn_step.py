@@ -51,6 +51,13 @@ _NAME_ALONE = re.compile(
 )
 
 # B2 Part B: the owner gives a raised hand the floor: "Go ahead, Victor.", "Victor, go ahead.", "Yes, go ahead."
+# B4-fix2 F26: "What is your name?", "Who are you?", "Who am I speaking to?"
+_YOUR_NAME = re.compile(
+    r"^\W*(?:(?:so|and|ok(?:ay)?|sorry|hey|hi|hello)[,\s]+)*(?:what(?:'s|\s+is)\s+your\s+name|who\s+are\s+you|"
+    r"who\s+am\s+i\s+(?:speaking|talking)\s+(?:to|with)|who(?:'s|\s+is)\s+(?:this|that|speaking|talking))"
+    r"(?:\s+(?:again|now|please))?[\s.!?]*$",
+    re.I,
+)
 GO_AHEAD = re.compile(r"\b(?:go\s+ahead|what(?:'s|\s+is)\s+your\s+point|let'?s\s+hear\s+(?:it|you))\b", re.I)
 _GO_FILLER = re.compile(r"\b(?:yes|yeah|ok(?:ay)?|sure|please|then|so)\b", re.I)
 
@@ -585,6 +592,10 @@ class TurnStep:
             return Rule("boardroom")  # B3 0.2: the team proposed is agreed, never a room with no agreed team
         if m.spec11 and team_voice.entire_team(said):
             return Rule("entire_team")  # B4b (6.5): seats only; work still needs his yes
+        if m.spec11 and team_voice.hear_everyone(said):
+            return Rule("hear_team")  # B4-fix2 F23: "the people", "the team", "everyone": all of them, in turn
+        if m.spec11 and m.restart_on(session, said):
+            return Rule("restart")  # B4-fix2 F25: "restart the discussion on …" restarts it
         narrow = m.narrow_answer(session, said) if m.spec11 else None
         if narrow is not None:
             return narrow  # B4b (6.1): her pending question read against its declared answers, before anything else
@@ -650,6 +661,8 @@ class TurnStep:
             return Rule("ack")
         if m.spec11 and later(said, session.asked):
             return Rule("later")
+        if m.spec11 and session.floor.talking_to in REGISTRY and _YOUR_NAME.match(said):
+            return Rule("who_are_you", session.floor.talking_to)  # B4-fix2 F26: an agent knows its own name
         role = room.missing_role(said, m.agent_named) if m.spec11 else None
         if role is not None:
             return Rule("no_such", role)

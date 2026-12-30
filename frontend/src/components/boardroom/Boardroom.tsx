@@ -819,7 +819,7 @@ export function OptionsPanel({
                     </div>
                   </dl>
                 ) : (
-                  <p className="text-xs text-muted-foreground">Cost not modelled yet</p>
+                  <p className="text-xs text-muted-foreground">Not priced yet</p>
                 )}
                 {option.trade_off ? <p className="text-xs leading-relaxed text-muted-foreground">{option.trade_off}</p> : null}
                 <div className="flex flex-wrap gap-1.5">

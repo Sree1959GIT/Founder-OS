@@ -30,6 +30,7 @@ from app.engine.metrics import METRICS, SUMMARY_METRICS, MetricError
 from app.engine.montecarlo import MonteCarloRequest, run_monte_carlo
 from app.engine.scenario import Adjustments
 from app.engine.sql_guard import SqlGuardError, run_guarded_query
+from app.knowledge import brains
 from app.llm.base import ToolSpec, WebAnswer
 from app.vault.manager import VaultError
 
@@ -148,6 +149,7 @@ class ToolContext:
     finance: Any
     vault: Any | None
     agent_id: str = ""
+    charter: str = ""  # B4-fix2 F24: the decision the team works on; agents' findings on another one stay out
 
 
 Handler = Callable[[ToolContext, dict[str, Any]], ToolOutcome]
@@ -401,10 +403,32 @@ def _fit_hits(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return hits
 
 
+def _on_the_charter(results: list[dict[str, Any]], charter: str) -> list[dict[str, Any]]:
+    """B4-fix2 F24 (29 Dec: the Librarian quoted $11,423.62 from an old full-time finding for a part-time CFO): from an
+    agent's own findings (agents/<agent>/found.md), only the entries made for this decision; every other note as is."""
+    out = []
+    for r in results:
+        if brains.brain_owner(str(r["citation"].get("path", ""))) is None:
+            out.append(r)
+            continue
+        kept = brains.entries_on(str(r["text"]), charter)
+        if kept:
+            text = "\n".join(kept)
+            head = str(r["citation"].get("heading", "")).partition(" > ")[0]
+            heading = f"{head} > {kept[0].splitlines()[0].removeprefix('## ')}"
+            citation = {**r["citation"], "heading": heading}
+            out.append({**r, "text": text, "snippet": kept[0][:300], "heading": heading, "citation": citation})
+    return out
+
+
 def _search_vault(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     vault = _require_vault(ctx)
     k = max(1, min(int(args.get("k") or 4), 8))
-    result = vault.index.search(str(args.get("query", "")), k=k, folder=args.get("folder") or None)
+    result = vault.index.search(
+        str(args.get("query", "")), k=k + 6 if ctx.charter else k, folder=args.get("folder") or None
+    )
+    if ctx.charter:
+        result["results"] = _on_the_charter(result["results"], ctx.charter)[:k]
     hits = _fit_hits(result["results"])
     result["results"] = result["results"][: len(hits)]
     citations = [Citation(**r["citation"]) for r in result["results"]]
@@ -473,6 +497,8 @@ def _read_note(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     note = vault.vault.read_note(str(args.get("path", "")))
     citation = Citation(path=note["path"], heading=note.get("title") or note["path"], chunk_id=f"{note['path']}#note")
     frontmatter = note.get("frontmatter") or {}
+    if ctx.charter and brains.brain_owner(str(note["path"])):
+        note["body"] = "\n".join(brains.entries_on(str(note.get("body", "")), ctx.charter))  # F24
     content = {
         "path": note["path"],
         "title": note.get("title"),

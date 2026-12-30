@@ -5,6 +5,7 @@ Every test here failed on the code he tested (c91e17e). Fakes only: no model, GP
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -203,3 +204,272 @@ def test_f18_his_question_passes_the_one_door(words: str) -> None:
 
     said = clean(words)
     assert said.startswith("Should we ") and said.endswith("a pop-up store at a trade fair in Dubai?"), said
+
+
+# --- F24: the team works on the current charter ----------------------------------------------------------------------
+PART_TIME_CFO = "Should we hire a part-time CFO?"
+FULL_TIME = "11,423.62"  # the average loaded cost of a full-time person, in the demo books
+
+
+@pytest.fixture
+def books(loaded_db: Any) -> Any:
+    from app.engine.metrics import MetricsEngine
+    from app.engine.scenario import ScenarioEngine
+
+    return SimpleNamespace(db=loaded_db, metrics=MetricsEngine(loaded_db), scenario=ScenarioEngine(loaded_db))
+
+
+def _said_options(frame: Any) -> str:
+    from app.voice import boardroom
+
+    result = SimpleNamespace(decision_frame=frame, agents=[], verification=None, assumptions_to_confirm=0)
+    [line] = boardroom.options_lines(result)
+    return f"{line.text} {line.spoken} {boardroom.options_so_far(result)}"
+
+
+def _frame_of(books: Any, message: str) -> Any:
+    from app.agents.decision_frame import build_frame
+    from app.agents.tools import ToolContext
+
+    return build_frame(message, ToolContext(finance=books, vault=None))
+
+
+@pytest.mark.parametrize(
+    "words", [PART_TIME_CFO, "Should we hire a fractional CFO?", "Should we hire a CFO part time?"]
+)
+def test_f24_a_part_time_hire_is_never_priced_as_a_full_time_one(books: Any, words: str) -> None:
+    frame = _frame_of(books, words)
+    assert FULL_TIME not in frame.model_dump_json() and "11423.62" not in frame.model_dump_json()
+    said = _said_options(frame)
+    assert "11" not in said and "not priced yet" in said, said
+    assert "Hire 1 as asked" not in said and "Part-time CFO, as asked: not priced yet" in said, said
+    assert "part-time" in frame.for_agents().lower() and "not priced" in frame.for_agents().lower()
+    assert frame.questions and "week" in frame.questions[0]
+
+
+@pytest.mark.parametrize(
+    ("words", "monthly"),
+    [
+        ("Should we hire a part-time CFO for two days a week?", round(11423.62 * 2 / 5, 2)),
+        ("Should we hire a part-time CFO at $4,000 a month?", 4000.0),
+    ],
+)
+def test_f24_a_part_time_hire_is_priced_from_what_he_said(books: Any, words: str, monthly: float) -> None:
+    frame = _frame_of(books, words)
+    asked = next(o for o in frame.options if o.is_full)
+    assert asked.modelled and asked.monthly == pytest.approx(monthly, abs=0.02) and asked.one_off == 0
+    assert (asked.runway_change_months or 0) < 0
+
+
+def test_f24_an_unpriced_option_is_never_free(books: Any) -> None:
+    said = _said_options(_frame_of(books, "Should we hire a CFO?"))
+    contractor = said.split("A contractor", 1)[1].split(";", 1)[0]
+    assert "not priced yet" in contractor and "no new cost" not in contractor and "runway" not in contractor, said
+
+
+def test_f24_old_findings_are_background_without_their_figures(tmp_path: Path) -> None:
+    from datetime import date
+
+    from app.knowledge.brains import AgentBrain
+
+    brain = AgentBrain(tmp_path, "librarian")
+    brain.add_found("Should we hire a CFO?", f"A CFO costs ${FULL_TIME} a month.", [], date(2026, 12, 20))
+    brain.add_found(PART_TIME_CFO, "Two advisers offered $3,000.00 a month.", [], date(2026, 12, 28))
+    block = brain.prompt_block(PART_TIME_CFO)
+    assert FULL_TIME not in block and "$3,000.00" in block, block
+    old = block.index("Should we hire a CFO?")
+    assert "background" in block[:old].lower() and block.index("$3,000.00") < old
+
+
+def test_f24_a_vault_search_leaves_out_findings_on_another_question(tmp_path: Path) -> None:
+    from datetime import date
+
+    from app.agents.tools import ToolContext, _search_vault
+    from app.knowledge.brains import AgentBrain
+    from tests.test_past_decisions import make_vault
+
+    vault = make_vault(tmp_path / "vault")
+    brain = AgentBrain(tmp_path / "vault", "librarian")
+    brain.add_found("Should we hire a CFO?", f"A CFO costs ${FULL_TIME} a month.", [], date(2026, 12, 20))
+    brain.add_found(PART_TIME_CFO, "Two advisers offered $3,000.00 a month.", [], date(2026, 12, 28))
+    vault.index.refresh(["agents/librarian/found.md"], dense=False)
+    ctx = ToolContext(finance=None, vault=vault, charter=PART_TIME_CFO)
+    outcome = _search_vault(ctx, {"query": "CFO cost a month", "k": 6})
+    assert FULL_TIME not in str(outcome.content) and "$3,000.00" in str(outcome.content), outcome.content
+    assert all(f.value != 11423.62 for f in outcome.facts)
+
+
+# --- F22: a failed agent is tried once more, and nobody is promised and forgotten -------------------------------------
+def _hire_team(finance: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: dict[str, list[Any]]) -> Any:
+    """A team run on a hire, where each agent's successive tries give `answers` (an exception: that try breaks)."""
+    from app.agents.runtime import AgentResult, AgentRunner
+    from app.llm.fake import FakeProvider
+    from tests.test_decision_frame import orchestrator
+    from tests.test_past_decisions import make_vault
+
+    tried: dict[str, int] = {}
+
+    async def run(self: Any, inst: Any, message: str, upstream: Any = None, frame: Any = None) -> AgentResult:
+        n = tried[inst.type] = tried.get(inst.type, 0) + 1
+        said = answers.get(inst.type, ["Payroll was $68,541.72 last month."])
+        said = said[min(n, len(said)) - 1]
+        if isinstance(said, Exception):
+            raise said
+        return AgentResult(agent_id=inst.id, type=inst.type, name=inst.name, brief=inst.brief, text=said)
+
+    monkeypatch.setattr(AgentRunner, "run", run)
+    return orchestrator(FakeProvider(), finance, make_vault(tmp_path / "vault")), tried
+
+
+async def test_f22_a_failed_agent_is_tried_once_more(
+    finance: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers = {"financial_analyst": [RuntimeError("HTTP 500"), "Runway is 9.9 months."], "librarian": ["", "OK."]}
+    team, tried = _hire_team(finance, tmp_path, monkeypatch, answers)
+    run = team.start("Should we hire a CFO?")
+    await run.task
+    by_type = {a.type: a for a in run.result.agents}
+    assert tried["financial_analyst"] == 2 and by_type["financial_analyst"].text == "Runway is 9.9 months."
+    assert by_type["financial_analyst"].status == "done"
+    assert tried["librarian"] == 2  # an empty answer is a failure too, and it is tried once, not for ever
+
+
+@pytest.mark.parametrize("reporting", [0, 1, 2])
+def test_f22_every_seat_speaks_and_the_round_ends_on_her_question(books: Any, reporting: int) -> None:
+    from app.voice import boardroom
+
+    texts = ["Payroll was $68,541.72 last month.", "The CFO search was parked in October."]
+    seats = [("financial_analyst", "Financial Analyst"), ("librarian", "Librarian")]
+    agents = [
+        SimpleNamespace(
+            type=kind,
+            name=name,
+            status="done" if i % 2 == 0 else "failed",
+            artifacts=[],
+            citations=[],
+            text=texts[i] if i < reporting else "",
+            error=None,
+        )
+        for i, (kind, name) in enumerate(seats)
+    ]
+    if reporting == 2:
+        agents[1].status = "done"
+    result = SimpleNamespace(
+        status="done", agents=agents, decision_frame=_frame_of(books, "Should we hire a CFO?"), verification=None,
+        assumptions_to_confirm=0, answer="",
+    )  # fmt: skip
+    lines = boardroom.with_missing(boardroom.agenda_lines(result, objective="Should we hire a CFO?"), result)
+    assert lines and lines[-1].text == boardroom.CONCUR_ASK
+    assert {"financial_analyst", "librarian"} <= {line.speaker for line in lines}
+    assert not any("come back to" in line.text for line in lines), [line.text for line in lines]
+
+
+# --- F26: who is asked answers, as itself; F23: "the people" is the whole team; F25: "restart the discussion" ---------
+async def _in_the_meeting(finance: Any, said: str, wait_s: float = 8.0) -> tuple[list[tuple[str, str]], Any, Any]:
+    """An open meeting, Leo has the floor; the owner says `said`: what is said back, by whom, and the session."""
+    import asyncio
+
+    from tests.test_b3_fix3 import _meeting_with_leo
+    from tests.test_meeting_golden import say, says
+
+    session, wire, manager = await _meeting_with_leo(finance)
+    try:
+        mark = len(says(wire))
+        await say(session, said)
+        for _ in range(int(wait_s * 10)):
+            await asyncio.sleep(0.1)
+            if len(says(wire)) > mark and not session._busy():
+                break
+        lines = list(says(wire)[mark:])
+        # the fake page never says what it has played, so the meeting's own lines come again after the reply: left out
+        again = next((i for i, (_, t) in enumerate(lines) if t.startswith("So the question is whether")), len(lines))
+        return lines[:again], manager.session(session.session_id), manager
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize("said", ["Do you have a recruitment manager?", "Is there a recruitment manager on your team?"])
+async def test_f26_a_question_for_the_host_goes_to_the_host(finance: Any, said: str) -> None:
+    lines, _, _ = await _in_the_meeting(finance, said)
+    assert {who for who, _ in lines} == {"advisor"}, lines
+    assert lines[0][1].startswith("We don't have a recruitment manager. Priya covers hiring"), lines
+
+
+async def test_f26_an_agent_knows_its_own_name(finance: Any) -> None:
+    lines, _, _ = await _in_the_meeting(finance, "What is your name?")
+    assert lines == [("market_scout", "I'm Leo, Market Scout.")], lines
+
+
+def test_f26_every_agent_is_told_its_name_and_the_others() -> None:
+    from app.agents import role_cards
+
+    block = role_cards.prompt_block("people_ops")
+    assert "Your name is Priya" in block and "Meera" in block and "George" in block
+
+
+@pytest.mark.parametrize(
+    ("agent", "text", "kept"),
+    [
+        (
+            "people_ops",
+            "I don't have a Priya on my team. A CFO search takes a quarter.",
+            "A CFO search takes a quarter.",
+        ),
+        ("financial_analyst", "George and Emma haven't landed yet. Runway is 9.9 months.", "Runway is 9.9 months."),
+        ("people_ops", "I'm Priya. George has the figures.", "I'm Priya. George has the figures."),
+    ],
+)
+def test_f26_an_agent_never_speaks_of_itself_as_someone_else(agent: str, text: str, kept: str) -> None:
+    from app.agents.role_cards import as_itself
+
+    assert as_itself(text, agent) == kept
+
+
+async def test_f26_georges_verdict_is_only_georges(finance: Any) -> None:
+    """29 Dec: Priya said "Yes, we have the money for hire 1 as asked" (George's line)."""
+    from tests.test_b3_fix3 import _meeting_with_leo
+
+    session, _, manager = await _meeting_with_leo(finance)
+    try:
+        asked = "Do we have the money for a remote rep?"
+        sid = session.session_id
+        priya = [
+            manager.own_answer(sid, "people_ops", asked),
+            *manager.straight_answer(sid, "people_ops", asked, ["OK."]),
+        ]
+        assert not any("have the money for" in x or "$" in x for x in priya), priya
+        assert "George" in priya[0]
+        assert "one remote rep" in manager.straight_answer(sid, "financial_analyst", asked, ["OK."])[0]
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize(
+    "said", ["I need to hear from the people.", "I would like to hear from the team.", "What does everyone think?"]
+)
+async def test_f23_the_people_are_the_whole_team(finance: Any, said: str) -> None:
+    lines, _, _ = await _in_the_meeting(finance, said)
+    seats = {who for who, _ in lines}
+    assert {"advisor", "financial_analyst", "librarian", "market_scout"} <= seats, lines
+    assert "people_ops" not in seats and not any("joining" in t for _, t in lines), lines
+    assert len({t for _, t in lines}) == len(lines)
+
+
+async def test_f25_restart_the_discussion_restarts_it(finance: Any) -> None:
+    said = "Can you restart the discussion on opening a Dubai office?"
+    lines, session, manager = await _in_the_meeting(finance, said)
+    assert lines and all(who == "advisor" for who, _ in lines[:1]), lines
+    run = manager.orchestrator.runs[session.run_id]
+    assert "Dubai" in run.message and run.message.startswith("Should we"), run.message
+    assert not any("focus on" in t or "Do you want" in t for _, t in lines), lines
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["Should we can the team look at a CFO option?", "Yeah. Can the team look at a CFO option?",
+     "whether to can the team look at a CFO option"],
+)  # fmt: skip
+def test_f25_a_request_is_never_the_question(raw: str) -> None:
+    from app.conversation.decision_text import clean
+
+    assert clean(raw) == ""

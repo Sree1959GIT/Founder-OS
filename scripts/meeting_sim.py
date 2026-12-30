@@ -1267,6 +1267,16 @@ SCRIPTS["b4fix2_new"] = [  # F18: his new question beside a thread kept open: as
     Step("This is something which came up to my mind", "advisor", until=DEEPER, timeout=60),
     Step("Not now, thanks.", "advisor"),
 ]
+SCRIPTS["b4fix2_part_time"] = [  # F24: the team works on "part-time"; the full-time findings of before stay out
+    Step("Should we hire a part-time CFO?", "advisor", until="?"),
+    Step("The books take too much of my time", "advisor", until="?"),
+    Step("We'd want it running before March", "advisor", until=DEEPER),
+    Step("Yes", "advisor", until=PROPOSAL),
+    Step("That's okay.", "advisor", until=CONCUR, timeout=300),
+    Step("What are our options so far?", "advisor", until="not priced yet", timeout=30),
+    Step("Do any of them cost anything?", "advisor"),
+    *CLOSE_KEEP,
+]
 SCRIPTS["b4_kept"] = SCRIPTS["b3_dubai_kept"]  # the day before, in the same backend: the thread the next ones open
 ON_THE_THREAD = [
     "b4_kept", "b4_reopen_date", "b4_team_all", "b4_talk_others_stay", "b4_drop_restore",
@@ -1277,6 +1287,7 @@ SEEDED = set(ON_THE_THREAD)
 B4B = [*ON_THE_THREAD, "b4_raw_words", "b4_no_model", "b4fix1_basic_mode", "b4_model_returns", "b4_memory_echo"]
 for _name in SEEDED:  # one backend for these, with the Dubai thread kept open (b4_kept)
     SCRIPT_ENV[_name] = {"FOUNDEROS_SIM_THREAD": "dubai", "LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS})}
+SCRIPT_ENV["b4fix2_part_time"] = {"FOUNDEROS_SIM_THREAD": "none", "FOUNDEROS_SIM_FOUND": "cfo"}
 SCRIPT_ENV["b4_raw_words"] = {"FOUNDEROS_SIM_THREAD": "none"}
 SCRIPT_ENV["b4fix1_each_line_once"] = {
     "FOUNDEROS_SIM_THREAD": "none", "LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS, "reword": True}),
@@ -1348,6 +1359,16 @@ def seed_records(data_dir: Path) -> Path:
     record.note("financial_analyst", "Shall I model a smaller team?")
     record.save()
     return folder
+
+
+def seed_findings(data_dir: Path) -> None:
+    """B4-fix2 F24: what the agents kept from an earlier, full-time question (29 Dec, the founder's vault)."""
+    sys.path.insert(0, str(ROOT / "backend"))
+    from app.knowledge.brains import AgentBrain
+
+    old = "A CFO adds $11,423.62 a month at your average loaded cost and takes 0.75 months off the runway."
+    for agent in ("librarian", "financial_analyst", "people_ops"):
+        AgentBrain(data_dir / "vault" / WORKSPACE, agent).add_found("Should we hire a CFO?", old, [])
 
 
 def threads_now(base: str) -> dict[str, dict[str, Any]]:
@@ -2063,16 +2084,14 @@ class Meeting:
 
     def done_unsaid(self) -> list[str]:
         """B3 0.9 (founder, 14 Dec evening): every agent whose seat shows done is heard in the meeting (a line in its
-        own voice), or the Advisor says in one line that it is missing ("Leo couldn't finish; I'll come back to him.").
+        own voice: its finding, or why it has none).
         Counted at the end of the script."""
         out: list[str] = []
         for at, done in self.team_done:
             later = [h for h in self.heard if h.got >= at - 0.5]
             for agent in done:
-                name = FIRST.get(agent, agent)
                 spoke = any(h.speaker == agent for h in later)
-                missing = any(h.speaker == "advisor" and h.text.startswith(f"{name} couldn't finish") for h in later)
-                if not spoke and not missing:
+                if not spoke:
                     out.append(f"{agent} shows done but was never heard")
         return out
 
@@ -2237,8 +2256,20 @@ class Meeting:
         """B4-fix2 F18: "pick it up, or is this new?" is asked once in a session (29 Dec: six times)."""
         if not self.script.startswith("b4fix2_"):
             return []
-        asked = [h.text for h in self.said() if re.search(r"or is this (?:something )?new\?|which one: pick up", h.text)]
-        return asked[1:]
+        again = re.compile(r"or is this (?:something )?new\?|which one: pick up")
+        return [h.text for h in self.said() if again.search(h.text)][1:]
+
+    def full_time_figures(self) -> list[str]:
+        """B4-fix2 F24: a part-time hire with no price: never the full-time cost, never a free contractor."""
+        if self.script != "b4fix2_part_time":
+            return []
+        wrong = re.compile(
+            r"\b11[ ,.]?(?:423|thousand|4 thousand)|as asked: \$|(?:contractor|firm)[^;.]*no new cost", re.I
+        )
+        out = [h.text for h in self.said() if wrong.search(h.text)]
+        if not any("not priced yet" in h.text for h in self.said()):
+            out.append('"not priced yet" was never said')
+        return out
 
     def bad_memories(self) -> list[str]:
         """B4b (7.7): an entry in an agent's memory under a question that is no decision."""
@@ -3045,6 +3076,7 @@ ROUNDB4B = {
     "decision text not clean": "raw_decisions",
     "question asked twice": "asked_twice",
     "pick it up or new, asked again": "pick_up_asked_again",
+    "full-time figures for a part-time hire": "full_time_figures",
     "refused memory written": "bad_memories",
     "thread date moved without a change": "moved_dates",
 }
@@ -3240,6 +3272,8 @@ def main(argv: list[str] | None = None) -> int:
                         if source.is_dir():
                             shutil.copytree(source, data / WORKSPACE / part, dirs_exist_ok=True)
             started.start()
+            if "FOUNDEROS_SIM_FOUND" in env:  # after the sample notes are copied; the vault watcher indexes it
+                seed_findings(data)
             if "FOUNDEROS_SIM_THREAD" in env:  # B4b: her opening then offers the thread, instead of asking his name
                 httpx.put(f"{started.base}/api/profile", json={"first_name": "Sreedhar"}, timeout=10).raise_for_status()
             backends[extra] = started

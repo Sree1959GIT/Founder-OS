@@ -69,7 +69,40 @@ def card(agent: str, path: Path = FILE) -> RoleCard:
 
 
 def prompt_block(agent: str) -> str:
-    return card(agent).prompt_block()
+    return card(agent).prompt_block() + names_block(agent)
+
+
+def names_block(agent: str) -> str:
+    """B4-fix2 F26 (29 Dec: Priya said "I don't have a Priya on my team"): its own first name and who the others are."""
+    from app.voice.cast import first_names, name_of  # here: the voice package imports the agents
+
+    names = first_names()
+    mine = names.get(agent)
+    if not mine:
+        return ""
+    others = ", ".join(f"{n} ({name_of(a)})" for a, n in names.items() if a != agent)
+    return (
+        f'- Your name is {mine}. You are {mine}, {name_of(agent)}; speak as "I", never about {mine} as someone else.\n'
+        f"- The others: {others}. Give only your own findings; what another of them found is theirs to say.\n"
+    )
+
+
+def as_itself(text: str, agent: str) -> str:
+    """F26, F19: an agent's words without the sentences that speak of itself by name as someone else ("George and Emma
+    haven't landed yet", "I don't have a Priya on my team"). "I'm Priya." stays."""
+    from app.voice.cast import first_names
+
+    mine = first_names().get(agent)
+    if not mine or mine not in text:
+        return text
+    self_named = re.compile(rf"\b(?:I'm|I am|this is|my name is|it's|as)\s+{mine}\b", re.I)
+    out = []
+    for line in text.split("\n"):
+        parts = re.split(r"(?<=[.!?])\s+", line)
+        kept = [p for p in parts if not re.search(rf"\b{mine}\b", p) or self_named.search(p.replace("\u2019", "'"))]
+        if kept or not line.strip():
+            out.append(" ".join(kept))
+    return "\n".join(out).strip()
 
 
 def owner_of(text: str, team: list[str], path: Path = FILE) -> str | None:

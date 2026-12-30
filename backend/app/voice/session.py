@@ -1620,6 +1620,8 @@ class VoiceSession:
             await self._say(
                 "conversation", reply, outcome.run_id, turn, keep=True, first=True, seats=seats, final=final
             )
+            for agent, line in outcome.voices:  # B4-fix2 F23: "the whole team": each seat's line in its own voice
+                await self._say("conversation", line, None, turn, keep=True, after_reply=True, speaker=agent)
             if outcome.joined:
                 # B2 A1: nothing pending: the agent is ready at once; its seat lights with "… has joined."
                 await self._say(
@@ -2705,11 +2707,11 @@ class VoiceSession:
                 await self._say("answer", line, run_id, turn, speaker=voice_of)
         if self.config.spec11 and not table and not solo and getattr(run, "agree", False) and not run.reuse:
             # B3 0.9: a meeting with no findings round (fewer than two reported): every agent whose seat shows done is
-            # heard in the summary's voice, or the Advisor says it is missing
+            # heard in the summary's voice, or says itself why it has nothing (B4-fix2 F22: no promise to come back)
             for missing in boardroom.done_agents(result, without_finding=True):
                 if missing != voice_of:
-                    line = boardroom.missing_line(missing)
-                    await self._say("answer", line, run_id, turn, speaker=HOST, kind="missing")
+                    line = boardroom.nothing_because(next(a for a in result.agents if a.type == missing))
+                    await self._say("answer", line, run_id, turn, speaker=missing, kind="missing")
         if solo and agent:
             self._moderate(agent)
             if self.config.spec11 and not table:
@@ -2781,6 +2783,7 @@ class VoiceSession:
         *,
         keep: bool = False,
         first: bool = False,
+        after_reply: bool = False,
         offer: Segment | None = None,
         change: str | None = None,
         speaker: str = HOST,
@@ -2893,7 +2896,10 @@ class VoiceSession:
                 dataclasses.replace(item, text=CAP_LOCAL, spoken="", offer=None, change=None, shown="", final=False),
             ]
         # A reply to what the founder just said comes before narration that was waiting for them to finish.
-        for s in [*new, *waiting] if first else [*waiting, *new]:
+        ahead = 0  # `after_reply`: behind the lines of this same turn at the head of the queue, before all the others
+        if after_reply:
+            ahead = next((i for i, s in enumerate(waiting) if s.turn is not turn), len(waiting))
+        for s in [*waiting[:ahead], *new, *waiting[ahead:]] if first or after_reply else [*waiting, *new]:
             self._says.put_nowait(s)
 
     async def _speaker(self) -> None:

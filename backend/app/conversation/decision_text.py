@@ -117,7 +117,7 @@ def _sound(action: str, *, stated: bool) -> bool:
             bool(set(named) - _EMPTY)
         )  # fmt: skip
     verb, after = words[0], words[1:]
-    if verb in _NO_VERB or apology(action) or about_the_meeting(action):
+    if verb in _NO_VERB or verb in _SENTENCE_START - {"let"} or apology(action) or about_the_meeting(action):
         return False
     known = verb in _VERBS_TOO or verb in _ALONE
     if not known and (not stated or _FINITE.search(action) or verb in _NOT_DECIDING):

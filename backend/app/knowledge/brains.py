@@ -38,6 +38,44 @@ _BRAIN_PATH = re.compile(r"(?:^|[/\\])agents[/\\]([a-z_]+)[/\\]")
 _CITED = re.compile(r"\[([^\]]+)\]")
 
 
+# B4-fix2 F24: what makes two questions different although their words are nearly the same: a part-time CFO is not a
+# full-time one. Each group is one side of a contrast; a word of a group in one question only, and they differ.
+_CONTRAST = (
+    re.compile(r"\b(?:part[\s-]time|fractional|half[\s-]time|interim|days?\s+a\s+week)\b", re.I),
+    re.compile(r"\b(?:contractors?|freelancers?|outsourc\w*|agency)\b", re.I),
+    re.compile(r"\b(?:remote)\b", re.I),
+)
+_NUMBER = re.compile(r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b", re.I)
+_MONEY = re.compile(r"(?:[$€£₹]\s?|\b(?:USD|EUR|GBP|INR|AED)\s?)\d[\d,]*(?:\.\d+)?\s?(?:k|m|thousand|million)?\b", re.I)
+
+
+def same_matter(asked: str, charter: str) -> bool:
+    """F24: were these findings made for the decision the team works on now? The same topic (most words shared), with
+    no contrast between them: part-time or not, contractor or not, another place, another number."""
+    from app.conversation.threads import content_words, places_in
+
+    if any(bool(side.search(asked)) != bool(side.search(charter)) for side in _CONTRAST):
+        return False
+    a, b = content_words(asked), content_words(charter)
+    if places_in(a) != places_in(b):
+        return False
+    counts = {n.lower() for n in _NUMBER.findall(asked)}, {n.lower() for n in _NUMBER.findall(charter)}
+    if counts[0] and counts[1] and counts[0] != counts[1]:
+        return False
+    return bool(a & b) and len(a & b) / min(len(a), len(b)) >= 0.6
+
+
+def entries_on(body: str, charter: str) -> list[str]:
+    """F24: the entries of an agent's `found.md` (or of a passage from it) that were made for this decision."""
+    entries = [e.strip() for e in re.split(r"(?m)^(?=## )", body)]
+    return [e for e in entries if (found := _ENTRY.match(e)) is not None and same_matter(found["q"], charter)]
+
+
+def without_figures(text: str) -> str:
+    """An old finding as background: what was found, without its amounts (they were another question's)."""
+    return _MONEY.sub("(an old figure)", text)
+
+
 def brain_owner(path: str) -> str | None:
     """F148 (9 Dec): the agent whose brain a vault path is in ("agents/regulatory_tax/found.md" → "regulatory_tax")."""
     match = _BRAIN_PATH.search(path or "")
@@ -184,8 +222,22 @@ class AgentBrain:
             return ""
         lines = ["", "", "## Your own brain (read this first; research only what is missing)"]
         if found:
-            lines.append("What you found before (with dates and sources; reuse it if it still answers the brief):")
-            lines += [f"- {s.date}: {_one_line(s.text, 300)}" for s in found]
+            from app.conversation.decision_text import clean  # here: the conversation package imports the agents
+
+            # B4-fix2 F24 (29 Dec: a part-time CFO got the full-time findings of the week before): for a decision, only
+            # what was found for that same decision is reused; the rest is background, with no figure to quote
+            deciding = bool(clean(question))
+            mine = [s for s in found if not deciding or same_matter(s.text.split("?: ", 1)[0], question)]
+            other = [s for s in found if s not in mine]
+            if mine:
+                lines.append("What you found before (with dates and sources; reuse it if it still answers the brief):")
+                lines += [f"- {s.date}: {_one_line(s.text, 300)}" for s in mine]
+            if other:
+                lines.append(
+                    "Background only: what you found for OTHER questions (each line starts with its question). Never "
+                    "give it as an answer to the question you have now, and never a cost or runway effect from it:"
+                )
+                lines += [f"- {s.date}: {_one_line(without_figures(s.text), 300)}" for s in other]
         if missing:
             lines.append("What you were still missing: " + "; ".join(missing))
         if notes:

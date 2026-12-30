@@ -22,7 +22,7 @@ from loguru import logger
 from pydantic import BaseModel, Field, field_serializer
 
 from app.agents import role_cards
-from app.agents.decision_frame import DecisionFrame, OptionCost, build_frame, cost_phrase, names_goal
+from app.agents.decision_frame import NOT_PRICED, DecisionFrame, OptionCost, build_frame, cost_phrase, names_goal
 from app.agents.dedupe import near_duplicate, without_repeats
 from app.agents.events import Artifact, Citation, EventBus
 from app.agents.guards import guarded, in_role, role_problems
@@ -694,7 +694,7 @@ class AgentRunner:
                 # MEETING_SPEC §12.11: its own brain first (what it found before, what it still lacks), then the vault
                 + brains.brain_block(self.ctx_factory(inst.id).vault, spec.name, user_message)
                 + await self._data_context(spec)
-                + _decisions_context(result)
+                + _decisions_context(result, user_message)
                 + framed
             ),
             Message.user(f"{self._meeting_block()}Brief: {inst.brief}\nFounder's message: {user_message}{findings}"),
@@ -747,6 +747,7 @@ class AgentRunner:
         result.text = guarded(
             in_role(spec.name, result.text, user_message, frame), frame, _records_for(result, upstream)
         )
+        result.text = role_cards.as_itself(result.text, spec.name)  # B4-fix2 F26
         self._remove_unsupported(inst, user_message, upstream, result)
         if not result.text.replace(REMOVED_NOTE, "").strip() and spec.name in RULE_TEXT:
             # Seen live: a small model can return nothing, twice. Or nothing it said could be backed.
@@ -1016,6 +1017,18 @@ class AgentRunner:
         hires = hires_in_message(user_message)
         if spec.name != "financial_analyst" or hires is None or (self.frame is not None and self.frame.non_hire):
             return
+        if self.frame is not None and self.frame.part_time:
+            # B4-fix2 F24: priced from what he said (the frame ran it), or not priced: never as a full-time hire
+            result.facts.extend(self.frame.facts)
+            model = self.frame.cost_model
+            messages.append(
+                Message.user(
+                    f"The what-if is already computed for you. Say this:\n{model.sentence()}"
+                    if model is not None
+                    else f"This hire is not priced. Say exactly that and what you need:\n{self.frame.not_priced()}"
+                )
+            )
+            return
         call = ToolCall(name="run_scenario", arguments={"new_hires": hires})
         outcome = await self._call_tool(spec, inst, call, result)
         messages.append(Message.assistant("", [call]))
@@ -1101,10 +1114,18 @@ class AgentRunner:
         tool = TOOLS.get(call.name)
         self._emit("agent.status", inst.id, status=tool.status if tool else "thinking")
         self._emit("agent.step", inst.id, step=f"running {call.name}({_args_preview(call.arguments)})")
-        if call.name == "web_search" and "web_search" in spec.tools:
+        part_time = self.frame.part_time if self.frame is not None else ""
+        if part_time and call.name in ("run_scenario", "run_monte_carlo") and call.arguments.get("new_hires"):
+            # B4-fix2 F24: `new_hires` is a full-time person at the average loaded cost: never this decision's cost
+            outcome = ToolOutcome({}, error=f"{part_time} is not a full-time hire: use the cost you were given, or say "
+                                  "it is not priced yet")  # fmt: skip
+        elif call.name == "web_search" and "web_search" in spec.tools:
             outcome = await self._search_web(spec, inst, call)
         else:
-            outcome = await run_tool(call.name, self.ctx_factory(inst.id), call.arguments, spec.tools)
+            ctx = self.ctx_factory(inst.id)
+            if self.frame is not None:
+                ctx = dataclasses.replace(ctx, charter=self.frame.message)  # F24: findings on another question stay out
+            outcome = await run_tool(call.name, ctx, call.arguments, spec.tools)
         result.tool_calls.append({"tool": call.name, "arguments": call.arguments, "error": outcome.error})
         result.facts.extend(outcome.facts)
         # The first scenario is the founder's: later ones are the model exploring.
@@ -1514,10 +1535,19 @@ def impact_stated(text: str, impact: DecisionImpact) -> bool:
     return said_runway and said_cost
 
 
-def _decisions_context(result: AgentResult) -> str:
+def _decisions_context(result: AgentResult, question: str = "") -> str:
     if not result.past_decisions:
         return ""
-    lines = "\n".join(f"- {record.summary()}" for record in result.past_decisions)
+    # B4-fix2 F24: a memo about another question (a full-time CFO, for a part-time one) is background
+    lines = "\n".join(
+        f"- {record.summary()}"
+        + (
+            ""
+            if not question or brains.same_matter(record.title, question)
+            else " [another question than today's: background, its costs are not this decision's]"
+        )
+        for record in result.past_decisions
+    )
     return f"\n\nPast decisions on record for this topic (from the vault, exact):\n{lines}"
 
 
@@ -1918,7 +1948,7 @@ def _runway_words(before: float | None, after: float | None, change: float | Non
 
 def _option_words(option: OptionCost, currency: str) -> str:
     if not option.modelled:
-        return f"{option.name} (its cost is not modelled)"
+        return f"{option.name} ({NOT_PRICED})"
     cost = (
         f"{format_money(option.one_off, currency)} up front and {format_money(option.monthly, currency)} a month"
         if option.one_off

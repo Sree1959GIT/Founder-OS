@@ -7,7 +7,7 @@ import { briefAnswer, metricValue, money, seconds, signedMonths } from "@/lib/fo
 import type { RunView } from "@/lib/workspace";
 
 function optionCost(option: OptionCost, currency: string): string {
-  if (!option.modelled) return "cost not modelled";
+  if (!option.modelled) return "not priced yet";
   const parts = [];
   if (option.one_off) parts.push(`${money(option.one_off, currency, 0)} one-off`);
   if (option.monthly) parts.push(`${money(option.monthly, currency, 0)} a month`);
@@ -30,7 +30,7 @@ export function DecisionLead({ frame }: { frame: DecisionFrame }) {
             {optionCost(proposed, frame.currency)}
             {proposed.modelled ? ` · runway ${signedMonths(proposed.runway_change_months)}` : ""}
           </p>
-          {proposed.modelled ? null : <p className="text-xs text-muted-foreground">Not modelled: {proposed.note}</p>}
+          {proposed.modelled ? null : <p className="text-xs text-muted-foreground">Not priced yet. {proposed.note}</p>}
         </div>
       ) : null}
       {full && !proposed?.is_full ? (

@@ -240,6 +240,10 @@ def match(threads: list[TopicThread], question: str) -> TopicThread | None:
     return best[1] if best is not None else None
 
 
+def places_in(words: set[str]) -> set[str]:
+    return {w for w in words if w in _PLACES}
+
+
 # Places the workspace talks about; a shared place name is the same topic ("Dubai office" / "a Dubai pilot")
 _PLACES = frozenset(
     [

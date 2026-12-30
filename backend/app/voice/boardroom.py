@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from app.agents import role_cards
-from app.agents.decision_frame import cost_phrase
+from app.agents.decision_frame import NOT_PRICED, cost_phrase
 from app.agents.verifier import extract_figures, format_money, split_sentences, verify_numbers
 from app.conversation import gate
 from app.voice.cast import HOST, first_name, name_of
@@ -598,7 +598,10 @@ def _options(frame: Any) -> list[Any]:
 
 
 def option_line(option: Any, currency: str) -> str:
-    """ "Small office: $5,000.00 up front and $3,000.00 a month, runway down 0.5 months" (engine figures only)."""
+    """ "Small office: $5,000.00 up front and $3,000.00 a month, runway down 0.5 months" (engine figures only).
+    B4-fix2 F24: an option with no price says so, never "no new cost, runway unchanged"."""
+    if not getattr(option, "modelled", True):
+        return f"{option.name}: {NOT_PRICED}"
     cost = cost_phrase(float(option.one_off or 0), float(option.monthly or 0), lambda v: format_money(v, currency))
     months = getattr(option, "runway_change_months", None)
     if months is None or abs(months) < 0.05:
@@ -617,7 +620,7 @@ def options_lines(result: Any) -> list[Line]:
     if leading is not None and leading not in named:
         named = [*named[:2], leading]  # F133: the option she will recommend is always among the options said
     parts = [option_line(o, currency) for o in named]
-    if not any(re.match(r"(?i)^(wait|do nothing|hold|not now)", o.name) for o in named):
+    if not any(re.match(r"(?i)^(wait|do nothing|do not hire|hold|not now)", o.name) for o in named):
         parts.append(f"{WAIT_OPTION}, or do nothing: no new cost, runway unchanged")
     text = "The options. " + "; ".join(parts) + "."
     return [Line(HOST, text, "options", _said(text, currency))]
@@ -656,6 +659,9 @@ def recommendation_line(result: Any) -> Line | None:
         return None
     assumed = _assumptions(result)
     confirm = f" Assumptions to confirm: {' and '.join(assumed)}." if assumed else " Check the figures on screen."
+    open_ = [o for o in result.decision_frame.options if not o.modelled and o.name != leading.name]
+    if open_ and getattr(leading, "modelled", True):  # B4-fix2 F24: never a "no" just because nothing else has a price
+        confirm = f" The other option{'s are' if len(open_) > 1 else ' is'} {NOT_PRICED}, so this can change.{confirm}"
     text = f"My recommendation is {leading.name}, with {confidence(result)} confidence.{confirm}"
     return Line(HOST, text, "recommendation", text)
 
@@ -777,7 +783,7 @@ def spoken_point(sentence: str, currency: str = "USD") -> str:
 # has no market data for this decision" and the Financial Analyst "the cost of this is not modelled yet". What the team
 # could not answer is open, with the agent it belongs to: (what it says, the open item as said).
 _GAPS = (
-    (re.compile(r"\bcosts?\b[^.]{0,40}\bnot (?:modelled|costed|known)\b|\bnot (?:modelled|costed) yet\b", re.I),
+    (re.compile(r"\bcosts?\b[^.]{0,40}\bnot (?:modelled|costed|known)\b|\bnot (?:modelled|costed|priced) yet\b", re.I),
      "the costs"),
     (re.compile(r"\bno market data\b|\bno data on (?:the )?market\b", re.I), "the market data"),
     (re.compile(r"\bno (?:\w+ ){0,2}data\b|\bnot enough (?:data|information)\b", re.I), "the missing data"),
@@ -920,7 +926,7 @@ def options_so_far(result: Any) -> str:
         if not first:
             name = f"{name[0].lower()}{name[1:]}"
         if not getattr(option, "modelled", True):
-            return f"{name}, not costed yet"
+            return f"{name}, {NOT_PRICED}"
         return f"{name}, {_cost_words(option, currency)}{_runway_words(getattr(option, 'runway_change_months', None))}"
 
     words = {1: "one option", 2: "two options", 3: "three options", 4: "four options", 5: "five options"}
@@ -934,7 +940,9 @@ def options_so_far(result: Any) -> str:
 
 def _lead_name(name: str) -> str:
     """ "Travel-led pilot" said as "The travel-led pilot" (an option's name reads as a thing, not a title)."""
-    return f"The {name[0].lower()}{name[1:]}" if not name.startswith("The ") else name
+    if name.startswith("The ") or re.match(r"(?:Do not|Don't|Hire|Wait|Keep|Change|Cut|Add|Launch|Raise)\b", name):
+        return name  # a name that is an action takes no "the" (B4-fix2 F24: "The do not hire now")
+    return f"The {name[0].lower()}{name[1:]}"
 
 
 def _option_words(option: Any, currency: str) -> str:
@@ -1080,7 +1088,9 @@ def agenda_lines(
     if getattr(result, "status", "done") != "done" or frame is None:
         return []
     people = reporters(result)
-    if len(people) < 2:
+    # B4-fix2 F22 (29 Dec): two agents at the table make a round, whether or not each has a finding: a seat with nothing
+    # to present says why, and the round ends on her question (before: a summary, a promise, and then nothing)
+    if len(people) + len(silent_seats(result, people, challenged=False)) < 2:
         return []
     currency = _currency(result)
     lines: list[Line] = []
@@ -1095,7 +1105,7 @@ def agenda_lines(
     )
     challenged = statements(advocate) if advocate is not None and challenge else []
     team = [a.type for a in people]
-    target = (owner_of(challenged[0], team) or team[0]) if challenged else None
+    target = (owner_of(challenged[0], team) or team[0]) if challenged and team else None
     followed = False
     reported: list[str] = []  # F120: a sentence an earlier agent reported is never said again by the next one
     for i, agent in enumerate(people):
@@ -1131,7 +1141,10 @@ def agenda_lines(
     # F129: every seated agent speaks in the round: one with nothing to present says in one line why.
     for agent in silent_seats(result, people, challenged=bool(target)):
         lines.append(Line(HOST, f"{agent.name}?", "call"))
-        lines.append(Line(agent.type, nothing_because(agent), "nothing"))
+        if agent.type == "devils_advocate" and challenged and not team:  # nobody to challenge: its point stands alone
+            lines.append(Line(agent.type, challenged[0], "report", _said(challenged[0], currency)))
+        else:
+            lines.append(Line(agent.type, nothing_because(agent), "nothing"))
     lines.append(Line(HOST, ANYTHING_TO_ADD, "phase"))
     quiet = 0
     for agent in people:
@@ -1171,7 +1184,7 @@ NOTHING_BECAUSE = {
     "regulatory_tax": "Nothing to flag yet; I'd need the setup and licence details.",
     "people_ops": "Nothing from me yet; I'd need the roles and salaries you have in mind.",
 }
-NOTHING_FAILED = "I couldn't finish my part in time, so I've nothing solid to add yet."
+NOTHING_FAILED = "I tried twice and couldn't finish my part, so I've nothing solid yet. Ask me again and I'll retry it."
 NOTHING_NEW = "Nothing new from me beyond what I said earlier."  # F128: asked again, all its findings said
 NOTHING_DEFAULT = "Nothing from me on this yet; I'd need more data to say something useful."
 
@@ -1297,19 +1310,7 @@ def topic_words(question: str) -> str:
     return text if len(text) <= 70 else text[:67].rsplit(" ", 1)[0] + "…"
 
 
-# --- B3 0.9 (14 Dec evening): every agent whose seat shows done is heard, or the Advisor says it is missing ---------
-def missing_line(agent: str) -> str:
-    """ "Leo couldn't finish; I'll come back to him." (the pronoun from the agent's voice: Kokoro's af_/am_)."""
-    from app.voice.cast import first_name, load_cast
-
-    try:
-        voice = load_cast().voice(agent)
-    except Exception:
-        voice = ""
-    them = "him" if voice[1:2] == "m" else "her" if voice[1:2] == "f" else "them"
-    return f"{first_name(agent) or name_of(agent)} couldn't finish; I'll come back to {them}."
-
-
+# --- B3 0.9 (14 Dec evening): every agent whose seat shows done is heard ----------------------------------------------
 def done_agents(result: Any, *, without_finding: bool = False) -> list[str]:
     """The agents of a run whose seat shows done (status done), who report at the table, in seat order
     (`without_finding`: only those with nothing to present)."""
@@ -1325,10 +1326,11 @@ def done_agents(result: Any, *, without_finding: bool = False) -> list[str]:
 
 
 def with_missing(lines: list[Line], result: Any) -> list[Line]:
-    """B3 0.9: the agenda with one Advisor line for each agent marked done that has no line of its own in it (before
-    "Anything to add before I sum up?", else at the end)."""
+    """B3 0.9, B4-fix2 F22: the agenda with one line of its own for each agent marked done that has none in it: why it
+    has nothing (before "Anything to add before I sum up?", else at the end). Nobody promises to come back to it."""
     speakers = {line.speaker for line in lines}
-    missing = [Line(HOST, missing_line(a), "missing") for a in done_agents(result) if a not in speakers]
+    seats = {a.type: a for a in getattr(result, "agents", []) or []}
+    missing = [Line(a, nothing_because(seats[a]), "missing") for a in done_agents(result) if a not in speakers]
     if not missing or not lines:
         return lines
     at = next((i for i, line in enumerate(lines) if line.kind == "phase" and line.text == ANYTHING_TO_ADD), len(lines))

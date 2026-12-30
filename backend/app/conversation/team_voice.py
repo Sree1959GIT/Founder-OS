@@ -25,6 +25,22 @@ _ENTIRE = re.compile(
     rf"{_ALL}(?:{_TAIL})[\s.!?]*$",
     re.I,
 )
+# B4-fix2 F23, F19 (29 Dec): "I need to hear from the people", "I would like to hear from the team", "What does everyone
+# think?": the whole team at the table, never People & Ops alone, never whoever has the floor
+_EVERYBODY = (
+    r"(?:everyone|everybody|(?:all\s+(?:of\s+)?)?(?:the|my|our|your)\s+(?:(?:whole|entire|full)\s+)?(?:people|team|others|"
+    r"agents|advisors|advisers|experts|members|group)|all\s+of\s+(?:them|you)|each\s+(?:of\s+(?:them|you)|one))"
+)
+_HEAR_ALL = re.compile(
+    r"^\W*(?:(?:ok(?:ay)?|so|and|now|yes|yeah|no|please|right|well|then|meera|advisor)[,\s]+)*"
+    r"(?:(?:(?:can|could|may|shall)\s+(?:we|i)\s+|let'?s\s+|let\s+(?:me|us)\s+|i\s+(?:want|need|would\s+like)\s+to\s+|"
+    r"i'?d\s+like\s+to\s+|we\s+(?:want|need)\s+to\s+)?(?:please\s+)?(?:hear\s+(?:back\s+)?(?:from|what)|listen\s+to|"
+    rf"(?:talk|speak)\s+(?:to|with)|ask)\s+{_EVERYBODY}(?:\s+(?:think|thinks|say|says|found|has\s+to\s+say|have\s+to\s+say))?"
+    rf"|what\s+(?:do|does|did|is|are|about)\s+{_EVERYBODY}\s*(?:think|say|find|found|saying|thinking)?"
+    rf"|{_EVERYBODY},?\s+what\s+do\s+you\s+(?:all\s+)?(?:think|say))"
+    r"(?:\s+(?:about|on|of)\s+(?:it|this|that))?(?:[,\s]+(?:too|first|now|please|as\s+well|again|here))*[\s.!?]*$",
+    re.I,
+)
 _WITH_OTHERS = re.compile(
     r"[\s,]+(?:(?:and|but)\s+)?(?:with|while|whilst|in\s+front\s+of|keep(?:ing)?|let(?:ting)?|leave|as)\s+"
     r"(?:all\s+(?:of\s+)?)?(?:the\s+)?(?:others?|rest(?:\s+of\s+(?:the\s+team|them))?|everyone(?:\s+else)?|"
@@ -43,6 +59,11 @@ def entire_team(text: str) -> bool:
     # "Everyone." or "The whole team" alone names no request
     return bool(re.search(r"\b(?:bring|get|call|have|want|need|put|seat|invite|add|gather|assemble|see|like|include)\b",
                           said, re.I))  # fmt: skip
+
+
+def hear_everyone(text: str) -> bool:
+    """F23: the owner wants to hear the whole team ("I need to hear from the people")."""
+    return bool(_HEAR_ALL.match(text.strip().replace("\u2019", "'")))
 
 
 def without_others(text: str) -> str:

@@ -490,6 +490,7 @@ class AgentOrchestrator:
                 agent_id=inst.id, type=inst.type, name=inst.name, brief=inst.brief, status="failed", error=error
             )
             return {"results": [failed]}
+        asked_as, retried = inst.brief, False
         while True:
             task = asyncio.create_task(self._in_a_slot(inst, state))
             run.agent_tasks[inst.id] = task
@@ -503,7 +504,7 @@ class AgentOrchestrator:
                     raise
                 brief = run.new_briefs.pop(inst.id, None)
                 if brief is not None:
-                    inst = inst.model_copy(update={"brief": brief})
+                    inst, asked_as = inst.model_copy(update={"brief": brief}), brief
                     self.bus.emit("agent.rerun", state["run_id"], inst.id, brief=brief)
                     continue
                 run.stop_agents.discard(inst.id)
@@ -517,6 +518,11 @@ class AgentOrchestrator:
                     error="cancelled by the founder",
                 )
             except Exception as exc:  # one broken agent must not sink the team
+                if not retried and not run.solo:
+                    retried = True
+                    logger.warning("Agent {} failed ({}): tried once more", inst.name, exc)
+                    self.bus.emit("agent.step", state["run_id"], inst.id, step="it failed: trying once more")
+                    continue
                 logger.exception("Agent {} failed", inst.name)
                 result = AgentResult(
                     agent_id=inst.id, type=inst.type, name=inst.name, brief=inst.brief, status="failed", error=str(exc)
@@ -524,7 +530,14 @@ class AgentOrchestrator:
                 self.bus.emit("agent.done", state["run_id"], inst.id, status="failed", error=str(exc))
             finally:
                 run.agent_tasks.pop(inst.id, None)
-            return {"results": [result]}
+            if not retried and not run.solo and result.status == "done" and _said_nothing(result):
+                # B4-fix2 F22 (29 Dec: "Emma couldn't finish; I'll come back to her", and nobody did): once more, now
+                retried = True
+                logger.info("Agent {} gave no finding: tried once more", inst.name)
+                self.bus.emit("agent.step", state["run_id"], inst.id, step="no finding yet: trying once more")
+                inst = inst.model_copy(update={"brief": f"{asked_as}\n{_SAY_SOMETHING}"})
+                continue
+            return {"results": [result.model_copy(update={"brief": asked_as})]}
 
     def _kept(self, run: RunContext, inst: AgentInstance, earlier: AgentResult) -> AgentResult:
         """An agent whose findings stand from the run before: shown as done, with its cards, at no new cost."""
@@ -950,6 +963,16 @@ class AgentOrchestrator:
         finished = [rid for rid, r in self.runs.items() if r.task is not None and r.task.done()]
         for rid in finished[: max(0, len(self.runs) - keep)]:
             self.runs.pop(rid, None)
+
+
+_SAY_SOMETHING = (
+    "Answer in two or three plain sentences: what you found, with its figure or source, or exactly what is missing."
+)
+
+
+def _said_nothing(result: AgentResult) -> bool:
+    """F22: "", "OK.": the agent is done and has said nothing the table can hear."""
+    return result.memo is None and len(re.findall(r"[A-Za-z]{2,}", result.text)) < 3
 
 
 # A sentence that ends twice: ".." but never an ellipsis.

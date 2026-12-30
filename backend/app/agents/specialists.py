@@ -550,7 +550,7 @@ def _why_not(name: str, chosen: str, frame: DecisionFrame | None) -> str:
             f"Takes more runway than {chosen}: {this.runway_change_months:+.2f} against "
             f"{proposed.runway_change_months:+.2f} months."
         )
-    return trade_off.capitalize() if trade_off else "Not chosen for now: its runway effect is not modelled yet."
+    return trade_off.capitalize() if trade_off else "Not chosen for now: it is not priced yet."
 
 
 def _option_reason(name: str, draft: MemoDraft, frame: DecisionFrame | None = None) -> str:

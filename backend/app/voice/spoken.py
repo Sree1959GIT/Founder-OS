@@ -320,7 +320,7 @@ def cash_risk_line(probability: float) -> str:
 
 def _cost_words(option: Any, currency: str) -> str:
     if not getattr(option, "modelled", True):
-        return "its cost is not modelled"
+        return "it is not priced yet"  # B4-fix2 F24
     one_off, monthly = float(option.one_off or 0), float(option.monthly or 0)
     if one_off and monthly:
         return f"{say_money(one_off, currency)} up front and {say_money(monthly, currency)} a month"

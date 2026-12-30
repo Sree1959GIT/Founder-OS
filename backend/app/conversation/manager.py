@@ -20,6 +20,7 @@ from collections import deque
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from loguru import logger
@@ -160,6 +161,15 @@ def restart_team_question(names: str) -> str:
 TO_BOARDROOM_ASK = re.compile(
     r"\b(?:take|bring|move|get)\s+(?:me|us)\s+(?:to|into)\s+the\s+board\s?room\b|"
     r"\b(?:go|move|head)\s+to\s+the\s+board\s?room\b|\bopen\s+the\s+board\s?room\b",
+    re.I,
+)
+# B4-fix2 F25: "Can you restart the discussion on hiring a part-time CFO?"
+_RESTART_ON = re.compile(
+    r"^\W*(?:(?:ok(?:ay)?|so|well|actually|hey|yes|yeah|please|meera|advisor)[,\s]+)*(?:(?:can|could|may|shall|will|would)\s+"
+    r"(?:i|we|you)\s+(?:please\s+)?|let'?s\s+|let\s+us\s+|i\s+(?:want|need|would\s+like)\s+(?:you\s+)?to\s+|i'?d\s+like\s+(?:you\s+)?"
+    r"to\s+)?(?:please\s+)?(?:restart|re-start|redo|re-?open|start\s+(?:over|again)(?:\s+with)?|re-?run|run)\s+"
+    r"(?:the\s+|our\s+|that\s+|this\s+)?(?:whole\s+)?(?:discussion|meeting|conversation|talk|debate|decision)\s+"
+    r"(?:again\s+)?(?:on|about|around|regarding|over|for|of)\s+(?P<about>.+)$",
     re.I,
 )
 KEEP_DELIBERATING = "Of course. Let's keep going."
@@ -439,6 +449,7 @@ _RUNWAY_TARGET = re.compile(
     r"runway\b.*?\b(?:past|above|over|beyond|to|at least|more than)\s+(\d+(?:\.\d+)?)\s*months", re.I
 )
 _ENOUGH = re.compile(r"\benough\b|\bafford\b|\bfunds?\b|\bpay\s+for\b", re.I)
+_GEORGES = "The money is {george}'s part: he has the figures. Ask him, or I can go on with mine."
 _MONEY_ASKED = re.compile(r"\b(?:money|cost|costs|afford|spend|budget|cash|runway|price|expensive|cheap)\b", re.I)
 # §11.40 (F115): "Can I get the Prioritiser for this meeting?", "Add the Prioritiser", "Bring in the Prioritiser",
 # "Bring the Prioritiser in", "I want the Prioritiser in this meeting".
@@ -635,7 +646,7 @@ AGENT_ALIASES: dict[str, tuple[str, ...]] = {
     "librarian": ("librarian",),
     "market_scout": ("market scout", "scout"),
     "revenue_customer": ("revenue and customer", "revenue & customer", "revenue"),
-    "people_ops": ("people and ops", "people & ops", "people and operations", "people ops", "people"),
+    "people_ops": ("people and ops", "people & ops", "people and operations", "people ops"),
     "regulatory_tax": ("regulatory and tax", "regulatory & tax", "regulatory", "tax"),
     "prioritiser": ("prioritiser", "prioritizer"),
     "perspective_lens": ("perspective lens", "lens"),
@@ -1134,6 +1145,9 @@ class TurnOutcome(BaseModel):
     )
     point_by: str = Field(
         default="", description='B2 Part B: the agent whose raised hand the owner gave the floor ("Go ahead, Victor")'
+    )
+    voices: list[tuple[str, str]] = Field(
+        default_factory=list, description="B4-fix2 F23: the agents' own lines after the reply: (agent, line)"
     )
     dropped: str | None = Field(default=None, description="§11.46: the run of a decision the owner just dropped")
     topic: str | None = Field(
@@ -2414,6 +2428,14 @@ class ConversationManager:
         if name == "thread":
             kind, _sep, thread_id = agent.partition(":")
             return self.thread_turn(session, kind, thread_id)
+        if name == "hear_team":
+            return await self.hear_team_turn(session, text, spoken)
+        if name == "restart":
+            return self.restart_turn(session, text)
+        if name == "who_are_you":
+            rules = Classified(kind="answerable_now", by="rules")
+            line = f"I'm {first_name(agent) or meet.name_of(agent)}, {meet.the(meet.name_of(agent))}."
+            return self._reply(session, rules, line, session.run_id).model_copy(update={"point_by": agent})
         if name == "entire_team":
             return await self.entire_team_turn(session, text, spoken)
         if name == "narrow":
@@ -2596,6 +2618,70 @@ class ConversationManager:
         session.asked = asked.model_copy(update={"tries": 1, "said": text.strip()})
         line = f"Shall I pick {thread.title} back up, or is this something new?"
         return self._reply(session, rules, line, session.run_id)
+
+    async def hear_team_turn(self, session: Session, text: str, spoken: bool) -> TurnOutcome | None:
+        """B4-fix2 F23, F19 (29 Dec: "I need to hear from the people" got People & Ops alone; "I would like to hear from
+        the team" got Meera reading MRR and burn): every seat at the table says its own finding in one line, or why it
+        has none. The team still at work: where it stands. No meeting yet: the team is brought in."""
+        floor = session.floor
+        running = self._running(session)
+        if running is not None and not self._pending_agreement(running) and running.result is None:
+            line = self.progress_line(session, text)
+            return self._reply(session, Classified(kind="answerable_now", by="rules"), line, session.run_id)
+        result = self._meeting_result(session) if floor.in_meeting else None
+        seated = [a for a in (floor.seats() or []) if a in REGISTRY and a not in _NOT_SEATED]
+        if result is None or not seated:
+            return await self.entire_team_turn(session, text, spoken)
+        currency = boardroom._currency(result)
+        agents = {a.type: a for a in result.agents}
+        voices: list[tuple[str, str]] = []
+        for kind in role_cards.seat_order(seated):
+            agent = agents.get(kind)
+            said = boardroom.finding(agent, currency) if agent is not None and agent.status == "done" else []
+            line = said[0] if said else boardroom.nothing_because(agent or SimpleNamespace(type=kind, status="done"))
+            if line not in [x for _, x in voices]:
+                voices.append((kind, gate.line(line)))
+        was = floor.talking_to
+        if was:
+            floor.back()
+        session.asked = None
+        rules = Classified(kind="answerable_now", by="rules")
+        outcome = self._reply(session, rules, "Here's everyone, one line each.", session.run_id)
+        for kind, line in voices:
+            session.situation.say(kind, line)
+        return outcome.model_copy(update={"voices": voices, **({"talking_to": "advisor"} if was else {})})
+
+    def restart_on(self, session: Session, text: str) -> str:
+        """B4-fix2 F25: the decision that "Can you restart the discussion on hiring a part-time CFO?" names (its
+        thread's own question when it has one, else the words through the one door), or "" when it names none."""
+        found = _RESTART_ON.match(text.strip().replace("\u2019", "'"))
+        if found is None:
+            return ""
+        about = found["about"].strip().rstrip(".?! ")
+        thread = self._thread_named(about)
+        return (thread.question if thread is not None else "") or clean(about) or clean(f"What about {about}?")
+
+    def _thread_named(self, about: str) -> TopicThread | None:
+        """The newest thread whose title or question has every content word of `about` ("the Dubai office")."""
+        words = content_words(about)
+        if not words:
+            return None
+        return next((t for t in self.threads.all() if t.question and words <= content_words(f"{t.title} {t.question}")),
+                    None)  # fmt: skip
+
+    def restart_turn(self, session: Session, text: str) -> TurnOutcome:
+        """B4-fix2 F25 (29 Dec: "Can you restart the discussion on hiring a part-time CFO?" got "Do you want to run the
+        meeting again?", then nothing): the same question, with the team it had; his yes to the team starts it."""
+        question = self.restart_on(session, text)
+        thread = next((t for t in self.threads.all() if t.question == question), None)
+        team = [a for a in (thread.team if thread is not None else []) if a in REGISTRY]
+        if session.floor.talking_to:
+            session.floor.back()
+        session.asked = session.counsel = None
+        outcome = self._restart_with(session, question, team or None)
+        if thread is not None and outcome.run_id:
+            session.thread_id = thread.id  # the same discussion, on its own thread
+        return outcome
 
     async def entire_team_turn(self, session: Session, text: str, spoken: bool) -> TurnOutcome | None:
         """6.5: "Bring the entire team". The thread's agreed team is seated, with no run; with none agreed she proposes
@@ -7650,7 +7736,8 @@ class ConversationManager:
         if not gate.yes_no_question(question):
             return lead
         session = self.session(session_id)
-        if _MONEY_ASKED.search(question) or _ENOUGH.search(question):
+        if agent == "financial_analyst" and (_MONEY_ASKED.search(question) or _ENOUGH.search(question)):
+            # B4-fix2 F26 (29 Dec: Priya said "Yes, we have the money for hire 1 as asked"): the verdict is George's
             verdict = self._money_verdict(session, question)
             if verdict:
                 logger.info("A yes/no money question: {}'s answer is the record's verdict", agent)
@@ -7735,7 +7822,9 @@ class ConversationManager:
             # from the options' engine figures
             answered = self.option_answer(session, question)
             if answered:
-                return answered
+                # B4-fix2 F26: the figures are George's part; any other agent says so, never his line in its voice
+                return answered if agent == "financial_analyst" else _GEORGES.format(
+                    george=first_name("financial_analyst") or "The Financial Analyst")  # fmt: skip
         decision = self.orchestrator.runs.get(session.floor.meeting or "") or self._open_decision(session)
         result = decision.result if decision is not None else None
         mine = next((a for a in getattr(result, "agents", []) or [] if a.type == agent and a.status == "done"), None)
@@ -7767,9 +7856,12 @@ class ConversationManager:
         root = self.brain.vault_root if self.brain is not None else None
         if root is not None:
             with contextlib.suppress(Exception):
-                from app.knowledge.brains import AgentBrain
+                from app.knowledge.brains import AgentBrain, same_matter
 
-                found = AgentBrain(root, agent).relevant(question, k=3)
+                found = AgentBrain(root, agent).relevant(question, k=8)
+                if decision is not None and clean(decision.message):
+                    # B4-fix2 F24: what it found for another decision is never this one's answer
+                    found = [f for f in found if same_matter(f.text.split("?: ", 1)[0], decision.message)]
                 # an earlier one-word answer ("OK.") saved in its brain is not a finding to repeat
                 kept = [f for f in found if len(re.findall(r"[a-z]+", _finding(f.text).lower())) >= 3]
                 past = _past_finding(kept[0].text, question) if kept else ""

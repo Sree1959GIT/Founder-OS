@@ -48,7 +48,7 @@ export function DecisionFrameCard({ frame }: { frame: DecisionFrame }) {
                       {signedMonths(option.runway_change_months)}
                     </p>
                   ) : (
-                    <p className="text-xs text-muted-foreground">Not modelled</p>
+                    <p className="text-xs text-muted-foreground">Not priced yet</p>
                   )}
                   {option.trade_off ? <p className="text-xs text-muted-foreground">{option.trade_off}</p> : null}
                   {option.basis === "assumption" ? (
