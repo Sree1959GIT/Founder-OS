@@ -403,7 +403,7 @@ async def test_nothing_the_advisor_wrote_could_be_backed_and_the_findings_still_
     finance: Any, vault: Any
 ) -> None:
     def respond(messages: list[Any], tools: Any, schema: Any) -> str:
-        if "Advisor" in str(messages[0].content):
+        if "Your name is" not in str(messages[0].content):  # the Advisor, not an agent (B4-fix2 F26)
             return "Your runway is 99.5 months."
         raise LLMUnavailable("down")
 

@@ -497,8 +497,9 @@ async def test_the_whole_dubai_run_goes_in_waves_and_ends_with_a_memo(finance: A
         if schema is not None:
             return json.dumps(schema_example(schema))
         first = messages[0].content
-        for marker, name in (("Devil's Advocate", "devil"), ("Market Scout", "scout"), ("Regulatory", "regulatory")):
-            if marker in first:
+        # B4-fix2 F26: every agent is told its own name, and the others': only its own says who is asked
+        for marker, name in (("Victor", "devil"), ("Leo", "scout"), ("Arjun", "regulatory")):
+            if f"Your name is {marker}" in first:
                 order.append(name)
         return "- Risk: it fails. Likelihood: medium. Impact: high. Mitigation: a pilot."
 
