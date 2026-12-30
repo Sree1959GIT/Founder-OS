@@ -66,9 +66,18 @@ def same_matter(asked: str, charter: str) -> bool:
 
 
 def entries_on(body: str, charter: str) -> list[str]:
-    """F24: the entries of an agent's `found.md` (or of a passage from it) that were made for this decision."""
+    """F24: the entries of an agent's `found.md` (or of a passage from it) that were made for this decision (every one
+    when there is no charter), without those that hold raw text (F20)."""
+    from app.conversation.raw_text import raw_inside
+
     entries = [e.strip() for e in re.split(r"(?m)^(?=## )", body)]
-    return [e for e in entries if (found := _ENTRY.match(e)) is not None and same_matter(found["q"], charter)]
+    return [
+        e
+        for e in entries
+        if (found := _ENTRY.match(e)) is not None
+        and not raw_inside(e)
+        and (not charter or same_matter(found["q"], charter))
+    ]
 
 
 def without_figures(text: str) -> str:
@@ -191,10 +200,14 @@ class AgentBrain:
 
     # ------------------------------------------------------------------------------------------- reading
     def found(self) -> list[Snippet]:
+        from app.conversation.raw_text import raw_inside
+
         text = self._read("found.md")
         out = []
         for match in _ENTRY.finditer(text):
             body = _MARK.sub("", text[match.end() :].split("\n## ", 1)[0]).strip()
+            if raw_inside(match["q"]) or raw_inside(body):
+                continue  # B4-fix2 F20: filed before the guard; the clean-up script moves it out
             out.append(Snippet(text=f"{match['q']}: {body}", source=f"{FOLDER}/{self.agent}/found.md",
                                title=self.agent, date=match["date"], layer="agent"))  # fmt: skip
         return out
@@ -302,7 +315,9 @@ def remember_result(vault: Any, agent: str, question: str, result: Any, memory: 
     if brain is None:
         return
     try:
-        text = str(getattr(result, "text", "") or "")
+        from app.conversation.raw_text import without_raw  # here: the conversation package imports the agents
+
+        text = without_raw(str(getattr(result, "text", "") or ""))  # B4-fix2 F20: never her "I didn't follow that"
         # F148: another agent's brain is never recorded as one of this agent's own sources
         sources = [c.path for c in getattr(result, "citations", []) or [] if borrowed_from(c.path, agent) is None]
         needs = [m["need"] for m in _NEED.finditer(text)]

@@ -21,6 +21,7 @@ from app.agents import role_cards
 from app.agents.decision_frame import NOT_PRICED, cost_phrase
 from app.agents.verifier import extract_figures, format_money, split_sentences, verify_numbers
 from app.conversation import gate
+from app.conversation.raw_text import without_raw
 from app.voice.cast import HOST, first_name, name_of
 from app.voice.spoken import (
     _cost_words,
@@ -177,7 +178,9 @@ def statements(agent: Any) -> list[str]:
     when every figure is one the engine gave it."""
     known = _known(agent)
     out: list[str] = []
-    raw = gate.prose(str(getattr(agent, "text", "") or ""))  # F170, F172: tables as sentences, no source notes
+    raw = gate.prose(
+        without_raw(str(getattr(agent, "text", "") or ""))
+    )  # F170, F172: tables as sentences, no source notes
     raw = risk_prose(raw)  # B2b-fix item 4: a risk card as sentences, never "Mitigation: …"
     natural = field_sentences(raw)  # F153: "Owner: … Trade-off: … First steps: 1. …" said as natural sentences
     pieces = natural or split_sentences(raw)
@@ -294,8 +297,8 @@ def _said(sentence: str, currency: str) -> str:
 
 
 def finding(agent: Any, currency: str = "USD") -> list[str]:
-    """What the agent reports at the table: its first one or two statements."""
-    return statements(agent)[:2]
+    """What the agent reports at the table: its first one or two statements (B4-fix2 F22: never only its caveat)."""
+    return [s for s in statements(agent) if not _DISCLAIMER.search(s)][:2]
 
 
 MAX_CARD_FIGURES = 3
@@ -1184,6 +1187,7 @@ NOTHING_BECAUSE = {
     "regulatory_tax": "Nothing to flag yet; I'd need the setup and licence details.",
     "people_ops": "Nothing from me yet; I'd need the roles and salaries you have in mind.",
 }
+FAILED_ALONE = "I couldn't finish my answer; the model stopped part-way. Ask me again and I'll retry it."
 NOTHING_FAILED = "I tried twice and couldn't finish my part, so I've nothing solid yet. Ask me again and I'll retry it."
 NOTHING_NEW = "Nothing new from me beyond what I said earlier."  # F128: asked again, all its findings said
 NOTHING_DEFAULT = "Nothing from me on this yet; I'd need more data to say something useful."

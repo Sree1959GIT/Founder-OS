@@ -23,7 +23,7 @@ from tests.fake_strata import MODEL, FakeStrata
 SMALL = Plan(
     repeats=2, prompt_words=60, speed_tokens=20, deep_tokens=30, live_tokens=5, live_lines=4, live_gap_s=(0.0, 0.02),
     calibration_s=3.0, probe_gap_s=0.0, cancels=2, soak_minutes=4, minute_s=0.3, soak_gap_s=(0.0, 0.02),
-    deep_every_s=0.2, good_s=0.1,
+    deep_every_s=0.2, good_s=0.1, line_s=0.01,
 )  # fmt: skip
 WORDS = "one two three four five six seven eight nine ten " * 5
 

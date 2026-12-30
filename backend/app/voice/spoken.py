@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.agents.verifier import split_sentences
+from app.conversation.raw_text import without_raw
 
 _ONES = [
     "zero",
@@ -374,7 +375,7 @@ def summarise(result: Any) -> Spoken:
     through the normaliser. Only an answer with neither a metric nor a frame is taken from the checked text, and then
     only its first two sentences.
     """
-    answer = str(getattr(result, "answer", "") or "")
+    answer = without_raw(str(getattr(result, "answer", "") or ""))  # B4-fix2 F20
     if getattr(result, "status", "done") != "done":
         return Spoken(lead=_sentences(answer)[:2])
     frame = getattr(result, "decision_frame", None)

@@ -473,3 +473,333 @@ def test_f25_a_request_is_never_the_question(raw: str) -> None:
     from app.conversation.decision_text import clean
 
     assert clean(raw) == ""
+
+
+@pytest.mark.parametrize(
+    "said", ["", "This flags points to verify with a qualified adviser; it is not legal or tax advice."]
+)
+def test_f22_arjun_says_what_to_check(books: Any, said: str) -> None:
+    """29 Dec: his tax answer was only "verify with a qualified adviser"."""
+    from app.agents.registry import REGISTRY
+    from app.agents.runtime import AgentInstance, AgentResult, AgentRunner
+    from app.voice import boardroom
+
+    runner = AgentRunner.__new__(AgentRunner)
+    runner.frame = _frame_of(books, PART_TIME_CFO)
+    inst = AgentInstance(id="a1", type="regulatory_tax", name="Regulatory & Tax", brief="tax")
+    result = AgentResult(agent_id="a1", type="regulatory_tax", name="Regulatory & Tax", brief="tax", text=said)
+    runner._finish_specialist(REGISTRY["regulatory_tax"], inst, result)
+    heard = " ".join(boardroom.finding(result))
+    assert "payroll" in heard and "employee" in heard, result.text
+    assert "adviser" not in heard and "not legal or tax advice" in result.text
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_f22_a_named_agent_who_is_not_at_the_table_always_answers(finance: Any, fails: bool) -> None:
+    """ "Victor, what's your take?" in the CFO meeting got no answer: Victor was not in that team."""
+    from app.voice.boardroom import FAILED_ALONE
+    from tests.test_fix_round11 import settled
+    from tests.test_meeting_golden import golden, say, says
+
+    voice, wire, manager, _voices = golden(finance)
+    await voice.start()
+    try:
+        for words in ("Should we hire a part-time CFO?", "Yes", "That's fine"):
+            await say(voice, words)
+            await settled(wire, voice)
+        state = manager.session(voice.session_id)
+        assert "devils_advocate" not in (state.floor.seats() or [])
+        if fails:
+            manager.dev_agent("devils_advocate", 0.0, True)
+        at = len(says(wire))
+        await say(voice, "Victor, what's your take?")
+        await settled(wire, voice)
+        his = [text for who, text in says(wire)[at:] if who == "devils_advocate"]
+        assert his and (his == [FAILED_ALONE]) is fails, says(wire)[at:]
+        assert "devils_advocate" in state.floor.seats()
+    finally:
+        await voice.close()
+
+
+# --- F20: raw or error text is never kept, never summed up; the table's topic is repaired ----------------------------
+RAW = "The 17th of December 2026 · Should we go ahead with sorry, I didn't follow that."
+
+
+def test_f20_raw_text_is_never_filed_and_is_taken_out_of_a_finding(tmp_path: Path) -> None:
+    from app.knowledge import brains
+
+    vault = SimpleNamespace(vault=SimpleNamespace(root=tmp_path), brains_enabled=True)
+    only = SimpleNamespace(text=RAW, citations=[], verified=True)
+    brains.remember_result(vault, "librarian", "Should we hire a CFO?", only)
+    part = SimpleNamespace(text=f"{RAW} The CFO search was parked in October.", citations=[], verified=True)
+    brains.remember_result(vault, "librarian", "Should we hire a CFO?", part)
+    kept = (tmp_path / "agents" / "librarian" / "found.md").read_text(encoding="utf-8")
+    assert "didn't follow" not in kept and kept.count("\n## ") == 1 and "parked in October" in kept
+
+
+def test_f20_raw_text_is_never_said_or_summed_up(books: Any) -> None:
+    from app.agents.runtime import AgentResult
+    from app.voice import boardroom
+    from app.voice.spoken import summarise
+
+    def agent(kind: str, text: str) -> AgentResult:
+        return AgentResult(agent_id=kind, type=kind, name=kind, brief="", text=text)
+
+    result = SimpleNamespace(
+        status="done", answer=f"{RAW} We should wait.", decision_frame=_frame_of(books, "Should we hire a CFO?"),
+        agents=[agent("librarian", RAW), agent("people_ops", "A CFO search takes about a quarter to finish.")],
+        metrics=[], cash_risk=None, verification=None, assumptions_to_confirm=0,
+    )  # fmt: skip
+    assert boardroom.finding(result.agents[0]) == []
+    said = " ".join([*boardroom.closing_summary(result), *summarise(result).lead])
+    assert "follow" not in said and "17th of December" not in said, said
+
+
+def test_f20_the_clean_up_finds_raw_text_inside_a_finding(tmp_path: Path) -> None:
+    from datetime import date
+
+    from app.knowledge import brain_cleanup
+    from app.knowledge.brains import AgentBrain
+
+    for agent in ("librarian", "devils_advocate"):
+        brain = AgentBrain(tmp_path / "vault", agent)
+        brain.add_found("Should we hire a CFO?", RAW, [], date(2026, 12, 29))
+        brain.add_found("Should we hire a CFO?", "The CFO search was parked in October.", [], date(2026, 12, 29))
+        assert not any("follow" in s.text for s in brain.found())  # never read either, before the clean-up
+    bad = brain_cleanup.bad_entries(tmp_path / "vault")
+    assert [(e.agent, e.decision) for e in bad] == [("devils_advocate", ""), ("librarian", "")]
+    done = brain_cleanup.apply(tmp_path / "vault", tmp_path / "quarantine", bad)
+    assert done.moved == 2
+    for agent in ("librarian", "devils_advocate"):
+        left = (tmp_path / "vault" / "agents" / agent / "found.md").read_text(encoding="utf-8")
+        assert "follow" not in left and "parked in October" in left
+
+
+def test_f20_the_startup_repair_fixes_the_tables_topic(tmp_path: Path) -> None:
+    """The title had been repaired before; the question, the saved result and its frame still held the raw words."""
+    from app.conversation.threads import ThreadStore, TopicThread
+
+    raw = "Should we go ahead with it's a local market there?"
+    store = ThreadStore(tmp_path)
+    thread = TopicThread(title="Dubai office", question=raw)
+    thread.intent.what = "Should we open an office in Dubai?"
+    thread.result = {"message": raw, "decision_frame": {"message": raw, "subject": "Go ahead with it's a local market"}}
+    thread.plan = {"frame": {"message": raw, "subject": "Go ahead with it's a local market"}}
+    store.save(thread, touch=False, retitle=True)
+    ThreadStore(tmp_path).repair_titles()
+    mended = ThreadStore(tmp_path).all()[0]
+    assert "it's a local" not in mended.model_dump_json(), mended.model_dump_json()
+    assert mended.question == "Should we open an office in Dubai?" and mended.title == "Dubai office"
+    assert mended.result["decision_frame"]["subject"] and "Dubai" in mended.result["message"]
+
+
+# --- F16: the piano, the same on every wait, and every start and stop in the log --------------------------------------
+@pytest.fixture
+def piano_log() -> Any:
+    from loguru import logger
+
+    lines: list[str] = []
+    sink = logger.add(lambda m: lines.append(str(m.record["message"])), level="INFO")
+    yield lines
+    logger.remove(sink)
+
+
+def _pianos(lines: list[str]) -> list[str]:
+    return [x for x in lines if x.startswith("Piano |")]
+
+
+async def test_f16_agents_one_after_another_are_one_long_wait(finance: Any, piano_log: list[str]) -> None:
+    """Each agent is quick (6 s, as seen before), but the wait is long: no music on the old code."""
+    from app.voice.music import MUSIC_LINE
+    from tests.test_b4_fix1 import _long_work, _order
+    from tests.test_voice_round2 import wait_for
+
+    voice, wire, _manager = await _long_work(finance, 14.0)
+    try:
+        await wait_for(lambda: voice.music_on, 12)
+        assert _order(wire).count(MUSIC_LINE) == 1
+        assert any("Piano | on | reason=waiting for the team" in x for x in _pianos(piano_log))
+        await voice.control({"type": "ptt_start"})
+        assert _pianos(piano_log)[-1] == "Piano | off | reason=you acted (ptt_start)"
+        await voice.control({"type": "ptt_end"})
+        await voice.control({"type": "music_state", "playing": False, "reason": "a sample plays"})
+        assert _pianos(piano_log)[-1] == "Piano | silent on the screen | reason=a sample plays"
+    finally:
+        await voice.close()
+
+
+async def test_f16_a_wait_goes_on_with_music_after_the_page_was_loaded_again(finance: Any) -> None:
+    """The team started before this voice session did: its "team" event is in the past."""
+    from app.voice.session import VoiceSession
+    from tests.test_b4_fix1 import _long_work
+    from tests.test_voice import Wire
+    from tests.test_voice_round2 import wait_for
+
+    voice, _wire, manager = await _long_work(finance, 14.0)
+    again = None
+    try:
+        await voice.close()
+        wire = Wire()
+        again = VoiceSession(
+            manager,
+            voice.stt,
+            voice.tts,
+            voice.vad,
+            wire.send,
+            session_id=voice.session_id,
+            config=voice.config,
+            meeting=voice.meeting,
+        )
+        await again.start()
+        await wait_for(lambda: again.music_on, 10)
+    finally:
+        if again is not None:
+            await again.close()
+
+
+async def test_f16_an_open_question_does_not_keep_the_room_silent(finance: Any) -> None:
+    from app.conversation.manager import Asked
+    from tests.test_b4_fix1 import _long_work
+    from tests.test_voice_round2 import wait_for
+
+    voice, _wire, manager = await _long_work(finance, 20.0)
+    try:
+        session = manager.sessions[voice.session_id]
+        await wait_for(lambda: voice.music_on, 8)
+        session.asked = Asked(kind="open", text="Anything to add?")
+        await voice.control({"type": "ptt_start"})
+        await voice.control({"type": "ptt_end"})
+        await wait_for(lambda: voice.music_on, 12)
+    finally:
+        await voice.close()
+
+
+# --- F6: the model is freed while he still speaks ---------------------------------------------------------------------
+async def test_f6_the_teams_call_is_cut_when_he_starts_to_speak_not_when_his_line_is_there() -> None:
+    """His PC: 0.5 s to stop, then the live prompt is read. A second of speech hides the first part (1.4 s before)."""
+    import asyncio
+    import functools
+    import time
+
+    from app.llm.base import Message
+    from app.llm.local_gate import LocalGate, Rank
+    from tests.fake_strata import MODEL, FakeStrata
+
+    words = "one two three four five " * 40
+    with FakeStrata(reply=words, cold_s=0.3, token_s=0.02, one_at_a_time=True, remembers=1, free_s=0.8) as fake:
+        provider, gate = LocalOpenAIProvider(fake.url, MODEL), LocalGate()
+
+        async def first_word() -> float:
+            started = time.perf_counter()
+            stream = gate.stream(functools.partial(_opened, provider), [Message.user("Hello?")], rank=Rank.LIVE)
+            async for _chunk in stream:
+                break
+            await stream.aclose()  # type: ignore[attr-defined]
+            return time.perf_counter() - started
+
+        work = functools.partial(provider.complete, [Message.user("A long job")])
+        job = asyncio.create_task(gate.run(work, cuttable=True, rank=Rank.WORK))
+        await asyncio.sleep(0.6)
+        gate.owner_speaks(True)
+        await asyncio.sleep(1.0)
+        assert fake.dropped == 1 and not fake.running, "the team's call went on while he spoke"
+        gate.owner_speaks(False)
+        waited = await first_word()
+        assert waited < 0.8, waited  # 0.3 s of reading; with the cut at the line it is 1.1 s and more
+        assert (await asyncio.wait_for(job, 20)).text.startswith("one two")  # the job was made again, whole
+
+
+async def _opened(provider: Any, messages: Any) -> Any:
+    return await provider.complete(messages, stream=True)
+
+
+async def test_f6_a_noisy_room_never_starves_the_team() -> None:
+    import asyncio
+
+    from app.llm.local_gate import EARLY_CUTS, LocalGate, Rank
+
+    gate, tries = LocalGate(), 0
+
+    async def job() -> str:
+        nonlocal tries
+        tries += 1
+        await asyncio.sleep(0.3)
+        return "done"
+
+    import app.llm.local_gate as module
+
+    spoke, module.SPOKE_S = module.SPOKE_S, 0.01
+    try:
+        task = asyncio.create_task(gate.run(job, cuttable=True, rank=Rank.WORK))
+        for _ in range(12):
+            await asyncio.sleep(0.08)
+            gate.owner_speaks(True)
+            await asyncio.sleep(0.01)
+            gate.owner_speaks(False)
+        assert await asyncio.wait_for(task, 5) == "done" and tries == EARLY_CUTS + 1
+    finally:
+        module.SPOKE_S = spoke
+
+
+async def test_f6_half_a_second_of_his_voice_frees_the_model(finance: Any) -> None:
+    import numpy as np
+
+    from app.voice.audio import float_to_pcm16
+    from app.voice.vad import EnergyVAD
+    from tests.test_meeting_golden import golden
+
+    voice, _wire, manager, _voices = golden(finance, mode="duplex")
+    voice.vad = EnergyVAD()
+    calls: list[bool] = []
+    manager.orchestrator.router.gate.owner_speaks = calls.append
+    await voice.start()
+    try:
+        loud = 0.1 * np.sin(2 * np.pi * 220 * np.arange(32000) / 16000).astype(np.float32)
+        for at in range(0, 5120, 512):  # 0.3 s: it may be a cough
+            await voice.audio(float_to_pcm16(loud[at : at + 512]))
+        assert True not in calls
+        for at in range(5120, 12800, 512):
+            await voice.audio(float_to_pcm16(loud[at : at + 512]))
+        assert calls[-1] is True
+        await voice.control({"type": "mute", "muted": True})
+        assert calls[-1] is False
+    finally:
+        await voice.close()
+
+
+# --- F19: the whole table is back after a pick-up ---------------------------------------------------------------------
+async def test_f19_a_thread_without_its_saved_result_seats_the_team_with_all_options(
+    finance: Any, tmp_path: Path
+) -> None:
+    from app.voice import boardroom
+    from tests.test_b4b import _kept, _say
+
+    session, wire, manager, _thread = await _kept(finance, tmp_path, result=None, plan=None)
+    try:
+        await _say(session, wire, "Continue the Dubai office discussion")
+        state = manager.session(session.session_id)
+        assert {"financial_analyst", "librarian"} <= set(manager.turn_step.seats(state)), "only her seat is taken"
+        [options] = boardroom.options_lines(manager._meeting_result(state))
+        assert options.text.count(";") >= 2, options.text  # "Wait, or do nothing" was the only one
+        at = len(wire.messages)
+        await _say(session, wire, "I would like to hear from the team")
+        lines = [m for m in wire.messages[at:] if isinstance(m, dict) and m.get("type") == "say"]
+        said = {m["speaker"]: m["text"] for m in lines}
+        assert {"financial_analyst", "librarian"} <= set(said) and "parked Dubai" in said["librarian"], said
+        assert not any("landed yet" in t or "MRR" in t for t in said.values())
+    finally:
+        await session.close()
+
+
+async def test_f19_a_saved_result_without_options_gets_them_from_the_question(finance: Any, tmp_path: Path) -> None:
+    from app.voice import boardroom
+    from tests.test_b4b import _kept
+
+    session, _wire, manager, thread = await _kept(finance, tmp_path)
+    try:
+        thread.result["decision_frame"] = None
+        manager.orchestrator.runs.clear()
+        [options] = boardroom.options_lines(manager._thread_run(thread).result)
+        assert options.text.count(";") >= 2, options.text
+    finally:
+        await session.close()

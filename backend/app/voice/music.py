@@ -1,7 +1,7 @@
 """B4-fix1 F16 (founder decision, 27 Dec): quiet piano while the team works.
 
 When a wait of more than about 8 s for the team is expected, she says one short line and the screen plays a soft piano
-loop. The voice session decides when (`VoiceSession._quiet_room`); the browser plays it and also stops it by itself.
+loop. The voice session decides when (`VoiceSession._team_waits`); the browser plays it and also stops it by itself.
 Here: the lines, the words that turn it off or on, and how long the wait is expected to be. No model.
 
 The loop is made in code by `scripts/make_piano_loop.py` (source and licence: `frontend/public/audio/README.md`).
@@ -13,6 +13,9 @@ import re
 import statistics
 from collections import deque
 from collections.abc import Iterable
+from dataclasses import dataclass
+
+from loguru import logger
 
 MUSIC_LINE = "I'll play some quiet piano while the team works."
 MUSIC_OFF = "Okay, no music."
@@ -21,6 +24,7 @@ MUSIC_ON = "Okay. I'll play it while the team works."
 WAIT_S = 8.0  # a wait expected to be longer than this has music
 TYPICAL_S = 12.0  # an agent's work, before any has been seen
 AT_ONCE_S = 1.0  # an answer read from the books or a file says nothing about how long the model takes
+MUSIC_LINES_S = 60.0  # while the piano plays, "The team is still working" comes only after this long
 WRITING = "writing"  # no agent at work: the answer is being put together
 
 _WHAT = r"(?:(?:the|any|this|that|more|your|some|background|quiet|soft|piano|please)\s+)*(?:music|piano)"
@@ -48,6 +52,25 @@ def music_request(text: str) -> str:
     if _NO.fullmatch(words):
         return "off"
     return "on" if _YES.fullmatch(words) else ""
+
+
+def music_log(what: str, reason: str) -> None:
+    """B4-fix2 F16: one line in the local log (run.bat's window and logs/) for every start and stop."""
+    logger.info("Piano | {} | reason={}", what, reason)
+
+
+@dataclass
+class WaitLog:
+    """One wait for the team, for the log: a long one that had no music says why."""
+
+    run_id: str
+    started: float
+    played: bool = False
+    why_not: str = "a short wait was expected"
+
+    def close(self, now: float) -> None:
+        if not self.played and now - self.started > WAIT_S:
+            music_log("never on", f"{self.why_not}; the wait took {now - self.started:.0f} s (run {self.run_id})")
 
 
 class TeamWait:

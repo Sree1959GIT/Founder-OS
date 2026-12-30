@@ -502,9 +502,8 @@ class LLMRouter:
                     await self.cloud_gate()
                 payload, report = self._payload(provider, messages)
                 await self._admit(provider, payload, tools, local_ok=self._team_local_ok(chain, i, agent_type))
-                if getattr(
-                    provider, "cuttable", False
-                ):  # B4-fix1: a streamed answer waits for the owner's turn too, or is cut for it
+                if getattr(provider, "cuttable", False):
+                    # B4-fix1: a streamed answer waits for the owner's turn too, or is cut for it
                     chunks = self.gate.stream(
                         lambda m: provider.complete(m, tools=tools, json_schema=json_schema, stream=True),  # noqa: B023
                         payload,

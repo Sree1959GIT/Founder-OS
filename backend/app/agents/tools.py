@@ -424,11 +424,8 @@ def _on_the_charter(results: list[dict[str, Any]], charter: str) -> list[dict[st
 def _search_vault(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     vault = _require_vault(ctx)
     k = max(1, min(int(args.get("k") or 4), 8))
-    result = vault.index.search(
-        str(args.get("query", "")), k=k + 6 if ctx.charter else k, folder=args.get("folder") or None
-    )
-    if ctx.charter:
-        result["results"] = _on_the_charter(result["results"], ctx.charter)[:k]
+    result = vault.index.search(str(args.get("query", "")), k=k + 6, folder=args.get("folder") or None)
+    result["results"] = _on_the_charter(result["results"], ctx.charter)[:k]
     hits = _fit_hits(result["results"])
     result["results"] = result["results"][: len(hits)]
     citations = [Citation(**r["citation"]) for r in result["results"]]

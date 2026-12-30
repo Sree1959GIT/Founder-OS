@@ -19,6 +19,7 @@ from typing import Any
 
 from app.conversation.agree import apology, broken_decision
 from app.conversation.decision_text import clean
+from app.conversation.raw_text import raw_inside
 from app.conversation.threads import broken_title, short_title
 
 _HEAD = re.compile(r"^(?P<date>\d{4}-\d{2}-\d{2}) · (?P<question>.*)$")
@@ -29,7 +30,7 @@ _REQUEST = re.compile(
 )
 
 
-ECHO = "the finding is an echo"
+ECHO = "the finding is an echo or holds raw text"
 
 
 @dataclass(frozen=True)
@@ -95,7 +96,7 @@ def bad_entries(vault: Path, threads: Iterable[Any] = ()) -> list[Entry]:
                 continue  # written by hand: the owner's
             why = why_bad(head["question"])
             finding = re.sub(r"(?m)^(?:Sources:|<!--).*$", "", body).strip()
-            echo = apology(finding)
+            echo = apology(finding) or raw_inside(finding)  # F20: also inside a finding under a clean question
             if why or echo:
                 decision = "" if echo else _decision(entry, threads, agent)
                 why = ECHO if echo else why

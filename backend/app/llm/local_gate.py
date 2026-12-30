@@ -9,6 +9,10 @@ Strata answers one request at a time. Three ranks share it:
 A better rank never waits for a worse one: on a model that frees itself when a request is cut (Strata, about 0.5 s
 measured), running calls of a worse rank are cut and start again when the better ones are done; new ones wait. Where a
 cut frees nothing for sure (Ollama), a running call finishes, as before: only new agent calls wait for the owner's.
+
+B4-fix2 F6: the cut comes when the owner starts to speak (`owner_speaks`), not when his line is complete. Strata needs
+about 0.5 s to stop and must then read the live prompt again: with a line that takes a second to say, that time has
+passed before the line is there (measured on his PC: 1.36-1.44 s when the line follows the cut at once).
 """
 
 from __future__ import annotations
@@ -28,6 +32,9 @@ from app.llm.base import Message, StreamChunk
 
 OWNER_TURN: contextvars.ContextVar[bool] = contextvars.ContextVar("owner_turn", default=False)
 ASKED: contextvars.ContextVar[bool] = contextvars.ContextVar("asked", default=False)
+SPEAKS_MAX_S = 30.0  # he is never taken to speak longer than this: a stuck microphone cannot hold the team up
+SPOKE_S = 1.5  # after his last word: his words are recognised and his turn is worked out
+EARLY_CUTS = 2  # a call is cut this often for somebody who only starts to speak (a noisy room), then not again
 LINGER_S = 0.4  # an owner turn often makes two calls: cut work does not start again in the gap between them
 GO_ON = (
     "You were cut off after the words above. Go on with the next sentence, in the same style. "
@@ -51,6 +58,7 @@ class _Call:
     rank: Rank
     task: asyncio.Task[Any]
     cut: bool = False
+    early: list[int] | None = None  # how often this piece of work was cut early, over its tries
 
 
 HOLD = 240  # characters held back at most: a list or a table without full stops is passed on at a word
@@ -71,6 +79,20 @@ class LocalGate:
         self._changed = asyncio.Event()
         self._free_at = 0.0  # when the last LIVE call ended, plus `LINGER_S`
         self.cuts = 0
+        self._speaks_until = 0.0  # B4-fix2 F6: the owner is speaking (0: he is not)
+
+    def owner_speaks(self, speaks: bool) -> None:
+        """He has started to speak (certain: half a second of speech), or has stopped. The team's running call is cut
+        now, and none starts until his turn has been worked out."""
+        now = time.perf_counter()
+        if speaks:
+            if self._speaks_until < now:
+                self._speaks_until = now + SPEAKS_MAX_S
+                self._cut_worse(Rank.ASKED, early=True)
+        elif self._speaks_until > now:
+            self._speaks_until = 0.0
+            self._free_at = max(self._free_at, now + SPOKE_S)
+            self._wake()
 
     @property
     def owner(self) -> int:
@@ -97,7 +119,7 @@ class LocalGate:
                 self._free_at = time.perf_counter() + LINGER_S
             self._wake()
 
-    async def _turn(self, rank: Rank, cuttable: bool) -> None:
+    async def _turn(self, rank: Rank, cuttable: bool, early: list[int] | None = None) -> None:
         """Wait until nothing better waits or runs."""
         while True:
             changed = self._changed
@@ -105,14 +127,23 @@ class LocalGate:
             if any(self._want[r] for r in better):
                 await changed.wait()
                 continue
-            pause = self._free_at - time.perf_counter() if cuttable and rank is not Rank.LIVE else 0.0
+            now = time.perf_counter()
+            if cuttable and rank is Rank.WORK and self._speaks_until > now and (early or [0])[0] < EARLY_CUTS:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(changed.wait(), self._speaks_until - now)
+                continue
+            pause = self._free_at - now if cuttable and rank is not Rank.LIVE else 0.0
             if pause <= 0:
                 return
             await asyncio.sleep(pause)
 
-    def _cut_worse(self, rank: Rank) -> None:
+    def _cut_worse(self, rank: Rank, *, early: bool = False) -> None:
         for call in self._running:
             if call.rank > rank and not call.cut:
+                if early and call.early is not None:
+                    if call.early[0] >= EARLY_CUTS:
+                        continue
+                    call.early[0] += 1
                 call.cut = True
                 call.task.cancel()
                 self.cuts += 1
@@ -120,13 +151,13 @@ class LocalGate:
 
     async def run(self, call: Callable[[], Awaitable[T]], *, cuttable: bool, rank: Rank | None = None) -> T:
         """`call()` when it is its turn. Cut for a better one, it is made again afterwards; the caller only waits."""
-        rank = rank_now() if rank is None else rank
+        rank, early = rank_now() if rank is None else rank, [0]
         async with self._in_line(rank):
             if cuttable:
                 self._cut_worse(rank)
             while True:
-                await self._turn(rank, cuttable)
-                running = _Call(rank, asyncio.ensure_future(call()))
+                await self._turn(rank, cuttable, early)
+                running = _Call(rank, asyncio.ensure_future(call()), early=early)
                 if cuttable:
                     self._running.append(running)
                 try:
@@ -165,14 +196,14 @@ class LocalGate:
                 if close is not None:
                     await close()
 
-        rank = rank_now() if rank is None else rank
+        rank, early = rank_now() if rank is None else rank, [0]
         async with self._in_line(rank):
             self._cut_worse(rank)
             while True:
-                await self._turn(rank, True)
+                await self._turn(rank, True, early)
                 payload = [*messages, Message.assistant(given.strip()), Message.user(GO_ON)] if given else messages
                 queue: asyncio.Queue[StreamChunk] = asyncio.Queue()
-                running = _Call(rank, asyncio.ensure_future(read(queue, payload)))
+                running = _Call(rank, asyncio.ensure_future(read(queue, payload)), early=early)
                 self._running.append(running)
                 held, joint = "", " " if given and not given[-1].isspace() else ""
                 try:

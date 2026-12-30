@@ -8,6 +8,7 @@ import { VoiceClient } from "@/lib/voice";
 const events: string[] = [];
 let last: Playing | null = null;
 const gains: number[] = [];
+const sources: { onended: (() => void) | null }[] = [];
 
 class Context {
   currentTime = 0;
@@ -23,12 +24,13 @@ class Context {
     const source = {
       loop: false,
       buffer: null,
-      onended: null,
+      onended: null as (() => void) | null,
       connect: () => undefined,
       disconnect: () => undefined,
       start: () => source.loop && events.push("play"),
       stop: () => source.loop && events.push("stop"),
     };
+    sources.push(source);
     return source;
   }
   suspend = async () => undefined;
@@ -95,6 +97,42 @@ describe("B4-fix1 F16: quiet piano", () => {
     piano.stop();
     await settle();
     expect(events).toEqual([]);
+  });
+
+  // --- B4-fix2 F16 (30 Dec: the line was said, but the music did not come on every wait) ---
+  it("a start that comes while her last word is still heard plays after it, not never", async () => {
+    const { inside } = await playing();
+    inside.message({ type: "music", on: false });
+    events.length = 0;
+    inside.play(new Int16Array([1, 2]).buffer);
+    inside.message({ type: "music", on: true });
+    await settle();
+    expect(events).toEqual([]); // she is still heard
+    sources.at(-1)?.onended?.();
+    await settle();
+    expect(events).toEqual(["play"]);
+  });
+
+  it("plays on after a voice sample, and never after the server's stop", async () => {
+    const { inside } = await playing();
+    meetingSpeaks(() => undefined); // anything heard
+    expect(events).toEqual(["play", "stop"]);
+    meetingQuiet();
+    await settle();
+    expect(events).toEqual(["play", "stop", "play"]);
+    inside.message({ type: "music", on: false });
+    meetingQuiet();
+    await settle();
+    expect(events).toEqual(["play", "stop", "play", "stop"]);
+  });
+
+  it("tells the voice log what the screen really plays, and why it stopped", async () => {
+    const said: unknown[] = [];
+    const piano = new Piano((on, reason) => said.push([on, reason]));
+    await piano.start(new Context() as never);
+    piano.stop("you started to speak");
+    piano.stop("again");
+    expect(said).toEqual([[true, ""], [false, "you started to speak"]]);
   });
 
   it("no file, no music, no error", async () => {

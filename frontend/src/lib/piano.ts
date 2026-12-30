@@ -17,11 +17,14 @@ export class Piano {
   private turn = 0;
   private unfollow: (() => void) | null = null;
 
+  /** `report` (B4-fix2 F16): told of every real start and stop, with the reason, for the voice log. */
+  constructor(private readonly report: (playing: boolean, reason: string) => void = () => undefined) {}
+
   /** Plays the loop until `stop`. Never throws: with no file or no audio there is simply no music. */
   async start(ctx: AudioContext): Promise<void> {
-    this.stop();
+    this.stop("started again");
     const turn = this.turn;
-    this.unfollow = onPlaying((key) => key !== null && this.stop()); // her voice or a sample: one sound at a time
+    this.unfollow = onPlaying((key) => key !== null && this.stop(key === "meeting" ? "someone speaks" : "a voice sample plays")); // her voice or a sample: one sound at a time
     try {
       this.loop ??= fetch(PIANO_URL).then(async (r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -39,14 +42,17 @@ export class Piano {
       source.connect(volume);
       source.start();
       this.source = source;
+      this.report(true, "");
     } catch {
       this.loop = null; // tried again next time
+      this.report(false, "the music file did not load");
     }
   }
 
   /** Silence at once (no fade out). */
-  stop(): void {
+  stop(reason = "the voice server said so"): void {
     this.turn += 1;
+    const played = this.source !== null;
     this.unfollow?.();
     this.unfollow = null;
     try {
@@ -56,6 +62,7 @@ export class Piano {
     }
     this.source?.disconnect();
     this.source = null;
+    if (played) this.report(false, reason);
   }
 
   get playing(): boolean {

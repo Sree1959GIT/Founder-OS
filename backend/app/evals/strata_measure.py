@@ -124,6 +124,7 @@ class Plan:
     calibration_s: float = 240.0
     probe_gap_s: float = 1.0
     cancels: int = 3
+    line_s: float = 1.0  # from the owner's first half second of speech to his whole line, at the quickest
     soak_minutes: float = 30.0
     minute_s: float = 60.0
     soak_gap_s: tuple[float, float] = (2.0, 8.0)
@@ -370,22 +371,32 @@ class Measure:
         )  # fmt: skip
 
     async def cancel(self) -> None:
-        """Close an answer part-way, then speak at once: quick only if the work really stopped."""
+        """Close an answer part-way, then send a live line: quick only if the work really stopped.
+
+        As in the app (B4-fix2 F6): the answer is closed when the owner has started to speak, and his line is there
+        `line_s` later. One line straight after the cut is measured too, for the record: that is a typed line."""
         plan, prefix = self.plan, self.prompt(fresh=False)
         await self.ask(self._live(0, prefix), 5)  # the shared start is in the cache, as in a meeting
         firsts: list[float] = []
         errors = 0
         for i in range(1, plan.cancels + 1):
             cut = await self.ask([Message.user(DEEP_ASK)], plan.deep_tokens, stop_after=10)
+            await asyncio.sleep(plan.line_s)
             live = await self.ask(self._live(i, prefix), plan.live_tokens)
             self.row("cancel", f"cut after 10 pieces {i}", cut)
             self.row("cancel", f"live line after the cut {i}", live, gpu=await self.gpu_now())
             errors += bool(cut.error) + bool(live.error)
             if live.first_s is not None:
                 firsts.append(live.first_s)
+        cut = await self.ask([Message.user(DEEP_ASK)], plan.deep_tokens, stop_after=10)
+        at_once = await self.ask(self._live(0, prefix), plan.live_tokens)
+        self.row("cancel", "live line at once after the cut", at_once, gpu=await self.gpu_now())
+        errors += bool(cut.error) + bool(at_once.error)
         good = len(firsts) == plan.cancels and not errors and max(firsts) <= plan.live_limit_s
         shown = ", ".join(f"{f:.2f}" for f in firsts)
-        self.verdict("cancel", good, f"First word after a cut: {shown or 'none'} s (limit {plan.live_limit_s:g} s).",
+        self.verdict("cancel", good, f"First word after a cut, with {plan.line_s:g} s to say the line: "
+                     f"{shown or 'none'} s (limit {plan.live_limit_s:g} s).",
+                     f"A line sent at once after the cut: {_s(at_once.first_s)} (no limit).",
                      f"Errors: {errors}.")  # fmt: skip
 
     async def two(self) -> None:

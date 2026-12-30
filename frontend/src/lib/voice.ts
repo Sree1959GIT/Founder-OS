@@ -6,7 +6,7 @@
 
 import { onHomeNow } from "@/hooks/useRoute";
 import { Piano } from "@/lib/piano";
-import { meetingQuiet, meetingSpeaks } from "@/lib/player";
+import { meetingQuiet, meetingSpeaks, onPlaying, playingKey } from "@/lib/player";
 import type { TurnOutcome } from "@/lib/api";
 
 export type VoiceMode = "ptt" | "duplex";
@@ -192,7 +192,10 @@ export class VoiceClient {
   private mic: MediaStream | null = null;
   private captureCtx: AudioContext | null = null;
   private playCtx: AudioContext | null = null;
-  private readonly piano = new Piano(); // B4-fix1 F16
+  private readonly piano = new Piano((playing, reason) => this.control({ type: "music_state", playing, reason })); // F16
+  /** B4-fix2 F16: the voice server has said "music" and not "stop": it plays whenever nothing else is heard. */
+  private musicWanted = false;
+  private unfollowMusic: (() => void) | null = null;
   private sources = new Set<AudioBufferSourceNode>();
   private nextTime = 0;
   /** §11.4: lines waiting for their audio to be heard. */
@@ -255,6 +258,7 @@ export class VoiceClient {
     this.stopped = true;
     this.pending = [];
     this.untap?.();
+    this.wantMusic(false, "voice was turned off");
     this.flush();
     this.socket?.close();
     this.mic?.getTracks().forEach((t) => t.stop());
@@ -274,6 +278,7 @@ export class VoiceClient {
 
   pttStart(): void {
     this.holding = true;
+    this.wantMusic(false, "you pressed to speak");
     this.flush(); // the founder pressed to speak: stop talking over them at once
     this.control({ type: "ptt_start" });
   }
@@ -282,6 +287,7 @@ export class VoiceClient {
     if (!this.holding) return;
     this.holding = false;
     this.control({ type: "ptt_end" });
+    this.playMusic();
   }
 
   /**
@@ -289,6 +295,7 @@ export class VoiceClient {
    * its queued lines and the audio being made; the team, its research and its numbers carry on.
    */
   hush(): void {
+    this.wantMusic(false, "you stopped the sound");
     this.flush();
     this.control({ type: "hush" });
   }
@@ -297,6 +304,7 @@ export class VoiceClient {
   skip(): void {
     this.flush();
     this.control({ type: "skip" });
+    this.playMusic();
   }
 
   /** M7g-1: ✋ Join in. The speaker pauses politely, the mic opens, and it carries on after the member is answered. */
@@ -506,14 +514,13 @@ export class VoiceClient {
         this.on.onIntroSkipped?.(Array.isArray(m.left) ? m.left.map(String) : []);
         break;
       case "music":
-        if (m.on !== true) this.piano.stop();
-        else if (this.playCtx && !this.holding && this.sources.size === 0) void this.piano.start(this.playCtx);
+        this.wantMusic(m.on === true, String(m.reason ?? ""));
         break;
       case "vad":
-        if (m.speech === true) this.piano.stop();
+        if (m.speech === true) this.piano.stop("you started to speak");
         break;
       case "pause":
-        this.piano.stop();
+        this.piano.stop("you started to speak");
         void this.playCtx?.suspend();
         break;
       case "resume":
@@ -554,18 +561,39 @@ export class VoiceClient {
       this.control({ type: "opening_played" }); // B4b (A9): only now has she greeted
     }
     this.sources.add(source);
-    this.piano.stop();
+    this.piano.stop("someone speaks");
     meetingSpeaks(() => this.hush()); // F48: one voice in the app; a sample playing stops, and a new one hushes this
     source.onended = () => {
       this.sources.delete(source);
-      if (this.sources.size === 0) meetingQuiet();
+      if (this.sources.size === 0) {
+        meetingQuiet();
+        this.playMusic();
+      }
     };
+  }
+
+  /** B4-fix2 F16: a start that came while her last word was still heard, or a sample played, used to be lost for the
+   * whole wait. It is remembered until the server says stop. */
+  private wantMusic(on: boolean, reason = ""): void {
+    this.musicWanted = on;
+    this.unfollowMusic?.();
+    this.unfollowMusic = on ? onPlaying((key) => key === null && this.playMusic()) : null;
+    if (on) this.playMusic();
+    else this.piano.stop(reason || undefined);
+  }
+
+  private playMusic(): void {
+    const ctx = this.playCtx;
+    if (!this.musicWanted || !ctx || this.stopped || this.holding || this.sources.size > 0 || this.piano.playing) return;
+    if (playingKey() !== null) return; // a sample plays: after it
+    if (ctx.state === "suspended") void ctx.resume();
+    void this.piano.start(ctx);
   }
 
   /** Silence now. Returns how long it took, in ms (reported to the backend as the client's flush time). */
   private flush(): number {
     const started = performance.now();
-    this.piano.stop();
+    this.piano.stop("her speech was stopped");
     this.timers.forEach((t) => window.clearTimeout(t));
     this.timers.clear();
     this.sources.forEach((s) => {

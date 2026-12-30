@@ -32,7 +32,7 @@ from app.agents.decision_frame import _place, classify_decision, inputs_question
 from app.agents.events import AgentEvent, EventBus, EventType
 from app.agents.graph import AgentOrchestrator, RunContext, TeamEdit
 from app.agents.registry import REGISTRY
-from app.agents.runtime import Plan, _instance, provider_label, single_metric
+from app.agents.runtime import AgentInstance, AgentResult, Plan, _instance, provider_label, single_metric
 from app.agents.verifier import extract_figures, format_money, split_sentences
 from app.conversation import agree as meet
 from app.conversation import basic_mode, confidence, gate, glossary, narrow, room, spoken_figures, team_voice
@@ -5770,10 +5770,54 @@ class ConversationManager:
         except Exception as exc:
             logger.warning("Thread {}: its last meeting could not be rebuilt ({})", thread.id, exc)
             return None
+        if not boardroom._options(result.decision_frame):
+            result.decision_frame = self._frame_of(thread) or result.decision_frame  # F19: never only "Wait"
         run = RunContext(run_id=last.run_id, message=thread.question or result.message, agree=True)
         run.result, run.plan, run.approved = result, plan, True
         run.approval.set()
         self.orchestrator.runs[run.run_id] = run
+        return run
+
+    def _frame_of(self, thread: TopicThread) -> Any:
+        """B4-fix2 F19: the decision's options and costs, computed again in code from its question."""
+        from app.agents.decision_frame import build_frame
+
+        if not clean(thread.question):
+            return None
+        try:
+            return build_frame(thread.question, self.orchestrator.ctx_factory(""))
+        except Exception as exc:  # no books: the thread still opens
+            logger.warning("Thread {}: its options could not be computed ({})", thread.id, exc)
+            return None
+
+    def _run_from_memory(self, thread: TopicThread) -> RunContext | None:
+        """B4-fix2 F19 (29 Dec: only her seat was at the table, one option was read, and the team "hadn't landed
+        yet"): a thread without its saved result (parked while the team worked, or an unreadable file) still has its
+        team, what each of them found, and its question."""
+        from app.agents.graph import ChatResult
+
+        team = [a for a in thread.team if a in REGISTRY and a not in _NOT_SEATED]
+        if not team or not thread.question:
+            return None
+        last = thread.last_meeting()
+        seats = [AgentInstance(type=a, name=REGISTRY[a].name, brief=thread.question) for a in team]
+        found = {a: " ".join(e.text for e in thread.memory[a].found[-3:]) for a in team if a in thread.memory}
+        agents = [
+            AgentResult(agent_id=s.id, type=s.type, name=s.name, brief=s.brief, text=found.get(s.type, ""))
+            for s in seats
+        ]
+        run = RunContext(run_id=last.run_id if last else f"run_{thread.id}", message=thread.question, agree=True)
+        run.plan = Plan(intent="decision", team=seats, planner="the thread's memory")
+        run.result = ChatResult(
+            run_id=run.run_id, message=thread.question, answer="", intent="decision", planner=run.plan.planner,
+            team=seats, approved=True, agents=agents, metrics=[], artifacts=[], citations=[],
+            decision_frame=self._frame_of(thread), assumptions_to_confirm=0, verified=False, issues=[],
+            advisor_provider="", advisor_model="", usage=Usage(), timings_ms={}, elapsed_ms=0.0,
+        )  # fmt: skip
+        run.approved = True
+        run.approval.set()
+        self.orchestrator.runs[run.run_id] = run
+        logger.info("Thread {}: its table was rebuilt from the thread's memory ({} seats)", thread.id, len(seats))
         return run
 
     @staticmethod
@@ -5801,7 +5845,7 @@ class ConversationManager:
                 line = f"{thread.title} is saved, still undecided. {said}".strip()
                 return self._reply(session, rules, line, session.run_id)
             return self._agree(session, thread.question, on=thread)
-        run = self._thread_run(thread)
+        run = self._thread_run(thread) or self._run_from_memory(thread)
         session.thread_id = thread.id
         day = spoken_day(thread.updated)
         stands = thread.stands or "the team gave its findings"
@@ -7869,6 +7913,10 @@ class ConversationManager:
                     when = f" on {kept[0].date}" if kept[0].date else ""
                     return f"Last time{when} I found this: {past}"
         nothing = boardroom.NOTHING_BECAUSE.get(agent, boardroom.NOTHING_DEFAULT)
+        alone = self.orchestrator.runs.get(session.run_id or "")
+        for ran in (getattr(alone, "result", None), result):
+            if any(a.type == agent and a.status == "failed" for a in getattr(ran, "agents", None) or []):
+                return boardroom.FAILED_ALONE  # B4-fix2 F22: it says why, never as if it had looked and found nothing
         record = self.meeting_record(session.id)
         if record is not None and any(t.speaker == agent and t.text == nothing for t in record.talk):
             return boardroom.NOTHING_NEW  # it said why in the round: never the same line again

@@ -1273,8 +1273,7 @@ SCRIPTS["b4fix2_part_time"] = [  # F24: the team works on "part-time"; the full-
     Step("We'd want it running before March", "advisor", until=DEEPER),
     Step("Yes", "advisor", until=PROPOSAL),
     Step("That's okay.", "advisor", until=CONCUR, timeout=300),
-    Step("What are our options so far?", "advisor", until="not priced yet", timeout=30),
-    Step("Do any of them cost anything?", "advisor"),
+    Step("I agree", "advisor", until=DECIDE, timeout=60),
     *CLOSE_KEEP,
 ]
 SCRIPTS["b4_kept"] = SCRIPTS["b3_dubai_kept"]  # the day before, in the same backend: the thread the next ones open

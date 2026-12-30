@@ -472,6 +472,9 @@ class ThreadStore:
         threads = self.all()
         for thread in threads:
             if not broken_title(thread.title):
+                if self._repair_inside(thread, thread.title):
+                    self.save(thread, touch=False)
+                    repaired.append((thread.id, thread.title, thread.title))
                 whole = short_title(thread.question) if thread.question else ""
                 if _CUT_SHORT.search(thread.title) and whole.startswith(f"{thread.title} "):
                     old, thread.title = thread.title, self.distinct_title(thread.question)  # F9: "Raise prices by"
@@ -493,10 +496,44 @@ class ThreadStore:
                 thread.title = self.distinct_title(clean)
             if not thread.question.strip() or broken_title(short_title(thread.question)):
                 thread.question = clean
+            self._repair_inside(thread, thread.title)
             self.save(thread, touch=False, retitle=True)
             logger.info("Thread {} repaired at startup: {!r} -> {!r}", thread.id, old, thread.title)
             repaired.append((thread.id, old, thread.title))
         return repaired
+
+    @staticmethod
+    def _repair_inside(thread: TopicThread, title: str) -> bool:
+        """B4-fix2 F20 (29 Dec: the table still said "Go ahead with it's a local…" after the title was repaired): the
+        raw words in the thread's question, and in its saved result and plan, which name the table's topic. True when
+        something was changed."""
+        from app.conversation.decision_text import clean
+        from app.conversation.raw_text import raw_inside, without_raw
+
+        before = thread.model_dump_json()
+        question = thread.question
+        if raw_inside(question):
+            sources = [thread.intent.what, *thread.context]
+            question = next((q for q in map(clean, sources) if q), "") or f"What should we decide about {title}?"
+
+        def mend(value: Any, key: str = "") -> Any:
+            if isinstance(value, dict):
+                return {k: mend(v, k) for k, v in value.items()}
+            if isinstance(value, list):
+                return [mend(v, key) for v in value]
+            if not isinstance(value, str) or not raw_inside(value):
+                return value
+            if key in ("message", "question", "objective"):
+                return question
+            return title if key in ("subject", "title", "name") else without_raw(value)
+
+        fixed = mend({"result": thread.result, "plan": thread.plan})
+        thread.question, thread.result, thread.plan = question, fixed["result"], fixed["plan"]
+        thread.stands = without_raw(thread.stands)
+        thread.open_items = [x for x in thread.open_items if not raw_inside(x)]
+        for memory in thread.memory.values():
+            memory.found = [e for e in memory.found if not raw_inside(e.text)]
+        return thread.model_dump_json() != before
 
     def by_run(self, run_id: str | None) -> TopicThread | None:
         if not run_id:
