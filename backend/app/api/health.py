@@ -103,6 +103,15 @@ def overall_status(dependencies: list[DependencyStatus]) -> OverallStatus:
     return OverallStatus.OK
 
 
+def _chat_on_this_pc(router_: ModelRouter | None) -> bool:
+    """B4-fix2 F17: does the Advisor answer on this PC's graphics card? With the cloud's cap reached: the local model
+    (asked before the chain, which would log the skipped cloud model at every poll)."""
+    if router_ is None:
+        return False
+    local = router_.cloud_capped() is not None
+    return (router_.local if local else router_.primary("cloud_allowed", agent_type="advisor")).on_this_pc
+
+
 @router.get("/live")
 async def live() -> dict[str, bool]:
     """B4-fix1 F1: the backend listens. The launcher waits for this and for no other service."""
@@ -160,7 +169,7 @@ async def health(request: Request, settings: SettingsDep, probes: ProbesDep) -> 
     conversation = getattr(request.app.state, "conversation", None)
     router = getattr(orchestrator, "router", None)
     return HealthResponse(
-        chat_on_this_pc=router is not None and router.primary("cloud_allowed", agent_type="advisor").on_this_pc,
+        chat_on_this_pc=_chat_on_this_pc(router),
         local_model=local_model,
         notice=strata_notice(local, getattr(request.app.state, "voice", None), settings),
         mode=basic_mode.BADGE if getattr(conversation, "basic_badge", False) is True else "",

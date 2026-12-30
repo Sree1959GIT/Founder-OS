@@ -42,6 +42,10 @@ _WORTH = re.compile(
     r"smart\s+to|better\s+to|a\s+good\s+idea\s+to)\s+(?P<what>.+)$",
     re.I,
 )
+# B4-fix2 F18: "What about a pop-up store at a trade fair in Dubai?", "Should we have a pop-up store …?": a thing he
+# proposes, said as a thing. Its plain verb is added (or "have" stands), never his raw words after "Should we".
+_WHAT_ABOUT = re.compile(r"^(?:what|how)\s+about\s+(?P<what>(?:a|an|another|some|\w+ing)\s+.+)$", re.I)
+_HAVE_A = re.compile(r"^have\s+(?:a|an|another|our\s+own|some)\s+[a-z]", re.I)
 # A question of the owner's own that is no yes/no choice but is about what to do: it stands as asked.
 _OPEN_QUESTION = re.compile(
     r"^(?:what|which|how|where|when|who)\b.*\b(?:should|shall|can|could|would|do)\s+(?:we|i|it|the\s+company)\b|"
@@ -140,7 +144,8 @@ def _one(sentence: str, place: str) -> str:
     what, stated = "", True
     whether = _WHETHER.sub("", s, count=1)
     found = _SHOULD.match(s) or _WORTH.match(s)
-    noun = thinking_of(s)
+    about = _WHAT_ABOUT.match(s)
+    noun = thinking_of(s) or (about["what"] if about is not None and not _FINITE.search(about["what"]) else None)
     if whether != s:
         what = whether
     elif found is not None:
@@ -150,6 +155,9 @@ def _one(sentence: str, place: str) -> str:
     else:
         what, stated = s, False
     first = (_words(what) or [""])[0]
+    if found is not None and _HAVE_A.match(what) and not _FINITE.search(what[5:]):
+        action = what
+        return f"Should we {_place_fixed(action, sentence, place)}?"
     if first in _VERBS_TOO or (stated and first not in _NO_VERB and not first.endswith("ing")):
         action = what
     elif _FINITE.search(what) or apology(what) or first in _POINTS or (_THING.match(what) and not (stated or noun)):

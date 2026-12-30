@@ -40,6 +40,7 @@ class Waiting(BaseModel):
     kind: str  # stop | amendment | queue | number | said | open | offer | team | deeper | close_next | who | …
     ref: str = ""  # the run, amendment, queued question or agent on offer
     text: str = ""  # what yes takes as the owner's words (a number read back, the question an offer hands on)
+    said: str = ""  # B4-fix2 F18: his own words before he answered her question (never lost when the answer is "new")
     tries: int = 0  # B4b (6.3): times an unclear answer was asked about (once per subject)
     opened_turn: int = 0  # the owner turn it was asked on (set by the record)
 
@@ -87,6 +88,8 @@ class Thread:
     decide_ask: str | None = None  # the run whose "decide, ask more, or park it?" was the last question
     options_given: str | None = None  # F168: the meeting run whose options and recommendation were given
     thread_new: set[str] = field(default_factory=set)  # B3 A3: topics the owner said are new (asked once)
+    thread_offered: str = ""  # B4-fix2 F18: the thread she offered to pick up last (Home's offer): the one meant
+    thread_settled: set[str] = field(default_factory=set)  # B4-fix2 F18: threads he was asked about and left: once each
     counsel_rounds: int = 0  # B3-fix item 15: exploring conversations on Home so far (her first line varies)
     left_there_said: int = 0  # B3-fix item 15: "we'll leave it there" lines so far (a second one is worded afresh)
     thread_asked: int = 0  # B3-fix item 15: "Pick that up, or is this new?" questions so far (worded afresh)

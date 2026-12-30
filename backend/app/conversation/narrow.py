@@ -57,6 +57,82 @@ _DECLINE_MORE = {
 }  # fmt: skip
 KINDS = frozenset(_GO_WITH)
 
+# B4-fix2 F18: "pick up <the thread>, or is this new?" is asked in two places (Home's offer, and his new question on a
+# topic kept open). Both answers are read here, the same way: what he says about picking up, and about newness.
+_NEW = re.compile(
+    r"\b(?:something|someone|anything)\s+(?:\w+\s+)?(?:new|else|different)\b|\b(?:brand\s+)?new\s+(?:direction|idea|topic|"
+    r"question|one|discussion|thing|thread|decision|subject|matter|meeting|conversation)\b|"
+    r"\b(?:this|that|it|it's|this's|that's)\s+(?:is\s+)?(?:\w+\s+)?(?:new|different|separate|unrelated)\b|"
+    r"\b(?:came|come|comes|coming|popped|sprang|crossed)\s+(?:up\s+)?(?:(?:to|in|into|on)\s+)?(?:my\s+)?mind\b|"
+    r"\b(?:just\s+)?occurred\s+to\s+me\b|\bjust\s+thought\s+of\b|\b(?:another|different|separate|other)\s+(?:topic|idea|"
+    r"question|discussion|thing|thread|decision|subject|matter|direction)\b|\bstart\s+(?:a\s+)?(?:new|fresh)\b",
+    re.I,
+)
+_NOT_NEW = re.compile(r"\b(?:not|nothing|isn't|no)\s+(?:\w+\s+){0,2}(?:new|different|separate)\b", re.I)
+_PICK = re.compile(
+    r"\bpick(?:ed|ing)?\b|\b(?:continue|resume|reopen)\b|\b(?:carry|go)\s+on\s+with\b|\bcarry\s+on\b|"
+    r"\b(?:go|get)\s+back\s+to\b|\bback\s+(?:up|to\s+(?:it|that))\b|\b(?:that|this|same|old|existing|earlier|previous|"
+    r"first)\s+(?:one|thread|discussion|topic|thing)\b",
+    re.I,
+)
+_NOT_PICK = re.compile(
+    r"\b(?:don't|do\s+not|not|never|didn't|won't|no\s+need\s+to)\b(?:\s+\w+){0,3}?\s+(?:pick|continue|resume|reopen|carry|"
+    r"go|get|that|this|the)\w*\b",
+    re.I,
+)
+_ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth")
+_CARDINALS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+_COUNT = {word: n for words in (_CARDINALS, _ORDINALS) for n, word in enumerate(words, start=1)}
+_NUMBERED = re.compile(r"\((\d+)\)\s*$")
+
+
+def numbered(title: str) -> tuple[str, int]:
+    """ "Dubai office (3)" -> ("dubai office", 3); "Dubai office" -> ("dubai office", 1)."""
+    found = _NUMBERED.search(title.strip())
+    return _NUMBERED.sub("", title).strip().lower(), int(found[1]) if found is not None else 1
+
+
+def number_named(text: str, title: str) -> int | None:
+    """The numbered thread he names: "Dubai office (3)", "number three", "the fourth one", "Dubai office 3". None: none
+    ("that one", "Pick Dubai office")."""
+    said = text.lower().replace("\u2019", "'")
+    base = re.escape(numbered(title)[0])
+    many = "|".join(_COUNT)
+    found = (
+        re.search(rf"\(\s*(\d{{1,2}}|{many})\s*\)", said)
+        or re.search(rf"\b(?:number|no\.?|thread|discussion)\s+#?(\d{{1,2}}|{many})\b", said)
+        or re.search(rf"\b{base}\s+#?(\d{{1,2}}|{many})\b", said)
+        or re.search(r"\bthe\s+(second|third|fourth|fifth|sixth|seventh|eighth|ninth)\b", said)
+    )  # fmt: skip
+    if found is None:
+        return None
+    return int(found[1]) if found[1].isdigit() else _COUNT[found[1]]
+
+
+def pick_or_new(text: str, title: str) -> str:
+    """F18: his answer to "Shall I pick <title> back up, or is this something new?": "accept" (pick / pick it up / pick
+    that / that one / you picked it back up / its name), "new" (something new / came to my mind / a new direction), or
+    "" (neither). A question of his own, or a decision with neither word, is no answer."""
+    from app.conversation.decision_text import clean
+
+    said = " ".join(text.strip().replace("\u2019", "'").split())
+    if _NEW.search(said) and not _NOT_NEW.search(said):
+        return "new"
+    if (said.endswith("?") and len(said.split()) > 4) or clean(said):
+        return ""
+    if _NOT_PICK.search(said):
+        return ""
+    words = set(re.findall(r"[a-z0-9][a-z0-9'-]*", said.lower()))
+    base = set(re.findall(r"[a-z0-9][a-z0-9'-]*", numbered(title)[0]))
+    if len(said.split()) > 14:
+        return ""
+    if _PICK.search(said) or _NOT_NEW.search(said):
+        return "accept"
+    # its name alone, or its number: "Dubai office, please", "Number three"
+    left = words - base - _SOFT - _YES - set(_COUNT) - {"number", "thread", "discussion", "meeting"}
+    named = (bool(base) and base <= words) or number_named(said, title) is not None
+    return "accept" if named and not {x for x in left if not x.isdigit()} else ""
+
 
 def read(kind: str, text: str, topic: str = "") -> Reading:
     """Which declared answer to the question `kind` these words are. `topic`: the thread's title or the item asked

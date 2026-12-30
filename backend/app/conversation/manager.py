@@ -2335,6 +2335,7 @@ class ConversationManager:
                 self._say(session, basic_mode.BACK, kind="model_back")
                 continue
             session.asked = Asked(kind="pick_thread", ref=thread.id, text=thread.title)
+            session.thread_offered = thread.id
             self._say(session, line, kind="model_back")
 
     # --- B1b: the handler of each rule the turn step names (design part 2.1; no model) -----------------------------
@@ -2420,7 +2421,7 @@ class ConversationManager:
                 return await self._meant_turn(session, agent, spoken)
             return self.narrow_turn(session, agent, text)
         if name == "unclear":
-            return self.unclear_turn(session)
+            return self.unclear_turn(session, text)
         if name == "add" and "|" in agent:
             first, second = agent.split("|", 1)
             return self.add_either(session, (first, second))
@@ -2457,6 +2458,10 @@ class ConversationManager:
         if asked is not None and asked.kind == "meant":  # 6.3: "Do you want to speak to Leo?"
             yes = self._yes_no(asked, text)
             return None if yes is None else Rule("narrow", "accept" if yes else "decline")
+        if asked is not None and asked.kind in ("pick_thread", "thread") and not session.floor.in_meeting:
+            read = self._pick_or_new(session, asked, text)
+            if read is not None:
+                return read  # B4-fix2 F18: the same two answers, whichever way she asked
         if asked is None or asked.kind not in narrow.KINDS:
             return None
         if asked.kind == "pick_thread" and not text.rstrip().endswith("?") and len(text.split()) <= 8:
@@ -2474,11 +2479,78 @@ class ConversationManager:
             return None  # a new decision: taken as itself (the question lapses, answered)
         return Rule("narrow", reading.choice)
 
+    def _pick_or_new(self, session: Session, asked: Asked, text: str) -> Rule | None:
+        """B4-fix2 F18: "Okay. Pick Dubai office.", "Pick that.", "You picked it back up", "That one": that thread;
+        "Dubai office (4)", "number three": the thread with that number; "something which came up to my mind": new.
+        None: neither (a plain yes or no, another thread, a turn of its own)."""
+        thread = self.threads.get(asked.ref.partition("|")[0])
+        if thread is None:
+            return None
+        base, mine = narrow.numbered(thread.title)
+        choice = narrow.pick_or_new(text, thread.title)
+        number = narrow.number_named(text, thread.title)
+        if choice == "accept" and number not in (None, mine):
+            waiting = [x for x in self.threads.all() if x.status in ("open", "kept", "proposed")]
+            other = next((x for x in waiting if narrow.numbered(x.title) == (base, number)), None)
+            return Rule("thread", f"continue:{other.id}") if other is not None else None
+        if choice == "accept":
+            others = [x for x in self.threads.all() if x.status in ("open", "kept", "proposed") and x.id != thread.id]
+            said = content_words(text)
+            if any(said & (content_words(x.title) - thread.words()) and not said & content_words(base) for x in others):
+                return None  # "Pick up the hiring": another thread is named, never this one
+        if choice == "new" and asked.kind == "pick_thread" and clean(text):
+            self._settle_thread(session, thread, text)
+            return None  # his new decision, said with it: taken as itself, and she does not ask again
+        return Rule("narrow", choice) if choice else None
+
+    def _settle_thread(self, session: Session, thread: TopicThread, question: str) -> None:
+        """F18: he was asked once whether this is `thread`, and it is not: she never asks again about it, nor about
+        another thread on the same topic ("Dubai office (3)" after "(4)")."""
+        base = narrow.numbered(thread.title)[0]
+        for x in self.threads.all():
+            if x.id == thread.id or narrow.numbered(x.title)[0] == base or threads_match([x], question) is not None:
+                session.thread_settled.add(x.id)
+
+    def _new_with(self, session: Session, question: str, flags: list[str], lead: str = "") -> TurnOutcome:
+        """A new discussion with the question he asked, named at once by its own title; the offer follows (B3-fix5
+        C4). `lead`: what she says first ("I'll leave Dubai office open.")."""
+        session.thread_new.add(_words(question))
+        outcome = self._agree(session, question, accepted="accepted" in flags)
+        if "summed" in flags and outcome.run_id:
+            session.confirmed.add(outcome.run_id)  # summed up a turn ago: only the offer, never restated
+        run = self.orchestrator.runs.get(outcome.run_id or "")
+        if not outcome.reply.strip() and run is not None:
+            # B3-fix5 C4 (17 Dec, qwen3:8b): "It's new." had no line of its own; her offer waited for the plan (long on
+            # the local model), so the turn went unanswered and the offer came after he had moved on. Now she says at
+            # once which new discussion this is (its distinct title); the offer follows.
+            title = self.threads.distinct_title(run.message)
+            logger.info("New discussion on a kept topic: {!r} (thread made when the meeting opens)", title)
+            line = f"{lead} Okay, a new discussion: {title}.".strip()
+            rules = Classified(kind="answerable_now", by="rules")
+            outcome = outcome.model_copy(update={"reply": self._reply(session, rules, line, outcome.run_id).reply})
+        return outcome
+
     def narrow_turn(self, session: Session, choice: str, text: str) -> TurnOutcome | None:
         asked, session.asked = session.asked, None
         rules = Classified(kind="answerable_now", by="rules")
         if asked is None:
             return None
+        if asked.kind == "thread":
+            thread = self.threads.get(asked.ref.partition("|")[0])
+            if choice == "accept" and thread is not None:
+                return self.continue_thread(session, thread)
+            if thread is not None:
+                self._settle_thread(session, thread, asked.text)
+            return self._new_with(session, clean(text) or asked.text, asked.ref.split("|")[1:])
+        if asked.kind == "pick_thread" and choice == "new" and asked.said:
+            # F18: what he said before "it's something new" is the new subject, never "What's on your mind?" again
+            thread = self.threads.get(asked.ref)
+            if thread is not None:
+                self._settle_thread(session, thread, asked.said)
+            question = clean(asked.said) or clean(f"What about {asked.said[:1].lower()}{asked.said[1:]}")
+            if question:
+                return self._new_with(session, question, [])
+            return self._ask_choice(session, asked.said)
         if asked.kind == "pick_thread":
             if choice == "accept":
                 return self.thread_turn(session, "continue", asked.ref)
@@ -2503,7 +2575,7 @@ class ConversationManager:
             return False
         return not clean(text) and not meet.apology(text) and not is_leave(text)
 
-    def unclear_turn(self, session: Session) -> TurnOutcome | None:
+    def unclear_turn(self, session: Session, text: str) -> TurnOutcome | None:
         """6.3: she offers the likely readings once; still unclear, she takes the harmless one and says so. Until he
         answers, nothing changes: no thread, no team, no interview."""
         asked = session.asked
@@ -2511,11 +2583,17 @@ class ConversationManager:
         if asked is None or thread is None:
             return None
         rules = Classified(kind="answerable_now", by="rules")
+        if asked.tries and asked.kind == "thread" and asked.text:
+            # B4-fix2 F18: asked twice, never a third time; his question is a new discussion, never lost
+            session.asked = None
+            self._settle_thread(session, thread, asked.text)
+            lead = f"I'll leave {thread.title} open."
+            return self._new_with(session, asked.text, asked.ref.split("|")[1:], lead)
         if asked.tries:
             session.asked = None
             line = f"I'll leave {thread.title} open. What would you like to look at?"
             return self._reply(session, rules, line, session.run_id)
-        session.asked = asked.model_copy(update={"tries": 1})
+        session.asked = asked.model_copy(update={"tries": 1, "said": text.strip()})
         line = f"Shall I pick {thread.title} back up, or is this something new?"
         return self._reply(session, rules, line, session.run_id)
 
@@ -3380,6 +3458,7 @@ class ConversationManager:
         if live:
             thread = live[0]
             session.asked = Asked(kind="pick_thread", ref=thread.id, text=thread.title)
+            session.thread_offered = thread.id
             return self._reply(session, rules, f"Shall we pick up {thread.title} where we left it?", session.run_id)
         return self._reply(session, rules, YES_TO_WHAT, session.run_id)
 
@@ -3421,6 +3500,7 @@ class ConversationManager:
             asks = reply.rstrip().endswith("?") or session.asked is not None or outcome.started_run
             if thread is not None and not asks:
                 session.asked = Asked(kind="pick_thread", ref=thread.id, text=thread.title)
+                session.thread_offered = thread.id
                 reply = f"{reply.strip()} {line}"
             else:
                 reply = with_notice(reply, basic_mode.BACK)
@@ -5416,6 +5496,7 @@ class ConversationManager:
             return ""
         thread = waiting[0]
         session.asked = Asked(kind="pick_thread", ref=thread.id, text=thread.title)
+        session.thread_offered = thread.id
         if thread.open_items:
             return f"Still open on {thread.title}: {self._open_item_said(thread, thread.open_items[0])}. " + (
                 "Shall we pick it up?"
@@ -5535,8 +5616,16 @@ class ConversationManager:
         or is this new?"), never merged silently."""
         if not self.spec11 or session.floor.in_meeting or _words(question) in session.thread_new:
             return None
-        candidates = [x for x in self.threads.all() if x.meetings and any(m.ended for m in x.meetings)]
-        thread = threads_match(candidates, question)
+        # B4-fix2 F18: the thread she offered on Home is the one meant (never "Dubai office (3)" after "(4)"), and a
+        # thread he was asked about and left is not asked about again
+        candidates = [
+            x
+            for x in self.threads.all()
+            if x.id not in session.thread_settled
+            and (x.id == session.thread_offered or any(m.ended for m in x.meetings))
+        ]
+        offered = [x for x in candidates if x.id == session.thread_offered]
+        thread = threads_match(offered, question) or threads_match(candidates, question)
         if thread is None:
             return None
         how = "kept it open" if self._kept_last(thread) else "left it open"
@@ -5559,28 +5648,20 @@ class ConversationManager:
             or re.search(r"(?i)\b(?:new|different|something\s+else|another)\b", said)
             or (_NO.match(plain(said)))
         ):
-            session.thread_new.add(_words(asked.text))
-            flags = asked.ref.split("|")[1:]
-            outcome = self._agree(session, asked.text, accepted="accepted" in flags)
-            if "summed" in flags and outcome.run_id:
-                session.confirmed.add(outcome.run_id)  # summed up a turn ago: only the offer, never restated
-            run = self.orchestrator.runs.get(outcome.run_id or "")
-            if not outcome.reply.strip() and run is not None:
-                # B3-fix5 C4 (17 Dec, qwen3:8b): "It's new." had no line of its own; her offer waited for the plan
-                # (long on the local model), so the turn went unanswered and the offer came after he had moved on.
-                # Now she says at once which new discussion this is (its distinct title); the offer follows.
-                title = self.threads.distinct_title(run.message)
-                logger.info("New discussion on a kept topic: {!r} (thread made when the meeting opens)", title)
-                line = f"Okay, a new discussion: {title}."
-                outcome = outcome.model_copy(update={"reply": self._reply(session, Classified(
-                    kind="answerable_now", by="rules"), line, outcome.run_id).reply})  # fmt: skip
-            return outcome
+            left = self.threads.get(asked.ref.partition("|")[0])
+            if left is not None:
+                self._settle_thread(session, left, asked.text)
+            return self._new_with(session, asked.text, asked.ref.split("|")[1:])
         thread = self.threads.get(asked.ref.partition("|")[0])
         if PICK_IT_UP.search(said) and thread is not None:
             return self.continue_thread(session, thread)
         session.asked = asked  # not an answer yet: she asked once; the question stands
         if self._yes_no(asked, text) is not None and thread is not None:
-            # a plain yes or no to an either/or: never merged on a guess, she asks which (A3: when unsure, she asks)
+            # a plain yes or no to an either/or: never merged on a guess, she asks which (A3: when unsure, she asks);
+            # B4-fix2 F18: once. Yes again to "pick up …, or start this as new?" is the first one she named
+            if asked.tries:
+                return self.continue_thread(session, thread)
+            session.asked = asked.model_copy(update={"tries": 1})
             line = f"Sorry, which one: pick up {thread.title}, or start this as a new discussion?"
             return self._reply(session, Classified(kind="answerable_now", by="rules"), line, session.run_id)
         return None
@@ -6647,6 +6728,7 @@ class ConversationManager:
             if run is not None and self._pending_agreement(run):
                 self._drop_proposal(session, run)
             session.floor.pending = None
+            session.thread_settled.clear()
             session.thread_new.clear()  # B3-fix item 15 (7c): raised again later, she asks about the thread again
             return self._reply(session, rules, self._left_there(session), session.run_id)
         if asked.kind == "resume":

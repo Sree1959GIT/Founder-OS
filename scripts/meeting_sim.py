@@ -1155,6 +1155,8 @@ THERE = ["Let's start over there", "Yes, let's begin there", "We can start there
 AHEAD = ["Yeah, let's move ahead", "Yes, let's go ahead", "Let's carry on with it", "Let's go ahead with that",
          "Yes, let's continue", "Let's get going", "Sure, let's proceed", "Let's move forward", "Let's go for it",
          "Okay, let's get back to it", "Let's resume"]  # fmt: skip
+# B4-fix2 F18: his ways of picking it up on 29 Dec (all but the last were "leave it open")
+PICKS = ["Okay. Pick Dubai office.", "You picked it back up", "Pick that.", "That one.", "Yes, pick it up."]
 # dev_restart: as the next day, in a new app process (within one process a kept meeting is "Welcome back. …", §11.13)
 CONTINUE_DUBAI = Step("Continue a discussion", "advisor", until=LEFT_OPEN, timeout=30, before={"type": "dev_restart"})
 SCRIPTS["b4_team_all"] = [  # A1: the agreed team is seated, and no team works before he says so
@@ -1183,6 +1185,10 @@ WORDINGS = {
     "b4_pickup_move_ahead": [
         [Step(words, "advisor", until=BACK_TO, timeout=30, before={"type": "sim_opening"}), *CLOSE_KEEP]
         for words in AHEAD
+    ],
+    "b4fix2_pick": [
+        [Step(words, "advisor", until=BACK_TO, timeout=30, before={"type": "sim_opening"}), *CLOSE_KEEP]
+        for words in PICKS
     ],
 }
 ALL_WORDINGS = {name: [f"{name}_{n + 1}" for n in range(len(steps))] for name, steps in WORDINGS.items()}
@@ -1254,10 +1260,18 @@ SCRIPTS["b4fix1_piano"] = [  # F16: a slow team: one line, quiet piano, and "No 
     Step("Play the music again", "advisor", until=MUSIC_AGAIN, timeout=30),  # the next scripts have it as it was
     *CLOSE_KEEP,
 ]  # fmt: skip
+SCRIPTS["b4fix2_new"] = [  # F18: his new question beside a thread kept open: asked once, "new" in his words, never lost
+    Step("Can we do a pop-up store at a trade fair in Dubai?", "advisor", until="?", before={"type": "sim_opening"}),
+    Step("Our clients there keep asking for it", "advisor", until="?"),
+    Step("We'd want it running before March", "advisor", until=THREAD_ASK, timeout=60),
+    Step("This is something which came up to my mind", "advisor", until=DEEPER, timeout=60),
+    Step("Not now, thanks.", "advisor"),
+]
 SCRIPTS["b4_kept"] = SCRIPTS["b3_dubai_kept"]  # the day before, in the same backend: the thread the next ones open
 ON_THE_THREAD = [
     "b4_kept", "b4_reopen_date", "b4_team_all", "b4_talk_others_stay", "b4_drop_restore",
     *ALL_WORDINGS["b4_start_over_there"], *ALL_WORDINGS["b4_pickup_move_ahead"],
+    *ALL_WORDINGS["b4fix2_pick"], "b4fix2_new",
 ]  # fmt: skip
 SEEDED = set(ON_THE_THREAD)
 B4B = [*ON_THE_THREAD, "b4_raw_words", "b4_no_model", "b4fix1_basic_mode", "b4_model_returns", "b4_memory_echo"]
@@ -2219,6 +2233,13 @@ class Meeting:
         most = 0 if self.script == "b4fix1_basic_mode" else 1  # B4-fix1 F9: no question at all
         return [f"{q!r} {n} times" for q, n in asked.items() if n > most]
 
+    def pick_up_asked_again(self) -> list[str]:
+        """B4-fix2 F18: "pick it up, or is this new?" is asked once in a session (29 Dec: six times)."""
+        if not self.script.startswith("b4fix2_"):
+            return []
+        asked = [h.text for h in self.said() if re.search(r"or is this (?:something )?new\?|which one: pick up", h.text)]
+        return asked[1:]
+
     def bad_memories(self) -> list[str]:
         """B4b (7.7): an entry in an agent's memory under a question that is no decision."""
         sys.path.insert(0, str(ROOT / "backend"))
@@ -3023,6 +3044,7 @@ ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10, **ROUND11
 ROUNDB4B = {
     "decision text not clean": "raw_decisions",
     "question asked twice": "asked_twice",
+    "pick it up or new, asked again": "pick_up_asked_again",
     "refused memory written": "bad_memories",
     "thread date moved without a change": "moved_dates",
 }
