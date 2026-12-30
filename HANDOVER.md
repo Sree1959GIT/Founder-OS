@@ -56,11 +56,11 @@ Not yet re-tested on Windows (must keep working): F7, F8, F9, F11, F14.
 - **MODEL_ROADMAP.md on `main` has no "Planned after B4" section,** although the founder note points to it. The note is in PRD section 12; the roadmap itself was not changed.
 
 ### B4-fix2: checks (here, fake providers only; nothing here ran on Windows, a GPU or the real Strata)
-- Backend suite: see the last line of this section. Frontend: lint, tsc, build, 268 tests. Browser tests: in CI ("Smoke test"), passed.
+- Backend suite: 3,333 passed, 1 skipped (Linux). Frontend: lint, tsc, build, 268 tests. Browser tests: in CI ("Smoke test"), passed.
 - Simulator, every default script with `--strict` (97 scripts, in eleven groups): all strict counts 0. New scripts: `b4fix2_pick` (five wordings) and `b4fix2_new` (F18), `b4fix2_mic` (F21, speaks into the fake microphone), `b4fix2_part_time` (F24), `b4fix2_who` (F26, F23). New counts: "pick it up or new, asked again", "full-time figures for a part-time hire", "an agent mixed up with another", "microphone not live after unmute".
 - `intent_eval.py --fake-qwen`: 109/109.
 - Two older tests recognised an agent by a role name in its prompt; since F26 each prompt also names the colleagues, so they now read "Your name is …".
-- Found by the new scripts and fixed: "Priya, what is your name?" was not answered with her name; with fewer than two findings she never asked "Do you agree with the findings?", so the meeting stopped there.
+- Found by the new scripts and fixed: "Priya, what is your name?" was not answered with her name; with fewer than two findings she never asked "Do you agree with the findings?", so the meeting stopped there; Arjun, asked alone twice, gave the same two sentences.
 - **Speed (F6, F17) could not be measured here.** The causes are fixed and tested against a fake Strata; only your PC can show the real numbers.
 
 ### B4-fix2: Windows re-test (about 45 minutes; `run.bat`, then Strata; voice hands-free; Lite mode on "Automatic")
