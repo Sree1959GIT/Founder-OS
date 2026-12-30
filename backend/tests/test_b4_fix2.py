@@ -495,25 +495,50 @@ def test_f22_arjun_says_what_to_check(books: Any, said: str) -> None:
     assert "adviser" not in heard and "not legal or tax advice" in result.text
 
 
+async def test_f22_arjun_asked_alone_says_what_to_check_once(finance: Any) -> None:
+    """The simulator (f173_same_agent): two questions to him got the same two sentences."""
+    from tests.test_b3_fix3 import _meeting_with_leo
+
+    voice, _wire, manager = await _meeting_with_leo(finance)
+    try:
+        manager.orchestrator.runs[manager.session(voice.session_id).floor.meeting].result.agents = []
+        first, second = (
+            manager.own_answer(voice.session_id, "regulatory_tax", asked)
+            for asked in ("Which licences do we need?", "Which of those costs the most?")
+        )
+        assert "licence" in first and "tax" in first and "adviser" not in first, first
+        assert second and second != first and "licence and registration" not in second, second
+    finally:
+        await voice.close()
+
+
 @pytest.mark.parametrize("fails", [False, True])
 async def test_f22_a_named_agent_who_is_not_at_the_table_always_answers(finance: Any, fails: bool) -> None:
     """ "Victor, what's your take?" in the CFO meeting got no answer: Victor was not in that team."""
-    from app.voice.boardroom import FAILED_ALONE
+    from app.conversation.manager import DEEPER
+    from app.voice.boardroom import CONCUR_ASK, FAILED_ALONE
     from tests.test_fix_round11 import settled
-    from tests.test_meeting_golden import golden, say, says
+    from tests.test_meeting_golden import golden, said_after, say, says
+    from tests.test_voice_round2 import wait_for
 
     voice, wire, manager, _voices = golden(finance)
     await voice.start()
     try:
-        for words in ("Should we hire a part-time CFO?", "Yes", "That's fine"):
+        for words, then in (
+            ("Should we hire a part-time CFO?", DEEPER),
+            ("Yes", "Anyone else, or fewer?"),
+            ("That's fine", CONCUR_ASK),
+        ):
             await say(voice, words)
-            await settled(wire, voice)
+            await said_after(wire, 0, lambda t, end=then: t.endswith(end), 30)
+        await settled(wire, voice)
         state = manager.session(voice.session_id)
         assert "devils_advocate" not in (state.floor.seats() or [])
         if fails:
             manager.dev_agent("devils_advocate", 0.0, True)
         at = len(says(wire))
         await say(voice, "Victor, what's your take?")
+        await wait_for(lambda: any(who == "devils_advocate" for who, _ in says(wire)[at:]))
         await settled(wire, voice)
         his = [text for who, text in says(wire)[at:] if who == "devils_advocate"]
         assert his and (his == [FAILED_ALONE]) is fails, says(wire)[at:]
@@ -656,6 +681,27 @@ async def test_f16_a_wait_goes_on_with_music_after_the_page_was_loaded_again(fin
     finally:
         if again is not None:
             await again.close()
+
+
+async def test_f16_no_piano_while_she_waits_for_his_yes_to_the_team(finance: Any) -> None:
+    """At the table, a team proposed again: nobody works yet, and his answer takes longer than a long wait."""
+    import asyncio
+
+    from tests.test_b3_fix3 import _meeting_with_leo
+    from tests.test_b4_fix1 import _order
+    from tests.test_meeting_golden import said_after, say, says
+
+    voice, wire, manager = await _meeting_with_leo(finance)
+    try:
+        manager.team_seconds.append(30.0)
+        mark = len(says(wire))
+        await say(voice, "Can you restart the discussion on opening a Dubai office?")
+        await said_after(wire, mark, lambda t: t.endswith("Anyone else, or fewer?"), 15)
+        at = len(_order(wire))
+        await asyncio.sleep(12.0)
+        assert not voice.music_on and not any("piano" in x for x in _order(wire)[at:]), _order(wire)[at:]
+    finally:
+        await voice.close()
 
 
 async def test_f16_an_open_question_does_not_keep_the_room_silent(finance: Any) -> None:

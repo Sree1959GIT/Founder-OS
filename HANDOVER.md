@@ -6,10 +6,10 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch, draft PR [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (merge after PR #30)
-**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, and B4-fix2 (below) answers the founder's re-test of B4-fix1: IN PROGRESS.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, and B4-fix2 (below) answers the founder's re-test of B4-fix1: FINISHED, AWAITING FOUNDER.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
 
 ### B4-fix2: the founder's second Windows re-test (session start 30 Dec 2026), same branch and PR
-**Status: IN PROGRESS.** Bugs only. Every fix is on this branch (PR #31); PR #30's branch is not touched. B4c and the web research are not started. Fake providers only; `.env` not read. `main` was merged in first (docs/MODEL_ROADMAP.md, PR #32); its "Rules for every session" apply and nothing on its Rejected list is proposed.
+**Status: FINISHED, AWAITING FOUNDER** (the Windows re-test below). CI: the checks of the newest commit on PR #31. All items (F6, F16-F26) are done, each with tests. Bugs only. Every fix is on this branch (PR #31); PR #30's branch is not touched. B4c and the web research are not started. Fake providers only; `.env` not read. `main` was merged in first (docs/MODEL_ROADMAP.md, PR #32); its "Rules for every session" apply and nothing on its Rejected list is proposed.
 
 ### B4-fix2: Founder feedback (29-30 Dec re-test of B4-fix1, Windows, RTX 4080 12 GB, Strata 0.2.34, Qwen4-35B-A3B, Lite mode on)
 Tick a box when the fix is committed with its failing-first test. Order of work: F17, F21, F18, F24, F26, then the rest.
@@ -56,7 +56,12 @@ Not yet re-tested on Windows (must keep working): F7, F8, F9, F11, F14.
 - **MODEL_ROADMAP.md on `main` has no "Planned after B4" section,** although the founder note points to it. The note is in PRD section 12; the roadmap itself was not changed.
 
 ### B4-fix2: checks (here, fake providers only; nothing here ran on Windows, a GPU or the real Strata)
-CHECKS_GO_HERE
+- Backend suite: see the last line of this section. Frontend: lint, tsc, build, 268 tests. Browser tests: in CI ("Smoke test"), passed.
+- Simulator, every default script with `--strict` (97 scripts, in eleven groups): all strict counts 0. New scripts: `b4fix2_pick` (five wordings) and `b4fix2_new` (F18), `b4fix2_mic` (F21, speaks into the fake microphone), `b4fix2_part_time` (F24), `b4fix2_who` (F26, F23). New counts: "pick it up or new, asked again", "full-time figures for a part-time hire", "an agent mixed up with another", "microphone not live after unmute".
+- `intent_eval.py --fake-qwen`: 109/109.
+- Two older tests recognised an agent by a role name in its prompt; since F26 each prompt also names the colleagues, so they now read "Your name is …".
+- Found by the new scripts and fixed: "Priya, what is your name?" was not answered with her name; with fewer than two findings she never asked "Do you agree with the findings?", so the meeting stopped there.
+- **Speed (F6, F17) could not be measured here.** The causes are fixed and tested against a fake Strata; only your PC can show the real numbers.
 
 ### B4-fix2: Windows re-test (about 45 minutes; `run.bat`, then Strata; voice hands-free; Lite mode on "Automatic")
 **First F17 and F6: they decide how quick everything else feels.**

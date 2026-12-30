@@ -827,8 +827,9 @@ class AgentRunner:
             artifact = risk_register(inst.id, result.text.replace(REMOVED_NOTE, "").strip())
             result.artifacts.append(artifact)
             self._emit("agent.artifact", inst.id, artifact=artifact.model_dump(mode="json"))
-        if spec.name == "regulatory_tax" and not result.text.startswith(RULE_TEXT["regulatory_tax"]):
-            result.text = tax_points(result.text, frame.type if frame is not None else "")
+        if spec.name == "regulatory_tax" and frame and not result.text.startswith(RULE_TEXT["regulatory_tax"]):
+            # asked alone (no frame), `manager.own_answer` says them, once
+            result.text = tax_points(result.text, frame.type)
         if spec.name == "regulatory_tax" and "not legal" not in result.text.lower():
             result.text = f"{result.text} {REGULATORY_NOTE}".strip()
         web_used = any(c["tool"] == "web_search" and not c.get("error") for c in result.tool_calls)

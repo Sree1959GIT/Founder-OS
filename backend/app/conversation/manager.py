@@ -33,6 +33,7 @@ from app.agents.events import AgentEvent, EventBus, EventType
 from app.agents.graph import AgentOrchestrator, RunContext, TeamEdit
 from app.agents.registry import REGISTRY
 from app.agents.runtime import AgentInstance, AgentResult, Plan, _instance, provider_label, single_metric
+from app.agents.specialists import tax_points
 from app.agents.verifier import extract_figures, format_money, split_sentences
 from app.conversation import agree as meet
 from app.conversation import basic_mode, confidence, gate, glossary, narrow, room, spoken_figures, team_voice
@@ -7917,6 +7918,9 @@ class ConversationManager:
         for ran in (getattr(alone, "result", None), result):
             if any(a.type == agent and a.status == "failed" for a in getattr(ran, "agents", None) or []):
                 return boardroom.FAILED_ALONE  # B4-fix2 F22: it says why, never as if it had looked and found nothing
+        if agent == "regulatory_tax" and "points" not in used and not said:
+            used.add("points")  # F22: what to check for this kind of decision, said once
+            return tax_points("", getattr(getattr(result, "decision_frame", None), "type", ""))
         record = self.meeting_record(session.id)
         if record is not None and any(t.speaker == agent and t.text == nothing for t in record.talk):
             return boardroom.NOTHING_NEW  # it said why in the round: never the same line again

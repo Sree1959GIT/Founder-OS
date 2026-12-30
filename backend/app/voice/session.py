@@ -2482,6 +2482,8 @@ class VoiceSession:
             run = self.manager._running(session) if session is not None else None
             if run is None or run.plan is None or not (run.agent_tasks or session.floor.in_meeting):
                 continue
+            if self.manager._pending_agreement(run):
+                continue  # the team is only proposed: nobody works, she waits for him
             log = WaitLog(run.run_id, self.clock())
             try:
                 await self._watch_wait(run, log, every_s)
