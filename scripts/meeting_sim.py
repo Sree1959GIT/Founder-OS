@@ -38,10 +38,12 @@ import argparse
 import asyncio
 import contextlib
 import json
+import math
 import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -1276,11 +1278,26 @@ SCRIPTS["b4fix2_part_time"] = [  # F24: the team works on "part-time"; the full-
     Step("I agree", "advisor", until=DECIDE, timeout=60),
     *CLOSE_KEEP,
 ]
+SCRIPTS["b4fix2_who"] = [  # F26, F23: Priya has the floor; the host's questions, her name, the whole team
+    CONTINUE_DUBAI,
+    Step("Can I speak to Priya?", "people_ops", timeout=60),
+    Step("Do you have a recruitment manager?", "advisor", until="Priya covers hiring", timeout=60),
+    Step("Priya, what is your name?", "people_ops", until="I'm Priya", timeout=60),
+    Step("I want Meera to answer me.", "advisor", timeout=60),
+    Step("I need to hear from the people.", "advisor", until="Here's everyone", timeout=60, linger=2.0),
+    *CLOSE_KEEP,
+]
+SCRIPTS["b4fix2_mic"] = [  # F21: muted, then unmuted, at the table and on Home: his voice is heard with no other click
+    CONTINUE_DUBAI,
+    Step("What's our runway?", timeout=60, before={"type": "sim_mic"}),
+    *CLOSE_KEEP,
+    Step("What's our burn?", "advisor", timeout=60, before={"type": "sim_mic", "home": True}),
+]
 SCRIPTS["b4_kept"] = SCRIPTS["b3_dubai_kept"]  # the day before, in the same backend: the thread the next ones open
 ON_THE_THREAD = [
     "b4_kept", "b4_reopen_date", "b4_team_all", "b4_talk_others_stay", "b4_drop_restore",
     *ALL_WORDINGS["b4_start_over_there"], *ALL_WORDINGS["b4_pickup_move_ahead"],
-    *ALL_WORDINGS["b4fix2_pick"], "b4fix2_new",
+    *ALL_WORDINGS["b4fix2_pick"], "b4fix2_who", "b4fix2_mic", "b4fix2_new",
 ]  # fmt: skip
 SEEDED = set(ON_THE_THREAD)
 B4B = [*ON_THE_THREAD, "b4_raw_words", "b4_no_model", "b4fix1_basic_mode", "b4_model_returns", "b4_memory_echo"]
@@ -1331,6 +1348,8 @@ DEFAULT_SCRIPTS = [
     # B4-fix1: the founder's Windows findings of 25-27 Dec
     "b4fix1_each_line_once",
     "b4fix1_piano",
+    # B4-fix2: the founder's re-test of 29-30 Dec (F18, F21 and F26 run on the Dubai thread, in B4B)
+    "b4fix2_part_time",
 ]
 
 
@@ -1637,6 +1656,8 @@ class Meeting:
     records: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
     # B1f: the backend's "dropped" notices (an agent's computed answer to the owner that was not said, and why)
     dropped: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
+    vad: int = 0  # B4-fix2 F21: how often the backend heard the owner's voice through the microphone
+    mic_dead: list[str] = field(default_factory=list)
     music: list[tuple[float, bool]] = field(default_factory=list)  # B4-fix1 F16: the piano on, off
     # B3 0.9: (when, the agents whose seats show done) for each meeting run's result
     team_done: list[tuple[float, list[str]]] = field(default_factory=list)
@@ -2258,6 +2279,22 @@ class Meeting:
         again = re.compile(r"or is this (?:something )?new\?|which one: pick up")
         return [h.text for h in self.said() if again.search(h.text)][1:]
 
+    def mixed_up(self) -> list[str]:
+        """B4-fix2 F26: an agent that does not know itself, or says George's verdict on the money as its own."""
+        out = []
+        for h in self.said():
+            own = FIRST.get(h.speaker, "")
+            about = rf"\b(?:have|has|know) (?:a |an |no |any )?{own}\b|\b{own} (?:and|has)"
+            stranger = own and re.search(about, h.text)
+            money = h.speaker != "financial_analyst" and re.search(r"we have the money for", h.text)
+            if h.speaker != "advisor" and (stranger or (money and self.script == "b4fix2_who")):
+                out.append(f"{h.speaker}: {h.text}")
+        return out
+
+    def dead_mic(self) -> list[str]:
+        """B4-fix2 F21: muted and heard, or unmuted and not heard."""
+        return self.mic_dead
+
     def full_time_figures(self) -> list[str]:
         """B4-fix2 F24: a part-time hire with no price: never the full-time cost, never a free contractor."""
         if self.script != "b4fix2_part_time":
@@ -2341,9 +2378,13 @@ class Meeting:
         if start is None:
             return []
         out: list[str] = []
+        # who sat down with the thread; a member he brings in for the first time may say who it is
+        back = next((set(seats) for _, seats, _ in self.seats if seats), set())
         for h in heard[start + 1 :]:
-            if h.speaker != "advisor" and (
-                INTRO.match(h.text) or h.text.startswith(f"{FIRST.get(h.speaker, '?')}, the ")
+            if (
+                h.speaker in back
+                and h.speaker != "advisor"
+                and (INTRO.match(h.text) or h.text.startswith(f"{FIRST.get(h.speaker, '?')}, the "))
             ):
                 out.append(f"{h.speaker}: {h.text[:60]!r}")
         return out
@@ -2664,7 +2705,7 @@ class Meeting:
         asked: set[str] = set()
         for when, seats, kind in self.seats:
             words = " ".join(w.lower() for t, w in self.turns if t <= when)
-            asked |= {a for a, names in AGENT_NAMES.items() if any(x in words for x in names)}
+            asked |= {a for a, names in AGENT_NAMES.items() if any(x in words for x in (*names, FIRST[a].lower()))}
             if kind == "boardroom" and seats:
                 agreed = set(seats)
                 continue
@@ -2780,6 +2821,8 @@ async def run_meeting(
                             for h in m.heard:  # §11.42: lines not yet heard are flushed by the client
                                 if h.at > now and not h.cut:
                                     h.cut, h.cut_at = True, now
+                        if msg.get("type") == "vad" and msg.get("speech") is True:
+                            m.vad += 1
                         if msg.get("type") == "music":
                             m.music.append((m.now(), msg.get("on") is True))
                         if msg.get("type") == "dropped":
@@ -2842,6 +2885,10 @@ async def run_meeting(
                         offer = [h for h in m.heard[mark:] if h.text.endswith("Shall we pick it up?")]
                         if offer and m.now() > offer[-1].ends + 0.5:
                             break
+                    mark = len(m.heard)
+                    m.turns[-1] = (m.now(), step.say)
+                elif step.before.get("type") == "sim_mic":
+                    await try_mic(ws, m, bool(step.before.get("home")))
                     mark = len(m.heard)
                     m.turns[-1] = (m.now(), step.say)
                 elif step.before.get("type") == "sim_model":  # B4b: its fake model goes away, or answers again
@@ -2945,6 +2992,43 @@ def means(until: str, text: str) -> bool:
         return False
     said = set(_words(text))
     return all(w in said for w in wanted)
+
+
+def mic_sound(seconds: float, level: float) -> list[bytes]:
+    """The owner's voice (a plain tone; 0: silence) as the page sends it: 16 kHz, 16 bit, 32 ms at a time."""
+    wave = [int(32767 * level * math.sin(2 * math.pi * 220 * n / 16000)) for n in range(int(seconds * 16000))]
+    return [struct.pack(f"<{len(part)}h", *part) for part in (wave[i : i + 512] for i in range(0, len(wave), 512))]
+
+
+async def try_mic(ws: Any, m: Meeting, home: bool) -> None:
+    """B4-fix2 F21: Mute, then unmute, as the page does it (also after a turn on "hold to talk"), and a word into the
+    microphone each time. The word is dropped by a last Mute, so that it is no turn of the script."""
+    where = "on Home" if home else "in the boardroom"
+
+    async def control(**message: Any) -> None:
+        await ws.send(json.dumps(message))
+
+    async def word() -> bool:
+        before = m.vad
+        for frame in mic_sound(0.4, 0.2):
+            await ws.send(frame)
+            await asyncio.sleep(0.02)
+        await asyncio.sleep(0.4)
+        return m.vad > before
+
+    if home:
+        await control(type="left_boardroom")
+    await control(type="mode", mode="ptt")
+    await control(type="mute", muted=True)
+    if await word():
+        m.mic_dead.append(f"muted {where}, and still heard")
+    await control(type="mute", muted=False)
+    await control(type="mode", mode="duplex")
+    if not await word():
+        m.mic_dead.append(f"unmuted {where}, and not heard")
+    await control(type="mute", muted=True)
+    await control(type="mute", muted=False)
+    await asyncio.sleep(0.5)
 
 
 async def wait_step(m: Meeting, step: Step, mark: int, settle: float, answer: Any = None, loose: bool = False) -> bool:
@@ -3076,6 +3160,8 @@ ROUNDB4B = {
     "question asked twice": "asked_twice",
     "pick it up or new, asked again": "pick_up_asked_again",
     "full-time figures for a part-time hire": "full_time_figures",
+    "an agent mixed up with another": "mixed_up",
+    "microphone not live after unmute": "dead_mic",
     "refused memory written": "bad_memories",
     "thread date moved without a change": "moved_dates",
 }

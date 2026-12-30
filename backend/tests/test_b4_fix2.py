@@ -395,8 +395,9 @@ async def test_f26_a_question_for_the_host_goes_to_the_host(finance: Any, said: 
     assert lines[0][1].startswith("We don't have a recruitment manager. Priya covers hiring"), lines
 
 
-async def test_f26_an_agent_knows_its_own_name(finance: Any) -> None:
-    lines, _, _ = await _in_the_meeting(finance, "What is your name?")
+@pytest.mark.parametrize("said", ["What is your name?", "Leo, what is your name?"])
+async def test_f26_an_agent_knows_its_own_name(finance: Any, said: str) -> None:
+    lines, _, _ = await _in_the_meeting(finance, said)
     assert lines == [("market_scout", "I'm Leo, Market Scout.")], lines
 
 

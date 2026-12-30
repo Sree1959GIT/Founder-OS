@@ -53,7 +53,7 @@ _NAME_ALONE = re.compile(
 # B2 Part B: the owner gives a raised hand the floor: "Go ahead, Victor.", "Victor, go ahead.", "Yes, go ahead."
 # B4-fix2 F26: "What is your name?", "Who are you?", "Who am I speaking to?"
 _YOUR_NAME = re.compile(
-    r"^\W*(?:(?:so|and|ok(?:ay)?|sorry|hey|hi|hello)[,\s]+)*(?:what(?:'s|\s+is)\s+your\s+name|who\s+are\s+you|"
+    r"^\W*(?:(?:so|and|ok(?:ay)?|sorry|hey|hi|hello)[,\s]+)*(?:(?P<name>[a-z]+)\s*,\s*)?(?:what(?:'s|\s+is)\s+your\s+name|who\s+are\s+you|"
     r"who\s+am\s+i\s+(?:speaking|talking)\s+(?:to|with)|who(?:'s|\s+is)\s+(?:this|that|speaking|talking))"
     r"(?:\s+(?:again|now|please))?[\s.!?]*$",
     re.I,
@@ -661,8 +661,9 @@ class TurnStep:
             return Rule("ack")
         if m.spec11 and later(said, session.asked):
             return Rule("later")
-        if m.spec11 and session.floor.talking_to in REGISTRY and _YOUR_NAME.match(said):
-            return Rule("who_are_you", session.floor.talking_to)  # B4-fix2 F26: an agent knows its own name
+        holder, name = session.floor.talking_to, _YOUR_NAME.match(said)
+        if m.spec11 and holder in REGISTRY and name and (not name["name"] or m.agent_named(name["name"]) == holder):
+            return Rule("who_are_you", holder)  # B4-fix2 F26: an agent knows its own name
         role = room.missing_role(said, m.agent_named) if m.spec11 else None
         if role is not None:
             return Rule("no_such", role)
