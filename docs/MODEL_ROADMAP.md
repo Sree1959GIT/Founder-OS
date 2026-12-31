@@ -15,6 +15,12 @@ Every session: read this file with HANDOVER.md and docs/PRD.md. Record any chang
 | Provider | Add a local OpenAI-compatible provider class (privacy class LOCAL) for Strata; today's `openai_compatible` is classed as cloud. Health/warm-up probes must not break Strata's prompt cache (B4a founder feedback F6) |
 | Concurrency | Strata serves one request at a time: the live turn goes first, agent work queues (B4c rule) |
 | Profiles | Voice meetings need an NVIDIA ≥8 GB GPU or Apple Silicon; CPU-only members get text mode; optional paid cloud later (16 Dec) |
+| Page graphics vs GPU (29 Dec) | The page's blur/glow/endless animations slow Strata about 5x on the same GPU (F17). Lite mode on: full speed. Heavy effects must be off by default when the chat model runs on this PC's GPU |
+
+## Planned after B4 (founder decision 30 Dec 2026)
+- **Web research for agents, in layers:** 1) search (self-hosted SearXNG, or Brave/Tavily with a key in .env), 2) read one page as text, 3) headless browser only as a fallback. Built as tools Qwen calls (Qwen4 on Strata supports tool calling). Only the search words leave the PC, never the books or decision records. Every web fact names its page; "not found" is said, never guessed. Respect sites that forbid scraping; no logins or paywalls.
+- **A fixed Researcher agent** with these tools (covers costs such as a part-time CFO, market rates, staffing), brought in by voice like the others. Dynamic agents created by Meera: later, once the fixed Researcher works.
+- Order: finish B4 (B4-fix2, Major gate) → design-only session (doc, founder approves) → build.
 
 ## Next round: test, then adopt only if it passes
 | # | Item | Candidate | Pass bar |
@@ -27,7 +33,7 @@ Every session: read this file with HANDOVER.md and docs/PRD.md. Record any chang
 | N6 | Charts and images at upload | Qwen4's own vision on Strata (no extra model) | Correct chart descriptions saved to the vault |
 | N7 | Light/bridge model (only if GPU memory allows) | lfm3:1.7b (CPU) or qwen3-vl:4b-instruct | Bridge lines <1 s without slowing Strata |
 | N8 | Cloud deep agents (optional, paid, background only; deferred until funded) | MiMo-V2.6-Pro via OpenRouter on a non-Xiaomi host, reasoning off | Findings quality ≥ local; cost per meeting logged |
-| N9 | Faster writing with Qwen4's MTP drafter (added 31 Dec 2026). Test only after the open-page slowdown (B4-fix1 finding 12) is fixed | MTP on vs off in Strata, if Strata exposes it, with the same Qwen4 UD-Q4_K_XL; measure with e6_strata.ps1 | Writing faster than with MTP off, first word not slower, GPU memory < 11.5 GB with voice loaded |
+| N9 | Faster writing with Qwen4's MTP drafter (added 31 Dec 2026, PR #33). Test only after the open-page slowdown (B4-fix1 finding 12) is fixed | MTP on vs off in Strata, if Strata exposes it, with the same Qwen4 UD-Q4_K_XL; measure with e6_strata.ps1 | Writing faster than with MTP off, first word not slower, GPU memory < 11.5 GB with voice loaded |
 
 ## Watch: revisit when the trigger happens
 | Model | Trigger |
