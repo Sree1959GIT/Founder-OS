@@ -6,19 +6,19 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch, draft PR [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (merge after PR #30)
-**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3: IN PROGRESS.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3: FINISHED, AWAITING FOUNDER.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
 
 ### B4-fix4 + B4 hardening: the founder's evening re-test (session start 31 Dec 2026, 16:00 UTC), same branch and PR
-**Status: IN PROGRESS.** Bugs and tests only, on this branch (PR #31); PR #30's branch is not touched. Fake providers only; `.env` not read. `main` was already contained in the branch (nothing to merge). Part C (web-research design) is on its own branch, docs only.
+**Status: FINISHED, AWAITING FOUNDER (re-test list below).** Bugs and tests only, on this branch (PR #31); PR #30's branch is not touched. Fake providers only; `.env` not read. `main` was already contained in the branch (nothing to merge). Part C (web-research design) is on its own branch, docs only.
 
 ### B4-fix4: Progress (a resumed session continues after the last ticked line; finished items are not redone)
 - [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; feedback recorded.
 - [x] Part A: F18, F36, F37, F38, F39, F40, face tap (answer 4), one waiting line (answer 2), replay tool (commits 094ffe5, d177366 and the one that ticks this line)
 - [x] Part B1: regression corpus F1-F40 by part (`CORPUS` in `tests/test_meeting_replay.py`), `replay_meetings.py --part`
-- [ ] Part B2: meeting-flow checker, 50 randomised meetings
-- [ ] Part B3: `measure_strata.py --meeting`
-- [ ] Part B4: CI 5/5 green, HANDOVER finished, re-test order
-- [ ] Part C: `docs/design/WEB_RESEARCH.md` on `claude/design-web-research`, draft PR
+- [x] Part B2: meeting-flow checker (`backend/tests/meeting_flow.py`, `test_meeting_flow.py`): 50 seeded meetings, and what it found fixed
+- [x] Part B3: `measure_strata.py --meeting` (`scripts/meeting_latency.py`)
+- [x] Part B4: HANDOVER finished, re-test order; CI: the checks of the newest commit on PR #31 (the backend jobs take about 2 hours)
+- [x] Part C: `docs/design/WEB_RESEARCH.md` on `claude/design-web-research`, draft PR [Sree1959GIT/Founder-OS#34](https://github.com/Sree1959GIT/Founder-OS/pull/34). Docs only; its seven questions are in section 16
 
 ### B4-fix4: Founder feedback (31 Dec evening re-test of B4-fix3 on 397f619, Windows, RTX 4080 12 GB, Strata, Qwen4-35B-A3B)
 Tick a box when the fix is committed with a test that failed on 397f619.
@@ -46,11 +46,43 @@ Answers to the B4-fix3 questions: 1 keep. 2 keep, but only ONE waiting line per 
 - **Answers 2 and 4:** one waiting line per wait; a tap on a face never turns hands-free off.
 - **Replay tool:** waits past holding lines (also in the model's own wording), at least 30 s per line; it shows the first sound and the first word of the real answer apart. New parts `team`, `close`, `basic-mode`; `--part <name>` (`--only` still works).
 
+### B4 hardening: faults the checker and the new report found (all fixed, each with a test)
+- **An agent's answer lost.** When two agents answered in the same words, the second answer was dropped, and Meera's next line waited up to 30 s for it.
+- **Silence:** "No" to a question of Meera's that nothing followed; a second face tapped; her reply dropped because it repeated her last line. Each now gets a line.
+- **"Sorry, I lost my thread"** after any words but yes or no to "Shall I bring Arjun in?".
+- **The piano** played on for a minute while a memo of the closed meeting was written, or while a team was only proposed; it could start on Home.
+- **Two discussions mixed:** a team still at work when you opened another discussion was introduced and gave its findings there. Now it is one line ("the team has finished on …") and the findings stay on their own discussion. A yes to a new team no longer files its meeting under the discussion that happens to be open, and the table shows the new meeting at once.
+
 ### B4-fix4: Questions for founder (the safe default is in; say if you want it otherwise)
 1. **After a question of hers** the quiet is your thinking time: no line and no piano, however long. Good?
 2. **The piano now starts about 2.5 s into a wait** in a live meeting (it was about 10 s), because you asked for no silence over 3 s. Too early?
 3. **With "No music"** a long wait can get a second short line, because nothing else would fill it. Good?
 4. **When Meera takes the floor back** the seat you selected stays selected, so your next question still goes to that agent. Good?
+5. **After an agent's "Go ahead."** the quiet is yours too, as after a question. Good?
+6. **A team that finishes on a discussion you left** says so in one line and does not report there. Good?
+7. **`--meeting` judges the first word of the real answer** against your 3 s. "One moment" does not count as the answer; its time is shown beside it. Good?
+
+### B4-fix4: checks
+- **Replay corpus, fake models:** the new sentences for F18, F36, F37, F38, F40 and the one waiting line fail on 397f619 and pass now; F39 is checked in the browser tests (vitest). `replay_meetings.py --fake`: all 8 parts pass.
+- **Meeting-flow checker:** the 50 seeds that run in CI pass, and so do 400 more run once here. Time in it is simulated, so it finds wrong order and dead waits, not slowness.
+- **Full backend suite here:** 3507 passed, 1 skipped, on be11eb4 (all of Part A, B1 and B2). The code changed after that (B3 and the lost-answer fix) passes the replay, meeting-flow and B4-fix2 tests here (221 passed); CI runs everything on the newest commit.
+- **Not checked by anyone yet:** Windows, a GPU, real Strata, real voices. The `--meeting` figures from your PC are the first real ones.
+
+### B4-fix4: Windows re-test (start `run.bat` first, then Strata, leave both open)
+1. **Replay, all parts** (about half an hour, typed, in a folder of its own). **Expected:** PASS on every line. Send `report.md` if not. One part again: add `--part priya` (home, pickup, priya, arjun, popup, team, close, basic-mode).
+
+```powershell
+.venv\Scripts\python.exe scripts\replay_meetings.py
+```
+
+2. **One measured meeting** (about 10 minutes, do not talk meanwhile). **Expected:** PASS: no first word over 3 s, no silence over 3 s. Send `report.md` either way.
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --meeting
+```
+
+3. **Five minutes by voice, F36 to F40.** On Home press "Continue Hire a part-time CFO": the bar shows Meera, no agent (F36). Select Priya, say "I would like to hear more from the team": one line from each, then Meera sums up (F37). Ask George something and then say nothing: Meera takes the floor back within about 2 s (F38). Watch the seats: one "speaking" at a time (F39). "Close the meeting": a short sum-up and "Shall I write the memo, or keep it open?" (F40).
+4. **Still untested from before, in this order:** F25, F16, F20 (the B4-fix2 list below), then F7, F8/F9, F11, F14 (the B4-fix1 list below).
 
 ### B4-fix3: the founder's third Windows re-test (31 Dec 2026), same branch and PR
 **Status: re-tested by the founder on the evening of 31 Dec; what was left is B4-fix4 above.** All twelve items (F18, F22, F24, F26-F29, F31-F35) are fixed, each with a test. Bugs only, on this branch (PR #31); PR #30's branch is not touched. Fake providers only; `.env` not read. CI: the checks of the newest commit on PR #31. **Nothing here ran on Windows, a GPU or the real Strata:** F29 is proved only by your `--soak 20`, and the answers of your own model only by your replay. B4c is not started.
