@@ -41,6 +41,15 @@ Every session: read this file with HANDOVER.md and docs/PRD.md. Record any chang
 - **WeKnora (deferred 6 Dec, still open):** evaluate only through the retrieval interface, against the built-in hybrid search on the same question set. Adopt only if clearly better on accuracy or scale, runs locally on Windows, fits the GPU budget beside Strata and voice, and has a licence fit for members. A separate founder decision with a PRD §12 entry.
 - Order: finish B4 (B4-fix2, Major gate) → evaluation and design session for the items above (no app code; founder approves) → build in small sessions.
 
+## Inference platforms (researched 31 Dec 2026)
+| Platform | Decision for the founder's PC (Windows, 12 GB NVIDIA) |
+|---|---|
+| Strata | **Keep** for Qwen4 (live turns and agents). Third-party tests on 12 GB desktop cards show about 2x llama.cpp for this model; own result 81–93 t/s writing with voice loaded |
+| llama.cpp (`llama-server`) | For testing models Strata cannot run (CUDA release zips; the winget package is Vulkan) |
+| Ollama | Small helpers only (search embeddings) |
+| vLLM | Not now: no native Windows; built for serving many users. Look again for a members' server |
+| KTransformers | Skip for now (built for giant MoE models with CPU expert work; Windows support not checked) |
+
 ## Next round: test, then adopt only if it passes
 | # | Item | Candidate | Pass bar |
 |---|---|---|---|
@@ -53,7 +62,7 @@ Every session: read this file with HANDOVER.md and docs/PRD.md. Record any chang
 | N7 | Light/bridge model (only if GPU memory allows) | lfm3:1.7b (CPU) or qwen3-vl:4b-instruct | Bridge lines <1 s without slowing Strata |
 | N8 | Cloud deep agents (optional, paid, background only; deferred until funded) | MiMo-V2.6-Pro via OpenRouter on a non-Xiaomi host, reasoning off | Findings quality ≥ local; cost per meeting logged |
 | N9 | Faster writing with Qwen4's MTP drafter (added 31 Dec 2026, PR #33). Test only after the open-page slowdown (B4-fix1 finding 12) is fixed | MTP on vs off in Strata, if Strata exposes it, with the same Qwen4 UD-Q4_K_XL; measure with e6_strata.ps1 | Writing faster than with MTP off, first word not slower, GPU memory < 11.5 GB with voice loaded |
-| N10 | Text accuracy of MiniCPM-o 5.5 against Qwen4 (added 31 Dec 2026, evaluation only, no app change) | Official GGUF Q4_K_M on llama.cpp `llama-server` on the founder's PC; `intent_eval.py` and `meeting_sim.py --local`, both with `--provider strata --llm-url/--url` pointed at it, and the same on Qwen4 | Beats Qwen4's intent_eval score with no new simulator failures; otherwise stays on Watch |
+| N10 | Text accuracy of MiniCPM-o 5.5 against Qwen4 (added 31 Dec 2026, evaluation only, no app change) | Steps in `docs/MINICPM_TEST.md`. Official GGUF Q4_K_M on llama.cpp `llama-server` on the founder's PC; `intent_eval.py` and `meeting_sim.py --local`, both with `--provider strata --llm-url/--url` pointed at it, and the same on Qwen4 | Beats Qwen4's intent_eval score with no new simulator failures; otherwise stays on Watch |
 
 ## Watch: revisit when the trigger happens
 | Model | Trigger |
