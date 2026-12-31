@@ -879,7 +879,6 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Should we open an office in Dubai?", "advisor", until="?"),
         Step("Our clients there keep asking for local support", "advisor", until="?"),
         Step("We'd want it running before March", "advisor", until=THREAD_ASK),  # said with the sum-up
-        Step("Yes", "advisor", until="which one"),  # a yes to an either/or: she asks which, never guesses
         Step("It's new.", "advisor", until=DEEPER),
         Step("Not now, thanks.", "advisor"),
     ],

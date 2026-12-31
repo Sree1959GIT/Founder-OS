@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { HOLDS, answeredBy } from "./holds";
 
 // B2 (founder cloud test 13 Dec, Groq): A1 (one synchronised hand-in), A2 (no holding line for a question to a named
 // agent: the seat shows "thinking…") and Part B (raised hands ✋) through the real frontend, the real backend and its
@@ -117,7 +118,6 @@ async function meeting(wire: Wire) {
 }
 
 
-const HOLDS = /^(Let me look at that|One moment|Just a moment|Bear with me|Still working on it)/;
 const answerBy = (agent: string) => (l: Line) => l.speaker === agent && !HOLDS.test(l.text) && l.text.split(" ").length > 3;
 
 type Dropped = { run_id: string; agent: string; why: string };
@@ -178,7 +178,8 @@ test("B2 A1: 'Speak to Prioritiser.' is one hand-in: joining, then '<Name>, the 
   expect(await dropped(wire)).toEqual([]);
 });
 
-test("B2 A2: a question to a slow named agent gets no holding line; its seat shows 'thinking…'", async ({ page }) => {
+// B4-fix3 F27 changed the rule of 13 Dec on purpose: every wait gets one line, and the agent asked says it itself.
+test("B2 A2: a slow named agent says its own one holding line, never the Advisor; its seat shows 'thinking…'", async ({ page }) => {
   test.setTimeout(180_000);
   const wire = await voiceOn(page);
   await atTheTable(wire);
@@ -192,7 +193,7 @@ test("B2 A2: a question to a slow named agent gets no holding line; its seat sho
   await say(wire, "Prioritiser, what should be our priority now?");
   await expect(seat(page, "prioritiser").getByTestId("seat-status")).toHaveText(/thinking/, { timeout: 15_000 });
   await heard(wire, answerBy("prioritiser"), mark, 45_000);
-  expect(wire.lines.slice(mark).filter((l) => HOLDS.test(l.text))).toEqual([]);
+  expect(wire.lines.slice(mark).filter((l) => HOLDS.test(l.text)).map((l) => l.speaker)).toEqual(["prioritiser"]);
   await expect(seat(page, "prioritiser").getByTestId("seat-status")).toHaveCount(0, { timeout: 15_000 });
 });
 
@@ -202,7 +203,7 @@ test("B2 Part B: an agent with a point raises a hand (✋ on its seat); the Advi
   await atTheTable(wire);
   await agendaHeard(wire);
   await say(wire, "I want to speak to the Financial Analyst.");
-  await heard(wire, (l) => l.speaker === "financial_analyst", 0, 45_000);
+  await heard(wire, answeredBy("financial_analyst"), 0, 45_000);
   await page.waitForTimeout(1000);
   const point = "I disagree: the payback assumes every office fills in its first quarter.";
   // the Financial Analyst slow enough for the hand to be seen before the Advisor gives it the floor

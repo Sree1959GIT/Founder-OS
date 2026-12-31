@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { HOLDS } from "./holds";
 
 // B2b (founder cloud test 14 Dec, Groq): the founder's exact lines through the real frontend, the real backend and its
 // voice socket (tests/e2e_app.py: scripted model, fake recogniser and voice). Item 1: a hand from George's own findings
@@ -117,7 +118,6 @@ async function meeting(wire: Wire) {
 }
 
 
-const HOLDS = /^(Let me look at that|One moment|Just a moment|Bear with me|Still working on it)/;
 const answerBy = (agent: string) => (l: Line) => l.speaker === agent && !HOLDS.test(l.text) && l.text.split(" ").length > 3;
 
 async function atTheTable(wire: Wire) {
