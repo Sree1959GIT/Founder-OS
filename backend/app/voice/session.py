@@ -48,6 +48,7 @@ from app.conversation.agree import the as meet_the
 from app.conversation.classifier import by_rules as lane_rules
 from app.conversation.classifier import intent_of, is_filler, is_noise, plain
 from app.conversation.floor import finish_answer, finish_or_stop
+from app.conversation.floor_back import WAIT_MUSIC_S, floor_line, hands_over, is_floor_line
 from app.conversation.manager import ONCE_A_MEETING, ConversationManager, change_reminder
 from app.conversation.manager import RESUME as GO_ON
 from app.conversation.names import mend_names
@@ -306,6 +307,9 @@ class VoiceConfig:
     spec11: bool = False
     ack_after_s: float = 0.8  # §11.1: no word for the owner's turn by then: the floor holder acknowledges it
     silence_ask_s: float = 20.0  # §11.8: "Anything else you'd like to discuss on this?" once after this silence
+    # B4-fix4 F38: in a live meeting, the quiet before she takes an empty floor back (0: never; the app sets it on)
+    floor_back_s: float = 0.0
+    wait_music_s: float = WAIT_MUSIC_S  # ... and the quiet in a wait before the piano plays
     one_to_one_s: float = 120.0  # §11.10: a one-to-one this long while others have findings ready
     time_box_s: float = 0.0  # §2: the meeting's time box (0: by depth); dev only (VOICE_TIME_BOX_S)
     # MEETING_SPEC §12.8: a spoken turn the local Whisper is less sure of than this brings one offer of cloud
@@ -467,6 +471,8 @@ class VoiceSession:
         self._changes_said: set[str] = set()
         # M7g-1: the meeting. Its profile store, its cast of voices, and the state of this connection's meeting.
         self.meeting = meeting or Meeting()
+        self._taken: _Say | None = None  # B4-fix4 F38: the line taken from the queue, being worded or said
+        self._asked_quiet = False  # ... and he pressed Stop: nobody takes the floor until he speaks again
         self._last_played: _Say | None = None  # the line whose audio went out last
         self._playing: deque[tuple[float, _Say]] = deque()  # (when its audio ends, line) as it went out; see _played
         self._cut: tuple[float, list[_Say]] = (0.0, [])  # what the last interrupt dropped, and when
@@ -532,6 +538,7 @@ class VoiceSession:
         self._spawn(self._listen_to_lane())
         if self.config.spec11:
             self._spawn(self._team_waits())
+            self._spawn(self._floor_watch())
         self.warming = self._spawn(asyncio.to_thread(self._warm_acks))
         await self._set_state("listening" if self.config.mode == "duplex" else "idle")
 
@@ -720,6 +727,7 @@ class VoiceSession:
             # the audio being made go; the team, its research and its numbers carry on (no stop of the run).
             was_speaking = self.speaking()
             self._joined = None
+            self._asked_quiet = True
             await self._interrupt("hush")
             # Only a voice that was speaking goes back to listening; "thinking" or a held push-to-talk is left as is.
             if was_speaking and not self.ptt_active:
@@ -1281,6 +1289,7 @@ class VoiceSession:
             self._close_remind.cancel()
             self._close_remind = None
         self._turns_running += 1
+        self._asked_quiet = False
         waits = self._spawn(self._turn_waits())
         try:
             await self._take_turn(text, end_t, stt_ms, speech_ms, noted=noted)
@@ -1294,7 +1303,8 @@ class VoiceSession:
             waits.cancel()
             with contextlib.suppress(Exception):
                 await self._seat(HOST, None)
-                await self._music(False, "the turn has its answer")
+                if self.config.floor_back_s <= 0 or not self._worked_out():
+                    await self._music(False, "the turn has its answer")
             # B1: the record as this turn left it (the screen and the simulator read who is seated and has the floor)
             with contextlib.suppress(Exception):
                 await self._emit({"type": "situation", "situation": self.manager.end_turn(self.session_id)})
@@ -2338,6 +2348,8 @@ class VoiceSession:
             return
         if session.paused:
             return  # B1d item 7: she waits until the owner is ready
+        if self._last_played is not None and is_floor_line(self._last_played.text):
+            return  # B4-fix4 F38: she has just asked him what is next
         if not self._findings_done(session):
             return  # B3-fix2 item 12: never "anything else?" before the team's findings have been heard
         self.manager.turn_step.event(session, "silence")  # B1: an app event goes through the turn step
@@ -2405,6 +2417,72 @@ class VoiceSession:
             if self.meeting.profiles.load().music:
                 await self._music(True, f"waiting for her answer, {self.clock() - started:.0f} s so far")
 
+    def _worked_out(self) -> bool:
+        """B4-fix4 F38: something he waits for is on its way: his turn, an agent's answer, the team, a line."""
+        session = self.manager.session(self.session_id)
+        run = self.manager._running(session)
+        at_work = run is not None and not self.manager._pending_agreement(run)
+        return (
+            self._turns_running > 0
+            or not self._answers_idle.is_set()
+            or self._taken is not None
+            or not self._says.empty()
+            or at_work
+            or self._agent_answer_coming(session.floor.talking_to)
+        )
+
+    def _live(self, session: Any) -> bool:
+        """B4-fix4 F38: a meeting is open in the room he is in, and nobody has asked for quiet."""
+        floor = session.floor
+        return bool(
+            self.place == "boardroom"
+            and floor.in_meeting
+            and floor.state.value not in ("closing", "closed")
+            and not (floor.hushed or session.paused or self.quiet or self.manager.basic_badge or self._asked_quiet)
+        )
+
+    async def _floor_watch(self) -> None:
+        """B4-fix4 F38 (founder rule, 31 Dec): while a meeting is live there is never more than about 3 s of silence
+        without a line or music. Something on its way: the piano, once the one holding line is over. Nothing on its way
+        and the last word was not a question to him: Meera takes the floor back with one short line. After a question
+        the quiet is his: he is thinking. The seat he selected stays selected."""
+        quiet_since, mine, lines = self.clock(), False, 0
+        while True:
+            await asyncio.sleep(0.1)
+            session, now = self.manager.session(self.session_id), self.clock()
+            live = self.config.floor_back_s > 0 and self._live(session)
+            if not live or self.speaking() or self._current is not None or self._hearing or self._owner_speaking():
+                quiet_since = now
+                if mine and not live:
+                    await self._music(False, "the meeting is not live")
+                mine = mine and live and self.music_on
+                continue
+            quiet, last = now - quiet_since, self._last_played
+            asked = last is not None and hands_over(last.words or last.text)
+            if self._worked_out() and not (asked and self._waits_on_him()):
+                if quiet >= self.config.wait_music_s and not self.music_on and self.meeting.profiles.load().music:
+                    mine = True
+                    await self._music(True, f"waiting in the meeting, quiet for {quiet:.0f} s")
+                continue
+            if mine and self.music_on:
+                await self._music(False, "the floor is free")
+            mine = False
+            stop = self._last_outcome is not None and self._last_outcome.kind == "stop"
+            if asked or last is None or stop or quiet < self.config.floor_back_s:
+                continue
+            who = "" if last.speaker == HOST else first_name(last.speaker) or cast_name(last.speaker)
+            waiting = session.floor.waiting
+            why = "concur" if waiting is not None and waiting[1] == "concur" else "held" if self._agenda_held else ""
+            line, lines = floor_line(lines, who, why), lines + 1
+            logger.info("The floor was empty for {:.1f} s: she takes it back", quiet)
+            quiet_since = now
+            await self._say("conversation", line, None, None, keep=True, script=True, final=True)
+
+    def _waits_on_him(self) -> bool:
+        """The only lines on their way wait for his answer to what she asked."""
+        queued = list(self._says._queue)  # type: ignore[attr-defined]
+        return bool(queued) and self._turns_running == 0 and all(self._waits_for_owner(s) for s in queued)
+
     async def _agent_watch(self, run: Any, turn: TurnMetric | None) -> None:
         """B1d item 5 (design part 7): an agent asked directly that has not answered after `hold_s` (6 s): one short
         holding line; at the limit (25 s local, 10 s cloud) it says it is still working on it, and its answer follows
@@ -2447,7 +2525,14 @@ class VoiceSession:
         await asyncio.sleep(max(0.0, min(rest, HOLD_FOLLOW_S) if held else rest))
         if run.task.done() or not self._owner_still_waits(run):
             return
+        if held and self._one_wait_line():
+            return
         await self._say("answer", AGENT_STILL, run.run_id, turn, speaker=agent or HOST, script=True, hold=True)
+
+    def _one_wait_line(self) -> bool:
+        """B4-fix4 (founder answer 2, 31 Dec evening): one waiting line per wait, never Meera's and the agent's; the
+        piano covers the rest. With the music off in Settings a second line may follow: never a long silence."""
+        return self.config.floor_back_s > 0 and bool(self.meeting.profiles.load().music)
 
     async def _seat(self, agent: str, status: str | None) -> None:
         """B2 A2: the seat indicator of an agent the owner is waiting on: "thinking" (shown "thinking…"), "slow"
@@ -3046,7 +3131,9 @@ class VoiceSession:
 
     async def _speaker(self) -> None:
         while not self._closed:
+            self._taken = None
             item = await self._says.get()
+            self._taken = item  # B4-fix4 F38: a line being worded is on its way: the floor is not empty
             if not self._floor.is_set() and not (item.hold and not self._owner_speaking()):
                 # Never start a line while the founder is speaking or being understood (B1c: the holding line is
                 # said while the turn is being worked out, never while the owner is still speaking). It goes back to
@@ -3815,7 +3902,7 @@ class VoiceSession:
                 continue
             if kind == "hold_follow":
                 # B3-fix2 item 2: her holding line had no answer after it: what is happening, said into silence
-                if self._turns_running and self._hold_quiet():
+                if self._turns_running and self._hold_quiet() and not self._one_wait_line():
                     await self._say("conversation", str(event.data.get("text", "")), None, self.current_turn,
                                     keep=True, first=True, script=True, hold=True)  # fmt: skip
                 continue

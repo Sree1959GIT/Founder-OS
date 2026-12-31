@@ -102,6 +102,7 @@ class VoiceService:
             read_back=s.voice_read_back,
             spec11=s.voice_spec11,
             silence_ask_s=s.voice_silence_ask_s,
+            floor_back_s=s.voice_floor_back_s,
             one_to_one_s=s.voice_one_to_one_s,
             time_box_s=s.voice_time_box_s,
         )

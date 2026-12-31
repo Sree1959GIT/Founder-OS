@@ -683,24 +683,29 @@ async def test_f40_close_sums_up_and_asks_for_the_memo(replay: Replay) -> None:
     assert replay.meeting is None and replay.status("Hire a part-time CFO") == "kept", lines
 
 
-async def test_one_waiting_line_per_wait(replay: Replay) -> None:
-    """Answer 2: her understanding is slow, then the agent is slow: one holding line in all, never hers and the
-    agent's."""
+async def test_one_waiting_line_per_wait(replay: Replay, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer 2: his turn is slow to be understood, and then to be answered: one holding line in all, then the piano."""
+    from app.conversation import turn_step
     from app.conversation.manager import is_hold
+    from tests.test_meeting_golden import says
+    from tests.test_voice_round2 import wait_for
 
-    await replay.say(*CFO, "Can we get Victor in?")
+    monkeypatch.setattr(turn_step, "HOLD_FOLLOW_S", 0.6)
+    await replay.say(*CFO)
+    await replay.opened()
+    replay.session.config.floor_back_s, replay.session.config.wait_music_s = 1.8, 0.6
     replay.manager.hold_s = 0.3
-    _slow_agent(replay, "Devil's Advocate", 3.0)
-    route = replay.manager.owner_turn
+    route = replay.manager._route
 
     async def slowly(*args: Any, **kwargs: Any) -> Any:
-        await asyncio.sleep(1.0)
+        await asyncio.sleep(4.0)
         return await route(*args, **kwargs)
 
-    replay.manager.owner_turn = slowly
-    from tests.test_meeting_golden import says
-
-    at = len(says(replay.wire))
-    await replay.say("Victor, what could go wrong?", waits_s=8.0)
-    held = [(w, t) for w, t in says(replay.wire)[at:] if is_hold(t) or "still working" in t or "few more seconds" in t]
-    assert len(held) <= 1, held
+    replay.manager._route = slowly
+    at, music = len(says(replay.wire)), len(replay.wire.messages)
+    await replay.session.control({"type": "text", "text": "Give me your honest take on all this"})
+    await wait_for(lambda: any(not is_hold(t) for _w, t in says(replay.wire)[at:]), 15)
+    lines = says(replay.wire)[at:]
+    waiting = [t for _w, t in lines if is_hold(t) or "few more seconds" in t or "still working" in t.lower()]
+    assert len(waiting) == 1, lines
+    assert any(m.get("type") == "music" and m["on"] for m in replay.wire.messages[music:]), "the piano covers the rest"

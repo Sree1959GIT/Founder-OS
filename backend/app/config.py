@@ -285,6 +285,8 @@ class Settings(BaseSettings):
     agent_brains: bool = True
     # §11.8: after an answer, this many seconds of silence bring one "Anything else you'd like to discuss on this?".
     voice_silence_ask_s: float = Field(default=20.0, ge=0, le=600)
+    # B4-fix4 F38: in a live meeting, this many seconds of quiet on an empty floor and Meera takes it back (0: never).
+    voice_floor_back_s: float = Field(default=1.8, ge=0, le=30)
     # §11.10: a one-to-one this long, while others have findings ready, brings one moderation question.
     voice_one_to_one_s: float = Field(default=120.0, ge=10, le=3600)
     # §2 time box in seconds (0: by depth, 5 min quick, 15 min thorough). Dev only: the simulator's F168 script sets a

@@ -2863,7 +2863,10 @@ class ConversationManager:
                 # B3 0.2: the boardroom is open (a team proposed, a one-to-one, or the room itself): never "There's no
                 # meeting open"; what is open there ends, and the floor is hers
                 running = self._running(session)
-                if self._pending_agreement(running):
+                proposal = self._pending_agreement(running)
+                if not proposal and (closing := self._close_discussion(session, running)) is not None:
+                    return closing
+                if proposal:
                     assert running is not None
                     self.orchestrator.approve(running.run_id, approved=False)
                     self._drop_proposal(session, running)
@@ -2885,6 +2888,35 @@ class ConversationManager:
             session.local.add("lane", text)
             return outcome.model_copy(update={"reply": text, "spoken": text})
         return outcome
+
+    def _close_discussion(self, session: Session, running: RunContext | None) -> TurnOutcome | None:
+        """B4-fix4 F40 (31 Dec evening: "Close the meeting" got only "Okay, we'll leave it there."): the round is not
+        open, but a discussion is on the table (its team still at work, or its thread picked up again and talked about
+        with an agent). It closes like every meeting: the short sum-up and "Shall I write the memo, or keep this open?".
+        None: there is nothing to sum up."""
+        if running is not None and not running.solo and not session.floor.talking_to:
+            return self._close(session)
+        thread = self.thread_of(session)
+        if thread is None or thread.status in ("decided", "dropped") or not thread.meetings:
+            return None
+        if session.floor.state is FloorState.CLOSED:
+            return None  # it has just been closed, and nothing was said since
+        run = self._thread_run(thread) or self._run_from_memory(thread)
+        if run is None:
+            session.floor.back()
+            session.asked = Asked(kind="close_next", ref=thread.last_meeting().run_id if thread.last_meeting() else "")
+            stands = f" On {thread.title}, {thread.stands.rstrip('.')}." if thread.stands else ""
+            line = f"{boardroom.CLOSE_OPEN}{stands} {boardroom.CLOSE_ASK}"
+            rules = Classified(kind="answerable_now", by="rules")
+            outcome = self._reply(session, rules, line, session.run_id)
+            return outcome.model_copy(update={"spoken": line, "talking_to": "advisor"})
+        roster = [a for a in thread.team if a in REGISTRY] or ([i.type for i in run.plan.team] if run.plan else [])
+        session.floor.open_round(run.run_id, run.message, session.depth, roster=roster)
+        self._open_record(session, run)
+        session.run_id = session.decision_run_id = run.run_id
+        if self.kept_meeting is not None and self.kept_meeting[0] == run.run_id:
+            self.kept_meeting = None
+        return self._close(session).model_copy(update={"talking_to": "advisor"})
 
     async def _answer_before_close(self, session: Session) -> str:
         """B3-fix item 10 (15 Dec): "George, what would one remote rep cost us?" then "Close the meeting": George's
