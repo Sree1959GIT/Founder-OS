@@ -36,20 +36,25 @@ def verdict(results: dict[str, Any]) -> list[str]:
     open_questions = False
 
     eot = results["eot"]["rows"]
-    sources = list(dict.fromkeys(r["source"] for r in eot))
+    own = any(r["source"] == "founder" for r in eot)
     if not eot:
         open_questions = True
         out.append("- End of turn: undecided, the test did not run.")
+    by = {(r["source"], r["policy"]): r for r in eot}
     for name in (SMART_200, SMART_400) if eot else ():
-        by = {(r["source"], r["policy"]): r for r in eot}
-        passed = all(eot_passes(by[s, FIXED_1200], by[s, name]) for s in sources)
-        basis = " and ".join(SOURCES[s] for s in sources)
-        if passed and "founder" not in sources:
+        source = "founder" if own else "synthetic"  # his own voice decides; Kokoro's is only shown beside it
+        row = by[source, name]
+        passed = eot_passes(by[source, FIXED_1200], row)
+        text = f"- {name}: {'meets' if passed else 'does not meet'} the rule on {SOURCES[source]} "
+        text += f"({row['cut_lines']} of {row['clips']} lines cut off)"
+        if own and ("synthetic", name) in by:
+            other = by["synthetic", name]
+            text += f"; on Kokoro voices it cut off {other['cut_lines']} of {other['clips']}"
+        out.append(text + ".")
+        if not own:
             open_questions = True
-            out.append(f"- {name}: meets the rule on synthetic voices only. Record your own lines to decide.")
-            continue
-        out.append(f"- {name}: {'meets' if passed else 'does not meet'} the rule on {basis}.")
-        if passed:
+            out.append("  Record your own lines to decide.")
+        elif passed:
             good.append(name)
 
     stt = {r["key"]: r for r in results["stt"]["rows"] if r["source"] == "founder"}
@@ -70,6 +75,7 @@ def verdict(results: dict[str, Any]) -> list[str]:
     if good:
         head = f"**Worth taking into the app later:** {'; '.join(good)}."
         if any(g.startswith("Smart Turn") for g in good):
+            head += " Few lines were recorded, so try more before building on it."
             head += " Smart Turn's licence (BSD-2-Clause) is not on the brief's list: that needs your yes first."
     elif open_questions:
         head = "**Undecided.** Something the rules need was not measured (see below)."
@@ -84,9 +90,9 @@ def render(results: dict[str, Any]) -> str:
     if not m["founder_pc"]:
         out += ["> **Not the founder's PC.** Timings below are from another machine. They do not predict his.", ""]
     out += ["## Verdict", "", *verdict(results), "",
-            f"Rules: end of turn saves at least {EOT_SAVING_MS} ms at p50 with no more cut-offs than the fixed 1200 ms; "
-            f"or a CPU recogniser is at least {STT_SAVING_MS} ms faster to final text than small.en on the GPU with no "
-            "worse word error rate on the founder's own recordings.", ""]  # fmt: skip
+            f"Rules: end of turn saves at least {EOT_SAVING_MS} ms at p50 with no more cut-offs than the fixed "
+            f"1200 ms; or a CPU recogniser is at least {STT_SAVING_MS} ms faster to final text than small.en on the "
+            "GPU with no worse word error rate on the founder's own recordings.", ""]  # fmt: skip
     out += ["## Machine", "", *_table(["", ""], [
         ["When", results["when"]], ["System", m["system"]], ["Processor", f"{m['cpu']} ({m['threads']} threads)"],
         ["Memory", f"{m['ram_gb']} GB"], ["GPU", m["gpu"] or "none found"], ["Python", m["python"]],

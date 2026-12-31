@@ -45,7 +45,7 @@ if errorlevel 1 (
 )
 set "GPU_ARG=--gpu"
 if exist ".venv-gpu\ready.txt" goto :models
-echo Installing the GPU packages for the comparison ^(about 1.5 GB, once^) ...
+echo Installing the GPU packages for the comparison ^(about 2 GB, once^) ...
 if exist ".venv-gpu" rmdir /s /q ".venv-gpu"
 %PY% -m venv .venv-gpu
 if errorlevel 1 goto :gpu_failed

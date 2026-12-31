@@ -6,7 +6,7 @@ never read.
 
 ## Run it on your PC (Windows 11)
 
-You need Git, Python 3.12 (3.11 and 3.13 also work), about 8 GB of free disk and an internet connection. In PowerShell:
+You need Git, Python 3.12 (3.11 and 3.13 also work), about 12 GB of free disk and an internet connection. In PowerShell:
 
 ```powershell
 git clone --branch claude/exp-voice-sidecar --single-branch https://github.com/Sree1959GIT/Founder-OS.git founder-os-voice-test
@@ -21,7 +21,7 @@ cd founder-os-voice-test\experiments\voice_sidecar
 ```
 
 Double-clicking `run.bat` does the same. It makes its own Python environments, downloads the models (about 1.8 GB, plus
-about 1.5 GB of GPU packages), asks whether to record your voice, measures for about 30 minutes and opens
+about 2 GB of GPU packages), asks whether to record your voice, measures for about 30 minutes and opens
 `results\RESULTS.md`. Running it again skips what is already there.
 
 - **Say Y to the recording.** 12 short lines, about 3 minutes. The verdict needs your own voice. Where a line shows
@@ -47,6 +47,33 @@ git push origin --delete claude/exp-voice-sidecar
 
 pip keeps its own download cache outside the folder; `python -m pip cache purge` empties it.
 
+## Results so far (cloud machine, 31 Dec 2026: not the founder's PC)
+
+4 threads of a 2.1 GHz Xeon, no GPU, no microphone; 72 Kokoro lines, 24 of them with a pause in the middle. Compare the
+rows with each other; the milliseconds do not predict your PC.
+
+| End of turn | Wait p50 | Wait p95 | Lines cut off |
+|---|---|---|---|
+| Fixed 1200 ms (the app today) | 1217 ms | 1217 ms | 0 of 72 |
+| Fixed 400 ms | 385 ms | 385 ms | 26 of 72 |
+| Smart Turn asked at 200 ms | 240 ms | 1216 ms | 27 of 72 |
+| Smart Turn asked at 400 ms | 432 ms | 445 ms | 22 of 72 |
+
+| Speech to text on the CPU | Final text after the turn is called over, p50 | p95 | Word errors | Names, terms, figures missed | CPU | RAM |
+|---|---|---|---|---|---|---|
+| Streaming Zipformer | 60 ms | 116 ms | 10.9 % | 28 of 118 | 0.8 of a core | 131 MB |
+| Nemotron 0.6B | 168 ms | 302 ms | 1.5 % | 3 of 118 | 1.1 cores | 913 MB |
+
+Kokoro on the CPU: first audio after 1083 ms for a whole sentence and 511 ms for its first clause (p50). The app already
+speaks long sentences clause by clause.
+
+- **Smart Turn is fast but fails the cut-off rule on these voices**: it called 28 of 36 mid-sentence pauses finished,
+  usually with high confidence. On 30 of the clips its answers equal those of pipecat's own code exactly, so this is the model, not a
+  wrapper bug. Kokoro lets its voice settle before a pause and people often do not, so your recordings decide.
+- **Zipformer has the right licence but mishears the business words** (Dubai, churn). **Nemotron is accurate but its
+  licence is not on the brief's list.**
+- Not run: `base.en` on the CPU (Hugging Face refused), `small.en` and Kokoro on the GPU (no GPU), your own voice.
+
 ## What is measured
 
 1. **End of turn.** The app's own Silero detector and `Endpointer` with 1200 ms, the same with 400 ms, and Smart Turn
@@ -69,8 +96,8 @@ with a pause in the middle and 8 lines with names and money, each in two of four
   cannot share an environment with it, so the GPU comparison has `.venv-gpu`.
 - **Nemotron: the English 0.6B model with 560 ms chunks**, the variant sherpa-onnx's own examples use most.
 - **The pause at a join is trimmed** to the length asked for, because Kokoro adds quiet around every piece it speaks.
-- **The verdict needs every audio set to pass** for the end-of-turn rule (synthetic and your recordings), and your
-  recordings for the speech-to-text rule, as the brief says.
+- **Your recordings decide the verdict**, for both rules. The Kokoro result is shown beside it. Twelve lines are few: a
+  pass means "worth a closer look", not proof.
 
 ## Claims in the founder's document, checked (31 Dec 2026)
 

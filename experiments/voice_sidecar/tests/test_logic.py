@@ -88,7 +88,7 @@ def test_judging_a_turn():
         ("ten percent", "10%"),
         ("Re-run the analyst, assume three hires.", "rerun the analyst assume 3 hires"),
         ("Our MRR is up", "our m r r is up"),
-        ("the Devil’s Advocate", "THE DEVIL'S ADVOCATE"),
+        ("the Devil\u2019s Advocate", "THE DEVIL'S ADVOCATE"),
         ("a two person team", "a 2-person team"),
         ("five percent a month.", "5% a month"),
     ],

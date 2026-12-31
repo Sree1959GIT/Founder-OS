@@ -58,6 +58,15 @@ def test_verdict_smart_turn_passes_and_its_licence_is_flagged():
     assert any("zipformer: does not meet" in line for line in rest)
 
 
+def test_the_founders_voice_decides_and_the_synthetic_cut_offs_are_shown():
+    r = results()
+    for row in r["eot"]["rows"]:
+        if row["policy"] == SMART_200 and row["source"] == "synthetic":
+            row["cut_lines"] = 7
+    head, *rest = verdict(r)
+    assert head.startswith("**Worth taking") and any("on Kokoro voices it cut off 7 of 12" in line for line in rest)
+
+
 def test_verdict_drop_it():
     r = results()
     for row in r["eot"]["rows"]:
