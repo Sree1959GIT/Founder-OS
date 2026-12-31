@@ -161,7 +161,7 @@ def save_decision(manager: ConversationManager, session: Session, question: str)
     """The decision as an open thread, saved for later: (thread, new). A thread already about it is not doubled."""
     from app.conversation.threads import TopicThread, match
 
-    known = match(manager.threads.all(), question)
+    known = manager.threads.open_twin(question) or match(manager.threads.all(), question)
     if known is not None:
         return known, False
     counsel = session.counsel

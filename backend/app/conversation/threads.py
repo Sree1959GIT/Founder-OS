@@ -320,6 +320,12 @@ def short_title(question: str) -> str:
 _CUT_SHORT = re.compile(r"\b(?:by|to|for|of|with|at|in|on|from|than|about|over|under)$", re.I)
 
 
+def title_key(title: str) -> str:
+    """Two titles with the same key are the same discussion: case, hyphens, articles and the "(3)" aside."""
+    words = re.findall(r"[a-z0-9$%€£₹&']+", re.sub(r"\(\d+\)\s*$", "", title.strip()).lower())
+    return " ".join(w for w in words if w not in ("a", "an", "the"))
+
+
 def broken_title(title: str) -> bool:
     """B3-fix5 C1: a title made from a line that is no decision: "Go ahead with sorry I didn't" (her echo), "Go ahead
     with it running before" (B3-fix4 A1), "Sorry I didn't follow"."""
@@ -539,6 +545,16 @@ class ThreadStore:
         if not run_id:
             return None
         return next((t for t in self.all() if any(m.run_id == run_id for m in t.meetings)), None)
+
+    def open_twin(self, question: str) -> TopicThread | None:
+        """B4-fix3 F18 (founder rule, 31 Dec): the open thread this question's title already belongs to ("Dubai office"
+        and "Dubai office (3)", "Hire a part time CFO" and "Hire a part-time CFO"). A second one is never made: what is
+        new about it goes on that thread. None: a title of its own ("Dubai office (before March)" included)."""
+        key = title_key(short_title(question))
+        twin = next((t for t in self.waiting() if title_key(t.title) == key), None)
+        if twin is None or title_key(self.distinct_title(question)) != key:
+            return None
+        return twin
 
     def create(self, question: str, team: list[str] | None = None) -> TopicThread:
         return self.save(TopicThread(title=self.distinct_title(question), question=question, team=list(team or [])))

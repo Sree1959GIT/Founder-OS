@@ -874,7 +874,7 @@ def test_f16_how_long_the_team_is_expected_to_need() -> None:
     assert long.left([], 10.0) == 0.0  # the answer is being written
 
 
-async def _long_work(finance: Any, seconds: float) -> tuple[Any, Any, Any]:
+async def _long_work(finance: Any, seconds: float, expected: float = 20.0) -> tuple[Any, Any, Any]:
     """An agreed team at work for `seconds`, in the room."""
     voice, wire, manager, _voices = golden(finance)
     slow(manager, "Market Scout", seconds)
@@ -884,7 +884,7 @@ async def _long_work(finance: Any, seconds: float) -> tuple[Any, Any, Any]:
     await said_after(wire, 0, lambda t: t.endswith(DEEPER), 15)
     await say(voice, "Yes")
     await said_after(wire, 0, lambda t: t.endswith("Anyone else, or fewer?"), 15)
-    manager.team_seconds.append(30.0)  # what an agent's work took last time
+    manager.team_seconds.append(expected)  # what an agent's work took last time
     await say(voice, "That's fine")
     await said_after(wire, 0, lambda t: t.startswith("Our objective:"), 15)
     await voice.control({"type": "hush"})  # the long opening is not what is tested
@@ -900,12 +900,13 @@ def _order(wire: Any) -> list[str]:
     return out
 
 
-async def test_f16_one_line_then_the_piano_until_someone_speaks_or_the_answer_is_ready(finance: Any) -> None:
+async def test_f16_the_piano_by_itself_until_someone_speaks_or_the_answer_is_ready(finance: Any) -> None:
     voice, wire, manager = await _long_work(finance, 9.0)
     try:
         await wait_for(lambda: voice.music_on, 8)
         order = _order(wire)
-        assert order[-2:] == [MUSIC_LINE, "on"], order  # the line first, and nobody speaking
+        # B4-fix3 F27 (changed on purpose): the wait of about 10 s has the piano by itself, without a line about it
+        assert order[-1] == "on" and not [x for x in order if x.endswith(MUSIC_LINE)], order
         assert not voice.speaking()
         # the owner starts to speak: it stops before anything is understood
         await voice.control({"type": "ptt_start"})
@@ -919,7 +920,7 @@ async def test_f16_one_line_then_the_piano_until_someone_speaks_or_the_answer_is
         await wait_for(lambda: not voice.music_on, 2)
         await settled(wire, voice)
         order = _order(wire)
-        assert order.count(MUSIC_LINE) == 1 and not voice.music_on, order
+        assert not [x for x in order if x.endswith(MUSIC_LINE)] and not voice.music_on, order
         playing = False
         for one in order:
             assert not (playing and one not in ("on", "off")), order  # nobody speaks over it
@@ -948,7 +949,7 @@ async def test_f16_no_music_stops_it_and_is_remembered(finance: Any) -> None:
 async def test_f16_a_short_wait_has_no_music(finance: Any) -> None:
     voice, wire, _manager, _voices = await at_the_table(finance)
     try:
-        assert not [x for x in _order(wire) if x in ("on", MUSIC_LINE)], _order(wire)
+        assert not [x for x in _order(wire) if x == "on" or x.endswith(MUSIC_LINE)], _order(wire)
     finally:
         await voice.close()
 

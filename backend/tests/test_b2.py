@@ -226,13 +226,14 @@ async def test_a1_with_nothing_pending_the_agent_joins_and_the_next_question_is_
 
 # --- A2: no holding line when the question is addressed to an agent ----------------------------------------------
 @pytest.mark.asyncio
-async def test_a2_a_slow_agent_named_gets_no_holding_line_its_seat_shows_thinking(
+async def test_a2_a_slow_agent_named_is_never_held_by_her_its_seat_shows_thinking(
     finance: Any, monkeypatch: Any
 ) -> None:
     """13 Dec: "One moment" from the Advisor when the founder asked the Prioritiser. Founder rule: no holding line
-    for a question addressed to a named agent; the seat shows "thinking…" (then "still thinking…" past 8 s)."""
+    for a question addressed to a named agent; the seat shows "thinking…" (then "still thinking…" past 8 s).
+    F27 (founder, 31 Dec) changed one thing on purpose: the agent itself says one short line, in its own voice."""
     import app.voice.session as voice
-    from app.conversation.manager import HOLD_LINES
+    from app.conversation.manager import is_hold
     from app.voice import boardroom
     from tests.test_b1f import _agent
 
@@ -246,8 +247,8 @@ async def test_a2_a_slow_agent_named_gets_no_holding_line_its_seat_shows_thinkin
         await say(session, wire, "Prioritiser, what should be our priority now?")
         await wait_for(lambda: any(s == PR and len(t.split()) > 3 for s, t in says(wire)[mark:]), 20)
         lines = says(wire)[mark:]
-        holds = [t for _s, t in lines if t in HOLD_LINES or t == boardroom.LOOK_AT_THAT or "still working" in t]
-        assert holds == [], lines
+        holds = [s for s, t in lines if is_hold(t) or t == boardroom.LOOK_AT_THAT or "still working" in t]
+        assert holds == [PR], lines
         seats = [(m["agent"], m["status"]) for m in wire.messages[shown:] if m.get("type") == "seat"]
         assert (PR, "thinking") in seats and (PR, "slow") in seats and seats[-1] == (PR, None), seats
     finally:

@@ -171,7 +171,7 @@ async def test_item2_a_holding_line_is_followed_by_what_is_happening(finance: An
 
     from app.conversation import turn_step
     from app.conversation.intent import IntentRouter
-    from app.conversation.manager import HOLD_LINES, named_in
+    from app.conversation.manager import is_hold, named_in
     from app.llm.fake import FakeProvider
     from tests.test_meeting_golden import golden
 
@@ -200,11 +200,11 @@ async def test_item2_a_holding_line_is_followed_by_what_is_happening(finance: An
     manager._emit = heard  # type: ignore[method-assign]
     sid = manager.session(None).id
     await manager.turn(sid, "What do you make of our hiring plan?")
-    holds = [(t, x) for t, k, x in lines if x in HOLD_LINES]
+    holds = [(t, x) for t, k, x in lines if is_hold(x)]
     assert holds, lines
     after = [(t, x) for t, k, x in lines if k == "hold_follow"]
     assert after and after[0][0] - holds[0][0] < 1.0, lines
-    assert after[0][1] not in HOLD_LINES and after[0][1].endswith("."), after
+    assert not is_hold(after[0][1]) and after[0][1].endswith("."), after
 
 
 # --- item 3: a run started by voice is seen and said, or it does not start ---------------------------------------

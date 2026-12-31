@@ -131,8 +131,9 @@ async def test_f18_something_new_is_a_new_thread_with_his_question_and_she_never
 
 
 @pytest.mark.asyncio
-async def test_f18_two_unclear_answers_and_his_question_is_still_there(finance: Any, tmp_path: Path) -> None:
-    """She asks once more at most; then she says what she does, and his question is a new discussion (never lost)."""
+async def test_f18_an_unclear_answer_and_his_question_is_still_there(finance: Any, tmp_path: Path) -> None:
+    """B4-fix3 F18 (31 Dec: "ask once at most"): an unclear answer is never asked again; she says what she does, and his
+    question is a new discussion (never lost)."""
     from tests.test_b4b import _kept
 
     session, wire, manager, _thread = await _kept(finance, tmp_path)
@@ -140,9 +141,8 @@ async def test_f18_two_unclear_answers_and_his_question_is_still_there(finance: 
     try:
         await _asks_about_it(session, wire)
         first = await _said(session, wire, "The local customers keep asking")
-        assert first == "Shall I pick Dubai office back up, or is this something new?", first
-        second = await _said(session, wire, "Well, it depends on them")
-        assert second.startswith("I'll leave Dubai office open. Okay, a new discussion: "), second
+        assert first.startswith("I'll leave Dubai office open. Okay, a new discussion: "), first
+        assert "something new?" not in first
         pending = manager.session(session.session_id).floor.pending
         assert pending is not None and "pop-up store" in pending.question
     finally:
@@ -388,9 +388,15 @@ async def _in_the_meeting(finance: Any, said: str, wait_s: float = 8.0) -> tuple
         await session.close()
 
 
-@pytest.mark.parametrize("said", ["Do you have a recruitment manager?", "Is there a recruitment manager on your team?"])
-async def test_f26_a_question_for_the_host_goes_to_the_host(finance: Any, said: str) -> None:
-    lines, _, _ = await _in_the_meeting(finance, said)
+async def test_f26_do_you_have_one_is_for_the_agent_he_selected(finance: Any) -> None:
+    """B4-fix3 F26 (founder, 31 Dec): with an agent's seat selected "Do you have a recruitment manager?" is that agent's
+    (it was hers after 30 Dec); only a question about her team stays hers."""
+    lines, _, _ = await _in_the_meeting(finance, "Do you have a recruitment manager?")
+    assert {who for who, _ in lines} == {"market_scout"}, lines
+
+
+async def test_f26_a_question_for_the_host_goes_to_the_host(finance: Any) -> None:
+    lines, _, _ = await _in_the_meeting(finance, "Is there a recruitment manager on your team?")
     assert {who for who, _ in lines} == {"advisor"}, lines
     assert lines[0][1].startswith("We don't have a recruitment manager. Priya covers hiring"), lines
 
@@ -643,7 +649,7 @@ async def test_f16_agents_one_after_another_are_one_long_wait(finance: Any, pian
     voice, wire, _manager = await _long_work(finance, 14.0)
     try:
         await wait_for(lambda: voice.music_on, 12)
-        assert _order(wire).count(MUSIC_LINE) == 1
+        assert not [x for x in _order(wire) if x.endswith(MUSIC_LINE)]  # B4-fix3 F27: no line about it (on purpose)
         assert any("Piano | on | reason=waiting for the team" in x for x in _pianos(piano_log))
         await voice.control({"type": "ptt_start"})
         assert _pianos(piano_log)[-1] == "Piano | off | reason=you acted (ptt_start)"

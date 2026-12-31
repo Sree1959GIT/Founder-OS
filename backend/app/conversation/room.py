@@ -98,6 +98,19 @@ def missing_role(text: str, agent_named: object) -> str | None:
     return role
 
 
+_THE_TEAM = re.compile(
+    r"\b(?:(?:on|in|at|to|of)\s+(?:your|the|this|our)\s+(?:team|table|meeting|room|boardroom|discussion)|with\s+us|"
+    r"participat\w*|join\w*|sit\s+in|bring|invite|who\s+can)\b",
+    re.I,
+)
+
+
+def about_the_team(text: str) -> bool:
+    """B4-fix3 F26: does "do you have a <role>?" ask about who is on this team (hers to answer), not about the business
+    (the agent's he is talking to)?"""
+    return bool(_THE_TEAM.search(text)) or _HAVE_ROLE.match(text.strip().replace("\u2019", "'")) is None
+
+
 def closest(role: str) -> tuple[str, str]:
     """0.1: the two agents whose role cards come closest to the role asked for."""
     return next((pair for pattern, pair in _NEAR if pattern.search(role)), _DEFAULT_NEAR)

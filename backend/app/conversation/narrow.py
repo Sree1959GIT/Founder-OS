@@ -56,6 +56,17 @@ _DECLINE_MORE = {
     "rather"
 }  # fmt: skip
 KINDS = frozenset(_GO_WITH)
+# B4-fix3 F18: in an open meeting only words that say plainly "this is another subject"
+NEW_SUBJECT = re.compile(
+    r"\b(?:came|come|comes|coming|popped|sprang|crossed|got)\s+(?:up\s+)?(?:(?:to|in|into|on)\s+)?(?:my\s+)?mind\b|"
+    r"\bon\s+my\s+mind\s+(?:just\s+)?now\b|\b(?:just\s+)?occurred\s+to\s+me\b|\bjust\s+thought\s+of\b|"
+    r"\b(?:this|that|it)(?:'s|\s+is)\s+(?:something\s+|a\s+)?(?:completely\s+|totally\s+|brand\s+)?(?:new|different|separate)"
+    r"(?:\s+(?:topic|idea|question|discussion|subject|matter|thing|one))?\s*[.!]*$",
+    re.I,
+)
+TAKE_UP = re.compile(r"^\W*(?:(?:yes|yeah|ok|okay|sure|so|please)[,\s]+)*(?:let's\s+|we\s+can\s+|you\s+can\s+)?"
+                     r"(?:take|pick)\s+(?:that|this|it)(?:\s+one)?\s+(?:back\s+)?up(?:\s+(?:now|then|please|first))?\W*$",
+                     re.I)  # fmt: skip
 
 # B4-fix2 F18: "pick up <the thread>, or is this new?" is asked in two places (Home's offer, and his new question on a
 # topic kept open). Both answers are read here, the same way: what he says about picking up, and about newness.
@@ -70,7 +81,7 @@ _NEW = re.compile(
 )
 _NOT_NEW = re.compile(r"\b(?:not|nothing|isn't|no)\s+(?:\w+\s+){0,2}(?:new|different|separate)\b", re.I)
 _PICK = re.compile(
-    r"\bpick(?:ed|ing)?\b|\b(?:continue|resume|reopen)\b|\b(?:carry|go)\s+on\s+with\b|\bcarry\s+on\b|"
+    r"\bpick(?:ed|ing)?\b|\bback[\s-]?up\b|\btake\s+(?:up\b|(?:\w+\s+){1,3}?(?:back\s+)?up\b)|\b(?:continue|resume|reopen)\b|\b(?:carry|go)\s+on\s+with\b|\bcarry\s+on\b|"
     r"\b(?:go|get)\s+back\s+to\b|\bback\s+(?:up|to\s+(?:it|that))\b|\b(?:that|this|same|old|existing|earlier|previous|"
     r"first)\s+(?:one|thread|discussion|topic|thing)\b",
     re.I,
@@ -103,6 +114,14 @@ def number_named(text: str, title: str) -> int | None:
         or re.search(rf"\b(?:number|no\.?|thread|discussion)\s+#?(\d{{1,2}}|{many})\b", said)
         or re.search(rf"\b{base}\s+#?(\d{{1,2}}|{many})\b", said)
         or re.search(r"\bthe\s+(second|third|fourth|fifth|sixth|seventh|eighth|ninth)\b", said)
+        # B4-fix3 F18: "Yeah, three backup" (Whisper for "pick 3 back up"), "pick three", "take up 3", "three, please"
+        or re.search(
+            rf"\b(?:pick|take|open|continue)\s+(?:up\s+)?#?(\d{{1,2}}|{many[4:]})\b(?!\s+(?!back|up|please)[a-z])", said
+        )
+        or re.search(rf"\b(\d{{1,2}}|{many[4:]})\s+(?:back[\s-]?up|up|again)\b", said)
+        or re.search(
+            rf"^\W*(?:(?:yes|yeah|yep|ok|okay|sure|the)\W+)*(\d{{1,2}}|{many[4:]})(?:\W+(?:please|then))?\W*$", said
+        )
     )  # fmt: skip
     if found is None:
         return None
@@ -152,6 +171,12 @@ def read(kind: str, text: str, topic: str = "") -> Reading:
         return Reading("new", 1.0)  # a decision of its own: a new subject
     if said.endswith("?") and len(words) > 1:
         return Reading()
+    if (
+        kind == "open_item"
+        and number_named(said, "-") is not None
+        and re.search(r"(?i)\bback[\s-]?up\b|\bpick\b", said)
+    ):
+        return Reading("accept", 1.0)  # B4-fix3 F18: "Yeah, three backup", the thread just opened: go on with it
     about = set(re.findall(r"[a-z][a-z']*", topic.lower()))
     have = set(words)
     if have & _ELSE and have <= _SOFT | _YES | _NO | _GO | _ELSE | {"discuss", "talk", "about", "look"}:

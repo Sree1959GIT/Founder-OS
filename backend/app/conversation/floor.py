@@ -179,6 +179,9 @@ class Floor:
     last_roster: list[str] = field(default_factory=list)
     # B1f item 1: the owner's own floor moves, (time.monotonic(), to whom), the last 20
     moves: list[tuple[float, str]] = field(default_factory=list)
+    # B4-fix3 F26: the agent he chose himself (its face tapped, its name said) and has not left. His questions are for
+    # that agent, also when the agenda gave the floor back to her in between (its seat still reads "Talking to Priya").
+    chosen: str | None = None
 
     # ------------------------------------------------------------------------------------------------ B1f item 1
     def owner_moved(self, to: str | None) -> None:
@@ -187,6 +190,7 @@ class Floor:
         # perf_counter, not monotonic: on Windows monotonic ticks every ~16 ms, so a tap right after the run
         # started read as the same instant and was not counted (CI, B1f)
         self.moves = [*self.moves[-19:], (time.perf_counter(), to or HOST)]
+        self.chosen = to if to and to != HOST else None
 
     def moved_on(self, agent: str | None, since: float) -> bool:
         """Did the owner move on to someone other than `agent` after `since` (time.perf_counter)? The app's own resets
@@ -233,7 +237,7 @@ class Floor:
         if roster is not None:
             self.seat_team(roster)
         self.meeting, self.objective, self.depth = run_id, objective or self.objective, depth or "quick"
-        self.state, self.agent, self.handed = FloorState.ROUND, None, False
+        self.state, self.agent, self.handed, self.chosen = FloorState.ROUND, None, False, None
         self.round_started = self.clock()
         self.memo_table = None
         self.time_offered = self.keep_going = False
@@ -246,10 +250,11 @@ class Floor:
 
     def closing(self) -> None:
         self.state, self.agent, self.handed, self.closing_asked = FloorState.CLOSING, None, False, None
+        self.chosen = None
 
     def closed(self) -> None:
         """The agents leave the table; no agent speaks again until a new meeting."""
-        self.state, self.agent, self.handed = FloorState.CLOSED, None, False
+        self.state, self.agent, self.handed, self.chosen = FloorState.CLOSED, None, False, None
         self.meeting, self.pending, self.closing_asked = None, None, None
         self.approved = False
         self.hands, self.waiting, self.agent_since = [], None, None
@@ -279,6 +284,7 @@ class Floor:
         if agent not in self.roster:
             return False
         self.roster.remove(agent)
+        self.chosen = None if self.chosen == agent else self.chosen
         if self.agent == agent and self.state is FloorState.AGENT:
             self.back()
         return True

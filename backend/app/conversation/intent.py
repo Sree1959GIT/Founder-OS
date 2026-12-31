@@ -144,7 +144,7 @@ class TurnState:
         if self.pending:
             lines.append(f"A team is proposed and waiting for the owner's answer: {', '.join(self.team) or '?'}.")
         elif self.team:
-            lines.append(f"Seated team: {', '.join(self.team)}.")
+            lines.append(f"Seated team: {self._named(self.team)}.")
         if self.talking_to:
             lines.append(f"One-to-one with: {self.talking_to}.")
         if self.agenda:
@@ -160,8 +160,15 @@ class TurnState:
             lines.append(f'She just asked: "{self.asked_text}". A yes or no answers it, never an earlier question.')
         elif self.asked:
             lines.append(ASKED.get(self.asked, f"Her open question is of kind: {self.asked}."))
-        lines.append(f"Agents that exist: {', '.join(self.roster)}.")
+        # B4-fix3 F22, F26: by first name too, seated or not ("I don't have anyone named Arjun on the team")
+        lines.append(f"Agents that exist: {self._named(self.roster)}.")
         return "\n".join(lines)
+
+    @staticmethod
+    def _named(agents: list[str]) -> str:
+        from app.voice.cast import first_name
+
+        return ", ".join(f"{a} ({first_name(a)})" if first_name(a) else a for a in agents)
 
 
 # Her open question, in the words the model needs: a bare kind ("deeper") was misread on the real model (12.9).

@@ -1,8 +1,10 @@
 """B4-fix1 F16 (founder decision, 27 Dec): quiet piano while the team works.
 
-When a wait of more than about 8 s for the team is expected, she says one short line and the screen plays a soft piano
-loop. The voice session decides when (`VoiceSession._team_waits`); the browser plays it and also stops it by itself.
-Here: the lines, the words that turn it off or on, and how long the wait is expected to be. No model.
+B4-fix3 F27/F28 (founder rule, 31 Dec): a wait of about 10 s or more in the room has a soft piano, without a word
+about it. Only a long one (about 30 s: the team at work) is explained first, once in a meeting ("This will take a little
+while, Sreedhar; …"). Never on Home without the team, never a line over an agent's turn. The voice session decides when
+(`VoiceSession._team_waits`); the browser plays it and also stops it by itself. Here: the lines, the words that turn it
+off or on, and how long the wait is expected to be. No model.
 
 The loop is made in code by `scripts/make_piano_loop.py` (source and licence: `frontend/public/audio/README.md`).
 """
@@ -17,11 +19,13 @@ from dataclasses import dataclass
 
 from loguru import logger
 
-MUSIC_LINE = "I'll play some quiet piano while the team works."
+MUSIC_LINE = "I'll play some light music."
 MUSIC_OFF = "Okay, no music."
 MUSIC_ON = "Okay. I'll play it while the team works."
 
-WAIT_S = 8.0  # a wait expected to be longer than this has music
+WAIT_S = 10.0  # a wait expected to be longer than this has music
+QUIET_S = 7.0  # and so has one that was expected to be short, after this much silence
+LONG_S = 30.0  # a wait expected to be, or already, longer than this is explained first
 TYPICAL_S = 12.0  # an agent's work, before any has been seen
 AT_ONCE_S = 1.0  # an answer read from the books or a file says nothing about how long the model takes
 MUSIC_LINES_S = 60.0  # while the piano plays, "The team is still working" comes only after this long
@@ -42,6 +46,12 @@ _YES = re.compile(
     rf"|(?:play|bring back|start)\s+{_WHAT}|music\s+on){_END}",
     re.I,
 )
+
+
+def long_wait_line(name: str, music: bool) -> str:
+    """B4-fix3 F27: why the wait is long, before the music (the reason alone when he wants no music)."""
+    why = f"This will take a little while{f', {name}' if name else ''}; my colleagues are working on it."
+    return f"{why} {MUSIC_LINE}" if music else why
 
 
 def music_request(text: str) -> str:

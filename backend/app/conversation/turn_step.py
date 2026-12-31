@@ -27,7 +27,7 @@ from loguru import logger
 
 from app.agents.registry import REGISTRY
 from app.conversation import agree as meet
-from app.conversation import room, team_voice
+from app.conversation import names, room, team_voice
 from app.conversation.classifier import addressed, by_rules, is_filler, is_noise, plain
 from app.conversation.handoff import named_agents
 from app.conversation.situation import Situation, SituationLog, Waiting
@@ -586,6 +586,9 @@ class TurnStep:
             return Rule("music", music)  # B4-fix1 F16: before "stop" ("Stop the music") and every "no"
         if by_rules(said) == "stop" or STOP_WORK.match(words):
             return Rule("stop")
+        meant = m.asking(session, said) if m.spec11 else None
+        if meant is not None:
+            return Rule("asking", meant)  # B4-fix3 F26: "Park it … I'm asking Priya": his question goes to Priya
         if boardroom.meeting_command(said) is not None:
             return Rule("close")
         if m.spec11 and self.to_boardroom(session, said):
@@ -594,6 +597,23 @@ class TurnStep:
             return Rule("entire_team")  # B4b (6.5): seats only; work still needs his yes
         if m.spec11 and team_voice.hear_everyone(said):
             return Rule("hear_team")  # B4-fix2 F23: "the people", "the team", "everyone": all of them, in turn
+        if m.spec11 and not m.cost_waiting(session):
+            member = m.member_question(session, said)
+            if member is not None:
+                return Rule("member", member)  # B4-fix3 F22: "Is Arjun around?": she knows the whole team
+            hers = boardroom.to_advisor(said) if not session.floor.in_meeting else None
+            if hers:  # on Home, said to her by name: "Meera, do you have a recruitment manager?"
+                member = m.member_question(session, hers)
+                role = room.missing_role(hers, m.agent_named)
+                if member is not None or role is not None:
+                    return Rule("member", member) if member is not None else Rule("no_such", role or "")
+                if names.view_asked(hers) and m.her_view(session):
+                    return Rule("meera")
+            by_name = self.named_question(session, said)
+            if by_name is not None:
+                return Rule("talk_to", by_name)  # F22: a question put to someone by name is that agent's, before all
+            if m.new_topic(session, said):
+                return Rule("new_topic")  # F18: "something which came up to my mind now", in a meeting too
         if m.spec11 and m.restart_on(session, said):
             return Rule("restart")  # B4-fix2 F25: "restart the discussion on …" restarts it
         narrow = m.narrow_answer(session, said) if m.spec11 else None
@@ -664,7 +684,10 @@ class TurnStep:
         holder, name = session.floor.talking_to, _YOUR_NAME.match(said)
         if m.spec11 and holder in REGISTRY and name and (not name["name"] or m.agent_named(name["name"]) == holder):
             return Rule("who_are_you", holder)  # B4-fix2 F26: an agent knows its own name
+        selected = holder or self.chosen(session)
         role = room.missing_role(said, m.agent_named) if m.spec11 else None
+        if role is not None and selected and not room.about_the_team(said):
+            role = None  # B4-fix3 F26: he is talking to Priya: "Do you have a recruitment manager?" is hers to answer
         if role is not None:
             return Rule("no_such", role)
         # add X / talk to X in any sentence of the turn ("I'm sorry. Can I get Prioritiser? I want to speak to
@@ -723,7 +746,44 @@ class TurnStep:
         held = self.held(session, said)
         if held is not None:
             return Rule("held", held)  # last: the one-to-one's own record rules (repeat, continue) come first
+        chosen = self.chosen(session)
+        if chosen and holder is None and owner_question(said) and not m.not_for_the_agent(session, said):
+            return Rule("talk_to", chosen)  # B4-fix3 F26: the agenda took the floor back; his question is still hers
         return None
+
+    def chosen(self, session: Session) -> str | None:
+        """B4-fix3 F26: the seated agent he chose to talk to (a face tapped, a name said) and has not left."""
+        floor = session.floor
+        agent = floor.chosen
+        return agent if floor.in_meeting and agent in REGISTRY and agent in (floor.seats() or []) else None
+
+    def named_question(self, session: Session, said: str) -> str | None:
+        """B4-fix3 F22 (31 Dec: "Arjun, any tax issue with a part-time CFO?" was answered by Priya): the agent a
+        question is put to by name ("Arjun, …?", "…, Arjun?"). None: no name, hers, or a turn with its own rule (a hand,
+        "please repeat", "are you still thinking?", "what's your name?")."""
+        m = self.manager
+        to = addressed(said)
+        agent, rest = (m.agent_named(to[0]), to[1]) if to is not None else (None, "")
+        if agent is None:
+            tail = re.match(r"^(?P<rest>.+?),\s*(?P<who>[A-Za-z][\w&']*(?:\s+[A-Za-z&][\w&']*){0,2})\s*\?+\s*$", said)
+            named = m.agent_named(tail["who"]) if tail is not None else None
+            agent, rest = (named, tail["rest"]) if tail is not None and named else (None, "")
+        if agent in (None, "advisor") or agent not in REGISTRY or not REGISTRY[agent].spawnable:
+            return None
+        own = (
+            GO_AHEAD.search(said)
+            or room.still_thinking(said) is not None
+            or room.silence_complaint(said)
+            or _YOUR_NAME.match(said)
+            or RERUN.match(rest)
+            or m.respond_request(said) is not None
+            or record_repeat(said)
+            or m.add_request(said) is not None
+            or status_question(rest)
+        )
+        if own or not (said.rstrip().endswith("?") or owner_question(rest)) or len(rest.split()) < 2:
+            return None
+        return agent
 
     def to_boardroom(self, session: Session, said: str) -> bool:
         """B3 0.2: "Take me to the boardroom." while the team proposed (or the deeper look offered) waits."""
@@ -869,6 +929,7 @@ class TurnStep:
         forced = self.forced.pop(session.id, None)
         session.turn_source = "button" if forced is not None else ""  # B3-fix5 C5: for the turn's log line
         session.understood_as = ""
+        text = names.mend_names(text)  # B4-fix3 F33 (the voice and `turn` mend it too: the same words)
         rule = forced or self.rule(session, text)
         rule = rule if forced is not None else self.voice_rule(session, text, rule) or rule
         sit = session.situation
@@ -930,6 +991,7 @@ class TurnStep:
     async def turn(self, session: Session, text: str, spoken: bool) -> TurnOutcome:
         """Every owner turn. Rules first (no model); otherwise the manager's one model call. The record is written
         once the turn is taken, and the outcome carries the record's seats and a brief of it."""
+        text = names.mend_names(text)  # B4-fix3 F33: "Mira" is Meera, "Pria" is Priya
         begun = session.begun
         rule = begun[1] if begun is not None and begun[0] == text else self.begin(session, text)
         if begun is not None and begun[0] != text:
@@ -950,7 +1012,13 @@ class TurnStep:
             sit.say(outcome.talking_to if outcome.talking_to not in (None, "advisor") else "advisor", outcome.reply)
         turn_log(session.turn_source or ("voice" if spoken else "typed"), text, False, route(rule, session),
                  session.thread_id)  # fmt: skip
-        return outcome.model_copy(update={"seats": list(sit.seats), "situation": self.brief(sit)})
+        if outcome.reply:  # B4-fix3 F22, F24, F26: a typed turn's reply gets the same last check as a spoken line
+            said = self.manager.right_names(session.id, "advisor", outcome.reply)
+            outcome = outcome.model_copy(update={"reply": said or outcome.reply})
+        table = self.manager.open_meeting(session)  # B4-fix3 F32
+        return outcome.model_copy(
+            update={"seats": list(sit.seats), "situation": self.brief(sit), "open_meeting": table}
+        )
 
     async def _watched(self, session: Session, rule: Rule | None, text: str, spoken: bool) -> TurnOutcome:
         """B1c item 1 (design part 7): the turn's watchdog. No answer after `hold_s` (3 s): one short holding line

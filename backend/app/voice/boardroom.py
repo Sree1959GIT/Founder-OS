@@ -111,7 +111,7 @@ BACK_TO_ADVISOR = re.compile(
 )
 # B3-fix3 item 2 (16 Dec: "Hey Meera, are you there?" was answered by Leo): her name, and the ways the recogniser hears
 # it (B3-fix item 4, B2b), addresses her as her role does
-ADVISOR_CALLED = r"(?:advisor|adviser|meera|mira|neera|meara|mera|meerah|vira|miro)"
+ADVISOR_CALLED = r"(?:advisor|adviser|meera|mira|neera|nira|meara|mera|meerah|vira|miro)"
 ADDRESS_ADVISOR = re.compile(
     rf"^(?:(?:hey|hi|hello|ok|okay|so)[,\s]+)?(?:the\s+)?{ADVISOR_CALLED}\b[,.:!?\s]*(?P<rest>.*)$", re.I
 )
@@ -614,6 +614,13 @@ def option_line(option: Any, currency: str) -> str:
     return f"{option.name}: {cost}, {runway}"
 
 
+def option_said(option: Any, currency: str) -> str:
+    """B4-fix3 F24 (31 Dec: "Hire 1 as asked: $11,423.62 a month"): an option as she says it, rounded, never cents."""
+    if not getattr(option, "modelled", True):
+        return f"{option.name}: {NOT_PRICED}"
+    return f"{option.name}: {_cost_words(option, currency)}, {option_line(option, currency).rpartition(', ')[2]}"
+
+
 def options_lines(result: Any) -> list[Line]:
     """§4 phase 4: 2-4 options, always including "wait / do nothing", each with cost and runway effect."""
     frame = getattr(result, "decision_frame", None)
@@ -622,7 +629,7 @@ def options_lines(result: Any) -> list[Line]:
     leading = leading_option(result)
     if leading is not None and leading not in named:
         named = [*named[:2], leading]  # F133: the option she will recommend is always among the options said
-    parts = [option_line(o, currency) for o in named]
+    parts = [option_said(o, currency) for o in named]
     if not any(re.match(r"(?i)^(wait|do nothing|do not hire|hold|not now)", o.name) for o in named):
         parts.append(f"{WAIT_OPTION}, or do nothing: no new cost, runway unchanged")
     text = "The options. " + "; ".join(parts) + "."
@@ -904,7 +911,9 @@ def spoken_options(result: Any) -> str:
     currency = _currency(result)
     months = getattr(leading, "runway_change_months", None)
     name = leading.name if leading.name[:1].isupper() and not leading.name.startswith("Full ") else _the(leading.name)
-    text = f"{_lead_name(name)} is {_cost_words(leading, currency)}{_runway_words(months)}"
+    said = f"{_cost_words(leading, currency)}{_runway_words(months)}"
+    is_action = _lead_name(name) == name and not name.startswith("The ")  # "Do not hire now: no new cost"
+    text = f"{_lead_name(name)}{':' if is_action else ' is'} {said}"
     costliest = _costliest(result, leading)
     if costliest is not None:
         full = _the(costliest.name)
@@ -939,6 +948,11 @@ def options_so_far(result: Any) -> str:
     if len(others) > 1:
         others = [*others[:-1], f"and {others[-1]}"]
     return head + lead + (f" Then {'; '.join(others)}." if others else "")
+
+
+def price_said(option: Any, currency: str) -> str:
+    """An option's cost the spoken way ("about 11 thousand dollars a month"), or "not priced yet"."""
+    return _cost_words(option, currency) if getattr(option, "modelled", True) else NOT_PRICED
 
 
 def _lead_name(name: str) -> str:

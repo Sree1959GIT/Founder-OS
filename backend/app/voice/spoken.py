@@ -182,6 +182,26 @@ def _number(text: str) -> float:
     return float(text.replace(",", ""))
 
 
+_CENTS = re.compile(
+    r"[$₹€£]\s?\d[\d,]*\.\d{2}(?!\d)"
+    r"|\b\d[\d,]*\.\d{2}\s(?:USD|INR|EUR|GBP|AED|dollars|rupees|euros|pounds)\b"
+)
+_UNIT_OF = {"dollars": "USD", "rupees": "INR", "euros": "EUR", "pounds": "GBP"}
+
+
+def no_cents(line: str) -> str:
+    """B4-fix3 F24: an amount with cents in a line being said ("$11,423.62 a month") as it is spoken ("about 11 thousand
+    dollars a month"), in her caption too. The exact figure stays on the card."""
+
+    def said(m: re.Match[str]) -> str:
+        shown = m.group(0)
+        num = _number(re.search(r"\d[\d,]*\.\d{2}", shown)[0])  # type: ignore[index]
+        word = shown.split()[-1] if " " in shown.strip() else ""
+        return say_money(num, _SYMBOLS.get(shown[0]) or _UNIT_OF.get(word, word))
+
+    return _CENTS.sub(said, line)
+
+
 def spoken_text(text: str, currency: str = "USD") -> str:
     """Any sentence with its figures said the spoken way. Words are untouched; only the numbers change."""
 

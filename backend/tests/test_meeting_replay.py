@@ -1,0 +1,440 @@
+"""B4-fix3: the founder's Windows re-test of 31 Dec 2026, replayed: his own sentences, in order, through the whole turn
+pipeline (the voice session, the turn step, the understanding call, the meeting, what is said), with fake models only.
+
+Who answers, what happens to the threads and when music plays are asserted; the model's words are not. The fake
+understanding call is the unkind one: it takes every question for a new decision, "park" for keeping the meeting, and
+anything else for unclear, as Strata did on 31 Dec. What must hold may not hang on it.
+
+Every test here fails on e2ec105, the build he tested. `scripts/replay_meetings.py` plays the same sentences on his PC,
+against his own model.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import itertools
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.test_m7g2b import finance as finance_fixture
+
+finance = finance_fixture
+pytestmark = pytest.mark.asyncio
+
+HOST, PRIYA, ARJUN, VICTOR = "advisor", "people_ops", "regulatory_tax", "devils_advocate"
+CENTS = re.compile(r"\d\.\d{2}\b")
+CFO = ("Should we hire a part-time CFO?", "Yes", "That's fine")
+POP_UP = "Can we do a pop-up store at a trade fair in Dubai?"
+LONG_WAIT = "I'll play some light music."
+
+
+def _unkind_router() -> Any:
+    from app.conversation.intent import IntentRouter
+    from app.llm.fake import FakeProvider
+    from tests.test_fix_round11 import _owner_turn
+
+    def answer(messages: Any, _tools: Any, _schema: Any) -> str:
+        said = _owner_turn(messages)
+        out: dict[str, Any] = {"action": "clarify", "reply": "Sorry, I didn't quite catch that. Say it again?"}
+        if said.endswith("?"):
+            out = {"action": "new_decision", "decision": said, "reply": ""}
+        elif said.lower().startswith("that's fine"):
+            out = {"action": "agree_team", "reply": ""}
+        elif "park" in said.lower():
+            out = {"action": "memo_or_keep_open", "memo": "keep", "reply": ""}
+        return json.dumps({**out, "confidence": 0.95})
+
+    return IntentRouter(lambda: FakeProvider(default=answer), timeout_s=2.0)
+
+
+class Replay:
+    """One afternoon: "Dubai office (3)" was kept open before."""
+
+    def __init__(self, session: Any, wire: Any, manager: Any) -> None:
+        self.session, self.wire, self.manager = session, wire, manager
+        self.heard: list[tuple[str, str]] = []
+
+    @property
+    def state(self) -> Any:
+        return self.manager.session(self.session.session_id)
+
+    @property
+    def meeting(self) -> str | None:
+        return self.state.floor.meeting if self.state.floor.in_meeting else None
+
+    def titles(self) -> list[str]:
+        return [t.title for t in self.manager.threads.all()]
+
+    def status(self, title: str) -> str:
+        return next(t.status for t in self.manager.threads.all() if t.title == title)
+
+    async def say(self, *sentences: str, waits_s: float = 0.0) -> list[tuple[str, str]]:
+        """The lines said after the last of `sentences`: (speaker, words). What must always hold is checked here."""
+        from tests.test_b4b import _say
+        from tests.test_fix_round11 import settled
+        from tests.test_meeting_golden import says
+        from tests.test_voice_round2 import wait_for
+
+        lines: list[tuple[str, str]] = []
+        for words in sentences:
+            lines = await _say(self.session, self.wire, words)
+            if not lines and waits_s:  # a slow model: its first word comes later
+                mark = len(says(self.wire))
+                await wait_for(lambda at=mark: len(says(self.wire)) > at, waits_s)
+                await settled(self.wire, self.session)
+                lines = says(self.wire)[mark:]
+            self.heard += lines
+            assert lines, f"nothing was said after {words!r}"
+            self.check(words, lines)
+        return lines
+
+    async def she_says(self, line: str) -> list[str]:
+        """A line her model wrote, on its way to the voice: what is really said."""
+        from tests.test_fix_round11 import settled
+        from tests.test_meeting_golden import says
+        from tests.test_voice_round2 import wait_for
+
+        mark = len(says(self.wire))
+        await self.session._say("conversation", line, None, None, keep=True)
+        await wait_for(lambda: len(says(self.wire)) > mark, 12)  # after her own question she waits for him first
+        await settled(self.wire, self.session)
+        return [words for _who, words in says(self.wire)[mark:]]
+
+    async def opened(self, *, before: str | None = None) -> str:
+        """The meeting is open (a slow computer can take a moment longer): its run."""
+        from tests.test_voice_round2 import wait_for
+
+        await wait_for(lambda: self.meeting not in (None, before), 15)
+        return str(self.meeting)
+
+    def check(self, words: str, lines: list[tuple[str, str]]) -> None:
+        for who, line in lines:
+            assert not CENTS.search(line), f"cents said by {who} after {words!r}: {line}"
+        subjects = [re.sub(r"\W+", " ", re.sub(r"\s*\(\d+\)$", "", t)).strip().lower() for t in self.titles()]
+        assert len(subjects) == len(set(subjects)), f"two threads with one title after {words!r}: {self.titles()}"
+
+
+@pytest.fixture
+async def replay(finance: Any, tmp_path: Path) -> Any:
+    from tests.test_b4b import _kept
+
+    session, wire, manager, thread = await _kept(finance, tmp_path)
+    manager.converse = True
+    manager.orchestrator.approval_timeout_s = 60.0  # (the fixture's 5 s is for other tests: he may think a while)
+    thread.title = "Dubai office (3)"
+    manager.threads.save(thread, touch=False, retitle=True)
+    manager.router = _unkind_router()
+    try:
+        yield Replay(session, wire, manager)
+    finally:
+        await session.close()
+
+
+def answered_by(lines: list[tuple[str, str]]) -> str:
+    """Who answered: the first to say anything but her announcement that someone joins."""
+    said = [(who, t) for who, t in lines if not re.search(r"is joining us\.|has joined\.$", t)]
+    return said[0][0] if said else ""
+
+
+# --- F26: Priya, her seat selected -----------------------------------------------------------------------------------
+async def test_f26_questions_go_to_priya_while_she_is_selected(replay: Replay) -> None:
+    await replay.say(*CFO)
+    cfo = await replay.opened()
+    await replay.say("I want to talk to Priya")
+    for words in (
+        "Do we have a recruitment manager?",
+        "Park it and start this one. I'm asking Priya",
+        "Do you have a recruitment manager?",
+    ):
+        lines = await replay.say(words)
+        assert answered_by(lines) == PRIYA, (words, lines)
+        assert replay.meeting == cfo, f"{words!r} left the CFO meeting"
+        assert not any("new question" in t or "park" in t.lower() for _w, t in lines), lines
+    assert replay.status("Hire a part-time CFO") == "open"
+    assert len(replay.titles()) == 2, replay.titles()
+
+
+async def test_f26_meera_gives_her_own_view_and_knows_who_is_seated(replay: Replay) -> None:
+    await replay.say(*CFO)
+    cfo = await replay.opened()
+    await replay.say("I want to talk to Priya")
+    lines = await replay.say("Meera, what do you think?")
+    assert answered_by(lines) == HOST and "part-time CFO" in lines[0][1], lines
+    assert not any(re.search(r"(?i)pick (?:that|it) up|is this new|new question", t) for _w, t in lines), lines
+    assert replay.meeting == cfo and len(replay.titles()) == 2
+    lines = await replay.say("Who is Priya?")
+    assert answered_by(lines) == HOST, lines
+    assert "Priya" in lines[0][1] and "at the table" in lines[0][1] and "hiring" in lines[0][1], lines
+    lines = await replay.say("Mira, who is in the meeting?")
+    assert answered_by(lines) == HOST and all(n in lines[0][1] for n in ("George", "Emma", "Priya")), lines
+
+
+async def test_f26_a_line_that_denies_a_seated_agent_is_never_said(replay: Replay) -> None:
+    """The model wrote it: "I'm not sure who Priya is, she's not one of the agents in this meeting."."""
+    await replay.say(*CFO, "I want to talk to Priya")
+    line = "I'm not sure who Priya is, she's not one of the agents in this meeting."
+    said = await replay.she_says(line)
+    assert said and not any("not sure" in t for t in said) and "at the table" in said[0], said
+
+
+# --- F22: Victor and Arjun -------------------------------------------------------------------------------------------
+async def test_f22_arjun_is_known_joins_and_answers_himself(replay: Replay) -> None:
+    await replay.say(*CFO)
+    assert answered_by(await replay.say("Victor, what's your take?")) == VICTOR
+    lines = await replay.say("Is Arjun around?")
+    assert answered_by(lines) == HOST, lines
+    assert "Arjun" in lines[0][1] and "tax" in lines[0][1].lower() and "bring Arjun in" in lines[0][1], lines
+    assert not re.search(r"(?i)don't have|already here|has the floor", lines[0][1]), lines
+    assert ARJUN not in replay.state.floor.seats()
+    await replay.say("Can we get Arjun in?")
+    assert ARJUN in replay.state.floor.seats()
+    lines = await replay.say("Arjun, any tax issue with a part-time CFO?")
+    assert {who for who, _t in lines} == {ARJUN}, lines  # that agent and nobody else
+
+
+async def test_f22_no_raised_hand_is_given_between_his_question_and_the_answer(replay: Replay) -> None:
+    """31 Dec: "Arjun, any tax issue …?" got "Okay, Priya's got something to add", while his words were still being
+    written down."""
+    await replay.say(*CFO, "Can we get Arjun in?")
+    session = replay.session
+    assert not session._busy()
+    session._hearing += 1
+    try:
+        assert session._busy(), "a raised hand could be given while his question is still being heard"
+    finally:
+        session._hearing -= 1
+
+
+async def test_f22_a_point_is_credited_to_the_one_who_made_it(replay: Replay) -> None:
+    await replay.say(*CFO, "Victor, what's your take?")
+    said = next(t for who, t in replay.heard if who == VICTOR)
+    out = await replay.she_says(f"Emma said that {said[0].lower()}{said[1:]}")
+    assert out and out[0].startswith("Victor said"), out
+
+
+# --- F18: the pop-up store, "Take that up", "Yeah, three backup", "Pick that." ---------------------------------------
+async def test_f18_the_pop_up_question_becomes_its_own_thread(replay: Replay) -> None:
+    await replay.say(*CFO)
+    cfo = await replay.opened()
+    lines = await replay.say(POP_UP)
+    assert answered_by(lines) == HOST and "new question" in lines[0][1], lines
+    assert len(lines) == 1, f"the options were read over her own question: {lines}"
+    lines = await replay.say("This is something which came up to my mind now")
+    said = " ".join(t for _w, t in lines)
+    assert "didn't quite catch" not in said and "is this new" not in said, lines
+    assert "pop-up store" in said and replay.meeting != cfo, lines
+    assert replay.status("Hire a part-time CFO") == "kept"
+    lines = await replay.say("Take that up")
+    assert "Sorry" not in lines[0][1], lines
+    await replay.say("That's fine")
+    await replay.opened(before=cfo)
+    assert "pop-up" in replay.manager.meeting_record(replay.session.session_id).objective
+    assert len(replay.titles()) == 3, replay.titles()
+
+
+@pytest.mark.parametrize("words", ["Take that up", "Yeah, three backup", "Pick that."])
+async def test_f18_his_words_pick_the_dubai_thread_up(replay: Replay, words: str) -> None:
+    lines = await replay.say("Should we open an office in Dubai?")
+    assert "Dubai office (3)" in lines[0][1] and "is this new" in lines[0][1], lines
+    lines = await replay.say(words)
+    assert lines[0][1].startswith("Back to Dubai office (3)"), (words, lines)
+    assert replay.titles() == ["Dubai office (3)"] and replay.meeting
+
+
+async def test_f18_asked_once_at_most(replay: Replay) -> None:
+    await replay.say("Should we open an office in Dubai?")
+    lines = await replay.say("Our clients there keep asking for it")  # neither word: never asked a second time
+    assert not any("is this new" in t for _w, t in lines), lines
+    assert replay.titles() == ["Dubai office (3)"]
+
+
+async def test_f18_meeras_view_makes_no_second_cfo_thread(replay: Replay) -> None:
+    await replay.say(*CFO, "I want to talk to Priya", "Meera, what do you think?", "Meera, what's your view?")
+    assert sorted(replay.titles()) == ["Dubai office (3)", "Hire a part-time CFO"]
+
+
+# --- F33: her name as Whisper writes it ------------------------------------------------------------------------------
+async def test_f33_mira_on_home(replay: Replay) -> None:
+    lines = await replay.say("Mira, do you have a recruitment manager?")
+    assert answered_by(lines) == HOST, lines
+    assert "recruitment manager" in lines[0][1] and "Priya covers hiring" in lines[0][1], lines
+    assert not any("Mira" in t for _w, t in lines) and replay.meeting is None
+
+
+@pytest.mark.parametrize(
+    ("heard", "agent"),
+    [("Mira", HOST), ("Meara", HOST), ("Mera", HOST), ("Neera", HOST), ("Nira", HOST), ("Arjan", ARJUN),
+     ("Pria", PRIYA), ("Viktor", VICTOR), ("Ema", "librarian"), ("Jorge", "financial_analyst"),
+     ("Lio", "market_scout")],
+)  # fmt: skip
+async def test_f33_every_name_with_its_close_variants(replay: Replay, heard: str, agent: str) -> None:
+    from app.voice.cast import first_name
+
+    lines = await replay.say(f"Is {heard} around?")
+    known = "I'm here" if agent == HOST else first_name(agent)
+    assert known in lines[0][1] and heard not in re.findall(r"\w+", lines[0][1]), lines
+
+
+# --- F24: money as it is said, and the part-time price ---------------------------------------------------------------
+async def test_f24_a_part_time_question_saved_with_the_full_time_price(replay: Replay) -> None:
+    """The CFO thread of before 30 Dec held "Hire 1 as asked: $11,423.62 a month"; continued, it was read out."""
+    from app.agents.decision_frame import build_frame
+
+    await replay.say(*CFO)
+    manager, state = replay.manager, replay.state
+    thread = manager.thread_of(state)
+    run = manager.orchestrator.runs[replay.meeting]
+    await replay.say("Close the meeting", "Keep it open for later")
+    full = build_frame("Should we hire a CFO?", manager.orchestrator.ctx_factory(""))
+    assert any(o.name == "Hire 1 as asked" for o in full.options)
+    saved = manager.threads.get(thread.id)
+    saved.result["decision_frame"] = full.model_dump(mode="json")
+    saved.stands = "the team leaned towards Hire 1 as asked"
+    manager.threads.save(saved, touch=False)
+    manager.orchestrator.runs.pop(run.run_id)  # the app was started again
+    await replay.say("Continue the part-time CFO discussion")
+    lines = await replay.say("Meera, what are the options?")
+    said = " ".join(t for _w, t in replay.heard[-6:])
+    assert "part-time CFO" in said and "not priced yet" in said, lines
+    assert "Hire 1" not in said and "11 thousand" not in said and "11,423" not in said, said
+
+
+async def test_f24_an_amount_with_cents_is_said_rounded(replay: Replay) -> None:
+    await replay.say(*CFO)
+    line = "The options. Hire 1 as asked: $11,423.62 a month. That is for a full-time CFO."
+    out = await replay.she_says(line)
+    said = " ".join(out)
+    assert "11 thousand dollars a month" in said and not CENTS.search(said) and "full-time CFO" not in said, out
+
+
+# --- F32: the meeting that is open is the one on screen and in the agents' heads -------------------------------------
+async def test_f32_table_and_context_are_the_open_meetings(replay: Replay) -> None:
+    await replay.say("Should we open an office in Dubai?", "Pick that.")
+    dubai = await replay.opened()
+    await replay.say("Close the meeting", "Keep it open for later")
+    await replay.say(*CFO)
+    cfo = await replay.opened(before=dubai)
+    await replay.say("Victor, what's your take?")
+    outcome = [m["outcome"] for m in replay.wire.messages if isinstance(m, dict) and m.get("outcome")][-1]
+    table = outcome["open_meeting"]
+    assert table["run_id"] == cfo and table["question"] == CFO[0] and "CFO" in table["topic"], table
+    victor = [r for r in replay.manager.orchestrator.runs.values() if r.solo == VICTOR][-1]
+    told = victor.context.meeting
+    assert "part-time CFO" in told and "Dubai office" not in told, told
+
+
+# --- F27, F28: waits and music ---------------------------------------------------------------------------------------
+def _music(wire: Any, start: int = 0) -> list[bool]:
+    return [bool(m["on"]) for m in wire.messages[start:] if isinstance(m, dict) and m.get("type") == "music"]
+
+
+def _slow_agent(replay: Replay, title: str, seconds: float) -> None:
+    from tests.test_meeting_golden11 import slow
+
+    slow(replay.manager, title, seconds)
+
+
+async def test_f28_no_music_line_while_an_agent_answers(replay: Replay, monkeypatch: Any) -> None:
+    """Victor thinks for long: his seat says so and the piano may play, but she announces nothing over his turn."""
+    import app.voice.session as voice
+
+    monkeypatch.setattr(voice, "WAIT_S", 0.5)
+    monkeypatch.setattr(voice, "LONG_S", 0.5, raising=False)
+    monkeypatch.setattr(voice, "MUSIC_AFTER_S", 0.2)
+    await replay.say(*CFO, "Can we get Victor in?")
+    replay.manager.team_seconds.append(60.0)
+    _slow_agent(replay, "Devil's Advocate", 4.0)
+    at = len(replay.wire.messages)
+    lines = await replay.say("Victor, what could go wrong?", waits_s=8.0)
+    assert {who for who, _t in lines} == {VICTOR}, lines
+    said = [m for m in replay.wire.messages[at:] if isinstance(m, dict) and m.get("type") in ("say", "music")]
+    playing = False
+    for m in said:
+        assert not (m["type"] == "say" and playing), "someone spoke over the piano"
+        playing = bool(m.get("on")) if m["type"] == "music" else playing
+    assert not playing
+
+
+async def test_f28_no_music_on_home_without_the_team(replay: Replay, monkeypatch: Any) -> None:
+    """A slow answer on Home: a holding line, never the piano and never a line about it."""
+    import app.voice.session as voice
+    from tests.test_meeting_golden import says
+    from tests.test_voice_round2 import wait_for
+
+    monkeypatch.setattr(voice, "WAIT_S", 0.3)
+    monkeypatch.setattr(voice, "LONG_S", 0.3, raising=False)
+    monkeypatch.setattr(voice, "QUIET_S", 0.3, raising=False)
+    monkeypatch.setattr(voice, "MUSIC_AFTER_S", 0.1)
+    replay.manager.team_seconds.append(60.0)
+    replay.manager.hold_s = 0.3
+    understand = replay.manager.router.understand
+
+    async def slowly(*args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(3.0)
+        return await understand(*args, **kwargs)
+
+    replay.manager.router.understand = slowly
+    lines = await replay.say("Give me your honest opinion on how last month went")
+    assert not any("music" in t or "piano" in t for _w, t in lines), lines
+    assert True not in _music(replay.wire), "music on Home with no team at work"
+
+    def hers() -> list[Any]:
+        seats = [m for m in replay.wire.messages if isinstance(m, dict) and m.get("type") == "seat"]
+        return [m["status"] for m in seats if m["agent"] == HOST]
+
+    await wait_for(lambda: hers() and hers()[-1] is None, 8)
+    assert "thinking" in hers()
+    assert True not in _music(replay.wire) and not any("music" in t for _w, t in says(replay.wire))
+
+
+async def test_f27_a_holding_line_is_never_the_same_twice_running(replay: Replay) -> None:
+    held = [replay.manager.hold_text(replay.state) for _ in range(8)]
+    assert all(a != b for a, b in itertools.pairwise(held)) and len(set(held)) >= 4, held
+    assert all(len(x.split()) <= 9 for x in held)
+
+
+async def test_f27_a_long_wait_is_explained_once_then_music(finance: Any, monkeypatch: Any) -> None:
+    """The team is at work for long: why first, then the piano; once; it stops at his first word; never "continue?"."""
+    import app.voice.session as voice
+    from tests.test_b4_fix1 import _long_work, _order
+    from tests.test_voice_round2 import wait_for
+
+    monkeypatch.setattr(voice, "MUSIC_AFTER_S", 0.3)
+    session, wire, manager = await _long_work(finance, 9.0)
+    manager.team_seconds.extend([60.0] * 5)
+    try:
+        await wait_for(lambda: session.music_on, 9)
+        order = _order(wire)
+        told = [x for x in order if x.endswith(LONG_WAIT)]
+        assert len(told) == 1 and "my colleagues are working on it" in told[0], order
+        assert order[-1] == "on" and order[-2] == told[0], order  # the reason first, nobody speaking
+        await session.control({"type": "ptt_start"})
+        assert not session.music_on
+        await session.control({"type": "ptt_end"})
+        await wait_for(lambda: session.music_on, 9)
+        await wait_for(lambda: manager._running(manager.sessions[session.session_id]) is None, 15)
+        await wait_for(lambda: not session.music_on, 3)
+        order = _order(wire)
+        assert len([x for x in order if x.endswith(LONG_WAIT)]) == 1, order
+        assert not any(re.search(r"(?i)(?:should|shall) (?:we|i) continue", x) for x in order), order
+    finally:
+        await session.close()
+
+
+async def test_f28_never_a_continue_question_while_the_team_works(finance: Any) -> None:
+    from tests.test_b4_fix1 import _long_work, _order
+    from tests.test_voice_round2 import wait_for
+
+    session, wire, _manager = await _long_work(finance, 5.0)
+    try:
+        at = len(_order(wire))
+        line = "This is going to take a while, should we continue?"
+        await session._say("conversation", line, None, None, keep=True)
+        await wait_for(lambda: any(x not in ("on", "off") for x in _order(wire)[at:]), 5)
+        assert not any("should we continue" in x for x in _order(wire)[at:]), _order(wire)[at:]
+    finally:
+        await session.close()

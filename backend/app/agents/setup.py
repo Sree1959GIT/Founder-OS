@@ -79,7 +79,7 @@ def build_conversation(
         and (settings.llm_provider != "fake" or '"reword"' in settings.llm_fake_text),
         speech_timeout_s=settings.voice_speech_timeout_s,
         local_understanding_s=settings.understanding_local_timeout_s,
-        hold_s=settings.turn_hold_s,
+        hold_s=settings.holding_line_s,
         turn_limit_local_s=settings.turn_limit_local_s,
         turn_limit_cloud_s=settings.turn_limit_cloud_s,
         brain=AdvisorBrain(
