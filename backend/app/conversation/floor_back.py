@@ -80,5 +80,26 @@ def is_waiting_line(text: str) -> bool:
 
 
 def hands_over(text: str) -> bool:
-    """The line ends by asking him something: the floor is his, and the quiet after it is his own time to think."""
-    return "?" in text.strip()[-90:]
+    """The line ends by asking him something, or by telling him to speak ("Yes, I'm here. Go ahead."): the floor is his,
+    and the quiet after it is his own time to think."""
+    end = text.strip()[-90:]
+    return "?" in end or bool(_GO_AHEAD.search(end))
+
+
+_GO_AHEAD = re.compile(
+    r"(?i)\b(?:go (?:ahead|on)|i'm listening|(?:the floor|it)'s yours|you have the floor|fire away)[.!]*$"
+)
+_NOT_CAUGHT = re.compile(r"(?i)\b(?:didn't|did not) (?:quite )?(?:catch|get|follow|hear)\b|\bsay (?:it|that) again\b")
+NOT_CAUGHT_EITHER = "I'm still not with you, sorry. Can you put it another way?"
+
+
+def once_more(line: str) -> str:
+    """B4b hardening: he spoke again and her reply is word for word her last line. A line is never said twice running,
+    but his turn is never answered with silence either: the same in other words, or only its question."""
+    if _NOT_CAUGHT.search(line):
+        return NOT_CAUGHT_EITHER
+    parts = re.split(r"(?<=[.!?])\s+", line.strip())
+    if len(parts) > 1 and parts[-1].endswith("?"):
+        return parts[-1]
+    plain = line if line.startswith(("I ", "I'")) else line[:1].lower() + line[1:]
+    return f"As I said: {plain}"

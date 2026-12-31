@@ -2072,6 +2072,11 @@ class ConversationManager:
         run = self.orchestrator.runs.get(run_id)
         if run is not None and run.result is not None and status in (None, "done"):
             self._thread_memo(session, run)  # B3 A4: a memo decides its thread and is linked from it
+        if run is not None and run.result is not None and status in (None, "done") and run.agree:
+            own = self.threads.get(run.thread_id)
+            if own is not None and self.finished_elsewhere(session, run):
+                self._thread_found(own, run.result)  # B4b hardening: kept on its own discussion
+                self.threads.save(own)
         if record is None or run is None or run.result is None or status not in (None, "done"):
             return
         if run_id == record.meeting_id:
@@ -2208,8 +2213,10 @@ class ConversationManager:
         except Exception as exc:
             logger.opt(exception=exc).error("Owner turn failed ({}): the Advisor says the recovery line", exc)
             session.local.add("lane", self.RECOVERY)
+            # B4b hardening: the meeting is still open and the same seat is selected; the table never goes empty
             return TurnOutcome(session_id=session.id, kind="answerable_now", classified_by="rules",
-                               reply=self.RECOVERY, run_id=session.run_id)  # fmt: skip
+                               reply=self.RECOVERY, run_id=session.run_id, open_meeting=self.open_meeting(session),
+                               selected=self.turn_step.selected(session))  # fmt: skip
 
     async def owner_turn(self, session: Session, text: str, spoken: bool, rule: Rule | None = None) -> TurnOutcome:
         """Called by the turn step only. `rule`: the rule it named, taken here by that rule's handler with no model
@@ -3856,7 +3863,8 @@ class ConversationManager:
                 return None  # the owner starts somewhere else: the turn is taken as itself
             session.asked = asked
             return self.narrow_turn(session, "accept" if yes else "decline", text)
-        if asked.kind == "add_which" and not yes:  # B4-fix3: "Shall I bring Arjun in?" "No." got silence
+        # B4-fix3: "Shall I bring Arjun in?" "No." got silence; B4b hardening: any other words are taken as themselves
+        if asked.kind == "add_which" and self._yes_no(asked, text) is False:
             return self._reply(session, Classified(kind="confirm", by="rules"), "Okay, we'll leave it.", session.run_id)
         if asked.kind == "offer":
             return self._offer_answered(session, asked, text)
@@ -5738,12 +5746,26 @@ class ConversationManager:
         session.record.save()
 
     # --- B3 Parts A-B: the thread and each agent's memory on it ----------------------------------------------------
+    def finished_elsewhere(self, session: Session, run: RunContext) -> str:
+        """B4b hardening: a team has finished on another discussion than the one at the table (he left it at work and
+        opened this one): one line where to find it, never its report in this meeting. "": it belongs here."""
+        own = self.threads.get(run.thread_id)
+        if own is None or not session.floor.in_meeting or session.thread_id in (None, own.id):
+            return ""
+        return f"By the way, the team has finished on {own.title}. It's there when you want it."
+
     def thread_of(self, session: Session) -> TopicThread | None:
         return self.threads.get(session.thread_id)
 
     def _thread_open(self, session: Session, run: RunContext) -> TopicThread:
         """A meeting opens (or continues): its thread is created, or the one it continues is opened again."""
         thread = self.threads.get(session.thread_id) or self.threads.by_run(run.run_id)
+        on = session.proposed_on.pop(run.run_id, session.thread_id)
+        about = thread.question or thread.title if thread is not None else ""
+        if thread is not None and on != thread.id and not self._same_topic(run.message, about):
+            # B4b hardening: he opened another discussion between her proposal and his yes ("Dubai office" held the
+            # pop-up meeting): the proposal's own thread, never the one that happens to be open
+            thread = self.threads.get(on)
         if thread is None or thread.status in ("decided", "dropped"):
             thread = self.threads.open_twin(run.message) or thread  # B4-fix3 F18: never a second one with its title
         changed = False  # B3-fix4 B3: a thread opened again keeps its date; a new thread or meeting moves it
@@ -7389,6 +7411,7 @@ class ConversationManager:
         include = [*(include or []), *[a for a in (staying, "market_scout" if place else None) if a]]
         include = list(dict.fromkeys(include))
         run = self._start_run(session, restated.question, agree=True, include=include)
+        session.proposed_on[run.run_id] = session.thread_id
         # A new decision replaces a pending (or paused) one.
         session.floor.propose(restated.question, run.run_id, accepted=accepted or bool(staying))
         if self.offer_deeper and not accepted and not staying:

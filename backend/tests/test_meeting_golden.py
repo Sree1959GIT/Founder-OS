@@ -64,9 +64,8 @@ def responder(messages: list[Any], tools: Any, schema: Any) -> str:
 
 def golden(finance: Any, policy: str = "always", **options: Any) -> tuple[Any, ...]:
     options.setdefault("spec11", True)  # MEETING_SPEC §11 (founder re-test 5 Dec) wins where it differs
-    session, wire, _stt, tts, manager = voiced(
-        finance, approval_policy=policy, provider=FakeProvider(default=responder), **options
-    )
+    options.setdefault("provider", FakeProvider(default=responder))
+    session, wire, _stt, tts, manager = voiced(finance, approval_policy=policy, **options)
     manager.spec11 = options["spec11"]
     manager.offer_deeper = True  # the whole journey (§1): "Want a deeper look?" before the team is proposed
     voices: list[tuple[str, str | None]] = []

@@ -104,6 +104,7 @@ class Thread:
     agreeing: dict[str, str] = field(default_factory=dict)  # run -> the restated decision, while its team waits
     depth: str = "quick"  # §2: Quick or Thorough
     focus_after: dict[str, str] = field(default_factory=dict)  # run -> "Let's stay focused on …" after its answer
+    proposed_on: dict[str, str | None] = field(default_factory=dict)  # run -> the thread open when it was proposed
     offering: dict[str, str] = field(default_factory=dict)  # run -> "offer" | "resume" before proposing its team
     deeper: dict[str, Any] = field(default_factory=dict)  # run -> its planned team, proposed once the owner says yes
     return_after: dict[str, str] = field(default_factory=dict)  # run -> the paused decision to come back to

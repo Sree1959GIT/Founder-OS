@@ -48,7 +48,7 @@ from app.conversation.agree import the as meet_the
 from app.conversation.classifier import by_rules as lane_rules
 from app.conversation.classifier import intent_of, is_filler, is_noise, plain
 from app.conversation.floor import finish_answer, finish_or_stop
-from app.conversation.floor_back import WAIT_MUSIC_S, floor_line, hands_over, is_floor_line
+from app.conversation.floor_back import WAIT_MUSIC_S, floor_line, hands_over, is_floor_line, once_more
 from app.conversation.manager import ONCE_A_MEETING, ConversationManager, change_reminder
 from app.conversation.manager import RESUME as GO_ON
 from app.conversation.names import mend_names
@@ -440,6 +440,7 @@ class VoiceSession:
         self._voice_level: float | None = None  # the founder's usual speech level, for the echo gate
         self._levels: list[float] = []  # voiced frames of the utterance being heard, while nothing is playing
         self._answering = 0
+        self._answer_runs: list[str] = []  # the runs whose answers are waited for (`_answers_due`)
         self._answers_idle = asyncio.Event()
         self._answers_idle.set()
         self._rule_turns: dict[str, None] = {}  # B1b: the turns a rule took (their lines are never reworded)
@@ -520,6 +521,7 @@ class VoiceSession:
         # (when the question's audio ends, how many owner turns there had been)
         self._owner_asked: tuple[float, int] | None = None
         self._agenda_heard: str | None = None  # §11.42: the meeting run whose agenda has begun to be heard
+        self._played_at_turn = 0  # his turns so far when the last line was said
         self._turns_taken = 0  # owner turns so far (numbers them for `_owner_asked`)
         self._turn_no: dict[str, int] = {}  # turn id -> its number
 
@@ -601,6 +603,8 @@ class VoiceSession:
     async def _music(self, on: bool, reason: str) -> None:
         """B4-fix1 F16: the quiet piano starts, or stops at once. Each start and stop is a line in the log with its
         reason (B4-fix2 F16), so that a wait without music can be looked up."""
+        if on and self.place == "home" and self.config.floor_back_s > 0:
+            return  # F28 (B4b hardening): he has gone Home while an answer is made; never there
         if on != self.music_on:
             self.music_on = on
             music_log("on" if on else "off", reason)
@@ -2424,12 +2428,19 @@ class VoiceSession:
         at_work = run is not None and not self.manager._pending_agreement(run)
         return (
             self._turns_running > 0
-            or not self._answers_idle.is_set()
+            or self._answers_due()
             or self._taken is not None
             or not self._says.empty()
             or at_work
             or self._agent_answer_coming(session.floor.talking_to)
         )
+
+    def _answers_due(self) -> bool:
+        """An answer is being made. A team that is only proposed is none: it waits for his yes, perhaps for ever (B4b
+        hardening: he went on with something else, and the piano came back after every line)."""
+        runs = self.manager.orchestrator.runs
+        waits = sum(1 for r in self._answer_runs if r in runs and self.manager._pending_agreement(runs[r]))
+        return self._answering > waits
 
     def _live(self, session: Any) -> bool:
         """B4-fix4 F38: a meeting is open in the room he is in, and nobody has asked for quiet."""
@@ -2458,7 +2469,9 @@ class VoiceSession:
                 mine = mine and live and self.music_on
                 continue
             quiet, last = now - quiet_since, self._last_played
-            asked = last is not None and hands_over(last.words or last.text)
+            # B4b hardening: "No" to a question of hers that nothing followed: he has answered, the quiet is not his
+            replied = self._played_at_turn >= self._turns_taken
+            asked = replied and last is not None and hands_over(last.words or last.text)
             if self._worked_out() and not (asked and self._waits_on_him()):
                 if quiet >= self.config.wait_music_s and not self.music_on and self.meeting.profiles.load().music:
                     mine = True
@@ -2470,7 +2483,7 @@ class VoiceSession:
             stop = self._last_outcome is not None and self._last_outcome.kind == "stop"
             if asked or last is None or stop or quiet < self.config.floor_back_s:
                 continue
-            who = "" if last.speaker == HOST else first_name(last.speaker) or cast_name(last.speaker)
+            who = "" if last.speaker == HOST or not replied else first_name(last.speaker) or cast_name(last.speaker)
             waiting = session.floor.waiting
             why = "concur" if waiting is not None and waiting[1] == "concur" else "held" if self._agenda_held else ""
             line, lines = floor_line(lines, who, why), lines + 1
@@ -2768,6 +2781,7 @@ class VoiceSession:
 
     def _answer(self, run_id: str, turn: TurnMetric) -> None:
         self._answering += 1
+        self._answer_runs.append(run_id)
         self._answers_idle.clear()
         self._spawn(self._answered(run_id, turn))
 
@@ -2775,9 +2789,17 @@ class VoiceSession:
         try:
             await self._speak_answer(run_id, turn)
         finally:
+            self._answer_runs.remove(run_id)
             self._answering -= 1
             if self._answering <= 0:
                 self._answers_idle.set()
+
+    def _only_reply(self, item: _Say) -> bool:
+        """B4b hardening: her reply to a turn of his that has had no word yet: dropped as a repeat, he gets silence."""
+        turn = item.turn
+        replies = turn is not None and turn is self.current_turn and turn.first_audio_ms is None
+        floor = self.manager.session(self.session_id).floor
+        return bool(replies and item.speaker == HOST and floor.may_speak(HOST) and not floor.hushed)
 
     def _figure_again(self, item: _Say) -> bool:
         """B4-fix1 F9 (e): in basic mode a figure asked for is said as it is, never "I covered that earlier: …"."""
@@ -2853,6 +2875,11 @@ class VoiceSession:
             # §11.43 (F125): the meeting was closed while its team worked: nothing of it is said (its findings are on
             # screen); never "Nothing to add" or "Do you agree…?" after "Thank you, everyone.".
             return
+        if self.config.spec11 and getattr(run, "agree", False) and not run.reuse:
+            elsewhere = self.manager.finished_elsewhere(session, run)
+            if elsewhere:
+                await self._say("conversation", elsewhere, None, None, keep=True, script=True, final=True)
+                return
         why = self._why_not_said(run) if solo else ""
         if why:
             # B1e item 7, B1f item 1 (founder rules): the Advisor chairs. The owner moved on to someone else since she
@@ -3204,6 +3231,9 @@ class VoiceSession:
                 question=question,
                 asked=item.kind == "record" or self._figure_again(item),
             )
+            if allowed is None and self._only_reply(item):
+                floor = self.manager.session(self.session_id).floor
+                allowed = floor.guard(item.speaker, once_more(item.text), asked=True)
             if allowed is None:
                 continue
             if allowed != item.text:
@@ -3392,7 +3422,7 @@ class VoiceSession:
         self._own_words.append((now, item.spoken or item.text))
         if item.lane == "answer" and item.run_id is not None:
             self._answers_heard.add(item.run_id)  # B3-fix item 7
-        self._last_played = item
+        self._last_played, self._played_at_turn = item, self._turns_taken
         turn = item.turn
         if turn is not None:
             end_t = self._ends.get(turn.id, now)

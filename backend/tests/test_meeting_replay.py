@@ -902,3 +902,99 @@ async def test_basic_mode_his_ten_lines(replay: Replay) -> None:
     assert replay.titles().count("Raise prices by 10%") == 1 and not any(
         "decide last week" in t.lower() for t in replay.titles()
     )
+
+
+# --- B4b hardening B2: what the meeting-flow checker found (tests/meeting_flow.py), each in its shortest form ---------
+@pytest.mark.parametrize("words", ["Let me think", "What about a contractor for three months?"])
+async def test_flow_other_words_after_shall_i_bring_arjun_in(replay: Replay, words: str) -> None:
+    """She said "Sorry, I lost my thread for a moment" (the turn failed inside)."""
+    await replay.say(*CFO)
+    await replay.opened()
+    await replay.say("Is Arjun around?")
+    lines = await replay.say(words)
+    assert not any("lost my thread" in t for _w, t in lines), lines
+
+
+async def test_flow_a_reply_that_repeats_her_last_line_is_never_silence(replay: Replay) -> None:
+    """The same words, not understood twice: the second time he heard nothing at all."""
+    await replay.say(*CFO)
+    await replay.opened()
+    first = await replay.say("The thing with the blue one")
+    again = await replay.say("The thing with the blue one")
+    assert again and again[0][1] != first[-1][1], (first, again)
+
+
+async def test_flow_a_second_face_tapped_answers_too(replay: Replay) -> None:
+    """ "Yes, I'm here. Go ahead." from the second agent was dropped as a repeat."""
+    await replay.say(*CFO)
+    await replay.opened()
+    one, two = (replay.state.floor.seats() or [])[:2]
+    assert (await replay.press({"type": "talk_to", "agent": one}))[0][0] == one
+    lines = await replay.press({"type": "talk_to", "agent": two})
+    assert lines and lines[0][0] == two, lines
+
+
+async def test_flow_no_to_her_question_is_followed_by_a_line(replay: Replay) -> None:
+    """ "Would you like to decide, ask more, or park it?" "No." Then two minutes of nothing."""
+    from tests.test_fix_round11 import settled
+    from tests.test_meeting_golden import says
+    from tests.test_voice_round2 import wait_for
+
+    await replay.say(*CFO)
+    await replay.opened()
+    replay.session.config.floor_back_s = 0.4
+    state, session = replay.state, replay.session
+    await settled(replay.wire, session, quiet_s=1.5)
+    session._turns_taken += 1  # he has answered, and nothing followed
+    state.asked = None
+    mark = len(says(replay.wire))
+    await wait_for(lambda: len(says(replay.wire)) > mark, 6)
+    assert says(replay.wire)[mark][0] == HOST
+
+
+async def test_flow_a_team_only_proposed_is_no_wait(replay: Replay) -> None:
+    """He went on without agreeing to the team: the piano came back after every line."""
+    await replay.say("Should we raise our prices?", "Yes")  # "Anyone else, or fewer?"
+    assert replay.session._answering > 0 and not replay.session._answers_due()
+
+
+async def test_flow_no_piano_on_home(replay: Replay) -> None:
+    """He went Home while George made his answer: the piano started there."""
+    replay.session.config.floor_back_s = 1.8
+    replay.session.place = "home"
+    await replay.session._music(True, "waiting for the team")
+    assert not replay.session.music_on
+    replay.session.place = "boardroom"
+    await replay.session._music(True, "waiting for the team")
+    assert replay.session.music_on
+
+
+async def test_flow_a_team_finishes_on_the_discussion_he_left(replay: Replay) -> None:
+    """The CFO team, still at work when he opened Dubai, held its whole findings round in the Dubai meeting."""
+    _slow_agent(replay, "Financial Analyst", 9.0)
+    await replay.say(*CFO)
+    cfo = await replay.opened()
+    thread = replay.manager.thread_of(replay.state)
+    dubai = next(t for t in replay.manager.threads.all() if t.title == "Dubai office (3)")
+    before = len(replay.wire.messages)
+    await replay.press({"type": "open_thread", "id": dubai.id})
+    from tests.test_voice_round2 import wait_for
+
+    assert not replay.manager.orchestrator.runs[cfo].task.done()
+    await wait_for(lambda: replay.manager.orchestrator.runs[cfo].task.done(), 30)
+    await asyncio.sleep(1.0)
+    said = [m["text"] for m in replay.wire.messages[before:] if m.get("type") == "say"]
+    assert any("the team has finished on" in t for t in said), said
+    assert not any("Our objective" in t or "Do you agree with the findings" in t for t in said), said
+    assert replay.manager.threads.get(thread.id).result is not None  # kept there
+
+
+async def test_flow_a_yes_to_the_team_opens_its_own_discussion(replay: Replay) -> None:
+    """The pop-up team was agreed after he had opened Dubai again: its meeting was kept under "Dubai office"."""
+    manager, state = replay.manager, replay.state
+    await replay.say("Should we hire a part-time CFO?", "Yes")
+    run = manager._running(state)
+    dubai = next(t for t in manager.threads.all() if t.title == "Dubai office (3)")
+    state.thread_id = dubai.id
+    thread = manager._thread_open(state, run)
+    assert thread.id != dubai.id and thread.title == "Hire a part-time CFO"
