@@ -774,6 +774,7 @@ class TurnStep:
             GO_AHEAD.search(said)
             or room.still_thinking(said) is not None
             or room.silence_complaint(said)
+            or room.last_time(said) is not None  # "George, what did you say last time?": from the thread, with its date
             or _YOUR_NAME.match(said)
             or RERUN.match(rest)
             or m.respond_request(said) is not None

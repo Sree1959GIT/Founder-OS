@@ -3086,7 +3086,8 @@ class VoiceSession:
             if self.config.spec11 and item.kind == "call" and not await self._call_answered(item):
                 logger.info("Voice: {!r} is not said: no answer to it follows", item.text)
                 continue
-            checked = self.manager.right_names(self.session_id, item.speaker, item.text)
+            # (a report's text on screen keeps its exact figures: it is said in its own rounded words)
+            checked = self.manager.right_names(self.session_id, item.speaker, item.text, exact=item.kind == "report")
             if checked != item.text:  # B4-fix3 F22: no member of the team denied, no point given to the wrong one
                 if not checked:
                     continue

@@ -4969,7 +4969,7 @@ class ConversationManager:
             session.asked = Asked(kind="add_which", text=agent)  # "Yes" (or the name) brings that one in
         return self._reply(session, Classified(kind="answerable_now", by="rules"), line, session.run_id)
 
-    def right_names(self, session_id: str, speaker: str, line: str) -> str:
+    def right_names(self, session_id: str, speaker: str, line: str, *, exact: bool = False) -> str:
         """The last check of a line before it is said (F22, F26): never "I don't have anyone named Arjun on the team" or
         "I'm not sure who Priya is", and a point credited to the one who made it."""
         session = self.sessions.get(session_id)
@@ -4984,7 +4984,7 @@ class ConversationManager:
             if state:
                 logger.info("Not said (the team is still working): {!r}", line)
                 return state
-        line = no_cents(line)  # F24
+        line = line if exact else no_cents(line)  # F24
         record = self.meeting_record(session.id)
         if record is None:
             return line
@@ -5050,7 +5050,8 @@ class ConversationManager:
             thread = self.thread_of(session)
             if thread is None or not thread.stands or thread.status in ("decided", "dropped"):
                 return ""
-            line = f"On {thread.title}, my view is the same: {thread.stands}."
+            about = boardroom.topic_words(thread.question) if thread.question else ""
+            line = f"On {about or thread.title}, my view is the same: {thread.stands}."
             items = [self._open_item_said(thread, raw) for raw in thread.open_items[:1]]
             return line + (f" I'd settle one thing first: {items[0]}." if items else "")
         result = self._meeting_result(session)

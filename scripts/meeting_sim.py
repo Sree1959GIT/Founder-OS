@@ -1281,7 +1281,9 @@ SCRIPTS["b4fix2_part_time"] = [  # F24: the team works on "part-time"; the full-
 SCRIPTS["b4fix2_who"] = [  # F26, F23: Priya has the floor; the host's questions, her name, the whole team
     CONTINUE_DUBAI,
     Step("Can I speak to Priya?", "people_ops", timeout=60),
-    Step("Do you have a recruitment manager?", "advisor", until="Priya covers hiring", timeout=60),
+    # B4-fix3 F26 (31 Dec): with Priya selected this is hers; about Meera's team it stays Meera's
+    Step("Do you have a recruitment manager?", "people_ops", timeout=60),
+    Step("Is there a recruitment manager on your team?", "advisor", until="Priya covers hiring", timeout=60),
     Step("Priya, what is your name?", "people_ops", until="I'm Priya", timeout=60),
     Step("I want Meera to answer me.", "advisor", timeout=60),
     Step("I need to hear from the people.", "advisor", until="Here's everyone", timeout=60, linger=2.0),

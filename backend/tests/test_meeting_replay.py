@@ -40,7 +40,9 @@ def _unkind_router() -> Any:
     def answer(messages: Any, _tools: Any, _schema: Any) -> str:
         said = _owner_turn(messages)
         out: dict[str, Any] = {"action": "clarify", "reply": "Sorry, I didn't quite catch that. Say it again?"}
-        if said.endswith("?"):
+        if "what do you think" in said:  # 31 Dec: this is how the second "Hire a part time CFO" was made
+            out = {"action": "new_decision", "decision": "Should we hire a part time CFO?", "reply": ""}
+        elif said.endswith("?"):
             out = {"action": "new_decision", "decision": said, "reply": ""}
         elif said.lower().startswith("that's fine"):
             out = {"action": "agree_team", "reply": ""}
@@ -236,24 +238,30 @@ async def test_f18_the_pop_up_question_becomes_its_own_thread(replay: Replay) ->
     assert len(replay.titles()) == 3, replay.titles()
 
 
-@pytest.mark.parametrize("words", ["Take that up", "Yeah, three backup", "Pick that."])
-async def test_f18_his_words_pick_the_dubai_thread_up(replay: Replay, words: str) -> None:
-    lines = await replay.say("Should we open an office in Dubai?")
-    assert "Dubai office (3)" in lines[0][1] and "is this new" in lines[0][1], lines
-    lines = await replay.say(words)
-    assert lines[0][1].startswith("Back to Dubai office (3)"), (words, lines)
-    assert replay.titles() == ["Dubai office (3)"] and replay.meeting
+async def test_f18_his_words_pick_the_dubai_thread_up(replay: Replay) -> None:
+    for words in ("Take that up", "Yeah, three backup", "Pick that."):
+        lines = await replay.say("Should we open an office in Dubai?")
+        assert "Dubai office (3)" in lines[0][1] and "is this new" in lines[0][1], (words, lines)
+        lines = await replay.say(words)
+        assert lines[0][1].startswith("Back to Dubai office (3)"), (words, lines)
+        assert replay.titles() == ["Dubai office (3)"] and replay.meeting
+        await replay.say("Close the meeting", "Keep it open for later")
+        assert replay.meeting is None
 
 
 async def test_f18_asked_once_at_most(replay: Replay) -> None:
     await replay.say("Should we open an office in Dubai?")
     lines = await replay.say("Our clients there keep asking for it")  # neither word: never asked a second time
-    assert not any("is this new" in t for _w, t in lines), lines
+    assert not any(re.search(r"is this (?:something )?new", t) for _w, t in lines), lines
     assert replay.titles() == ["Dubai office (3)"]
 
 
 async def test_f18_meeras_view_makes_no_second_cfo_thread(replay: Replay) -> None:
-    await replay.say(*CFO, "I want to talk to Priya", "Meera, what do you think?", "Meera, what's your view?")
+    await replay.say(*CFO, "I want to talk to Priya", "Meera, what do you think?")
+    await replay.say("Close the meeting", "Keep it open for later", "Meera, what do you think?")
+    await replay.say("Should we hire a part time CFO?", "It's new.")
+    await replay.say("Yes", "That's fine")
+    await replay.opened()
     assert sorted(replay.titles()) == ["Dubai office (3)", "Hire a part-time CFO"]
 
 

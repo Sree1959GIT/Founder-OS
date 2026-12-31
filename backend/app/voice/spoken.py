@@ -196,6 +196,8 @@ def no_cents(line: str) -> str:
     def said(m: re.Match[str]) -> str:
         shown = m.group(0)
         num = _number(re.search(r"\d[\d,]*\.\d{2}", shown)[0])  # type: ignore[index]
+        if num < 10:
+            return shown  # the price of a small model call ("about ₹0.35"): the decimals are the amount
         word = shown.split()[-1] if " " in shown.strip() else ""
         return say_money(num, _SYMBOLS.get(shown[0]) or _UNIT_OF.get(word, word))
 
