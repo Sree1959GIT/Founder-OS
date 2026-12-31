@@ -2712,8 +2712,10 @@ class ConversationManager:
             agent = agents.get(kind)
             said = boardroom.finding(agent, currency) if agent is not None and agent.status == "done" else []
             line = said[0] if said else boardroom.nothing_because(agent or SimpleNamespace(type=kind, status="done"))
-            if line not in [x for _, x in voices]:
-                voices.append((kind, gate.line(line)))
+            same = next((who for who, x in voices if x == gate.line(line)), None)
+            if same is not None:  # F37: nobody at the table is left out, and nobody says another's words
+                line = f"I found the same as {first_name(same) or meet.name_of(same)}; nothing to add."
+            voices.append((kind, gate.line(line)))
         was = floor.talking_to
         if was:
             floor.back()

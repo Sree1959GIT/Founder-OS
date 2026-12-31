@@ -1,7 +1,8 @@
-"""B4-fix3: your own sentences of 31 December, typed to FounderOS on your own model. Run it before any voice test.
+"""Your own sentences since B4a, typed to FounderOS on your own model. Run it before any voice test.
 
-    python scripts/replay_meetings.py                    on Strata (start it first); about 10 minutes
-    python scripts/replay_meetings.py --only priya       one part: home, pickup, priya, arjun or popup
+    python scripts/replay_meetings.py                    on Strata (start it first); about half an hour
+    python scripts/replay_meetings.py --part priya       one part: home, pickup, priya, arjun, popup, team, close or
+                                                         basic-mode (this one needs no Strata)
     python scripts/replay_meetings.py --fake             with fake models, for the tests (says nothing about yours)
 
 It starts a FounderOS of its own beside yours, with its own folder: your discussions, memos and vault are not touched.
@@ -9,7 +10,8 @@ It reads .env as FounderOS does (the Strata model and address), uses no cloud mo
 voice models, so it takes no graphics memory from yours. If your FounderOS is open (run.bat), the graphics memory it
 holds is written down at the start and at the end.
 
-For every sentence: who answered, how long until the first word, PASS or FAIL and why. Then data/replay/<time>/report.md
+For every sentence: who answered, how long until the first word of the answer (a holding line such as "One moment" is
+not the answer: its time is shown apart), PASS or FAIL and why. Then data/replay/<time>/report.md
 (short: paste it). Exit code: 0 all passed, 1 something failed, 2 it could not run (Strata is not there).
 """
 
@@ -42,9 +44,21 @@ CENTS = re.compile(r"\d\.\d{2}\b")
 MUSIC = re.compile(r"\b(?:music|piano)\b", re.I)
 GO_ON = re.compile(r"(?i)\b(?:should|shall) (?:we|i) (?:continue|go on|keep going)\b")
 CONCUR = r"Do you agree with the findings|Would you like to decide|Shall we start there|Shall we pick up"
-OPENS = r"Anyone else, or fewer\?"
+# her offer of the team, in her words or as the model puts them
+OPENS = (
+    r"(?i)anyone else|or fewer|(?:add|bring in|leave out|drop) (?:anyone|someone|anybody|or)|"
+    r"does that (?:team|work|sound)"
+)
 ASKS_NEW = r"(?i)is this (?:something )?new|new question|finish the current one"
 NOT_HEARD = r"(?i)didn't quite catch|say (?:it|that) again|didn't get that"
+OUT_RATE = 24_000  # samples a second of the sound the app sends
+RAW = re.compile(
+    r"(?i)sorry, i didn't follow|let's go to the boardroom\?|hire 1 as asked|"
+    r"(?:contractor|agency|outside)[^.;]*no new cost"
+)
+HUM = re.compile(r"(?i)\b(?:hm+|hmm+|uh+m*|erm*)\b")
+NOBODY = "http://127.0.0.1:9/v1"  # basic mode: an address where no model answers
+MIN_LINE_S = 30.0  # the least time every sentence gets for its real answer
 
 
 @dataclass
@@ -64,6 +78,10 @@ class Step:
     stays: bool = False  # the meeting at the table is still the same one
     new_threads: int = 0  # how many discussions this may add
     others: bool = False  # others may speak after the answer (a meeting goes on)
+    all_seats: bool = False  # everyone at the table speaks, then Meera
+    selected: str = ""  # whom the bar shows as selected afterwards ("advisor": no seat)
+    card: bool = False  # not said: he goes Home and presses this discussion's card
+    question: bool = True  # False: the answer has no question in it (basic mode)
     limit: float = 90.0
 
 
@@ -81,6 +99,9 @@ PARTS: dict[str, list[Step]] = {
         Step("Mira, do you have a recruitment manager?", HOST, must=r"(?i)recruitment manager", never=r"\bMira\b"),
         Step("Is Arjun around?", HOST, must="Arjun", never=r"(?i)don't have (?:anyone|an? \w+ named)|already here"),
         Step("No", HOST),
+        Step("What's our burn?", HOST, must=r"\d"),
+        Step("This is something which came up to my mind now", HOST, never=r"(?i)runs locally|" + NOT_HEARD[4:]),
+        Step("Can the team look at a CFO option?", HOST, never=r"(?i)whether to can"),
     ],
     "pickup": [
         Step("Should we open an office in Dubai?", HOST, must=r"Dubai office \(3\)"),
@@ -98,6 +119,9 @@ PARTS: dict[str, list[Step]] = {
         Step("Do you have a recruitment manager?", "people_ops", never=ASKS_NEW, stays=True),
         Step("Meera, what do you think?", HOST, never=ASKS_NEW + "|(?i:pick (?:it|that) up)", stays=True),
         Step("Who is Priya?", HOST, must="Priya", never=r"(?i)not sure who|not one of", stays=True),
+        Step("I want to talk to Priya", others=True, selected="people_ops"),
+        Step("Hire a part-time CFO", HOST, card=True, selected=HOST, stays=True),
+        Step("What are the options?", HOST, stays=True, others=True, selected=HOST),
         *PARK,
     ],
     "arjun": [
@@ -116,6 +140,32 @@ PARTS: dict[str, list[Step]] = {
         Step("That's fine", HOST, until=CONCUR, new_threads=1, others=True, limit=420.0),
         *PARK,
     ],
+    "team": [
+        Step("Continue the part-time CFO discussion", HOST, until=CONCUR + "|Back to", others=True, limit=240.0),
+        Step("I want to talk to Priya", others=True),
+        Step("I would like to hear more from the team", stays=True, all_seats=True, selected=HOST),
+        Step("I need to hear from the people", stays=True, all_seats=True),
+        Step("I want to speak to Market Scout with others present", stays=True, must="Market Scout|Leo", others=True),
+        Step("What do we know about the market?", "market_scout", stays=True),
+        Step("Get me Devil's Advocate into this meeting", stays=True, must="Devil's Advocate|Victor", others=True),
+        Step("Can we get more people in this boardroom", HOST, never=NOT_HEARD, stays=True),
+        *PARK,
+    ],
+    "close": [
+        Step("Continue the part-time CFO discussion", HOST, until=CONCUR + "|Back to", others=True, limit=240.0),
+        Step("George, can we afford it?", "financial_analyst", stays=True),
+        Step("Close the meeting", HOST, until=r"(?i)write the memo", must=r"(?i)CFO|option", never="leave it there"),
+        Step("Keep it open", HOST),
+        Step("Can you restart the discussion on hiring a part-time CFO?", HOST, never="meeting again", until=OPENS),
+        Step("No", HOST),
+    ],
+    "basic-mode": [
+        Step("Meera, are you there?", HOST, question=False),
+        Step("What's our burn?", HOST, must=r"\d", question=False),
+        Step("What's our current runway?", HOST, must="month", question=False),
+        Step("What do we decide last week?", HOST, question=False),
+        Step("Should we raise prices by 10%?", HOST, must=r"10%", new_threads=1, question=False),
+    ],
 }  # fmt: skip
 
 
@@ -124,7 +174,8 @@ class Row:
     part: str
     say: str
     who: str = ""
-    first_ms: float | None = None
+    first_ms: float | None = None  # the first word of any line, a holding line too
+    answer_ms: float | None = None  # the first word of the real answer
     said: str = ""
     faults: list[str] = field(default_factory=list)
 
@@ -139,12 +190,14 @@ class Player:
         self.outcomes = 0
         self.last = 0.0
         self.music_on_home = False
+        self.selected, self.seats = HOST, list[str]()
 
     def take(self, raw: str | bytes) -> None:
-        if isinstance(raw, bytes):
+        now = time.perf_counter()
+        if isinstance(raw, bytes):  # sound: the line is over when it has been played, as in the room
+            self.last = max(self.last, now) + len(raw) / 2 / OUT_RATE
             return
         msg = json.loads(raw)
-        now = time.perf_counter()
         kind = msg.get("type")
         if kind == "say" and str(msg.get("text") or "").strip():
             starts = now + float(msg.get("starts_in_ms") or 0) / 1000
@@ -154,12 +207,26 @@ class Player:
             self.outcomes += 1
             table = msg["outcome"].get("open_meeting")
             self.meeting = table.get("run_id") if isinstance(table, dict) else None
+            self.selected = str(msg["outcome"].get("selected") or self.selected)
+            self.seats = [str(x) for x in msg["outcome"].get("seats") or []]
         elif kind == "music" and msg.get("on") is True and self.meeting is None:
             self.music_on_home = True
 
+    def threads(self) -> list[dict[str, Any]]:
+        return list(httpx.get(f"{self.base}/api/threads", timeout=20).json()["threads"])
+
     def titles(self) -> list[str]:
-        view = httpx.get(f"{self.base}/api/threads", timeout=20).json()
-        return [str(t["title"]) for t in view["threads"]]
+        return [str(t["title"]) for t in self.threads()]
+
+    async def send(self, ws: Any, step: Step) -> None:
+        if not step.card:
+            await ws.send(json.dumps({"type": "text", "text": step.say}))
+            return
+        await ws.send(json.dumps({"type": "left_boardroom"}))
+        await asyncio.sleep(0.5)
+        found = [t for t in await asyncio.to_thread(self.threads) if str(t["title"]).lower() == step.say.lower()]
+        if found:
+            await ws.send(json.dumps({"type": "open_thread", "id": found[0]["id"]}))
 
     async def play(self, ws: Any, part: str, step: Step, limit: float) -> Row:
         row = Row(part, step.say)
@@ -167,7 +234,7 @@ class Player:
         self.music_on_home = False
         sent = time.perf_counter()
         self.last = sent
-        await ws.send(json.dumps({"type": "text", "text": step.say}))
+        await self.send(ws, step)
         found = False
         while time.perf_counter() - sent < limit:
             await asyncio.sleep(0.1)
@@ -178,6 +245,8 @@ class Player:
         heard = self.lines[mark:]
         after = await asyncio.to_thread(self.titles)
         self.judge(row, step, heard, found, sent)
+        if step.selected and self.selected != step.selected:
+            row.faults.append(f"{FIRST.get(self.selected, self.selected)} is selected")
         if step.stays and self.meeting != table:
             row.faults.append("the meeting was left")
         if len(after) > len(titles) + step.new_threads:
@@ -187,22 +256,34 @@ class Player:
             row.faults.append(f"two discussions with one title: {', '.join(after)}")
         return row
 
-    @staticmethod
-    def answered(step: Step, heard: list[Line]) -> bool:
+    def answered(self, step: Step, heard: list[Line]) -> bool:
         real = [x for x in heard if not holding(x.text)]
+        if step.all_seats:
+            return bool(real) and real[-1].who == HOST and set(self.seats) <= {x.who for x in real}
         return any(x.who == step.who for x in real) if step.who else bool(real)
 
     def judge(self, row: Row, step: Step, heard: list[Line], found: bool, sent: float) -> None:
         if heard:
             row.first_ms = (heard[0].at - sent) * 1000
-        real = [x for x in heard if not holding(x.text)]
+        real = [x for x in heard if not holding(x.text) and not is_floor_line(x.text)]
+        if real:
+            row.answer_ms = (real[0].at - sent) * 1000
+        if len([x for x in heard if holding(x.text) and not JOINS.search(x.text)]) > 1:
+            row.faults.append("more than one waiting line")
         row.who = FIRST.get(real[0].who, real[0].who) if real else "nobody"
         row.said = real[0].text if real else ""
         said = "\n".join(x.text for x in heard)
+        silent = [FIRST.get(x, x) for x in self.seats if x not in {r.who for r in real}]
         if not real:
             row.faults.append("no answer in time")
         elif not found:
-            row.faults.append("she did not get there in time" if step.until else "the one asked did not answer")
+            row.faults.append(
+                "she did not get there in time"
+                if step.until
+                else f"not everyone spoke ({', '.join(silent)})"
+                if step.all_seats
+                else "the one asked did not answer"
+            )
         if step.who and real and real[0].who != step.who:
             row.faults.append(f"expected {FIRST.get(step.who, step.who)}")
         elif step.who and not step.others and any(x.who != step.who for x in real):
@@ -214,17 +295,39 @@ class Player:
             row.faults.append(f'said "{bad[0]}"')
         if cents := CENTS.search(said):
             row.faults.append(f"cents were said ({cents[0]})")
+        if raw := RAW.search(said):
+            row.faults.append(f'said "{raw[0]}"')
+        if any(HUM.search(x.text) for x in heard):
+            row.faults.append("hummed")
+        if not step.question and any("?" in x.text for x in real):
+            row.faults.append("asked a question in basic mode")
+        words = [
+            re.sub(r"\W+", " ", x.text.lower()).strip() for x in real if len(x.text) > 30 and not MUSIC.search(x.text)
+        ]
+        if len(words) != len(set(words)):
+            row.faults.append("a line was said twice")
         if GO_ON.search(said):
             row.faults.append("asked whether to continue")
         if len([x for x in heard if MUSIC.search(x.text)]) > 1 or self.music_on_home:
             row.faults.append("music at the wrong moment")
 
 
+JOINS = re.compile(r"is joining us\.$|has joined\.$|^Everything runs locally")
+
+
 def holding(line: str) -> bool:
     """No answer yet: "One moment.", somebody joins, her one line per visit about where the model runs."""
+    from app.conversation.floor_back import is_waiting_line
     from app.conversation.manager import is_hold
 
-    return is_hold(line) or bool(re.search(r"is joining us\.$|has joined\.$|^Everything runs locally", line))
+    return is_hold(line) or is_waiting_line(line) or bool(JOINS.search(line))
+
+
+def is_floor_line(line: str) -> bool:
+    """Meera takes the empty floor back after an agent's answer: right, and no answer to him."""
+    from app.conversation.floor_back import is_floor_line as hers
+
+    return hers(line)
 
 
 def fake_strata() -> Any:
@@ -299,7 +402,7 @@ async def play_all(base: str, parts: list[str], settle: float, limit: float, sho
             for step in PARTS[part]:
                 if reader.done():
                     break
-                row = await player.play(ws, part, step, min(step.limit, limit))
+                row = await player.play(ws, part, step, max(MIN_LINE_S, min(step.limit, limit)))
                 rows.append(row)
                 show(table_line(row))
             reader.cancel()
@@ -309,28 +412,34 @@ async def play_all(base: str, parts: list[str], settle: float, limit: float, sho
 
 
 def table_line(row: Row) -> str:
-    ms = "-" if row.first_ms is None else f"{row.first_ms:.0f}"
     result = "PASS" if not row.faults else "FAIL: " + "; ".join(row.faults)
-    return f"{row.say[:50]:<50}  {row.who:<8}  {ms:>7}  {result}"
+    return f"{row.say[:50]:<50}  {row.who:<8}  {_ms(row.first_ms):>7}  {_ms(row.answer_ms):>7}  {result}"
+
+
+def _ms(value: float | None) -> str:
+    return "-" if value is None else f"{value:.0f}"
 
 
 def write_report(out: Path, model: str, rows: list[Row], memory: list[str]) -> Path:
     failed = [r for r in rows if r.faults]
-    times = sorted(r.first_ms for r in rows if r.first_ms is not None)
+    times = sorted(r.answer_ms for r in rows if r.answer_ms is not None)
     lines = [
         f"# Meeting replay, {datetime.now().astimezone():%d %b %Y %H:%M}",
         "",
         f"Model: {model}. {len(rows) - len(failed)} of {len(rows)} sentences passed.",
-        *([f"First word: {times[len(times) // 2]:.0f} ms in the middle, {times[-1]:.0f} ms at most."] if times else []),
+        *(
+            [f"First word of the answer: {times[len(times) // 2]:.0f} ms in the middle, {times[-1]:.0f} ms at most."]
+            if times
+            else []
+        ),
         *memory,
         "",
-        "| Part | Sentence | Who answered | First word (ms) | Result |",
-        "|---|---|---|---:|---|",
+        "| Part | Sentence | Who answered | First sound (ms) | First word of the answer (ms) | Result |",
+        "|---|---|---|---:|---:|---|",
     ]
     for r in rows:
-        ms = "-" if r.first_ms is None else f"{r.first_ms:.0f}"
         result = "PASS" if not r.faults else "**FAIL**: " + "; ".join(r.faults).replace("|", "/")
-        lines.append(f"| {r.part} | {r.say} | {r.who} | {ms} | {result} |")
+        lines.append(f"| {r.part} | {r.say} | {r.who} | {_ms(r.first_ms)} | {_ms(r.answer_ms)} | {result} |")
     if failed:
         lines += ["", "## What was said in the ones that failed", ""]
         lines += [f'- "{r.say}" -> {r.who}: {r.said or "nothing"}' for r in failed]
@@ -341,7 +450,8 @@ def write_report(out: Path, model: str, rows: list[Row], memory: list[str]) -> P
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--only", choices=list(PARTS), help="one part (arjun and popup first hold the CFO meeting)")
+    one = "one part (arjun, popup, team and close first hold the CFO meeting)"
+    parser.add_argument("--part", "--only", dest="only", choices=[*PARTS, "all"], default="all", help=one)
     parser.add_argument("--app", default="http://127.0.0.1:8000", help="your open FounderOS, for its graphics memory")
     parser.add_argument("--fake", action="store_true", help="fake models (for the tests)")
     parser.add_argument("--out", type=Path, help="output folder (default: data/replay/<time>)")
@@ -359,36 +469,51 @@ def main(argv: list[str] | None = None) -> int:
     if (out / "data").exists():
         parser.error(f"{out} holds an earlier replay: give another folder")
     out.mkdir(parents=True, exist_ok=True)
-    parts = [args.only] if args.only else list(PARTS)
-    if args.only in ("arjun", "popup"):
+    parts = [args.only] if args.only != "all" else [p for p in PARTS if p != "cfo"]
+    if args.only in ("arjun", "popup", "team", "close"):
         PARTS["cfo"] = [*CFO, *PARK]  # the discussion they continue
         parts.insert(0, "cfo")
     seed_dubai(out / "data")
     strata = fake_strata() if args.fake else None
-    local = local_env("strata", url=strata.url if strata else "")
-    backend = Backend(out / "data", out / "backend.log", fake=False, approval="always", local=local)
     model = "fake models" if args.fake else f"Strata, {Settings().local_llm_model}"
 
     def show(line: str) -> None:
         print(line, flush=True)
 
     print(f"Starting a FounderOS of its own ({model}). Your discussions are not touched.", flush=True)
-    settle, limit = (0.8, 25.0) if args.fake else (2.5, 420.0)
+    settle, limit = (0.8, 30.0) if args.fake else (2.5, 420.0)
     rows: list[Row] = []
+    memory: list[str] = []
+
+    def held(parts: list[str], basic: bool) -> None:
+        """These parts, on a FounderOS of their own. `basic`: with no chat model there (basic mode)."""
+        local = local_env("strata", url=NOBODY if basic else strata.url if strata else "")
+        folder = out / ("data-basic" if basic else "data")
+        backend = Backend(folder, out / f"backend{'-basic' if basic else ''}.log", fake=False, approval="always",
+                          local=local)  # fmt: skip
+        try:
+            backend.start()
+            if not basic:
+                print(f"Strata: {wait_for_strata(backend.base)}", flush=True)
+            httpx.put(f"{backend.base}/api/profile", json={"first_name": "Sreedhar"}, timeout=10).raise_for_status()
+            if not memory:
+                memory.append(graphics_line("start", graphics(args.app)))
+                print(memory[0], flush=True)
+                print(f"\n{'Sentence':<50}  {'Answered':<8}  {'1st ms':>7}  {'answer':>7}  Result", flush=True)
+            rows.extend(asyncio.run(play_all(backend.base, parts, settle, limit, show)))
+        finally:
+            backend.stop()
+
     try:
-        backend.start()
-        print(f"Strata: {wait_for_strata(backend.base)}", flush=True)
-        httpx.put(f"{backend.base}/api/profile", json={"first_name": "Sreedhar"}, timeout=10).raise_for_status()
-        memory = [graphics_line("start", graphics(args.app))]
-        print(memory[0], flush=True)
-        print(f"\n{'Sentence':<50}  {'Answered':<8}  {'1st ms':>7}  Result", flush=True)
-        rows = asyncio.run(play_all(backend.base, parts, settle, limit, show))
+        if with_model := [p for p in parts if p != "basic-mode"]:
+            held(with_model, basic=False)
+        if "basic-mode" in parts:
+            held(["basic-mode"], basic=True)
         memory.append(graphics_line("end", graphics(args.app)))
     except (SystemExit, RuntimeError, OSError, httpx.HTTPError) as exc:
         print(f"Could not run: {exc}", flush=True)
         return 2
     finally:
-        backend.stop()
         if strata is not None:
             strata.__exit__(None, None, None)
     path = write_report(out, model, rows, memory)

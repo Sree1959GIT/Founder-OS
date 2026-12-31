@@ -27,6 +27,11 @@ pytestmark = pytest.mark.asyncio
 
 HOST, PRIYA, ARJUN, VICTOR = "advisor", "people_ops", "regulatory_tax", "devils_advocate"
 CENTS = re.compile(r"\d\.\d{2}\b")
+HUM = re.compile(r"(?i)\b(?:hm+|uh+m*|erm*)\b")
+RAW = re.compile(
+    r"(?i)sorry, i didn't follow|(?:ahead|whether) (?:with|to) (?:let's|can the|sorry)|hire 1 as asked|"
+    r"(?:contractor|agency|outside)[^.;]*no new cost"
+)
 CFO = ("Should we hire a part-time CFO?", "Yes", "That's fine")
 POP_UP = "Can we do a pop-up store at a trade fair in Dubai?"
 LONG_WAIT = "I'll play some light music."
@@ -132,6 +137,10 @@ class Replay:
     def check(self, words: str, lines: list[tuple[str, str]]) -> None:
         for who, line in lines:
             assert not CENTS.search(line), f"cents said by {who} after {words!r}: {line}"
+            assert not HUM.search(line), f"{who} hummed after {words!r}: {line}"  # F15
+            assert not RAW.search(line), f"raw text or a wrong price said by {who} after {words!r}: {line}"  # F20, F24
+        spoken = [re.sub(r"\W+", " ", line.lower()).strip() for _who, line in lines]
+        assert len(spoken) == len(set(spoken)), f"one line twice after {words!r}: {lines}"  # F12
         subjects = [re.sub(r"\W+", " ", re.sub(r"\s*\(\d+\)$", "", t)).strip().lower() for t in self.titles()]
         assert len(subjects) == len(set(subjects)), f"two threads with one title after {words!r}: {self.titles()}"
 
@@ -627,6 +636,9 @@ async def test_f37_the_team_overrides_the_selected_seat(replay: Replay, words: s
         ("What would the team cost us?", False),
         ("Can the team handle more customers?", False),
         ("I want to hear more from Priya", False),
+        ("What is the team's take?", True),
+        ("Meera, how long will the team take?", False),
+        ("When can the team tell me more?", False),
     ],
 )
 def test_f37_the_words_that_mean_the_whole_team(words: str, everyone: bool) -> None:
@@ -709,3 +721,184 @@ async def test_one_waiting_line_per_wait(replay: Replay, monkeypatch: pytest.Mon
     waiting = [t for _w, t in lines if is_hold(t) or "few more seconds" in t or "still working" in t.lower()]
     assert len(waiting) == 1, lines
     assert any(m.get("type") == "music" and m["on"] for m in replay.wire.messages[music:]), "the piano covers the rest"
+
+
+async def test_f37_everyone_speaks_every_time_he_asks(replay: Replay) -> None:
+    """Asked twice, and with two agents who found the same: nobody is left out."""
+    await replay.say(*CFO)
+    await replay.opened()
+    for words in ("I would like to hear more from the team", "I need to hear from the people"):
+        lines = await replay.say(words)
+        assert set(replay.state.floor.seats() or []) <= {who for who, _t in lines}, lines
+        assert lines[-1][0] == HOST
+
+
+# --- B4b hardening B1: every fault he found since B4a, by part --------------------------------------------------------
+# Part -> fault -> where it is played again: a test in this file, or (what no sentence can show) in the file named. The
+# parts and most of the sentences are also in scripts/replay_meetings.py, for his own model: `--part <name>`.
+CORPUS: dict[str, dict[str, str]] = {
+    "home": {
+        "F1": "test_b4_fix1.py::test_f1_the_launcher_asks_the_address_that_needs_no_service",
+        "F2": "test_b4_fix1.py::test_f2_f3_the_app_says_when_to_start_strata_and_when_to_start_it_again",
+        "F3": "test_b4_fix1.py::test_f2_f3_the_app_says_when_to_start_strata_and_when_to_start_it_again",
+        "F7": "test_b4_fix1.py::test_f7_findings_stay_only_under_a_clean_decision_and_all_agents_alike",
+        "F11": "frontend/src/components/memo/threads.b3.test.tsx::shows the three newest",
+        "F15": "test_b4_fix1.py::test_f15_a_humming_model_is_never_heard_humming",
+        "F17": "frontend/src/lib/b4fix2.test.ts::Automatic follows the model",
+        "F21": "frontend/src/lib/b4fix2Mic.test.tsx::unmuted means listening",
+        "F25": "test_home_a_request_is_never_the_question",
+        "F28": "test_f28_no_music_on_home_without_the_team",
+        "F31": "frontend/src/lib/b4fix3.test.tsx::muted stays muted after a reload",
+        "F33": "test_f33_mira_on_home",
+        "F34": "frontend/src/components/b4fix3NoMeeting.test.tsx::No meeting open",
+    },
+    "pickup": {
+        "F18": "test_f18_his_words_pick_the_dubai_thread_up",
+        "F19": "test_pickup_the_team_is_heard_after_a_pick_up",
+        "F20": "test_b4_fix2.py::test_f20_raw_text_is_never_said_or_summed_up",
+        "F32": "test_f32_table_and_context_are_the_open_meetings",
+        "F36": "test_f36_a_meeting_continued_from_home_has_no_seat_selected",
+    },
+    "priya": {
+        "F26": "test_f26_questions_go_to_priya_while_she_is_selected",
+        "F35": "frontend/src/lib/b4fix3.test.tsx::never turns hands-free off",
+        "F39": "frontend/src/components/boardroom/boardroom.gate.test.tsx::speaking",
+    },
+    "arjun": {
+        "F5": "test_arjun_get_him_here",
+        "F22": "test_f22_arjun_is_known_joins_and_answers_himself",
+        "F24": "test_f24_a_part_time_question_saved_with_the_full_time_price",
+    },
+    "popup": {
+        "F14": "frontend/src/components/b4fix1OldCard.test.tsx::no card from another thread",
+        "F18": "test_f18_the_pop_up_question_becomes_its_own_thread",
+    },
+    "team": {
+        "F4": "test_b4_fix1.py::test_f4_she_keeps_understanding_while_the_model_is_busy",
+        "F6": "test_b4_fix2.py::test_f6_half_a_second_of_his_voice_frees_the_model",
+        "F13": "test_team_the_one_he_asks_for_speaks_next",
+        "F16": "test_b4_fix2.py::test_f16_agents_one_after_another_are_one_long_wait",
+        "F23": "test_team_the_people_are_the_whole_team",
+        "F27": "test_f27_a_long_wait_is_explained_once_then_music",
+        "F28": "test_f28_never_a_continue_question_while_the_team_works",
+        "F29": "test_b4_fix3_gpu.py::test_the_soak_check_fails_when_the_memory_creeps_and_passes_when_it_is_flat",
+        "F37": "test_f37_the_team_overrides_the_selected_seat",
+        "F38": "test_f38_she_takes_the_floor_back_when_an_agent_has_finished",
+    },
+    "close": {
+        "F12": "test_close_the_summary_is_said_once",
+        "F25": "test_close_then_restart_the_discussion",
+        "F40": "test_f40_close_sums_up_and_asks_for_the_memo",
+    },
+    "basic-mode": {
+        "F8": "frontend/src/lib/b4fix1.test.ts::says there is no chat model",
+        "F9": "test_basic_mode_his_ten_lines",
+        "F10": "test_b4_fix1.py::test_f10_the_badge_changes_when_the_model_answers_slow_or_not",
+    },
+}
+NO_FAULT = {30}  # F30 was never given out
+
+
+def test_every_fault_since_b4a_is_played_again() -> None:
+    """The table names every fault once at least, and every test in it is there."""
+    root = Path(__file__).resolve().parents[2]
+    assert {int(f[1:]) for part in CORPUS.values() for f in part} | NO_FAULT == set(range(1, 41))
+    for part, faults in CORPUS.items():
+        for fault, where in faults.items():
+            name, _, test = where.rpartition("::")
+            path = (
+                root / name if name.startswith("frontend/") else root / "backend/tests" / (name or Path(__file__).name)
+            )
+            looked_for = test if name.startswith("frontend/") else f"def {test}("
+            assert looked_for in path.read_text(encoding="utf-8"), f"{part} {fault}: {where}"
+
+
+def test_the_script_has_the_same_parts() -> None:
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    import replay_meetings
+
+    assert set(replay_meetings.PARTS) - {"cfo"} == set(CORPUS)
+
+
+async def test_home_a_request_is_never_the_question(replay: Replay) -> None:
+    """F25: "So the question is whether to can the team look at a CFO option." """
+    lines = await replay.say("Yeah", "Can the team look at a CFO option?")
+    assert not any("whether to can" in t for _w, t in lines) and not any(
+        "can the team" in t.lower() for t in replay.titles()
+    )
+
+
+async def test_pickup_the_team_is_heard_after_a_pick_up(replay: Replay) -> None:
+    """F19: "I would like to hear from the team" after a pick-up got Meera reading figures."""
+    await replay.say("Should we open an office in Dubai?", "Pick that.")
+    await replay.opened()
+    lines = await replay.say("I would like to hear from the team")
+    seats = set(replay.state.floor.seats() or [])
+    assert len(seats) > 1 and seats <= {who for who, _t in lines} and lines[-1][0] == HOST, lines
+
+
+async def test_arjun_get_him_here(replay: Replay) -> None:
+    """F5: he was brought in and never answered three questions."""
+    await replay.say(*CFO)
+    await replay.opened()
+    await replay.say("Is Arjun around?", "Get him here")
+    assert ARJUN in (replay.state.floor.seats() or [])
+    for words in ("What tax do we pay on a contractor?", "Do we need a licence for that?", "Arjun, anything else?"):
+        lines = await replay.say(words)
+        assert ARJUN in {who for who, _t in lines}, (words, lines)
+
+
+async def test_team_the_one_he_asks_for_speaks_next(replay: Replay) -> None:
+    """F13: Leo was asked for and Emma spoke; Victor was asked for and Leo's line came again."""
+    await replay.say(*CFO)
+    await replay.opened()
+    lines = await replay.say("I want to speak to Market Scout with others present")
+    assert answered_by(lines) == "market_scout", lines
+    lines = await replay.say("Get me Devil's Advocate into this meeting")
+    assert answered_by(lines) == VICTOR, lines
+
+
+async def test_team_the_people_are_the_whole_team(replay: Replay) -> None:
+    """F23: "the people" was taken as People & Ops only."""
+    await replay.say(*CFO)
+    await replay.opened()
+    lines = await replay.say("I need to hear from the people")
+    assert set(replay.state.floor.seats() or []) <= {who for who, _t in lines}, lines
+
+
+async def test_close_the_summary_is_said_once(replay: Replay) -> None:
+    """F12: the close summary was said twice, in two wordings."""
+    await replay.say(*CFO)
+    await replay.opened()
+    lines = await replay.say("Close the meeting")
+    assert sum("leading option" in t or "sum up" in t for _w, t in lines) <= 2, lines
+    assert sum("write the memo" in t for _w, t in lines) == 1, lines
+
+
+async def test_close_then_restart_the_discussion(replay: Replay) -> None:
+    """F25: "Do you want to run the meeting again?", then nothing."""
+    await replay.say(*CFO)
+    await replay.opened()
+    await replay.say("Close the meeting", "Keep it open for later")
+    lines = await replay.say("Can you restart the discussion on hiring a part-time CFO?")
+    assert any("Anyone else, or fewer?" in t for _w, t in lines), lines
+
+
+async def test_basic_mode_his_ten_lines(replay: Replay) -> None:
+    """F9: with no chat model she answers from the books and the threads, asks nothing and opens no meeting."""
+    from tests.test_b4_fix1 import _never, _no_model
+
+    _no_model(replay.manager)
+    replay.manager.router.reachable = _never
+    heard: list[tuple[str, str]] = []
+    for words in ("Meera, are you there?", "What's our burn?", "What's our current runway?",
+                  "What do we decide last week?", "Should we raise prices by 10%?",
+                  "Let's go to the boardroom"):  # fmt: skip
+        heard += await replay.say(words)
+    assert not [t for _w, t in heard if "?" in t], heard
+    assert any("burn is around" in t for _w, t in heard) and any("months" in t for _w, t in heard), heard
+    assert replay.titles().count("Raise prices by 10%") == 1 and not any(
+        "decide last week" in t.lower() for t in replay.titles()
+    )

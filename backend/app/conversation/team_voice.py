@@ -49,12 +49,13 @@ _MORE_ALL = re.compile(
     rf"\b(?:let|have|get|ask|can|could|may|should|will|would)\s+{_EVERYBODY}\s+(?:please\s+)?(?:to\s+)?"
     rf"(?:speak|talk|say|tell|share|give|answer|comment|weigh|chime|go\s+(?:round|around)|explain|think)\b|"
     rf"\bwhat\s+(?:do|does|did)\s+(?:all\s+)?{_EVERYBODY}\s+(?:all\s+)?(?:think|say|feel|suggest|recommend|make)\b|"
-    rf"\b{_EVERYBODY}(?:'s)?\s+(?:views?|opinions?|thoughts|input|take|findings)\b|"
+    rf"\b{_EVERYBODY}(?:(?:'s)?\s+(?:views?|opinions?|thoughts|input|findings)|'s\s+take)\b|"
     r"\b(?:views?|opinions?|thoughts|input|findings)\s+(?:of|from)\s+" + _EVERYBODY + r"\b",
     re.I,
 )
-# ... and none of these: the company's own people, hiring, a run started or stopped, a message to them
+# ... and none of these: how long they take, the company's own people, hiring, a run started or stopped, a message
 _NOT_ALL = re.compile(
+    r"\bhow\s+(?:long|much|many|soon|far)\b|\bwhen\s+(?:will|would|can|could|do|does|is|are)\b|"
     r"\b(?:hire|hiring|pay|salary|salaries|lay|fire|train|email|tell\s+(?:the|my|our)\s+team|stop|cancel|introduce|meet|"
     r"remove|drop|bring|customers?|clients?|sales\s+team|staff)\b",
     re.I,

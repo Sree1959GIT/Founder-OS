@@ -13,8 +13,8 @@
 
 ### B4-fix4: Progress (a resumed session continues after the last ticked line; finished items are not redone)
 - [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; feedback recorded.
-- [ ] Part A: F18, F36, F37, F38, F39, F40, face tap (answer 4), one waiting line (answer 2), replay tool
-- [ ] Part B1: regression corpus F1-F40, `--part`
+- [x] Part A: F18, F36, F37, F38, F39, F40, face tap (answer 4), one waiting line (answer 2), replay tool (commits 094ffe5, d177366 and the one that ticks this line)
+- [x] Part B1: regression corpus F1-F40 by part (`CORPUS` in `tests/test_meeting_replay.py`), `replay_meetings.py --part`
 - [ ] Part B2: meeting-flow checker, 50 randomised meetings
 - [ ] Part B3: `measure_strata.py --meeting`
 - [ ] Part B4: CI 5/5 green, HANDOVER finished, re-test order
@@ -26,15 +26,31 @@ Tick a box when the fix is committed with a test that failed on 397f619.
 Passed on Windows (must not regress): F29 (soak 20 min: FounderOS 1.62 GB, flat, +0 MB); chat first word about 1.1 s; replay 30 of 36, with F26 Priya, F22 Victor/Arjun, F33 "Mira", F18 "three backup" / "Pick that." passing.
 
 Answers to the B4-fix3 questions: 1 keep. 2 keep, but only ONE waiting line per wait (never Meera and the agent). 3 keep. 4 CHANGE: tapping a face never turns hands-free off anywhere; the top-bar mute is for that. 5 keep.
-- [ ] F18 (real model). "This is something which came up to my mind now" -> "The whole thing runs locally on our own server..." and no new thread; "Take that up" then went to the CFO options. Expected, as a fixed rule: "came up to my mind", "just thought of", "new idea", "something else", "different question" = a NEW thread with the question just asked.
-- [ ] F36. The seat selection survives into the next meeting: after "Continue Hire a part-time CFO" from Home the bar said "Talking to People & Ops" (from the afternoon), so "Hire a part-time CFO" went to Priya. Expected: opening or continuing a meeting from Home starts with no seat selected (talking to Meera).
-- [ ] F37. "I would like to hear more from the team" with Priya selected got Priya, then George only. Expected: "team", "everyone", "the people", "all of you" override the selected seat: one short line from each seated agent, then Meera sums up.
-- [ ] F38. Dead air: after George finished nobody spoke until "Hello Meera". Expected: when an agent finishes and the floor is empty, Meera takes it back within about 2 s with one short line. No silence over about 3 s without a line or music while a meeting is live.
-- [ ] F39. Meera's seat stayed "speaking" while Priya and then George spoke. Expected: exactly one "speaking" tag, on the voice playing now.
-- [ ] F40. "Close the meeting" -> only "Okay, we'll leave it there." Expected: the short sum-up and "Shall I write the memo, or keep it open?".
-- [ ] Answer 4: tapping a face never turns hands-free off.
-- [ ] Answer 2: one waiting line per wait.
-- [ ] Replay tool: `replay_meetings.py` took holding lines ("Okay. I'm just coming in", "Hold on a sec") as the whole answer and marked 4 lines "did not get there in time". Expected: it waits past holding lines, judges the full reply (at least 30 s per line) and reports the first word of the real answer separately.
+- [x] F18 (real model). "This is something which came up to my mind now" -> "The whole thing runs locally on our own server..." and no new thread; "Take that up" then went to the CFO options. Expected, as a fixed rule: "came up to my mind", "just thought of", "new idea", "something else", "different question" = a NEW thread with the question just asked.
+- [x] F36. The seat selection survives into the next meeting: after "Continue Hire a part-time CFO" from Home the bar said "Talking to People & Ops" (from the afternoon), so "Hire a part-time CFO" went to Priya. Expected: opening or continuing a meeting from Home starts with no seat selected (talking to Meera).
+- [x] F37. "I would like to hear more from the team" with Priya selected got Priya, then George only. Expected: "team", "everyone", "the people", "all of you" override the selected seat: one short line from each seated agent, then Meera sums up.
+- [x] F38. Dead air: after George finished nobody spoke until "Hello Meera". Expected: when an agent finishes and the floor is empty, Meera takes it back within about 2 s with one short line. No silence over about 3 s without a line or music while a meeting is live.
+- [x] F39. Meera's seat stayed "speaking" while Priya and then George spoke. Expected: exactly one "speaking" tag, on the voice playing now.
+- [x] F40. "Close the meeting" -> only "Okay, we'll leave it there." Expected: the short sum-up and "Shall I write the memo, or keep it open?".
+- [x] Answer 4: tapping a face never turns hands-free off.
+- [x] Answer 2: one waiting line per wait.
+- [x] Replay tool: `replay_meetings.py` took holding lines ("Okay. I'm just coming in", "Hold on a sec") as the whole answer and marked 4 lines "did not get there in time". Expected: it waits past holding lines, judges the full reply (at least 30 s per line) and reports the first word of the real answer separately.
+
+### B4-fix4: what changed (short)
+- **F18:** "came up to my mind", "just thought of", "new idea", "something else", "different question" are a fixed rule, before the model is asked: a new thread with the question just asked, also while "Shall we start there?" is open. "Take that up" then means that new thread.
+- **F36:** opening or continuing a meeting starts with nobody selected; the server says who is selected with every answer and the bar shows that.
+- **F37:** "team", "everyone", "the people", "all of you" override the selected seat: one line each, then Meera sums up. Two agents who found the same both speak.
+- **F38:** Meera takes an empty floor back after about 1.8 s with one short line (`VOICE_FLOOR_BACK_S`); in a live meeting the piano covers a wait from about 2.5 s.
+- **F39:** one "speaking" tag, on the voice that is playing (the audio clock decides).
+- **F40:** closing always gives the short sum-up and asks for the memo.
+- **Answers 2 and 4:** one waiting line per wait; a tap on a face never turns hands-free off.
+- **Replay tool:** waits past holding lines (also in the model's own wording), at least 30 s per line; it shows the first sound and the first word of the real answer apart. New parts `team`, `close`, `basic-mode`; `--part <name>` (`--only` still works).
+
+### B4-fix4: Questions for founder (the safe default is in; say if you want it otherwise)
+1. **After a question of hers** the quiet is your thinking time: no line and no piano, however long. Good?
+2. **The piano now starts about 2.5 s into a wait** in a live meeting (it was about 10 s), because you asked for no silence over 3 s. Too early?
+3. **With "No music"** a long wait can get a second short line, because nothing else would fill it. Good?
+4. **When Meera takes the floor back** the seat you selected stays selected, so your next question still goes to that agent. Good?
 
 ### B4-fix3: the founder's third Windows re-test (31 Dec 2026), same branch and PR
 **Status: re-tested by the founder on the evening of 31 Dec; what was left is B4-fix4 above.** All twelve items (F18, F22, F24, F26-F29, F31-F35) are fixed, each with a test. Bugs only, on this branch (PR #31); PR #30's branch is not touched. Fake providers only; `.env` not read. CI: the checks of the newest commit on PR #31. **Nothing here ran on Windows, a GPU or the real Strata:** F29 is proved only by your `--soak 20`, and the answers of your own model only by your replay. B4c is not started.
