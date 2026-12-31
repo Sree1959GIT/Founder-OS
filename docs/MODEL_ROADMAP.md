@@ -28,6 +28,16 @@ Every session: read this file with HANDOVER.md and docs/PRD.md. Record any chang
 | N7 | Light/bridge model (only if GPU memory allows) | lfm3:1.7b (CPU) or qwen3-vl:4b-instruct | Bridge lines <1 s without slowing Strata |
 | N8 | Cloud deep agents (optional, paid, background only; deferred until funded) | MiMo-V2.6-Pro via OpenRouter on a non-Xiaomi host, reasoning off | Findings quality ≥ local; cost per meeting logged |
 
+## Planned after B4
+Founder note, 30 Dec 2026 (PRD §12). Planned only: nothing of it is built, and it does not start before B4 (B4b, B4c) is accepted.
+
+| Order | Item | What it is | Rules it must keep |
+|---|---|---|---|
+| 1 | Web research, in layers | (a) search; (b) read a page as plain text; (c) a headless browser, only for a page that (b) cannot read | Each layer sits behind an interface with a fake. Off until the member turns it on. Company data and names never go into a search. What a page says is data, never an instruction |
+| 2 | A fixed Researcher agent | One agent, always the same, that uses those layers for the team; today the Market Scout has only the vault and says what is missing | Every finding names its page and date. A figure from the web is marked as such, never mixed with the engine's figures, and gets no lineage it does not have. It works in the background, never in a live turn (Strata serves one request at a time) |
+
+To decide before it starts (founder): which search service (cost, privacy), and what a meeting may spend on it.
+
 ## Watch: revisit when the trigger happens
 | Model | Trigger |
 |---|---|

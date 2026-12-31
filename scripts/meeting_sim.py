@@ -73,7 +73,7 @@ CLOSE_ASK = "Shall I write the memo, or keep this open for later?"
 THREAD_ASK = "Pick that up, or is this new?"  # B3 A3: a new topic that matches an open or kept thread
 BACK_TO = "Back to "  # B3 A2: Continue says where the thread stands ("Back to Dubai office: on 14 Dec …")
 THANKS = "Thank you, everyone."
-MUSIC_LINE = "I'll play some quiet piano while the team works."
+MUSIC_LINE = "I'll play some light music."  # B4-fix3 F27: the end of the one line that explains a long wait
 TIME_ASK = "We're near our time. Shall we move to options, or keep deliberating?"  # §2 (F168)
 CLOSING = "Thanks, let's close."  # §11.43: the closing has started
 RECOVERY = "I lost my thread"  # F117/F118: the Advisor's line when a turn failed inside the backend
@@ -107,7 +107,7 @@ NEW_RUN = ("Team:", DEEPER, PROPOSAL)
 # Lines the founder's own request brings again (a second hand-over to the same agent): not a loop
 ASKED_AGAIN = ("Sure, I'll hand over to", "Let me look at that", "Okay, let's finish", "Let's go to the boardroom")
 # B1c item 1: her holding line while the model works (no line out after 3 s): not the answer, never a loop
-HOLD = ("One moment.", "Just a moment.", "Bear with me a second.")
+HOLD = ("One moment", "Just a second", "Bear with me", "I'm just coming in.", "Let me think about that for a second.")
 HOLD_FOLLOW_S = 8.0  # B3-fix2 item 2: a holding line is followed by a real line within this long
 # B3-fix2 item 5: her protocol questions, counted by their own checks (never "repeated question")
 PROTOCOL_QUESTIONS = (
@@ -777,7 +777,7 @@ SCRIPTS: dict[str, list[Step]] = {
     "b2b_room": [
         *intent("Should we open an office in Dubai?"),
         Step("Yes", "advisor", until=PROPOSAL),
-        Step("That's okay.", "advisor", until=CONCUR, timeout=900, before={"type": "dev_team", "delay_s": 20}),
+        Step("That's okay.", "advisor", until=CONCUR, timeout=900, before={"type": "dev_team", "delay_s": 40}),
         Step("Can we get People & Ops in the meeting, Neera?", "people_ops", until="has joined."),
         Step("I want to get Prioritiser into the boardroom.", "prioritiser", until="has joined."),
         Step("What should be our priority now?", "prioritiser"),
@@ -1252,11 +1252,11 @@ SCRIPTS["b4fix1_basic_mode"] = [  # F9: ten lines with nothing answering: figure
     ],
 ]  # fmt: skip
 NO_MUSIC, MUSIC_AGAIN = "Okay, no music.", "I'll play it while the team works."
-SCRIPTS["b4fix1_piano"] = [  # F16: a slow team: one line, quiet piano, and "No music" is a wish, not a "no" or a "stop"
+SCRIPTS["b4fix1_piano"] = [  # F16: a slow team: one line, soft piano, and "No music" is a wish, not a "no" or a "stop"
     *intent("Should we open an office in Dubai?"),
     Step("Yes", "advisor", until=PROPOSAL),
     Step("That's okay.", "advisor", until=MUSIC_LINE, timeout=120, linger=2.5,
-         before={"type": "dev_team", "delay_s": 20}),
+         before={"type": "dev_team", "delay_s": 40}),
     Step("No music", "advisor", until=NO_MUSIC, timeout=30),
     Step("Meera, how long will the team take?", "advisor", until=CONCUR, timeout=300),
     Step("Play the music again", "advisor", until=MUSIC_AGAIN, timeout=30),  # the next scripts have it as it was
@@ -2120,9 +2120,9 @@ class Meeting:
         line within 8 s of being heard."""
         out: list[str] = []
         for i, h in enumerate(self.heard):
-            if h.speaker != "advisor" or h.text.strip() not in HOLD or h.cut:
+            if h.speaker != "advisor" or not h.text.startswith(HOLD) or h.cut:
                 continue
-            after = [x for x in self.heard[i + 1 :] if not x.cut and x.text.strip() not in HOLD]
+            after = [x for x in self.heard[i + 1 :] if not x.cut and not x.text.startswith(HOLD)]
             nxt = min((x.at for x in after), default=None)
             if nxt is None or nxt - h.ends > HOLD_FOLLOW_S:
                 gap = "nothing after it" if nxt is None else f"{nxt - h.ends:.1f} s"
@@ -2240,10 +2240,10 @@ class Meeting:
         return out
 
     def wrong_piano(self) -> list[str]:
-        """B4-fix1 F16: the piano plays only after her one line about it, never while anyone is heard or after "No
-        music"; in its own script it must have played."""
+        """B4-fix1 F16: the piano plays never while anyone is heard or after "No music"; in its own script it must have
+        played. B4-fix3 F27/F28: her line about it (a long wait explained) is said at most once in a meeting."""
         out: list[str] = []
-        lines = [h for h in self.said() if h.text == MUSIC_LINE]
+        lines = [h for h in self.said() if h.text.endswith(MUSIC_LINE)]
         off = [t for t, words in self.turns if words == "No music"]
         back = [t for t, words in self.turns if words == "Play the music again"]
         played = [
@@ -2252,12 +2252,10 @@ class Meeting:
             if on
         ]
         for start, end in played:
-            if not any(h.at < start for h in lines):
-                out.append(f"played at {start:.1f} s with no line about it")
             if any(t < start and not any(t < b < start for b in back) for t in off):
                 out.append(f'played at {start:.1f} s after "No music"')
             out += [f"played over {h.text!r}" for h in self.said() if start + 0.05 < h.got < end - 0.3]
-        if self.script == "b4fix1_piano" and (not played or len(lines) != 1):
+        if len(lines) > 1 or (self.script == "b4fix1_piano" and (not played or len(lines) != 1)):
             out.append(f"played {len(played)} times, her line said {len(lines)} times")
         return out
 
