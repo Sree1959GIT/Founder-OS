@@ -5,7 +5,9 @@ import { calledBy, Face, memberOf } from "@/components/boardroom/faces";
 import { MicButton } from "@/components/chat/VoiceControls";
 import { Pill } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { useThreads } from "@/hooks/useThreads";
 import { fetchOpening, type DecisionFrame } from "@/lib/api";
+import { unlockAudio } from "@/lib/audioUnlock";
 import { agentsByType, caption, evidenceLine, figureClass, rosterSeats, seatPositions, seatSize, seatStatus, speakingId, teamSeats, useBoardroomRun, type SeatTone } from "@/lib/boardroom";
 import { metricValue, money, prefillAsk, signedMonths, tableTopic } from "@/lib/format";
 import { proposedFrame, runsAfter } from "@/lib/proposal";
@@ -529,29 +531,18 @@ function CaptionBar({ line, who, seats, speaking, canClose }: { line: string; wh
       </div>
       {voice.on ? (
         <div className="flex shrink-0 items-center gap-1.5">
-          {/* B3-fix4 B6: hands-free or hold to talk, in words, so a tap on a face visibly changes it */}
+          {/* B3-fix4 B6: hands-free or hold to talk, in words. F31: Mute is in the top bar, on every page */}
           <span
             className={cn(
               "inline-flex h-11 items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold",
-              voice.mode === "duplex" ? "border-signal bg-signal text-on-signal" : "border-border-strong text-foreground",
+              voice.mode === "duplex" && !voice.muted ? "border-signal bg-signal text-on-signal" : "border-border-strong text-foreground",
             )}
             aria-live="polite"
             data-testid="voice-mode"
           >
-            <Mic aria-hidden="true" className="h-4 w-4" />
-            {voice.mode === "duplex" ? "Listening" : "Hold to talk"}
-          </span>
-          <Button
-            type="button"
-            variant="outline"
-            className="h-11 gap-1.5 rounded-full"
-            aria-pressed={voice.muted}
-            title="Mute the microphone (M)"
-            onClick={voice.toggleMute}
-          >
             {voice.muted ? <MicOff aria-hidden="true" className="h-4 w-4" /> : <Mic aria-hidden="true" className="h-4 w-4" />}
-            {voice.muted ? "Muted" : "Mute"}
-          </Button>
+            {voice.muted ? "Muted" : voice.mode === "duplex" ? "Listening" : "Hold to talk"}
+          </span>
           <Button type="button" variant="ghost" className="h-11 rounded-full" title="End the voice. The team keeps working." onClick={voice.disconnect}>
             Voice off
           </Button>
@@ -621,16 +612,23 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
     if (!run && voiceOn) greet("boardroom"); // M7g-2a: once per conversation; met on Home, she is already seated
   }, [run, voiceOn, greet]);
   const shown = decision ?? run;
+  // F34 (31 Dec: an empty table and no hint): no meeting is open and no team is at work
+  const working = Boolean(run && (run.status === "running" || run.awaitingApproval));
+  const idle = !(state.seats ?? []).length && !working && !voice.introducing;
   // Founder F24, F28: the topic of the newest decision question ("Dubai office"); small talk never changes it.
   // F179 (fix round 11): with no decision run on screen, the decision a one-to-one carries (from the backend).
-  const question = tableTopic(
-    decision
-      ? { message: decisionQuestion(Object.values(state.runs)) ?? decision.message, subject: decision.frame?.subject }
-      : state.topic
-        ? { message: state.topic }
-        : null,
-    run ? { message: run.message, isDecision: run === decision } : null,
-  );
+  // F32: with a meeting open, its own topic and no other
+  const meeting = state.openMeeting ?? null;
+  const question = meeting
+    ? tableTopic(decision ? { message: meeting.question || decision.message, subject: decision.frame?.subject } : { message: meeting.topic }, null)
+    : tableTopic(
+        decision
+          ? { message: decisionQuestion(Object.values(state.runs)) ?? decision.message, subject: decision.frame?.subject }
+          : state.topic
+            ? { message: state.topic }
+            : null,
+        run ? { message: run.message, isDecision: run === decision } : null,
+      );
   const said = caption(state.turns, voice.saying, voice.heard) ?? (!run && opening ? { who: "advisor" as const, text: opening } : null);
   const [ref, width] = useOwnWidth();
   const compact = width > 0 && width < TABLE_MIN;
@@ -658,6 +656,7 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
       <div className={compact ? "" : "md:hidden"}>
         <PhoneStage question={question} seats={seats} speaking={speaking} voiceSeat={voiceSeat} line={said?.text ?? ""} />
       </div>
+      {idle ? <NoMeeting /> : null}
       {/* §11.7: the meeting charter stays on screen while the meeting is open. */}
       {voice.charter && !closed ? <CharterCard charter={voice.charter} /> : null}
       <OptionsPanel phone />
@@ -675,6 +674,47 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
       {children}
       <CaptionBar line={said?.text ?? ""} who={said?.who ?? "advisor"} seats={seats} speaking={speaking} canClose={Boolean(run) && !closed} />
     </main>
+  );
+}
+
+/** B4-fix3 F34 (31 Dec): nothing at the table: say so, and offer the discussion he had open last. */
+export function NoMeeting() {
+  const { openThread, dispatch } = useWorkspace();
+  const voice = useVoice();
+  const threads = useThreads(voice.kept);
+  const [opening, setOpening] = useState(false);
+  useEffect(() => {
+    if (!opening) return;
+    const timer = window.setTimeout(() => setOpening(false), 20_000);
+    return () => window.clearTimeout(timer);
+  }, [opening]);
+  const last = threads.find((t) => t.status === "open" || t.status === "kept" || t.status === "proposed");
+  return (
+    <section aria-label="No meeting open" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3" data-testid="no-meeting">
+      <p className="text-[15px]">
+        <span className="font-semibold">No meeting open.</span> {last ? `Continue ${last.title}?` : "Ask the Advisor a question on Home to start one."}
+      </p>
+      {last ? (
+        <Button
+          type="button"
+          className="h-11 rounded-full"
+          disabled={opening}
+          onClick={() => {
+            setOpening(true);
+            unlockAudio();
+            dispatch({ type: "error", error: null });
+            if (!voice.openThread(last.id)) void openThread(last.id, last.title);
+          }}
+          data-testid="continue-last"
+        >
+          {opening ? "Opening…" : `Continue ${last.title}`}
+        </Button>
+      ) : (
+        <a href="#/" className="inline-flex h-11 items-center rounded-full border border-border-strong px-4 text-[13px] font-semibold hover:bg-accent hover:no-underline">
+          Go to Home
+        </a>
+      )}
+    </section>
   );
 }
 

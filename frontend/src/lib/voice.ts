@@ -203,7 +203,7 @@ export class VoiceClient {
   private holding = false;
   private lastTranscript = "";
   /** Founder F27 (M): a muted mic sends nothing, in either mode. */
-  private muted = false;
+  muted = false;
   mode: VoiceMode = "ptt";
 
   constructor(private readonly on: VoiceHandlers) {}

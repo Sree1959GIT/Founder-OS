@@ -260,6 +260,12 @@ export interface AgentEvent {
   data: Record<string, unknown>;
 }
 
+export interface OpenMeeting {
+  run_id: string;
+  topic: string;
+  question: string;
+}
+
 export interface TurnOutcome {
   session_id: string;
   kind: string | null;
@@ -287,6 +293,8 @@ export interface TurnOutcome {
   seats?: string[] | null;
   /** F179 (fix round 11): the decision a one-to-one carries (the table's topic). */
   topic?: string | null;
+  /** B4-fix3 F32: the meeting at the table; null when none is open (absent: an older server, or not said). */
+  open_meeting?: OpenMeeting | null;
   /** §11.46: the run of a decision the owner just dropped. */
   dropped?: string | null;
 }

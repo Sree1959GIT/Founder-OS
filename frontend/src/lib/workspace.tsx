@@ -26,6 +26,7 @@ import {
   type Artifact,
   type ChatResult,
   type DecisionFrame,
+  type OpenMeeting,
   type TurnOutcome,
 } from "@/lib/api";
 import { load, save, unfinished } from "@/lib/persist";
@@ -144,6 +145,20 @@ export function openDecision(runs: RunView[], dropped: string[] = []): RunView |
   );
 }
 
+/**
+ * B4-fix3 F32 (31 Dec: the charter said "part-time CFO", the table and its options were Dubai's): with a meeting open, the
+ * decision on screen is that meeting's (its run, or a later run on the same decision), never the newest of another one.
+ */
+export function meetingDecision(runs: RunView[], meeting: OpenMeeting): RunView | null {
+  const own = runs.find((r) => r.id === meeting.run_id) ?? null;
+  const asked = (r: RunView) => r.message.replace(/(?:\n| · changed: )[\s\S]*$/, "").trim();
+  const same = (r: RunView) =>
+    r.id === meeting.run_id ||
+    (Boolean(r.frame || r.decisionType) &&
+      (asked(r) === meeting.question || Boolean(own?.frame && r.frame && own.frame.type === r.frame.type && own.frame.subject === r.frame.subject)));
+  return runs.filter(same).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] ?? null;
+}
+
 export const teamOf = (run: RunView | null): AgentView[] =>
   run ? run.order.flatMap((id) => run.agents[id] ?? []) : [];
 
@@ -153,6 +168,8 @@ export interface WorkspaceState {
   turns: Turn[];
   runs: Record<string, RunView>;
   currentRunId: string | null;
+  /** B4-fix3 F32: the meeting that is open: its run is the decision on screen, never the newest other one. */
+  openMeeting?: OpenMeeting | null;
   sending: boolean;
   error: string | null;
   /** Events that arrived before this window knew their run or session: the POST returns after the run has started. */
@@ -199,7 +216,8 @@ type Action =
   | { type: "talking"; agent: string | null }
   | { type: "meeting"; closed: boolean }
   | { type: "seats"; seats: string[] | null }
-  | { type: "topic"; topic: string };
+  | { type: "topic"; topic: string }
+  | { type: "open-meeting"; meeting: OpenMeeting | null };
 
 export const initialState: WorkspaceState = {
   sessionId: null,
@@ -556,6 +574,10 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       return { ...state, meetingClosed: action.closed };
     case "seats":
       return sameSeats(state.seats, action.seats) ? state : { ...state, seats: action.seats };
+    case "open-meeting":
+      return state.openMeeting?.run_id === action.meeting?.run_id && state.openMeeting?.topic === action.meeting?.topic
+        ? state
+        : { ...state, openMeeting: action.meeting };
     case "topic":
       return state.topic === action.topic ? state : { ...state, topic: action.topic };
     case "session": {
@@ -908,7 +930,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           seatsIn(outcome as unknown as Record<string, unknown>) ?? stateRef.current.seats,
           !onHome(),
         );
-        if (started !== "none" && outcome.run_id) follow(outcome.run_id, title, card && started === "card");
+        const table = outcome.open_meeting;
+        const own = table && table.run_id === outcome.run_id && started === "follow" ? table.question : "";
+        // F32: a meeting's run is followed under its own question ("Take that up" is no name for it)
+        if (started !== "none" && outcome.run_id) follow(outcome.run_id, own || title, card && started === "card");
+        if (table !== undefined) {
+          dispatch({ type: "open-meeting", meeting: table });
+          if (table && !stateRef.current.runs[table.run_id] && !followed.current.has(table.run_id)) follow(table.run_id, table.question, false);
+        }
     },
     [follow],
   );
@@ -1038,7 +1067,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       slow,
       spoken,
       currentRun: state.currentRunId ? (state.runs[state.currentRunId] ?? null) : null,
-      decisionRun: openDecision(Object.values(state.runs), state.dropped ?? []),
+      decisionRun: state.openMeeting
+        ? meetingDecision(Object.values(state.runs), state.openMeeting)
+        : openDecision(Object.values(state.runs), state.dropped ?? []),
       restoredTurnIds,
     }),
     [state, send, openThread, follow, toggleQuiet, amendment, queued, slow, spoken, restoredTurnIds],
