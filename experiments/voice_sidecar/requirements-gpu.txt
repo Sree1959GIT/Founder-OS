@@ -1,0 +1,16 @@
+# GPU baseline environment (.venv-gpu), NVIDIA PCs only: small.en and Kokoro on CUDA, set up as the app does it.
+# run.bat then swaps onnxruntime for onnxruntime-gpu 1.23.2, exactly like scripts/enable_tts_gpu.py.
+numpy==2.4.6
+faster-whisper==1.2.1
+kokoro-onnx==0.6.1
+psutil==7.2.2
+loguru==0.8.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+duckdb==2.0.1
+httpx==0.29.0
+nvidia-cublas-cu12>=12.4,<13
+nvidia-cudnn-cu12>=9,<10
+nvidia-cuda-runtime-cu12
+nvidia-cufft-cu12
+nvidia-curand-cu12
