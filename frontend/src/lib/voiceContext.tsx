@@ -46,7 +46,7 @@ export interface VoiceApi {
   switchMode: (mode: VoiceMode) => void;
   /** Founder F27: who the member is talking to (a face they tapped), or null. */
   talkingTo: { id: string; name: string } | null;
-  /** Tap a face: voice on if needed, hands-free, talking to that agent. The same face again stops listening. */
+  /** Tap a face: voice on if needed, hands-free, talking to that agent. Never turns hands-free off. */
   talkTo: (id: string, name: string) => Promise<void>;
   /** Stop all speech now. Never stops the team. */
   hush: () => void;
@@ -181,8 +181,6 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   );
   const seatedRef = useRef(seated);
   seatedRef.current = seated;
-  const seatsRef = useRef(state.seats);
-  seatsRef.current = state.seats;
   const sessionRef = useRef(state.sessionId);
   sessionRef.current = state.sessionId;
   const modeRef = useRef(mode);
@@ -239,7 +237,9 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       },
       onTurn: (text, outcome) => {
         if (text.trim()) restoreMode(); // Join in: the member has spoken
-        if (outcome.talking_to) setTalkingTo(outcome.talking_to === "advisor" ? null : { id: outcome.talking_to, name: memberOf(outcome.talking_to).name });
+        // B4-fix4 F36: every outcome says which seat is selected ("Talking to …" was left over from an earlier meeting)
+        const to = outcome.selected ?? outcome.talking_to;
+        if (to) setTalkingTo(to === "advisor" ? null : { id: to, name: memberOf(to).name });
         setHeard("");
         setMissed(false);
         setUnsure("");
@@ -285,8 +285,9 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
           return status ? { ...next, [agent]: status } : next;
         }),
       onHands: (list) => setHands(list),
-      onMeeting: (next) => {
+      onMeeting: (next, selected) => {
         setCharter(next);
+        if (selected === "advisor") setTalkingTo(null); // F36: a meeting that opens has no seat selected
         setHands([]);
       },
       onKept: (next) => setKept(next),
@@ -393,20 +394,9 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   }, [mute]);
   const talkTo = useCallback(
     async (id: string, name: string) => {
-      // B3-fix4 B6 (17 Dec: tapping a face did not switch hands-free on or off): the same face again, while hands-free
-      // is on for it, turns hands-free off. For the Advisor "talking to her" is hands-free with no agent chosen (a
-      // turn of hers clears `talkingTo`, so it never decides the toggle on its own).
-      const current = talkingRef.current?.id ?? (modeRef.current === "duplex" ? "advisor" : null);
+      // B4-fix4 (founder, 31 Dec evening): a tap on a face is only ever a wish to talk to that one. It turns hands-free
+      // on, and never off, anywhere: the top bar's Mute is how he stops being heard.
       if (client.current && mutedRef.current) mute(false); // F21: a tap on a face is a wish to be heard
-      else if (client.current && modeRef.current === "duplex" && current === id && !seatsRef.current?.length) {
-        // F35 (31 Dec: "Listening" became "Hold to talk" during the meeting): with a meeting open a tap on a face is only
-        // ever a wish to talk to that one; Mute is how the owner stops being heard.
-        // Outside a meeting, the same face again: stop listening hands-free (voice stays on; Space still holds to talk).
-        setTalkingTo(null);
-        switchMode("ptt");
-        keepMode("ptt");
-        return;
-      }
       const before = talkingRef.current;
       setTalkingTo({ id, name });
       // M7g-2a (brief item 3): another agent's face brings only that agent; the Advisor's face brings her back.

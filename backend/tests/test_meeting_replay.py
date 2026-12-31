@@ -94,6 +94,22 @@ class Replay:
             self.check(words, lines)
         return lines
 
+    async def press(self, message: dict[str, Any]) -> list[tuple[str, str]]:
+        """A button or a card on the screen: the lines said after it."""
+        from tests.test_fix_round11 import settled
+        from tests.test_meeting_golden import says
+
+        mark = len(says(self.wire))
+        await self.session.control(message)
+        await asyncio.sleep(0.4)
+        await settled(self.wire, self.session)
+        return says(self.wire)[mark:]
+
+    def selected(self) -> str | None:
+        """The seat the bar shows as selected ("Talking to …"), from the last outcome that says it."""
+        said = [m["outcome"].get("selected") for m in self.wire.messages if isinstance(m.get("outcome"), dict)]
+        return next((x for x in reversed(said) if x), None)
+
     async def she_says(self, line: str) -> list[str]:
         """A line her model wrote, on its way to the voice: what is really said."""
         from tests.test_fix_round11 import settled
@@ -446,3 +462,245 @@ async def test_f28_never_a_continue_question_while_the_team_works(finance: Any) 
         assert not any("should we continue" in x for x in _order(wire)[at:]), _order(wire)[at:]
     finally:
         await session.close()
+
+
+# === B4-fix4: the evening of 31 December (these fail on 397f619) =====================================================
+QWEN_LOCAL = "The whole thing runs locally on our own server, so nothing leaves this computer."
+
+
+def _qwen_router() -> Any:
+    """His own model on the evening of 31 December: it chats. Every line gets a friendly answer of its own, a new
+    subject too, and "came up to my mind" got where the model runs."""
+    from app.conversation.intent import IntentRouter
+    from app.llm.fake import FakeProvider
+    from tests.test_fix_round11 import _owner_turn
+
+    def answer(messages: Any, _tools: Any, _schema: Any) -> str:
+        said = _owner_turn(messages).lower()
+        reply = QWEN_LOCAL if "mind" in said or "idea" in said else "That could work, with the right stand."
+        out: dict[str, Any] = {"action": "chat", "reply": reply}
+        if said.startswith("that's fine"):
+            out = {"action": "agree_team", "reply": ""}
+        return json.dumps({**out, "confidence": 0.95})
+
+    return IntentRouter(lambda: FakeProvider(default=answer), timeout_s=2.0)
+
+
+NEW_SUBJECTS = (
+    "This is something which came up to my mind now",
+    "I just thought of this",
+    "It's a new idea",
+    "That's something else",
+    "This is a different question",
+)
+
+
+@pytest.mark.parametrize("words", NEW_SUBJECTS)
+async def test_f18_a_new_subject_is_a_fixed_rule_whatever_the_model_says(replay: Replay, words: str) -> None:
+    await replay.say(*CFO)
+    cfo = await replay.opened()
+    replay.manager.router = _qwen_router()
+    await replay.say(POP_UP)
+    from app.conversation.manager import Asked
+
+    # the meeting had been continued from Home: "Shall we start there?" was still open, so the rule stood aside
+    replay.state.asked = Asked(kind="open_item", ref="", text="the costs")
+    lines = await replay.say(words)
+    said = " ".join(t for _w, t in lines)
+    assert "runs locally" not in said and "pop-up store" in said, lines
+    assert replay.status("Hire a part-time CFO") == "kept" and replay.meeting != cfo
+    lines = await replay.say("Take that up")
+    assert not any("part-time CFO" in t or "Wait" in t for _w, t in lines), lines
+    await replay.say("That's fine")
+    await replay.opened(before=cfo)
+    assert "pop-up" in replay.manager.meeting_record(replay.session.session_id).objective
+
+
+@pytest.mark.parametrize("words", NEW_SUBJECTS)
+async def test_f18_a_new_subject_on_home_is_a_fixed_rule(replay: Replay, words: str) -> None:
+    replay.manager.router = _qwen_router()
+    lines = await replay.say(words)
+    assert [t for _w, t in lines] == ["Sure. What's on your mind?"], lines
+
+
+@pytest.mark.parametrize(
+    ("words", "new"),
+    [
+        ("Should we look into something else?", False),
+        ("I have a new idea for the pop-up store", False),
+        ("It's nothing new", False),
+        ("Something else came up to my mind", True),
+        ("I just thought of something", True),
+        ("Actually, I have a new idea", True),
+    ],
+)
+def test_f18_only_a_line_that_says_it_is_new(words: str, new: bool) -> None:
+    from app.conversation.narrow import new_subject
+
+    assert new_subject(words) is new
+
+
+async def test_f18_take_that_up_is_the_new_subject_not_the_options(replay: Replay) -> None:
+    """31 Dec evening: "Take that up" went to the CFO options."""
+    await replay.say(*CFO)
+    cfo = await replay.opened()
+    replay.manager.router = _qwen_router()
+    await replay.say(POP_UP)
+    replay.state.asked = None
+    lines = await replay.say("Take that up")
+    assert "pop-up store" in " ".join(t for _w, t in lines) and replay.meeting != cfo, lines
+    assert replay.status("Hire a part-time CFO") == "kept"
+
+
+async def test_f18_a_new_subject_said_with_its_question(replay: Replay) -> None:
+    await replay.say(*CFO)
+    await replay.opened()
+    replay.manager.router = _qwen_router()
+    lines = await replay.say("I have a different question. Should we raise our prices by 10%?")
+    assert "prices" in " ".join(t for _w, t in lines), lines
+    assert replay.status("Hire a part-time CFO") == "kept"
+
+
+async def test_f36_a_meeting_continued_from_home_has_no_seat_selected(replay: Replay) -> None:
+    """The afternoon ended with Priya selected; he went Home and pressed Continue on the CFO card."""
+    await replay.say(*CFO)
+    await replay.opened()
+    await replay.say("I want to talk to Priya", "Do we have a recruitment manager?")
+    thread = replay.manager.thread_of(replay.state)
+    await replay.session.control({"type": "left_boardroom"})
+    lines = await replay.press({"type": "open_thread", "id": thread.id})
+    assert lines and {who for who, _t in lines} == {HOST}, lines
+    assert replay.selected() == HOST and replay.state.floor.chosen is None and replay.state.floor.talking_to is None
+    lines = await replay.say("Hire a part-time CFO")
+    assert answered_by(lines) == HOST, lines
+
+
+async def test_f36_a_new_meeting_has_no_seat_selected(replay: Replay) -> None:
+    """Kept open, then Priya alone; then the CFO card on Home."""
+    await replay.say(*CFO)
+    cfo = await replay.opened()
+    await replay.say("Close the meeting", "Keep it open for later")
+    await replay.say("I want to talk to Priya", "Do we have a recruitment manager?")
+    assert replay.selected() == PRIYA
+    await replay.session.control({"type": "left_boardroom"})
+    thread = replay.manager.threads.all()[0]
+    await replay.press({"type": "open_thread", "id": thread.id})
+    assert replay.meeting == cfo
+    assert replay.selected() == HOST and replay.state.floor.chosen is None
+    assert answered_by(await replay.say("Hire a part-time CFO")) == HOST
+
+
+HEAR_ALL = (
+    "I would like to hear more from the team",
+    "I want to hear more from everyone",
+    "Can the people tell me more?",
+    "What do all of you think?",
+    "Let the team speak",
+    "Priya, I want to hear from everyone",
+)
+
+
+@pytest.mark.parametrize("words", HEAR_ALL)
+async def test_f37_the_team_overrides_the_selected_seat(replay: Replay, words: str) -> None:
+    await replay.say(*CFO)
+    await replay.opened()
+    await replay.say("I want to talk to Priya")
+    lines = await replay.say(words)
+    speakers = [who for who, _t in lines]
+    seated = set(replay.state.floor.seats() or [])
+    assert seated and seated <= set(speakers), (seated, lines)
+    agents = [who for who in speakers if who != HOST]
+    assert len(agents) == len(set(agents)), f"one line each: {lines}"
+    assert speakers[-1] == HOST and "part-time CFO" in lines[-1][1], f"she sums up: {lines}"
+    assert replay.selected() == HOST
+
+
+@pytest.mark.parametrize(
+    ("words", "everyone"),
+    [
+        ("I would like to hear from the people", True),
+        ("Let's hear the team's views", True),
+        ("What are everyone's thoughts?", True),
+        ("Can everybody say something?", True),
+        ("Let's hear from all of you", True),
+        ("Should we hire more people?", False),
+        ("What would the team cost us?", False),
+        ("Can the team handle more customers?", False),
+        ("I want to hear more from Priya", False),
+    ],
+)
+def test_f37_the_words_that_mean_the_whole_team(words: str, everyone: bool) -> None:
+    from app.conversation.team_voice import hear_everyone
+
+    assert hear_everyone(words) is everyone
+
+
+async def test_f38_she_takes_the_floor_back_when_an_agent_has_finished(replay: Replay) -> None:
+    from app.conversation.floor_back import is_floor_line
+    from tests.test_meeting_golden import says
+    from tests.test_voice_round2 import wait_for
+
+    replay.session.config.floor_back_s = 1.0
+    await replay.say(*CFO)
+    await replay.opened()
+    at = len(says(replay.wire))
+    await replay.session.control({"type": "text", "text": "George, can we afford it?"})
+    await wait_for(lambda: any(is_floor_line(t) for _w, t in says(replay.wire)[at:]), 15)
+    lines = says(replay.wire)[at:]
+    george = [i for i, (who, _t) in enumerate(lines) if who == "financial_analyst"]
+    back = [i for i, (_w, t) in enumerate(lines) if is_floor_line(t)]
+    assert george and back == [len(lines) - 1] and lines[back[0]][0] == HOST and back[0] > george[-1], lines
+    await asyncio.sleep(2.5)
+    assert len(says(replay.wire)) == at + len(lines), "she took it back more than once"
+
+
+async def test_f39_the_line_names_its_speaker_and_one_tag(replay: Replay) -> None:
+    """The server's side: every line says who speaks (the seat's tag is drawn from it: b4fix4.test.tsx)."""
+    await replay.say(*CFO)
+    await replay.opened()
+    at = len(replay.wire.messages)
+    await replay.say("Priya, who would they report to?", "George, can we afford it?")
+    tagged = [m["speaker"] for m in replay.wire.messages[at:] if m.get("type") == "say"]
+    assert PRIYA in tagged and "financial_analyst" in tagged
+
+
+CLOSE_ASK = r"(?i)shall i write the memo, or keep (?:it|this) open"
+
+
+async def test_f40_close_sums_up_and_asks_for_the_memo(replay: Replay) -> None:
+    """31 Dec evening: the meeting had been left and picked up again, then he talked to agents: "Close the meeting" got
+    only "Okay, we'll leave it there."."""
+    await replay.say(*CFO)
+    await replay.opened()
+    await replay.say("Close the meeting", "Keep it open for later")
+    await replay.session.control({"type": "greet", "place": "boardroom"})
+    await replay.say("I want to talk to Priya", "Do we have a recruitment manager?")
+    lines = await replay.say("Close the meeting")
+    said = " ".join(t for _w, t in lines)
+    assert "we'll leave it there" not in said and re.search(CLOSE_ASK, said), lines
+    assert "part-time CFO" in said or "option" in said.lower(), lines
+    lines = await replay.say("Keep it open")
+    assert replay.meeting is None and replay.status("Hire a part-time CFO") == "kept", lines
+
+
+async def test_one_waiting_line_per_wait(replay: Replay) -> None:
+    """Answer 2: her understanding is slow, then the agent is slow: one holding line in all, never hers and the
+    agent's."""
+    from app.conversation.manager import is_hold
+
+    await replay.say(*CFO, "Can we get Victor in?")
+    replay.manager.hold_s = 0.3
+    _slow_agent(replay, "Devil's Advocate", 3.0)
+    route = replay.manager.owner_turn
+
+    async def slowly(*args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(1.0)
+        return await route(*args, **kwargs)
+
+    replay.manager.owner_turn = slowly
+    from tests.test_meeting_golden import says
+
+    at = len(says(replay.wire))
+    await replay.say("Victor, what could go wrong?", waits_s=8.0)
+    held = [(w, t) for w, t in says(replay.wire)[at:] if is_hold(t) or "still working" in t or "few more seconds" in t]
+    assert len(held) <= 1, held

@@ -285,6 +285,8 @@ export interface TurnOutcome {
   go_to?: string | null;
   /** M7g-2a: the one agent the founder asked for ("advisor": back to the Advisor and the whole team). */
   talking_to?: string | null;
+  /** B4-fix4 F36: who the owner's next words go to: a seat he selected, or "advisor" (no seat selected). */
+  selected?: string | null;
   /** M7g-2b (F50): the closing summary, as it is said aloud (its figures are code's). */
   spoken?: string;
   /** M7g-2b (F50): "closed" once the meeting ends: the team leaves the table; the decision stays open. */

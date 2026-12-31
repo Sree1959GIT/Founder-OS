@@ -45,23 +45,23 @@ function seatsOf(
   run: RunView | null,
   decision: RunView | null,
   roster: string[] | null | undefined,
-  voiceSpeaking: boolean,
+  voiceSeat: string | null | undefined,
   intro?: IntroState,
 ): { seats: Seat[]; speaking: string | null } {
   // B1b (design part 3): "Meet the team" is seated by the record too: each face comes with the first line of its own
   // introduction (the line carries the record's seats). The screen has no intro seating of its own.
   void intro;
-  return seatsAll(run, decision, roster, voiceSpeaking);
+  return seatsAll(run, decision, roster, voiceSeat);
 }
 
 function seatsAll(
   run: RunView | null,
   decision: RunView | null,
   roster: string[] | null | undefined,
-  voiceSpeaking: boolean,
+  voiceSeat: string | null | undefined,
 ): { seats: Seat[]; speaking: string | null } {
   const agents: AgentView[] = teamOf(run);
-  const speaking = speakingId(run, agents, voiceSpeaking);
+  const speaking = speakingId(run, agents, voiceSeat);
   const host: Seat = {
     id: "advisor",
     type: "advisor",
@@ -147,7 +147,7 @@ function SeatView({ seat, speaking, voiceSpeaking, size = 56, order = 0 }: { sea
     >
       <button
         type="button"
-        aria-label={talking ? `Stop talking to ${seat.name}` : `Talk to ${seat.name}`}
+        aria-label={talking ? `Talking to ${seat.name}` : `Talk to ${seat.name}`}
         aria-pressed={talking}
         onClick={() => void voice.talkTo(seat.type, seat.name)}
         className={cn(
@@ -596,15 +596,15 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
   // (for an agent joining) the line that announces it. No seat logic here: no "full roster after close", no speaker
   // seated because it speaks. (An older backend that sends none: the full roster.)
   const closed = Boolean(state.meetingClosed);
-  const all = seatsOf(run, decision, state.seats, voiceSpeaking, intro);
-  const seats = all.seats;
   // M7g-1: the voice speaks as whoever says the line: its "Speaking" tag and stop sit under that face. MEETING_SPEC
   // §11.36 (F111): an agent who speaks always has its own seat; the Advisor's face is never lit for another agent's line.
-  const speakerSeat = seats.find((s) => s.type === voice.speaker.id)?.id ?? (voice.speaker.id === "advisor" ? "advisor" : null);
-  const introduced = intro.introducing ? seats.find((s) => s.type === voice.joined[voice.joined.length - 1])?.id : undefined;
-  const voiceSeat = voiceSpeaking ? speakerSeat : null;
   // MEETING_SPEC §11.4: a face is highlighted only while its line is heard (playback), never while one is prepared.
-  const speaking = voiceSpeaking ? (voice.speaker.id === "advisor" && introduced ? introduced : speakerSeat) : null;
+  // B4-fix4 F39: one speaker, everywhere on the page: the tag, the glow, the strip and the status are all this seat (a
+  // seat's id is its agent type), so an introduction lights the face whose voice is heard.
+  const heard = voiceSpeaking ? voice.speaker.id : null;
+  const seats = seatsOf(run, decision, state.seats, voice.on ? heard : undefined, intro).seats;
+  const voiceSeat = seats.some((s) => s.id === heard) ? heard : null;
+  const speaking = voiceSeat;
   // M7g-1 (brief item 2): entering with nothing open, only the Advisor is at the table and greets the member.
   const opening = useOpening(!run);
   const { on: voiceOn, greet } = voice;

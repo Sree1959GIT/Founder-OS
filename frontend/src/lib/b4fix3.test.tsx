@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MuteButton } from "@/components/chat/VoiceControls";
+import type { TurnOutcome } from "@/lib/api";
 import { loadMic, MIC_KEY } from "@/lib/micPrefs";
 import type { VoiceHandlers } from "@/lib/voice";
 import { useVoice, VoiceProvider, type VoiceApi } from "@/lib/voiceContext";
@@ -135,6 +136,41 @@ describe("F35: the voice mode is the owner's", () => {
     act(() => void window.dispatchEvent(new Event("blur")));
     expect(api.mode).toBe("duplex");
     expect(loadMic().mode).toBe("duplex");
+  });
+});
+
+describe("B4-fix4, answer 4: a tap on a face never turns hands-free off, anywhere", () => {
+  it("on Home, the same face again and again", async () => {
+    seats = null;
+    open();
+    await act(() => api.talkTo("advisor", "Advisor"));
+    await act(() => api.talkTo("advisor", "Advisor"));
+    expect(api.mode).toBe("duplex");
+    await act(() => api.talkTo("people_ops", "People & Ops"));
+    await act(() => api.talkTo("people_ops", "People & Ops"));
+    expect(api.mode).toBe("duplex");
+    expect(api.talkingTo?.id).toBe("people_ops");
+    expect(loadMic().mode).toBe("duplex");
+  });
+});
+
+describe("B4-fix4 F36: the selected seat is the floor's, never one left from an earlier meeting", () => {
+  it("a meeting continued from Home has no seat selected", async () => {
+    open();
+    await act(() => api.talkTo("people_ops", "People & Ops"));
+    expect(api.talkingTo?.id).toBe("people_ops");
+    const outcome = { session_id: "s", run_id: "r", go_to: "boardroom", meeting: "open", selected: "advisor" } as unknown as TurnOutcome;
+    act(() => FakeClient.last?.on.onTurn("Continue: Hire a part-time CFO", outcome));
+    expect(api.talkingTo).toBeNull();
+  });
+
+  it("a meeting that opens has no seat selected; one that goes on keeps it", async () => {
+    open();
+    await act(() => api.talkTo("people_ops", "People & Ops"));
+    act(() => FakeClient.last?.on.onMeeting?.({ objective: "x" } as never, "people_ops"));
+    expect(api.talkingTo?.id).toBe("people_ops");
+    act(() => FakeClient.last?.on.onMeeting?.({ objective: "x" } as never, "advisor"));
+    expect(api.talkingTo).toBeNull();
   });
 });
 

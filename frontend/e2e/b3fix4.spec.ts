@@ -189,24 +189,23 @@ test("B5: the greeting is said once per app start, on Home only (never in the bo
   expect(greetings[0]?.page).toMatch(/^#\/?$/);
 });
 
-test("B6: tapping Meera's face turns hands-free on with a visible Listening, and the same face turns it off", async ({ page }) => {
+test("B6: tapping Meera's face turns hands-free on with a visible Listening, and the same face never turns it off", async ({ page }) => {
   test.setTimeout(90_000);
   await recorded(page);
   await page.goto("/");
-  const face = page.getByTestId("welcome").getByRole("button", { name: /Talk to |Stop listening hands-free/ }).first();
+  const face = page.getByTestId("welcome").getByRole("button", { name: /Talk to |Talking to / }).first();
   await face.click(); // voice off: the tap turns voice on, hands-free
   const wire = wireOf(page);
   await ready(wire);
   const mode = page.getByTestId("welcome").getByTestId("voice-mode");
   await expect(mode).toHaveText("Listening", { timeout: 10_000 });
   await expect(face).toHaveAttribute("aria-pressed", "true");
-  await face.click();
-  await expect(mode).toHaveText("Hold to talk", { timeout: 10_000 });
-  await expect(face).toHaveAttribute("aria-pressed", "false");
+  await face.click(); // B4-fix4, answer 4: the top bar's Mute is how he stops being heard
+  await page.waitForTimeout(500);
+  await expect(mode).toHaveText("Listening");
+  await expect(face).toHaveAttribute("aria-pressed", "true");
   await read(wire);
-  expect(wire.sent.filter((m) => m.includes('"mode"')).at(-1)).toContain('"ptt"');
-  await face.click();
-  await expect(mode).toHaveText("Listening", { timeout: 10_000 });
+  expect(wire.sent.filter((m) => m.includes('"mode"') && m.includes('"ptt"'))).toHaveLength(0);
 
   // the boardroom: her face does the same, and the bar says it
   await page.goto("/#/boardroom");
@@ -224,8 +223,7 @@ test("B6: tapping Meera's face turns hands-free on with a visible Listening, and
     .toBe(true);
   await settle(wire, 1500);
   await seat.click();
-  await expect(bar).toHaveText(/Hold to talk/, { timeout: 10_000 });
-  await seat.click();
+  await page.waitForTimeout(500);
   await expect(bar).toHaveText(/Listening/, { timeout: 10_000 });
   mark = await settle(wire, 300);
   expect(mark).toBeGreaterThan(0);

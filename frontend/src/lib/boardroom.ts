@@ -21,11 +21,12 @@ export function seatStatus(agent: Pick<AgentView, "status" | "slowReason" | "fal
 }
 
 /**
- * The one face that glows: the Advisor while the voice speaks or the answer streams, otherwise the agent that is
- * working now (the one that started last). null: nobody is speaking.
+ * The one face that speaks. B4-fix4 F39 (31 Dec: Meera's seat stayed "speaking" while Priya and then George spoke): with
+ * voice on, whoever's voice is playing now (`voice`: a seat, or null while nobody is heard), and never anyone else. With
+ * voice off (undefined): the Advisor while the answer streams, else the agent that is working now (the last started).
  */
-export function speakingId(run: RunView | null, agents: AgentView[], voiceSpeaking: boolean): string | null {
-  if (voiceSpeaking) return "advisor";
+export function speakingId(run: RunView | null, agents: AgentView[], voice?: string | null): string | null {
+  if (voice !== undefined) return voice;
   if (!run) return null;
   const working = agents.filter((a) => WORKING.has(a.status));
   if (working.length) {

@@ -64,6 +64,21 @@ NEW_SUBJECT = re.compile(
     r"(?:\s+(?:topic|idea|question|discussion|subject|matter|thing|one))?\s*[.!]*$",
     re.I,
 )
+# B4-fix4 F18 (founder rule, 31 Dec evening): these words are always another subject, wherever he is and whatever she
+# has asked: never read by the model. The rest of the line may carry no subject of its own ("I have a new idea for the
+# pop-up" is about the pop-up).
+_FIXED_NEW = re.compile(
+    r"\bnew\s+idea\b|\bsomething\s+(?:completely\s+|totally\s+)?(?:else|different|new)\b|"
+    r"\b(?:different|another|separate|new)\s+(?:question|topic|subject|matter|discussion)\b|\bjust\s+thought\s+of\b",
+    re.I,
+)
+_AROUND_NEW = {
+    "have", "had", "got", "is", "was", "it's", "there's", "here's", "there", "here", "i've", "i'm", "but", "actually",
+    "which", "my", "mind", "came", "come", "just", "thought", "think", "ask", "asking", "discuss", "talk", "about",
+    "no", "yes", "yeah", "hey", "okay", "sorry", "wait", "meera", "advisor", "now", "though", "completely", "totally",
+    "quite", "really", "different", "new", "idea", "question", "topic", "today", "all", "entirely", "bring", "raise",
+    "are", "these", "those", "not", "same", "meeting", "separate", "subject", "matter", "of", "suddenly", "by", "way"
+}  # fmt: skip
 TAKE_UP = re.compile(r"^\W*(?:(?:yes|yeah|ok|okay|sure|so|please)[,\s]+)*(?:let's\s+|we\s+can\s+|you\s+can\s+)?"
                      r"(?:take|pick)\s+(?:that|this|it)(?:\s+one)?\s+(?:back\s+)?up(?:\s+(?:now|then|please|first))?\W*$",
                      re.I)  # fmt: skip
@@ -95,6 +110,21 @@ _ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", 
 _CARDINALS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 _COUNT = {word: n for words in (_CARDINALS, _ORDINALS) for n, word in enumerate(words, start=1)}
 _NUMBERED = re.compile(r"\((\d+)\)\s*$")
+
+
+def new_subject(text: str) -> bool:
+    """F18: a line that only says "this is another subject" ("This is something which came up to my mind now", "It's a
+    new idea", "That's something else", "I have a different question"). A question of its own is not such a line."""
+    said = " ".join(text.strip().replace("\u2019", "'").split())
+    if said.endswith("?") or len(said.split()) > 14 or _NOT_NEW.search(said):
+        return False
+    if NEW_SUBJECT.search(said):
+        return True
+    found = _FIXED_NEW.search(said)
+    if found is None:
+        return False
+    rest = f"{said[: found.start()]} {said[found.end() :]}".lower()
+    return not set(re.findall(r"[a-z][a-z']*", rest)) - _SOFT - _YES - _AROUND_NEW
 
 
 def numbered(title: str) -> tuple[str, int]:

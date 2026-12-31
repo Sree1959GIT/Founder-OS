@@ -144,7 +144,7 @@ function AdvisorOnHome() {
             type="button"
             onClick={() => void voice.talkTo(who, memberOf(who).name)}
             className={cn("rounded-full bg-ink p-2 transition-shadow", handsFree && "shadow-[0_0_0_3px_var(--signal,#e5533d)]")}
-            aria-label={handsFree ? `Stop listening hands-free to ${memberOf(who).name}` : `Talk to ${memberOf(who).name}`}
+            aria-label={handsFree ? `Talking to ${memberOf(who).name}` : `Talk to ${memberOf(who).name}`}
             aria-pressed={handsFree}
             data-testid="advisor-face"
           >

@@ -857,7 +857,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         // not open a second one (and a second run) of its own.
         stateRef.current = { ...stateRef.current, sessionId: outcome.session_id };
         dispatch({ type: "session", id: outcome.session_id });
-        if (outcome.talking_to) dispatch({ type: "talking", agent: outcome.talking_to === "advisor" ? null : outcome.talking_to });
+        const to = outcome.selected ?? outcome.talking_to; // F36: a meeting opened from Home has no seat selected
+        if (to) dispatch({ type: "talking", agent: to === "advisor" ? null : to });
         // §11.15: who sits at the table comes from the floor's roster, with every outcome.
         const seats = seatsIn(outcome as unknown as Record<string, unknown>);
         if (seats !== undefined) dispatch({ type: "seats", seats });

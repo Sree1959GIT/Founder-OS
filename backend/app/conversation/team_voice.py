@@ -29,7 +29,7 @@ _ENTIRE = re.compile(
 # think?": the whole team at the table, never People & Ops alone, never whoever has the floor
 _EVERYBODY = (
     r"(?:everyone|everybody|(?:all\s+(?:of\s+)?)?(?:the|my|our|your)\s+(?:(?:whole|entire|full)\s+)?(?:people|team|others|"
-    r"agents|advisors|advisers|experts|members|group)|all\s+of\s+(?:them|you)|each\s+(?:of\s+(?:them|you)|one))"
+    r"agents|advisors|advisers|experts|members|group)|all\s+(?:of\s+)?(?:them|you)|you\s+all|each\s+(?:of\s+(?:them|you)|one))"
 )
 _HEAR_ALL = re.compile(
     r"^\W*(?:(?:ok(?:ay)?|so|and|now|yes|yeah|no|please|right|well|then|meera|advisor)[,\s]+)*"
@@ -39,6 +39,24 @@ _HEAR_ALL = re.compile(
     rf"|what\s+(?:do|does|did|is|are|about)\s+{_EVERYBODY}\s*(?:think|say|find|found|saying|thinking)?"
     rf"|{_EVERYBODY},?\s+what\s+do\s+you\s+(?:all\s+)?(?:think|say))"
     r"(?:\s+(?:about|on|of)\s+(?:it|this|that))?(?:[,\s]+(?:too|first|now|please|as\s+well|again|here))*[\s.!?]*$",
+    re.I,
+)
+# B4-fix4 F37 (31 Dec evening: "I would like to hear more from the team" got Priya and George only): asked for more,
+# asked to speak, or with an agent's name in front ("Priya, I want to hear from everyone"): still all of them
+_MORE_ALL = re.compile(
+    rf"\b(?:hear|listen|know|learn|get|have)\s+(?:(?:some|a\s+(?:bit|little)|much|even)\s+)?(?:more\s+)?(?:back\s+)?(?:from|to|of)\s+"
+    rf"{_EVERYBODY}\b|\bmore\s+from\s+{_EVERYBODY}\b|"
+    rf"\b(?:let|have|get|ask|can|could|may|should|will|would)\s+{_EVERYBODY}\s+(?:please\s+)?(?:to\s+)?"
+    rf"(?:speak|talk|say|tell|share|give|answer|comment|weigh|chime|go\s+(?:round|around)|explain|think)\b|"
+    rf"\bwhat\s+(?:do|does|did)\s+(?:all\s+)?{_EVERYBODY}\s+(?:all\s+)?(?:think|say|feel|suggest|recommend|make)\b|"
+    rf"\b{_EVERYBODY}(?:'s)?\s+(?:views?|opinions?|thoughts|input|take|findings)\b|"
+    r"\b(?:views?|opinions?|thoughts|input|findings)\s+(?:of|from)\s+" + _EVERYBODY + r"\b",
+    re.I,
+)
+# ... and none of these: the company's own people, hiring, a run started or stopped, a message to them
+_NOT_ALL = re.compile(
+    r"\b(?:hire|hiring|pay|salary|salaries|lay|fire|train|email|tell\s+(?:the|my|our)\s+team|stop|cancel|introduce|meet|"
+    r"remove|drop|bring|customers?|clients?|sales\s+team|staff)\b",
     re.I,
 )
 _WITH_OTHERS = re.compile(
@@ -63,7 +81,10 @@ def entire_team(text: str) -> bool:
 
 def hear_everyone(text: str) -> bool:
     """F23: the owner wants to hear the whole team ("I need to hear from the people")."""
-    return bool(_HEAR_ALL.match(text.strip().replace("\u2019", "'")))
+    said = text.strip().replace("\u2019", "'")
+    if _HEAR_ALL.match(said):
+        return True
+    return len(said.split()) <= 16 and bool(_MORE_ALL.search(said)) and not _NOT_ALL.search(said)
 
 
 def without_others(text: str) -> str:

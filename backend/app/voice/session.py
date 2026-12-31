@@ -1882,14 +1882,30 @@ class VoiceSession:
             run = self.manager.orchestrator.runs.get(outcome.run_id)
             if run is not None and run.result is not None:
                 charter = self._charter(run, run.result).as_dict()
-                await self._emit({"type": "meeting", "run_id": run.run_id, "charter": charter, "continued": True})
+                await self._emit(
+                    {
+                        "type": "meeting",
+                        "run_id": run.run_id,
+                        "charter": charter,
+                        "continued": True,
+                        "selected": outcome.selected or "advisor",
+                    }
+                )
         if outcome.go_to == "boardroom" and outcome.run_id and outcome.kind != "continue":
             run = self.manager.orchestrator.runs.get(outcome.run_id)
             if run is not None and run.plan is not None and run.agree:
                 # §11.7: the charter is on screen from the moment the boardroom opens, not only once the team reports.
                 floor = self.manager.session(self.session_id).floor
                 charter = boardroom.charter(run.message, run.plan, None, floor.depth).as_dict()
-                await self._emit({"type": "meeting", "run_id": run.run_id, "charter": charter, "speakers": []})
+                await self._emit(
+                    {
+                        "type": "meeting",
+                        "run_id": run.run_id,
+                        "charter": charter,
+                        "speakers": [],
+                        "selected": outcome.selected or "advisor",
+                    }
+                )
         if outcome.reply or outcome.started_run:
             self._silence = self._spawn(self._silence_after(turn, outcome.run_id))
 
@@ -2169,6 +2185,7 @@ class VoiceSession:
         session = getattr(self.manager, "sessions", {}).get(self.session_id)
         if session is not None:
             session.in_boardroom = value == "boardroom"
+            session.away = session.away and value != "boardroom"
 
     def _meeting_open_here(self) -> bool:
         """F168, F174: the owner's screen is in the boardroom and the meeting is open there: under way, or its team

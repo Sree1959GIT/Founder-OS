@@ -1174,6 +1174,10 @@ class TurnOutcome(BaseModel):
     talking_to: str | None = Field(
         default=None, description='M7g-2a: the agent the founder asked for alone ("advisor": back to the Advisor)'
     )
+    selected: str | None = Field(
+        default=None,
+        description='B4-fix4 F36: the seat the owner\'s next words go to ("advisor": no seat selected); null: not said',
+    )
     spoken: str = Field(
         default="", description="M7g-2b: the reply is code's closing summary; these are its words said aloud"
     )
@@ -1255,6 +1259,7 @@ class Session:
         object.__setattr__(self, "situation", Situation(session_id=session_id))
         self.id = session_id
         self.quiet = quiet
+        self.away = False  # B4-fix4 F36: he left the boardroom with the meeting still open
         self.local = LocalContext()
         self.queue: list[QueuedQuestion] = []
         self.amendments: dict[str, Amendment] = {}
@@ -1507,6 +1512,10 @@ def _substance(line: str) -> str:
     """B1f: an agent's line without the floor's recap wording ("I covered that earlier: …", "I agree with the
     Prioritiser: …"): what was actually said, for another agent to respond to."""
     return _RECAP.sub("", line.strip()).strip() or line.strip()
+
+
+# B4-fix4 F18: her questions that take his answer before "this is another subject" is read
+_HIS_ANSWER_FIRST = ("close_next", "stop", "cost", "delete")
 
 
 class ConversationManager:
@@ -2711,9 +2720,24 @@ class ConversationManager:
         session.asked = None
         rules = Classified(kind="answerable_now", by="rules")
         outcome = self._reply(session, rules, "Here's everyone, one line each.", session.run_id)
+        # B4-fix4 F37: then she sums up, so the round has an end and the floor is hers
+        voices.append((HOST_AGENT, gate.line(self._heard_everyone(session, len(voices)))))
         for kind, line in voices:
             session.situation.say(kind, line)
         return outcome.model_copy(update={"voices": voices, **({"talking_to": "advisor"} if was else {})})
+
+    def _heard_everyone(self, session: Session, spoke: int) -> str:
+        """Her sum-up after the whole team has spoken (F37): the topic, the option that leads with its price from the
+        books, and what he can do next. Code's words and figures, no model."""
+        record, result = self.meeting_record(session.id), self._meeting_result(session)
+        topic = self._topic_said(session, record) if record is not None else "this"
+        lead = boardroom.leading_option(result) if result is not None else None
+        if lead is None or result is None:
+            return f"So that's everyone on {topic}. No option is costed yet. Who would you like to ask more?"
+        name = boardroom._lead_name(lead.name)
+        cost = boardroom.price_said(lead, boardroom._currency(result))
+        heard = "all of that" if spoke > 1 else "that"
+        return f"So, on {topic}, {heard} points to this for now: {name[0].lower()}{name[1:]}, {cost}. Shall we decide?"
 
     def restart_on(self, session: Session, text: str) -> str:
         """B4-fix2 F25: the decision that "Can you restart the discussion on hiring a part-time CFO?" names (its
@@ -4513,7 +4537,8 @@ class ConversationManager:
         if session.begun is not None:
             return outcome  # inside an owner turn: the turn step writes the record when the turn is taken
         sit = self.turn_step.write(session, f"tap:{agent}")  # B1: a face tapped is a talk-to rule of the turn step
-        return outcome.model_copy(update={"seats": list(sit.seats), "situation": self.turn_step.brief(sit)})
+        update = {"seats": list(sit.seats), "situation": self.turn_step.brief(sit)}
+        return outcome.model_copy(update={**update, "selected": self.turn_step.selected(session)})
 
     def _topic(self, session: Session, outcome: TurnOutcome) -> TurnOutcome:
         """F179: a one-to-one outcome names the decision it carries, so the table's topic is that decision (never
@@ -5018,28 +5043,62 @@ class ConversationManager:
         return self.talk_to(session.id, agent, question=question)
 
     def new_topic(self, session: Session, text: str) -> bool:
-        """F18: in an open meeting, "This is something which came up to my mind now": another subject."""
+        """F18, a fixed rule (B4-fix4: on Home, in a one-to-one, and with a question of hers still open too): "This is
+        something which came up to my mind now", "It's a new idea", "I have a different question. Should we …?": another
+        subject. In a meeting "Take that up" is also the decision he has just raised beside it."""
         said = text.strip().replace("\u2019", "'")
-        if not session.floor.in_meeting or said.endswith("?") or len(said.split()) > 14:
-            return False
-        if session.asked is not None and session.asked.kind != "new_question":
-            return False
-        return bool(narrow.NEW_SUBJECT.search(said))
+        kind = session.asked.kind if session.asked is not None else ""
+        if kind in _HIS_ANSWER_FIRST or (kind in ("pick_thread", "thread") and not session.floor.in_meeting):
+            return False  # "Pick that up, or is this new?" reads "new" itself (`narrow_answer`)
+        if session.floor.in_meeting and narrow.TAKE_UP.match(said):
+            # with her "Shall we start there?" still open, only a decision raised after it (his turn just before)
+            return bool(self._raised_beside(session, last=1 if kind == "open_item" else 4))
+        lead, own = self._new_with_question(said)
+        return narrow.new_subject(lead if own else said)
+
+    @staticmethod
+    def _new_with_question(said: str) -> tuple[str, str]:
+        """ "I have a different question. Should we raise our prices?" -> (its lead, the decision), or ("", "")."""
+        lead, _, own = said.partition(". ")
+        return (lead, clean(own)) if own and clean(own) else ("", "")
+
+    def _raised_beside(self, session: Session, last: int = 4) -> str:
+        """The decision he raised in his `last` few turns, when it is not the one at the table ("": none)."""
+        founder = [t.text.strip() for t in session.local.recent() if t.role == "founder"]
+        founder = [q for q in founder if not (narrow.new_subject(q) or narrow.TAKE_UP.match(q))]  # this turn itself
+        question = next((q for q in reversed(founder[-last:]) if q.endswith("?") and len(q.split()) > 2), "")
+        question = clean(question) if question else ""
+        record = self.meeting_record(session.id)
+        if question and record is not None and self._same_topic(question, record.objective):
+            return ""
+        return question
+
+    @staticmethod
+    def _same_topic(question: str, other: str) -> bool:
+        return title_key(short_title(question)) == title_key(short_title(other))
 
     def new_topic_turn(self, session: Session, text: str) -> TurnOutcome | None:
         """The question he just asked was a new discussion: the meeting is kept open and the new one starts on its own
         thread. With no question of his before it, she asks what it is."""
-        asked = session.asked
-        if asked is None:
-            question = self._latest_question(session, before_this=True)
-            record = self.meeting_record(session.id)
-            same = record is not None and title_key(short_title(question)) == title_key(short_title(record.objective))
-            if not question or not clean(question) or same:
-                rules = Classified(kind="answerable_now", by="rules")
-                return self._reply(session, rules, "Sure. What's on your mind?", session.run_id)
-            asked = Asked(kind="new_question", ref=session.floor.meeting or "", text=clean(question))
-        session.asked = None
-        session.thread_new.add(_words(asked.text))  # he said it is new: she doesn't ask "pick that up, or is this new?"
+        asked = session.asked if session.asked is not None and session.asked.kind == "new_question" else None
+        _lead, own = self._new_with_question(text.strip().replace("\u2019", "'"))
+        question = own or (asked.text if asked is not None else self._raised_beside(session))
+        rules = Classified(kind="answerable_now", by="rules")
+        before, session.asked = session.asked, None
+        if not question:
+            return self._reply(session, rules, "Sure. What's on your mind?", session.run_id)
+        if not session.floor.in_meeting:
+            running = self._running(session)
+            proposed = running.message if running is not None and self._pending_agreement(running) else ""
+            if proposed and self._same_topic(proposed, question):
+                session.asked = before  # already its own discussion: her offer of the team stands
+                line = "Yes, that's its own discussion. Shall I bring the team in on it?"
+                return self._reply(session, rules, line, session.run_id)
+            if session.floor.talking_to:
+                session.floor.back()
+            return self._new_with(session, question, [])
+        session.thread_new.add(_words(question))  # he said it is new: she doesn't ask "pick that up, or is this new?"
+        asked = Asked(kind="new_question", ref=session.floor.meeting or "", text=question)
         return self._new_question_answered(session, asked, "Park it and start this one")
 
     def her_view(self, session: Session) -> str:
@@ -5926,6 +5985,17 @@ class ConversationManager:
         if thread is None:
             return self._reply(session, rules, NOTHING_KEPT, session.run_id)
         if session.thread_id == thread.id and session.floor.in_meeting:
+            if session.away and session.floor.state is not FloorState.CLOSING:
+                # B4-fix4 F36 (31 Dec evening: "Continue Hire a part-time CFO" from Home, and the bar still said
+                # "Talking to People & Ops"): he left without closing. It goes on, with her, and no seat selected
+                session.away = False
+                session.floor.owner_moved(HOST_AGENT)
+                session.floor.back()
+                session.floor.chosen = None
+                line = f"Back to {thread.title}. Where would you like to go on?"
+                outcome = self._reply(session, rules, line, session.run_id)
+                update = {"go_to": "boardroom", "meeting": "open", "topic": thread.title, "talking_to": "advisor"}
+                return self._seated(session, outcome.model_copy(update=update))
             # B3-fix4 B1 (17 Dec: a second click started a second opening, said over the first): already open here
             return self._reply(session, Classified(kind="backchannel", by="rules"), "", session.run_id)
         last = thread.last_meeting()
@@ -6995,6 +7065,8 @@ class ConversationManager:
         quietly; otherwise nothing changes. The outcome (meeting "kept") tells the screen; None: nothing to do."""
         session = self.sessions.get(session_id)
         asked = session.asked if session is not None else None
+        if session is not None:
+            session.away = True
         if session is None or asked is None or asked.kind != "close_next" or not self.spec11:
             return None
         session.asked = None
@@ -7100,7 +7172,15 @@ class ConversationManager:
         read out over that."""
         rule = self.session(session_id).begun
         base = rule[1].then if rule is not None and rule[1] is not None else None
-        return base is not None and base.name in ("member", "asking", "new_topic", "talk_to", "held", "where_is")
+        return base is not None and base.name in (
+            "member",
+            "asking",
+            "new_topic",
+            "talk_to",
+            "held",
+            "where_is",
+            "hear_team",
+        )
 
     def aside_of_floor(self, text: str) -> bool:
         """A turn that is not the owner's point on the findings: a talk-to (as heard: "speed to Prioritiser") or a

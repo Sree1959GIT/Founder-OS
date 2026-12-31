@@ -115,9 +115,30 @@ describe("F27 voice lives on the faces", () => {
     const table = screen.getByTestId("boardroom-table");
     fireEvent.click(within(table).getByRole("button", { name: "Talk to Librarian" }));
     expect(voice.talkTo).toHaveBeenCalledWith("librarian", "Librarian");
-    expect(within(table).getByRole("button", { name: "Stop talking to Market Scout" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(table).getByRole("button", { name: "Talking to Market Scout" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("talking-to")).toHaveTextContent("Talking to Market Scout");
     expect(screen.queryByText("Start voice")).not.toBeInTheDocument();
+  });
+
+  it("B4-fix4 F39: exactly one seat speaks, the one whose voice is playing", () => {
+    voice.speaker = { id: "market_scout", name: "Market Scout" };
+    voice.introducing = true;
+    voice.joined = ["librarian"];
+    try {
+      render(<BoardroomStage>{null}</BoardroomStage>);
+      const table = screen.getByTestId("boardroom-table");
+      expect(within(table).getAllByTestId("speaking-tag")).toHaveLength(1);
+      expect(within(table).queryByText("speaking")).not.toBeInTheDocument(); // Meera's status said it too
+      const seat = within(table).getByTestId("speaking-tag").closest('[data-testid="seat"]');
+      expect(seat).toHaveAttribute("data-type", "market_scout");
+      const strip = screen.getByTestId("face-strip").querySelectorAll('li[data-speaking="true"]');
+      expect(strip).toHaveLength(1);
+      expect(strip[0]).toHaveAttribute("title", "Market Scout is speaking");
+    } finally {
+      voice.speaker = { id: "advisor", name: "Advisor" };
+      voice.introducing = false;
+      voice.joined = [];
+    }
   });
 
   it("the speaking face has a Speaking tag whose stop only skips the line (M7g-1)", () => {

@@ -757,6 +757,11 @@ class TurnStep:
         agent = floor.chosen
         return agent if floor.in_meeting and agent in REGISTRY and agent in (floor.seats() or []) else None
 
+    def selected(self, session: Session) -> str:
+        """B4-fix4 F36: whom his next words go to, for the bar ("Talking to …"): the agent with the floor, the seat he
+        chose, or "advisor" (no seat selected). The screen never keeps one of its own."""
+        return session.floor.talking_to or self.chosen(session) or "advisor"
+
     def named_question(self, session: Session, said: str) -> str | None:
         """B4-fix3 F22 (31 Dec: "Arjun, any tax issue with a part-time CFO?" was answered by Priya): the agent a
         question is put to by name ("Arjun, …?", "…, Arjun?"). None: no name, hers, or a turn with its own rule (a hand,
@@ -1018,7 +1023,12 @@ class TurnStep:
             outcome = outcome.model_copy(update={"reply": said or outcome.reply})
         table = self.manager.open_meeting(session)  # B4-fix3 F32
         return outcome.model_copy(
-            update={"seats": list(sit.seats), "situation": self.brief(sit), "open_meeting": table}
+            update={
+                "seats": list(sit.seats),
+                "situation": self.brief(sit),
+                "open_meeting": table,
+                "selected": self.selected(session),
+            }
         )
 
     async def _watched(self, session: Session, rule: Rule | None, text: str, spoken: bool) -> TurnOutcome:

@@ -57,9 +57,10 @@ describe("the Boardroom's seats and caption", () => {
     const run = { status: "running", answer: "" } as RunView;
     const a = agent({ id: "a", status: "thinking", startedAt: "2026-11-26T10:00:00Z" });
     const b = agent({ id: "b", status: "thinking", startedAt: "2026-11-26T10:01:00Z" });
-    expect(speakingId(run, [a, b], false)).toBe("b");
-    expect(speakingId(run, [a, b], true)).toBe("advisor");
-    expect(speakingId(null, [], false)).toBeNull();
+    expect(speakingId(run, [a, b])).toBe("b");
+    expect(speakingId(run, [a, b], "librarian")).toBe("librarian"); // B4-fix4 F39: the voice playing now, never always hers
+    expect(speakingId(run, [a, b], null)).toBeNull();
+    expect(speakingId(null, [])).toBeNull();
   });
 
   it("captions the voice first, then the last lane line, never an old line after a new question", () => {

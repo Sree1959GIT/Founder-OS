@@ -119,7 +119,7 @@ export interface VoiceHandlers {
   /** §11.35: the owner's hand is up (shown on the owner's place) or down (the Advisor gave the floor). */
   onHand?: (up: boolean) => void;
   /** MEETING_SPEC §2: the meeting opened with this charter. */
-  onMeeting?: (charter: Charter) => void;
+  onMeeting?: (charter: Charter, selected?: string) => void;
   /** §11.13: a meeting kept open in this workspace ("Continue the meeting"). */
   onKept?: (kept: { runId: string; objective: string }) => void;
   /** M7g-1: a bare "stop" or "quiet" stopped the speech (never the work). */
@@ -192,6 +192,8 @@ export class VoiceClient {
   private mic: MediaStream | null = null;
   private captureCtx: AudioContext | null = null;
   private playCtx: AudioContext | null = null;
+  /** How often the sound was paused: a line queued before a pause is shown by the sound's clock (F39). */
+  private pauses = 0;
   private readonly piano = new Piano((playing, reason) => this.control({ type: "music_state", playing, reason })); // F16
   /** B4-fix2 F16: the voice server has said "music" and not "stop": it plays whenever nothing else is heard. */
   private musicWanted = false;
@@ -474,11 +476,20 @@ export class VoiceClient {
         const show = () => this.on.onSay(line.lane, line.text, line);
         if (wait < 30) show();
         else {
-          const timer = window.setTimeout(() => {
-            this.timers.delete(timer);
-            show();
-          }, wait);
-          this.timers.add(timer);
+          // B4-fix4 F39: by the clock of the sound itself: while the sound is paused (the owner spoke), that clock stands
+          // still, so the next speaker's face never lights up over the line that is still to be finished.
+          const due = this.nextTime;
+          const pauses = this.pauses;
+          const later = (ms: number) => {
+            const timer = window.setTimeout(() => {
+              this.timers.delete(timer);
+              const left = this.playCtx && due > 0 && this.pauses !== pauses ? heardIn(due, this.playCtx.currentTime, 0) : 0;
+              if (left < 30) show();
+              else later(Math.max(left, 50));
+            }, ms);
+            this.timers.add(timer);
+          };
+          later(wait);
         }
         break;
       }
@@ -502,7 +513,10 @@ export class VoiceClient {
         this.on.onHands?.(Array.isArray(m.hands) ? m.hands.map(String) : []);
         break;
       case "meeting":
-        if (m.charter && typeof m.charter === "object") this.on.onMeeting?.(m.charter as Charter);
+        if (m.charter && typeof m.charter === "object") {
+          if (typeof m.selected === "string") this.on.onMeeting?.(m.charter as Charter, m.selected);
+          else this.on.onMeeting?.(m.charter as Charter);
+        }
         break;
       case "hushed":
         this.on.onHushed?.(String(m.text ?? ""));
@@ -521,6 +535,7 @@ export class VoiceClient {
         break;
       case "pause":
         this.piano.stop("you started to speak");
+        this.pauses += 1;
         void this.playCtx?.suspend();
         break;
       case "resume":
