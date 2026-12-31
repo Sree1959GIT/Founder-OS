@@ -60,6 +60,7 @@ class HealthResponse(BaseModel):
     local_model: LocalModelView | None = None
     notice: ModelNotice | None = None  # B4-fix1 F2, F3: what to do about Strata now
     chat_on_this_pc: bool = False  # B4-fix2 F17: the chat model shares this PC's graphics card with the page
+    gpu_warning: str = ""  # B4-fix3 F29: "Graphics memory nearly full; restart FounderOS", else ""
     mode: str = ""  # B4b (7.6): "Basic mode · no chat model" while no chat model answers, else ""
 
 
@@ -89,6 +90,18 @@ def strata_notice(
             "Close Strata and start it again, with FounderOS open.",
         )
     return None
+
+
+GPU_FULL = "Graphics memory nearly full; restart FounderOS"
+
+
+def gpu_warning(dependencies: list[DependencyStatus], low_free_gb: float) -> str:
+    """B4-fix3 F29: with the card nearly full the chat model slows down two to three times, and nothing said why."""
+    for dep in dependencies:
+        used, total = dep.info.get("vram_used_gb"), dep.info.get("vram_total_gb")
+        if dep.name == "gpu" and isinstance(used, int | float) and isinstance(total, int | float):
+            return GPU_FULL if total - used < low_free_gb else ""
+    return ""
 
 
 def overall_status(dependencies: list[DependencyStatus]) -> OverallStatus:
@@ -173,6 +186,7 @@ async def health(request: Request, settings: SettingsDep, probes: ProbesDep) -> 
         chat_on_this_pc=_chat_on_this_pc(router),
         local_model=local_model,
         notice=strata_notice(local, getattr(request.app.state, "voice", None), settings),
+        gpu_warning=gpu_warning(dependencies, settings.gpu_low_free_gb),
         mode=basic_mode.BADGE if getattr(conversation, "basic_badge", False) is True else "",
         status=overall_status(dependencies),
         version=__version__,

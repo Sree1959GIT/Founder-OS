@@ -227,6 +227,10 @@ class Settings(BaseSettings):
     # auto: Kokoro on the GPU when onnxruntime-gpu is installed (scripts/enable_tts_gpu.py) and a test line works, else
     # the CPU. cpu: always the CPU (the M5 behaviour).
     voice_tts_device: Literal["auto", "cuda", "cpu"] = "auto"
+    # B4-fix3 F29: the most graphics memory Kokoro may use to make a line (its weights, about 0.3 GB, come on top)
+    voice_tts_gpu_limit_mb: int = Field(default=1536, ge=256, le=8192)
+    # B4-fix3 F29: with less free graphics memory than this, the status pill says so. 0: never.
+    gpu_low_free_gb: float = Field(default=0.6, ge=0, le=8)
     voice_models_dir: Path | None = None  # empty: <data_dir>/models
     # silero: Silero VAD v6 (ONNX, bundled with faster-whisper). energy: an RMS threshold (fallback, tests).
     voice_vad: Literal["silero", "energy"] = "silero"

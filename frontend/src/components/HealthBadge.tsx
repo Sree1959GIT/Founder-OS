@@ -8,6 +8,7 @@ const SYSTEM_TEXT: Record<SystemWord, string> = {
   offline: "Can't reach FounderOS",
   checking: "Checking…",
   no_model: "No chat model",
+  gpu_full: "Graphics memory nearly full; restart FounderOS",
 };
 const SYSTEM_DOT: Record<SystemWord, string> = {
   ok: "bg-ok",
@@ -15,6 +16,7 @@ const SYSTEM_DOT: Record<SystemWord, string> = {
   offline: "bg-danger",
   checking: "bg-muted-foreground/60",
   no_model: "bg-signal",
+  gpu_full: "bg-signal",
 };
 
 /** The top bar's one line; the details are in Settings → System. */

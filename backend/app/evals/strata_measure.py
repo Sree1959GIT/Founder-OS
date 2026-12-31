@@ -27,6 +27,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from app.evals.voice_soak import Cycle, SoakResult
+from app.evals.voice_soak import soak as voice_soak
 from app.llm.base import LLMError, Message, ToolSpec
 from app.llm.local_gate import LocalGate, Rank
 from app.llm.local_openai import LocalOpenAIProvider
@@ -525,6 +527,27 @@ class Measure:
             f"{plan.gpu_limit_gb} GB).",
             f"Errors: {errors}. Slow twice in a row: {reloads}.",
         )  # fmt: skip
+
+    async def speech(self, cycle: Cycle, minutes: int) -> None:
+        """B4-fix3 F29 (`--soak`): speech and chat round after round; FounderOS's graphics memory must stay flat."""
+        if self.provider.model not in await self.provider.models():
+            raise LLMError(f"Strata does not list {self.provider.model}.")
+        prefix, result = self.prompt(fresh=False), SoakResult()
+
+        async def chat(turn: int) -> float | None:
+            shot = await self.ask(self._live(turn, prefix), self.plan.live_tokens)
+            self.row("speech", "chat line", shot)
+            return None if shot.error else shot.first_s
+
+        try:
+            await voice_soak(
+                cycle, chat, minutes, say=self.say, minute_s=self.plan.minute_s, gap_s=self.plan.soak_gap_s[0],
+                result=result,
+            )  # fmt: skip
+        finally:  # Ctrl+C: what was measured still counts
+            for m in result.minutes:
+                self.row("speech", f"minute {m.number}", gpu=m.process_gb or m.used_gb, note=m.line())
+            self.verdict("speech", result.passed, *result.summary())
 
     # ----------------------------------------------------------------------------------------------- all of it
     async def run(self, tests: tuple[str, ...] = TESTS) -> None:

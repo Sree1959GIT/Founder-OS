@@ -19,7 +19,9 @@ from loguru import logger
 
 from app.config import Settings
 from app.profile import ProfileStore
+from app.voice.audio import IN_RATE, OUT_RATE, resample
 from app.voice.domain import HOTWORDS, PROMPT
+from app.voice.gpu_memory import Timed, process_gpu_gb
 from app.voice.meeting import Meeting
 from app.voice.metrics import VoiceMetrics
 from app.voice.session import VoiceConfig
@@ -170,6 +172,7 @@ class VoiceService:
                             folder / "voices-v1.0.bin",
                             voice=s.voice_tts_voice,
                             device=s.voice_tts_device,
+                            gpu_limit_mb=s.voice_tts_gpu_limit_mb,
                         )
                     )
                     if tts.note:
@@ -185,6 +188,30 @@ class VoiceService:
                 logger.warning("Voice: {}", line)
             logger.info("Voice engines ready in {} ms", self.load_ms)
             return self.engines
+
+    # ------------------------------------------------------------------------------------------------ the soak check
+    def cycle(self, text: str, voice: str | None = None) -> dict[str, Any]:
+        """B4-fix3 F29: one line made and heard again on the engines the meetings use, and what this process then
+        holds on the graphics card (`scripts/measure_strata.py --soak`). Nothing is said, shown or kept."""
+        e = self.engines
+        if e is None or e.stt is None or e.tts is None:
+            raise RuntimeError("; ".join(e.notes) if e and e.notes else "the voice models are not loaded")
+        with Timed() as tts:
+            audio = e.tts.synthesize(text, voice)
+        with Timed() as stt:
+            heard = e.stt.transcribe(resample(audio, OUT_RATE, IN_RATE))
+        return {
+            "tts_ms": tts.ms,
+            "stt_ms": stt.ms,
+            "audio_ms": round(audio.size * 1000 / OUT_RATE, 1),
+            "words_heard": len(heard.text.split()),
+            "devices": {"stt": e.stt.device, "tts": e.tts.device},
+            **self.gpu(),
+        }
+
+    def gpu(self) -> dict[str, float | None]:
+        """What this process holds on the card (None: this PC does not say), and the card's own figures, in GB."""
+        return {"process_gb": process_gpu_gb(), "used_gb": vram_used_gb(), "total_gb": vram_total_gb()}
 
     # ---------------------------------------------------------------------------------------------------- status
     def status(self) -> dict[str, Any]:

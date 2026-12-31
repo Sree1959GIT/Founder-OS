@@ -21,6 +21,7 @@ import numpy as np
 from loguru import logger
 
 from app.voice.audio import IN_RATE
+from app.voice.gpu_memory import OneThread, cap_whisper_cache
 
 
 @dataclass
@@ -110,7 +111,8 @@ class FasterWhisperSTT:
         free_gb: float | None = None,
         larger_min_free_gb: float = 2.5,
     ) -> None:
-        from faster_whisper import WhisperModel
+        cap_whisper_cache()  # B4-fix3 F29: before CTranslate2 is loaded
+        self._on_thread = OneThread("whisper")  # and one thread for it, always the same
 
         self.note = ""
         # Founder re-test R6: the recogniser is told what it is likely to hear (agent and metric names, "Dubai",
@@ -127,6 +129,11 @@ class FasterWhisperSTT:
             attempts.append((model, "cuda", gpu_type))
         if device in ("auto", "cpu"):
             attempts.append((cpu_model if device == "auto" else model, "cpu", "int8"))
+        self._on_thread(self._load, attempts, download_root, cpu_threads)
+
+    def _load(self, attempts: list[tuple[str, str, str]], download_root: Path | None, cpu_threads: int) -> None:
+        from faster_whisper import WhisperModel
+
         errors: list[str] = []
         for size, dev, ctype in attempts:
             try:
@@ -153,6 +160,10 @@ class FasterWhisperSTT:
             self.note = f"fell back to {self.device}: {errors[0]}"
 
     def transcribe(self, samples: np.ndarray) -> Transcript:
+        on_thread = getattr(self, "_on_thread", None)
+        return self._transcribe(samples) if on_thread is None else on_thread(self._transcribe, samples)
+
+    def _transcribe(self, samples: np.ndarray) -> Transcript:
         started = time.perf_counter()
         segments, _ = self._model.transcribe(
             np.asarray(samples, dtype=np.float32),

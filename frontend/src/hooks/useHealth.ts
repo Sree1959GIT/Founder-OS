@@ -62,7 +62,7 @@ export function useHealth(pollMs: number = HEALTH_POLL_MS): HealthState {
   return state;
 }
 
-export type SystemWord = "ok" | "slow" | "offline" | "checking" | "no_model";
+export type SystemWord = "ok" | "slow" | "offline" | "checking" | "no_model" | "gpu_full";
 
 /**
  * Founder F21: members see one plain status. A required service that is not answering, or anything degraded, is
@@ -72,6 +72,7 @@ export function systemWord(health: HealthState): SystemWord {
   if (health.kind === "loading") return "checking";
   if (health.kind === "offline") return "offline";
   if (health.data.mode) return "no_model"; // B4-fix1 F8: as the badge says ("Basic mode · no chat model")
+  if (health.data.gpu_warning) return "gpu_full"; // B4-fix3 F29: the reason, before the "slow" it causes
   const deps = health.data.dependencies.filter((d) => d.state !== "checking");
   const bad = deps.some((d) => d.state === "degraded" || (d.required && d.state !== "ok"));
   return bad ? "slow" : "ok";

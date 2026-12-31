@@ -25,4 +25,9 @@ describe("what to do about Strata is said in the app", () => {
     render(<SystemStatus health={state({ mode: "Basic mode · no chat model" })} />);
     expect(screen.getByTestId("system-status")).toHaveTextContent("No chat model");
   });
+
+  it("B4-fix3 F29: the system pill says that the graphics memory is nearly full", () => {
+    render(<SystemStatus health={state({ gpu_warning: "Graphics memory nearly full; restart FounderOS" })} />);
+    expect(screen.getByTestId("system-status")).toHaveTextContent("Graphics memory nearly full; restart FounderOS");
+  });
 });
