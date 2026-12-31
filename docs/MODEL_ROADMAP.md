@@ -1,4 +1,4 @@
-# FounderOS model roadmap (decided 28 Dec 2026)
+# FounderOS model roadmap (decided 28 Dec 2026, updated 31 Dec 2026)
 
 Every session: read this file with HANDOVER.md and docs/PRD.md. Record any change here and in PRD §12.
 
@@ -27,6 +27,7 @@ Every session: read this file with HANDOVER.md and docs/PRD.md. Record any chang
 | N6 | Charts and images at upload | Qwen4's own vision on Strata (no extra model) | Correct chart descriptions saved to the vault |
 | N7 | Light/bridge model (only if GPU memory allows) | lfm3:1.7b (CPU) or qwen3-vl:4b-instruct | Bridge lines <1 s without slowing Strata |
 | N8 | Cloud deep agents (optional, paid, background only; deferred until funded) | MiMo-V2.6-Pro via OpenRouter on a non-Xiaomi host, reasoning off | Findings quality ≥ local; cost per meeting logged |
+| N9 | Faster writing with Qwen4's MTP drafter (added 31 Dec 2026). Test only after the open-page slowdown (B4-fix1 finding 12) is fixed | MTP on vs off in Strata, if Strata exposes it, with the same Qwen4 UD-Q4_K_XL; measure with e6_strata.ps1 | Writing faster than with MTP off, first word not slower, GPU memory < 11.5 GB with voice loaded |
 
 ## Watch: revisit when the trigger happens
 | Model | Trigger |
