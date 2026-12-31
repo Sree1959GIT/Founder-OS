@@ -20,7 +20,18 @@ Every session: read this file with HANDOVER.md and docs/PRD.md. Record any chang
 ## Planned after B4 (founder decision 30 Dec 2026)
 - **Web research for agents, in layers:** 1) search (self-hosted SearXNG, or Brave/Tavily with a key in .env), 2) read one page as text, 3) headless browser only as a fallback. Built as tools Qwen calls (Qwen4 on Strata supports tool calling). Only the search words leave the PC, never the books or decision records. Every web fact names its page; "not found" is said, never guessed. Respect sites that forbid scraping; no logins or paywalls.
 - **A fixed Researcher agent** with these tools (covers costs such as a part-time CFO, market rates, staffing), brought in by voice like the others. Dynamic agents created by Meera: later, once the fixed Researcher works.
-- Order: finish B4 (B4-fix2, Major gate) → design-only session (doc, founder approves) → build.
+- **Skills for agents (founder, 31 Dec 2026):** a small skills loader for agent background work only, never live spoken turns. Each skill is a short `SKILL.md` (format of the open Agent Skills standard): name and one line in the agent's prompt, the full text loaded only when needed. Skills give method and house style; figures still come from the engine with lineage. Do not import Anthropic's built-in skills (Word/PowerPoint/Excel/PDF: licence does not allow shipping them) or skills that need Claude-only tools. Write FounderOS's own, short and generic (no Dubai or sample-company wording, MEETING_SPEC 13.0). First set to design:
+  1. **research-a-cost**: find a market rate or cost (part-time CFO, rent, salaries), give a range with dates and pages, say "not found" when it is.
+  2. **cite-and-check a web fact**: two sources where possible, page and date named, conflicts reported, never a guess.
+  3. **check a vendor quote**: compare against researched ranges and the books, list what is missing (taxes, terms, hidden costs).
+  4. **write a decision memo**: house format (context, options, rejected options, assumptions, figures with lineage, predictions, kill criteria, review date).
+  5. **challenge a plan (Devil's Advocate)**: risks with probability, impact and driving factors, handed to the engine's simulation.
+  6. **hiring decision**: role cost (full-time, part-time, outsourced), time to hire, key-person risk.
+  7. **new market or location**: demand, set-up costs, rules and tax to verify, staged "pilot first" option.
+  8. **sort an incoming document**: type, folder, period, owner, whether it holds figures for the engine (used by the business-repository load below).
+- **Load and use a real business repository (still to test; the Dubai office is only a test run):** many folders and file types (finance, sales, contracts, HR, policies, collaterals, scanned papers), several contexts in one workspace (business units, projects, periods) and several workspaces kept apart. Tests: full load time and errors on a real-sized folder; a set of founder questions with the expected source files, scoring retrieval (right file in the top 5) and speed per query; each agent finds what it needs from its own brain, then the vault (MEETING_SPEC 12.11); figures from imported books carry lineage; new or edited files are picked up. N3 (embeddings and reranker) and N5/N6 (scans, charts) feed this.
+- **WeKnora (deferred 6 Dec, still open):** evaluate only through the retrieval interface, against the built-in hybrid search on the same question set. Adopt only if clearly better on accuracy or scale, runs locally on Windows, fits the GPU budget beside Strata and voice, and has a licence fit for members. A separate founder decision with a PRD §12 entry.
+- Order: finish B4 (B4-fix2, Major gate) → design-only session for the items above (doc, founder approves) → build in small sessions.
 
 ## Next round: test, then adopt only if it passes
 | # | Item | Candidate | Pass bar |
