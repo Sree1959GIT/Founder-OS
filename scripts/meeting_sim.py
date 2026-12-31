@@ -2338,19 +2338,24 @@ class Meeting:
 
     def long_silences(self) -> list[str]:
         """B3-fix2 item 1: in a script timed for it, no silence longer than 8 s while the room is waiting on the app (an
-        owner turn not yet answered, or the team at work), from the first owner turn to the last line heard."""
+        owner turn not yet answered, or the team at work), from the first owner turn to the last line heard.
+        B4-fix3 F27: the piano, which starts without a word, is no silence."""
         if self.script not in TIMED_FIRST_WORDS:
             return []
         out: list[str] = []
         heard = sorted((h for h in self.heard if not h.cut), key=lambda h: h.at)
-        marks = sorted([(t, "turn") for t, _w in self.turns] + [(h.at, "line") for h in heard])
+        marks = [(t, "turn") for t, _w in self.turns] + [(h.at, "line") for h in heard]
+        marks = sorted(marks + [(at, "piano" if on else "piano off") for at, on in self.music])
         last_end = None
         for at, kind in marks:
             if kind == "turn":
                 last_end = max(last_end or at, at)
                 continue
             if last_end is not None and at - last_end > HOLD_FOLLOW_S:
-                out.append(f"{at - last_end:.1f} s before the line at {at:.1f} s")
+                out.append(f"{at - last_end:.1f} s before the {kind} at {at:.1f} s")
+            if kind != "line":
+                last_end = at if last_end is not None else None
+                continue
             line = next(h for h in heard if h.at == at)
             last_end = max(last_end or line.ends, line.ends)
             if line.speaker == "advisor" and line.text.rstrip().endswith("?") and len(line.text.split()) > 4:
