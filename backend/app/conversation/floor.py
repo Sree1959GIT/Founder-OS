@@ -476,10 +476,12 @@ class Floor:
             del self.said[:-50]
             return NOTHING_EITHER
         if self.said and _key(self.said[-1][1]) == key and not new_question:
-            if self.said[-1][0] == speaker or speaker == "advisor" or len(key.split()) > 8:
+            other = self.said[-1][0] != speaker and speaker != "advisor"
+            if not other or (len(key.split()) > 8 and earlier is None):
                 return None
-            # B4b hardening: a second face tapped ("Yes, I'm here. Go ahead." again, in another voice) was silence
-            line = f"{_title(speaker)} here. {re.split(r'(?<=[.!?]) +', line.strip())[-1]}"
+            if earlier is None:
+                # B4b hardening: a second face tapped ("Yes, I'm here. Go ahead." again, in another voice) was silence
+                line = f"{_title(speaker)} here. {re.split(r'(?<=[.!?]) +', line.strip())[-1]}"
         if answer and len(key) > 30:
             if earlier is not None and earlier[0] not in (speaker, "advisor") and earlier[1] != NOTHING_MORE:
                 # B1d: another agent's answer in the same words is never "I covered that earlier" (this agent never

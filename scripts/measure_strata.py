@@ -6,15 +6,19 @@
     python scripts/measure_strata.py --only two          a live line beside a long job, which it cuts (live turn first)
     python scripts/measure_strata.py --soak 20           20 minutes of speaking, hearing and chat: does FounderOS keep
                                                          its graphics memory? FAIL when it grows by more than 200 MB
+    python scripts/measure_strata.py --meeting           one meeting of ten sentences on Strata (about 10 minutes): how
+                                                         long until the first word of each answer, and the longest
+                                                         silence. FAIL when either is over 3 seconds
     python scripts/measure_strata.py --model <id>        another model that Strata serves (a smaller Qwen, a second PC)
 
 Start FounderOS with run.bat first and then Strata, and leave both open: the graphics memory is then as in a meeting.
 FounderOS sends one tiny prompt when Strata has loaded and nothing more until you speak, so it does not disturb this.
 
 Writes data/strata_measure/<time>/measurements.csv (one row per answer, and per minute of the long test) and report.md
-(short: paste it). Ctrl+C stops it and still writes the report. Changes no setting.
-Exit code: 0 when it measured (also when a test fails its mark), 1 when --soak fails, 2 when Strata, the model or (for
---soak) FounderOS is not there.
+(short: paste it). Ctrl+C stops it and still writes the report. Changes no setting. --meeting starts a FounderOS of its
+own with its own folder, as replay_meetings.py does: your discussions are not touched, and yours may stay open.
+Exit code: 0 when it measured (also when a test fails its mark), 1 when --soak or --meeting fails, 2 when Strata, the
+model or (for --soak) FounderOS is not there.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import httpx
 from loguru import logger
@@ -50,6 +55,17 @@ async def speech_soak(measure: Measure, app_url: str, minutes: int) -> None:
         await measure.speech(cycle, minutes)
 
 
+def meeting(measure: Measure, args: argparse.Namespace) -> None:
+    """The meeting runs in a FounderOS of its own, over the same socket as the boardroom."""
+    import meeting_latency
+
+    asyncio.run(measure.run(()))  # Strata is there and lists the model, or it says so now
+    try:
+        meeting_latency.measure_meeting(measure, args.url, args.model)
+    except (SystemExit, RuntimeError, OSError, httpx.HTTPError) as exc:
+        raise LLMError(f"the meeting could not run: {exc}") from exc
+
+
 def main(argv: list[str] | None = None) -> int:
     fields = Settings.model_fields
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -59,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--quick", action="store_true", help="leave out the 30-minute test")
     parser.add_argument("--minutes", type=float, default=30.0, help="length of the long test")
     parser.add_argument("--soak", type=int, default=0, metavar="MINUTES", help="only the graphics memory check (F29)")
+    parser.add_argument("--meeting", action="store_true", help="only one meeting: first words and silences")
     parser.add_argument("--app", default="http://127.0.0.1:8000", help="where FounderOS runs (for --soak)")
     parser.add_argument("--slots", default="", help="how many requests at once Strata was started with (a note)")
     parser.add_argument("--strata-version", default="", help="for the report, for example 0.2.34")
@@ -72,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--minutes must be at least 1")
     if args.soak < 0 or args.soak == 1:
         parser.error("--soak needs at least 2 minutes: the first one is the warm-up")
+    if args.soak and args.meeting:
+        parser.error("--soak and --meeting: one at a time")
     if args.quick:
         tests = tuple(t for t in tests if t != "soak")
     logger.remove()
@@ -88,14 +107,17 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Measuring {args.model} at {provider.base_url}. {about['GPU']}. Ctrl+C stops and writes the report.")
     code = 0
     try:
-        asyncio.run(speech_soak(measure, args.app, args.soak) if args.soak else measure.run(tests))
+        if args.meeting:
+            meeting(measure, args)
+        else:
+            asyncio.run(speech_soak(measure, args.app, args.soak) if args.soak else measure.run(tests))
     except KeyboardInterrupt:
         measure.stopped = True
     except LLMError as exc:
         print(f"Cannot measure: {exc}")
         print("Start Strata, wait until it has loaded the model, then run this again (--model for another model).")
         code = 2
-    failed = args.soak and any(v.passed is False for v in measure.verdicts)
+    failed = (args.soak or args.meeting) and any(v.passed is False for v in measure.verdicts)
     if code == 0:
         print()
         print(measure.report(about))

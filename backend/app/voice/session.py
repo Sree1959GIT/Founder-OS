@@ -2437,10 +2437,15 @@ class VoiceSession:
 
     def _answers_due(self) -> bool:
         """An answer is being made. A team that is only proposed is none: it waits for his yes, perhaps for ever (B4b
-        hardening: he went on with something else, and the piano came back after every line)."""
-        runs = self.manager.orchestrator.runs
-        waits = sum(1 for r in self._answer_runs if r in runs and self.manager._pending_agreement(runs[r]))
+        hardening: he went on with something else, and the piano came back after every line). Nor is a memo: it is
+        written in the background, and the next meeting does not wait for it."""
+        runs = [run for r in self._answer_runs if (run := self.manager.orchestrator.runs.get(r)) is not None]
+        waits = sum(1 for run in runs if self.manager._pending_agreement(run) or self._is_memo(run))
         return self._answering > waits
+
+    @staticmethod
+    def _is_memo(run: Any) -> bool:
+        return run.plan is not None and any(i.type == "memo_writer" for i in run.plan.team)
 
     def _live(self, session: Any) -> bool:
         """B4-fix4 F38: a meeting is open in the room he is in, and nobody has asked for quiet."""
@@ -2795,8 +2800,14 @@ class VoiceSession:
                 self._answers_idle.set()
 
     def _only_reply(self, item: _Say) -> bool:
-        """B4b hardening: her reply to a turn of his that has had no word yet: dropped as a repeat, he gets silence."""
+        """B4b hardening: her reply to a turn of his that has had no word yet, or the answer of the agent he asked, of
+        which nothing has been heard: dropped as a repeat, he gets silence."""
         turn = item.turn
+        run = self.manager.orchestrator.runs.get(item.run_id or "")
+        if item.lane == "answer" and run is not None and run.solo and item.speaker == _asked(run):
+            floor = self.manager.session(self.session_id).floor
+            unheard = run.run_id not in self._answers_heard and self._owner_still_waits(run)
+            return bool(unheard and floor.may_speak(item.speaker) and not floor.hushed)
         replies = turn is not None and turn is self.current_turn and turn.first_audio_ms is None
         floor = self.manager.session(self.session_id).floor
         return bool(replies and item.speaker == HOST and floor.may_speak(HOST) and not floor.hushed)
@@ -3235,6 +3246,8 @@ class VoiceSession:
                 floor = self.manager.session(self.session_id).floor
                 allowed = floor.guard(item.speaker, once_more(item.text), asked=True)
             if allowed is None:
+                if answer and item.run_id:
+                    self._answers_heard.add(item.run_id)  # nothing of it comes: nobody waits for it (30 s of piano)
                 continue
             if allowed != item.text:
                 item = dataclasses.replace(item, text=allowed, spoken="")

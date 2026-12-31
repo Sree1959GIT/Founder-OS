@@ -1015,3 +1015,43 @@ async def test_flow_his_yes_shows_the_new_meeting_not_the_old_one(replay: Replay
     assert replay.manager.open_meeting(state)["run_id"] == "run_before"
     table = replay.manager.open_meeting(state, run.run_id)
     assert table["run_id"] == run.run_id and "CFO" in table["question"] and "CFO" in table["topic"]
+
+
+async def test_flow_an_answer_in_the_same_words_is_still_an_answer(replay: Replay) -> None:
+    """George and then Priya answered in the same words (a small model does): Priya's answer was dropped as a repeat,
+    and Meera's next line waited 30 s for it (found by measure_strata.py --meeting)."""
+    words = "It depends on two things: what it costs each month, and who will look after it."
+    await replay.say(*CFO)
+    await replay.opened()
+    replay.manager.orchestrator.router.local._text_for = lambda _messages: words
+    await replay.say("George, can we afford it?", "I want to talk to Priya")
+    lines = await replay.say("Do we have a recruitment manager?")
+    assert lines and lines[0][0] == PRIYA, lines
+    again = await replay.say("What does it take to find one?")
+    assert again and again[0][0] == PRIYA, again
+
+
+def test_flow_the_floor_drops_no_answer_of_another_agent() -> None:
+    from app.conversation.floor import Floor
+
+    floor = Floor()
+    words = "It depends on two things: what it costs each month, and who will look after it."
+    assert floor.guard("financial_analyst", words, answer=True, question="Can we afford it?") == words
+    said = floor.guard("people_ops", words, answer=True, question="Do we have a recruitment manager?")
+    assert said and said != words
+
+
+async def test_flow_the_next_meeting_does_not_wait_for_a_memo(replay: Replay) -> None:
+    """ "Write the memo", then another card: the piano played on for a minute, for the memo being written."""
+    from types import SimpleNamespace
+
+    session, runs = replay.session, replay.manager.orchestrator.runs
+    due = session._answering
+    plan = SimpleNamespace(team=[SimpleNamespace(type="memo_writer")])
+    runs["run_memo"] = SimpleNamespace(run_id="run_memo", plan=plan, agree=False, solo=None)  # type: ignore[assignment]
+    session._answer_runs.append("run_memo")
+    session._answering += 1
+    assert due == 0 and not session._answers_due()
+    plan.team[0].type = "financial_analyst"
+    assert session._answers_due()
+    del runs["run_memo"]

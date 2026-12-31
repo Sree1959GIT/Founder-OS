@@ -78,6 +78,7 @@ LOCAL_LLM_MODEL=qwen4-35b-a3b-ud-q4_k_xl
 - It is local: no key, no cost, and only an address on this computer is accepted.
 - Ollama is optional then: it only makes the search vectors, on the CPU. Without it search uses keywords.
 - `.venv\Scripts\python.exe scripts\measure_strata.py` measures speed, two requests at once and a 30-minute run.
+- `.venv\Scripts\python.exe scripts\measure_strata.py --meeting` holds one meeting of ten sentences: first words and silences.
 
 ### 4. Reset to the clean demo
 ```powershell

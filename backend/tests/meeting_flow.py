@@ -226,9 +226,9 @@ class Listener:
             self.fault(f"two speaking tags: {', '.join(x.who for x in speaking)}")
         if speaking and self.music:
             self.fault(f"the piano plays while {speaking[0].who} speaks")
-        if self.music and now - self.music_from > 60 and self.told != self.music_from:
+        if self.music and now - self.music_from > 20 and self.told != self.music_from:
             self.told = self.music_from
-            self.fault("the piano plays for a minute and nothing is coming")
+            self.fault("the piano plays for 20 s and nothing is coming")
         his_turn = bool(self.lines) and hands_over(self.lines[-1].text) and not self.owner_waits()
         state = self.session.manager.session(self.session.session_id)
         floor = state.floor
