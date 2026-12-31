@@ -53,6 +53,7 @@ Every session: read this file with HANDOVER.md and docs/PRD.md. Record any chang
 | N7 | Light/bridge model (only if GPU memory allows) | lfm3:1.7b (CPU) or qwen3-vl:4b-instruct | Bridge lines <1 s without slowing Strata |
 | N8 | Cloud deep agents (optional, paid, background only; deferred until funded) | MiMo-V2.6-Pro via OpenRouter on a non-Xiaomi host, reasoning off | Findings quality ≥ local; cost per meeting logged |
 | N9 | Faster writing with Qwen4's MTP drafter (added 31 Dec 2026, PR #33). Test only after the open-page slowdown (B4-fix1 finding 12) is fixed | MTP on vs off in Strata, if Strata exposes it, with the same Qwen4 UD-Q4_K_XL; measure with e6_strata.ps1 | Writing faster than with MTP off, first word not slower, GPU memory < 11.5 GB with voice loaded |
+| N10 | Text accuracy of MiniCPM-o 5.5 against Qwen4 (added 31 Dec 2026, evaluation only, no app change) | Official GGUF Q4_K_M on llama.cpp `llama-server` on the founder's PC; `intent_eval.py` and `meeting_sim.py --local`, both with `--provider strata --llm-url/--url` pointed at it, and the same on Qwen4 | Beats Qwen4's intent_eval score with no new simulator failures; otherwise stays on Watch |
 
 ## Watch: revisit when the trigger happens
 | Model | Trigger |
@@ -62,6 +63,7 @@ Every session: read this file with HANDOVER.md and docs/PRD.md. Record any chang
 | ISTA-DASLab Qwen4 build for Strata | N2 accuracy disappoints |
 | Nanbeige4.3-3B (low hallucination) | A light agent-voice model is needed |
 | Neutrino-2 (Fermion) | RTX speed figures, a GGUF/Ollama build and a clear licence for hosted use |
+| MiniCPM-o 5.5 (35B-A3B, full duplex, Apache 2.0) | Strata supports it on NVIDIA, or an independent test shows live mode keeping up on a 12 GB card; and its text can be checked before it is spoken. Not on Strata as of 31 Dec 2026 |
 | Ling-3.0-tiny, Qwen3.5-4B + MTP, DFlash, ternary 27B builds (Loyal, Bonsai) | Independent results on 12 GB GPUs with thinking off |
 
 ## Rejected (do not propose again without new evidence)
