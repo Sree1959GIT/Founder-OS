@@ -66,7 +66,8 @@ Answers to the B4-fix3 questions: 1 keep. 2 keep, but only ONE waiting line per 
 - **Replay corpus, fake models:** the new sentences for F18, F36, F37, F38, F40 and the one waiting line fail on 397f619 and pass now; F39 is checked in the browser tests (vitest). `replay_meetings.py --fake`: all 8 parts pass.
 - **Meeting-flow checker:** the 50 seeds that run in CI pass, and so do 400 more run once here. Time in it is simulated, so it finds wrong order and dead waits, not slowness.
 - **Full backend suite here:** 3507 passed, 1 skipped, on be11eb4 (all of Part A, B1 and B2). The code changed after that (B3 and the lost-answer fix) passes the replay, meeting-flow and B4-fix2 tests here (221 passed); CI runs everything on the newest commit.
-- **Not checked by anyone yet:** Windows, a GPU, real Strata, real voices. The `--meeting` figures from your PC are the first real ones.
+- **CI on 0eb1e4e:** 4 of 5 green. On Windows 1 of 3514 tests failed (`test_messy_the_objective_is_asked_once…`): a timing gap in the test's set-up, not in the app. Under heavy load 397f619 fails the same way (36 of 240 runs); with the test corrected, 0 of 240.
+- **Not checked by anyone yet:** your PC, a GPU, real Strata, real voices. The `--meeting` figures from your PC are the first real ones.
 
 ### B4-fix4: Windows re-test (start `run.bat` first, then Strata, leave both open)
 1. **Replay, all parts** (about half an hour, typed, in a folder of its own). **Expected:** PASS on every line. Send `report.md` if not. One part again: add `--part priya` (home, pickup, priya, arjun, popup, team, close, basic-mode).
