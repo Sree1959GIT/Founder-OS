@@ -6,10 +6,38 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch, draft PR [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (merge after PR #30)
-**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, and B4-fix3 (below) answers the re-test of B4-fix2: FINISHED, AWAITING FOUNDER.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3: IN PROGRESS.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+
+### B4-fix4 + B4 hardening: the founder's evening re-test (session start 31 Dec 2026, 16:00 UTC), same branch and PR
+**Status: IN PROGRESS.** Bugs and tests only, on this branch (PR #31); PR #30's branch is not touched. Fake providers only; `.env` not read. `main` was already contained in the branch (nothing to merge). Part C (web-research design) is on its own branch, docs only.
+
+### B4-fix4: Progress (a resumed session continues after the last ticked line; finished items are not redone)
+- [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; feedback recorded.
+- [ ] Part A: F18, F36, F37, F38, F39, F40, face tap (answer 4), one waiting line (answer 2), replay tool
+- [ ] Part B1: regression corpus F1-F40, `--part`
+- [ ] Part B2: meeting-flow checker, 50 randomised meetings
+- [ ] Part B3: `measure_strata.py --meeting`
+- [ ] Part B4: CI 5/5 green, HANDOVER finished, re-test order
+- [ ] Part C: `docs/design/WEB_RESEARCH.md` on `claude/design-web-research`, draft PR
+
+### B4-fix4: Founder feedback (31 Dec evening re-test of B4-fix3 on 397f619, Windows, RTX 4080 12 GB, Strata, Qwen4-35B-A3B)
+Tick a box when the fix is committed with a test that failed on 397f619.
+
+Passed on Windows (must not regress): F29 (soak 20 min: FounderOS 1.62 GB, flat, +0 MB); chat first word about 1.1 s; replay 30 of 36, with F26 Priya, F22 Victor/Arjun, F33 "Mira", F18 "three backup" / "Pick that." passing.
+
+Answers to the B4-fix3 questions: 1 keep. 2 keep, but only ONE waiting line per wait (never Meera and the agent). 3 keep. 4 CHANGE: tapping a face never turns hands-free off anywhere; the top-bar mute is for that. 5 keep.
+- [ ] F18 (real model). "This is something which came up to my mind now" -> "The whole thing runs locally on our own server..." and no new thread; "Take that up" then went to the CFO options. Expected, as a fixed rule: "came up to my mind", "just thought of", "new idea", "something else", "different question" = a NEW thread with the question just asked.
+- [ ] F36. The seat selection survives into the next meeting: after "Continue Hire a part-time CFO" from Home the bar said "Talking to People & Ops" (from the afternoon), so "Hire a part-time CFO" went to Priya. Expected: opening or continuing a meeting from Home starts with no seat selected (talking to Meera).
+- [ ] F37. "I would like to hear more from the team" with Priya selected got Priya, then George only. Expected: "team", "everyone", "the people", "all of you" override the selected seat: one short line from each seated agent, then Meera sums up.
+- [ ] F38. Dead air: after George finished nobody spoke until "Hello Meera". Expected: when an agent finishes and the floor is empty, Meera takes it back within about 2 s with one short line. No silence over about 3 s without a line or music while a meeting is live.
+- [ ] F39. Meera's seat stayed "speaking" while Priya and then George spoke. Expected: exactly one "speaking" tag, on the voice playing now.
+- [ ] F40. "Close the meeting" -> only "Okay, we'll leave it there." Expected: the short sum-up and "Shall I write the memo, or keep it open?".
+- [ ] Answer 4: tapping a face never turns hands-free off.
+- [ ] Answer 2: one waiting line per wait.
+- [ ] Replay tool: `replay_meetings.py` took holding lines ("Okay. I'm just coming in", "Hold on a sec") as the whole answer and marked 4 lines "did not get there in time". Expected: it waits past holding lines, judges the full reply (at least 30 s per line) and reports the first word of the real answer separately.
 
 ### B4-fix3: the founder's third Windows re-test (31 Dec 2026), same branch and PR
-**Status: FINISHED, AWAITING FOUNDER** (31 Dec 2026). All twelve items (F18, F22, F24, F26-F29, F31-F35) are fixed, each with a test. Bugs only, on this branch (PR #31); PR #30's branch is not touched. Fake providers only; `.env` not read. CI: the checks of the newest commit on PR #31. **Nothing here ran on Windows, a GPU or the real Strata:** F29 is proved only by your `--soak 20`, and the answers of your own model only by your replay. B4c is not started.
+**Status: re-tested by the founder on the evening of 31 Dec; what was left is B4-fix4 above.** All twelve items (F18, F22, F24, F26-F29, F31-F35) are fixed, each with a test. Bugs only, on this branch (PR #31); PR #30's branch is not touched. Fake providers only; `.env` not read. CI: the checks of the newest commit on PR #31. **Nothing here ran on Windows, a GPU or the real Strata:** F29 is proved only by your `--soak 20`, and the answers of your own model only by your replay. B4c is not started.
 
 ### B4-fix3: Founder feedback (31 Dec re-test of B4-fix2 on e2ec105, Windows, RTX 4080 12 GB, Strata, Qwen4-35B-A3B)
 Tick a box when the fix is committed with a test that failed on e2ec105.
