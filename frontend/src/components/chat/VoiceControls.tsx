@@ -61,17 +61,18 @@ export function MuteButton() {
         if (v.on) v.toggleMute();
         else void v.micOn();
       }}
+      aria-label={label}
       aria-pressed={v.on ? v.muted : undefined}
       title={!v.on ? "The microphone is off. Turn it on, hands-free" : v.muted ? "She can't hear you. Unmute the microphone (M)" : "Mute the microphone (M)"}
       className={cn(
-        "inline-flex h-11 shrink-0 items-center gap-1.5 rounded-md border px-3 text-[13px] font-semibold text-foreground hover:bg-accent",
+        "inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-md border px-3 text-[13px] font-semibold text-foreground hover:bg-accent",
         v.on && v.muted ? "border-danger bg-card" : "border-border-strong bg-card",
       )}
       data-testid="mic-mute"
       data-muted={v.muted ? "true" : "false"}
     >
       {live ? <Mic aria-hidden="true" className="h-4 w-4" /> : <MicOff aria-hidden="true" className="h-4 w-4" />}
-      {label}
+      <span className="hidden sm:inline">{label}</span>
     </button>
   );
 }

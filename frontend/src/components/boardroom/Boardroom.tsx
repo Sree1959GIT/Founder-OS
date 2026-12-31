@@ -648,6 +648,7 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
           </Button>
         </div>
       ) : null}
+      {idle ? <NoMeeting /> : null}
       {compact ? null : (
         <div className="hidden md:block">
           <Table question={question} seats={seats} speaking={speaking} voiceSeat={voiceSeat} />
@@ -656,7 +657,6 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
       <div className={compact ? "" : "md:hidden"}>
         <PhoneStage question={question} seats={seats} speaking={speaking} voiceSeat={voiceSeat} line={said?.text ?? ""} />
       </div>
-      {idle ? <NoMeeting /> : null}
       {/* §11.7: the meeting charter stays on screen while the meeting is open. */}
       {voice.charter && !closed ? <CharterCard charter={voice.charter} /> : null}
       <OptionsPanel phone />
