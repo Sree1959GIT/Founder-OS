@@ -1021,7 +1021,8 @@ class TurnStep:
         if outcome.reply:  # B4-fix3 F22, F24, F26: a typed turn's reply gets the same last check as a spoken line
             said = self.manager.right_names(session.id, "advisor", outcome.reply)
             outcome = outcome.model_copy(update={"reply": said or outcome.reply})
-        table = self.manager.open_meeting(session)  # B4-fix3 F32
+        opening = outcome.run_id if outcome.go_to == "boardroom" else None  # B4b hardening: his yes to a new team
+        table = self.manager.open_meeting(session, opening)  # B4-fix3 F32
         return outcome.model_copy(
             update={
                 "seats": list(sit.seats),

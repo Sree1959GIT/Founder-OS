@@ -160,6 +160,8 @@ class Listener:
         spoken = self.session.tts.spoken[-1] if self.session.tts.spoken else ""  # a report's words on screen are exact
         if CENTS.search(spoken):
             self.fault(f"cents were said: {spoken}")
+        if self.table and text.startswith("Our objective: ") and self.question.rstrip("?") not in text:
+            self.fault(f"another discussion's objective in the meeting on {self.question!r}: {text}")
         if HUM.search(text):
             self.fault(f"{who} hummed: {text}")
         if MUSIC.search(text) and self.place == "home":
@@ -205,6 +207,8 @@ class Listener:
             self.fault(f"two threads with one title: {[(t.title, t.status) for t in threads]}")
         if not self.meeting or not self.table:
             return
+        if state.agreeing.get(str(self.table["run_id"])):
+            return  # he has just agreed this team: its discussion opens with the team's start, a moment later
         thread, run = manager.thread_of(state), manager.orchestrator.runs.get(self.meeting)
         if thread is not None and thread.question and self.table["question"] != thread.question:
             self.fault(f"the table shows {self.table['question']!r}, the discussion is {thread.question!r}")

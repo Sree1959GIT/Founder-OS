@@ -8416,8 +8416,13 @@ class ConversationManager:
             return None
         return run
 
-    def open_meeting(self, session: Session) -> dict[str, str] | None:
-        """B4-fix3 F32: the meeting at the table, for the screen (its run, title and question); None: none is open."""
+    def open_meeting(self, session: Session, opening: str | None = None) -> dict[str, str] | None:
+        """B4-fix3 F32: the meeting at the table, for the screen (its run, title and question); None: none is open.
+        `opening`: the run whose team he has just agreed (it takes the table a moment later: never the old one)."""
+        new = self.orchestrator.runs.get(opening) if opening and opening in session.agreeing else None
+        if new is not None and new.agree and session.floor.in_meeting and session.floor.meeting != opening:
+            question = new.message.split("\n")[0]
+            return {"run_id": str(opening), "topic": self._short_title(question), "question": question}
         if not session.floor.in_meeting or not session.floor.meeting:
             return None
         run = self.orchestrator.runs.get(session.floor.meeting)

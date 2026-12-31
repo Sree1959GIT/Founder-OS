@@ -971,21 +971,25 @@ async def test_flow_no_piano_on_home(replay: Replay) -> None:
 
 async def test_flow_a_team_finishes_on_the_discussion_he_left(replay: Replay) -> None:
     """The CFO team, still at work when he opened Dubai, held its whole findings round in the Dubai meeting."""
-    _slow_agent(replay, "Financial Analyst", 9.0)
-    await replay.say(*CFO)
+    _slow_agent(replay, "Financial Analyst", 6.0)
+    await replay.say(*CFO[:2])
+    await replay.session.control({"type": "text", "text": CFO[2]})
     cfo = await replay.opened()
     thread = replay.manager.thread_of(replay.state)
     dubai = next(t for t in replay.manager.threads.all() if t.title == "Dubai office (3)")
     before = len(replay.wire.messages)
-    await replay.press({"type": "open_thread", "id": dubai.id})
     from tests.test_voice_round2 import wait_for
 
+    assert not replay.manager.orchestrator.runs[cfo].task.done()
+    await replay.session.control({"type": "open_thread", "id": dubai.id})
     assert not replay.manager.orchestrator.runs[cfo].task.done()
     await wait_for(lambda: replay.manager.orchestrator.runs[cfo].task.done(), 30)
     await asyncio.sleep(1.0)
     said = [m["text"] for m in replay.wire.messages[before:] if m.get("type") == "say"]
     assert any("the team has finished on" in t for t in said), said
-    assert not any("Our objective" in t or "Do you agree with the findings" in t for t in said), said
+    said = said[next(i for i, t in enumerate(said) if t.startswith("Back to Dubai")) :]
+    old = ("Our objective", "Do you agree with the findings", "First, our Financial Analyst", "The Librarian finds")
+    assert not any(t.startswith(old) for t in said), said  # nor its introductions, which went on in there
     assert replay.manager.threads.get(thread.id).result is not None  # kept there
 
 
@@ -998,3 +1002,16 @@ async def test_flow_a_yes_to_the_team_opens_its_own_discussion(replay: Replay) -
     state.thread_id = dubai.id
     thread = manager._thread_open(state, run)
     assert thread.id != dubai.id and thread.title == "Hire a part-time CFO"
+
+
+async def test_flow_his_yes_shows_the_new_meeting_not_the_old_one(replay: Replay) -> None:
+    """With Dubai at the table he agreed the CFO team: the table said Dubai until his next sentence."""
+    dubai = next(t for t in replay.manager.threads.all() if t.title == "Dubai office (3)")
+    await replay.say("Should we hire a part-time CFO?", "Yes")
+    run = replay.manager._running(replay.state)
+    state = replay.state
+    state.thread_id = dubai.id
+    state.floor.open_round("run_before", dubai.question, state.depth, roster=["librarian"])
+    assert replay.manager.open_meeting(state)["run_id"] == "run_before"
+    table = replay.manager.open_meeting(state, run.run_id)
+    assert table["run_id"] == run.run_id and "CFO" in table["question"] and "CFO" in table["topic"]

@@ -3363,6 +3363,12 @@ class VoiceSession:
         has already been said (S2)."""
         if item.lane == "answer" and item.run_id is not None and item.run_id in self._stopped:
             return True
+        run = self.manager.orchestrator.runs.get(item.run_id or "") if self.config.spec11 else None
+        here = self.manager.session(self.session_id)
+        if run is not None and run.agree and not run.reuse and self.manager.finished_elsewhere(here, run):
+            # B4b hardening: he opened another discussion while this one's team was being introduced: its
+            # introductions and its "Our objective: …" are not said in there
+            return True
         if item.turn is None and COST_CHECK_IN.match(item.text) and self.clock() - self._check_in_again < 3.0:
             return True  # B4-fix1 F12: his turn came first and has just been answered with this same question
         return item.offer is not None and any(s is item.offer for s in self._offers_said)
