@@ -39,6 +39,9 @@ async def test_messy_the_objective_is_asked_once_when_the_owner_speaks_over_the_
     session, _wire, _manager, _voices = await at_the_table(finance)
     try:
         await session._interrupt("test")
+        # The lines held while she answered "I agree" go on by themselves; on slow Windows CI (31 Dec) that fell
+        # between the two cuts below. A real owner turn takes them over; here only the opening is being said.
+        session._agenda_held = []
         now = session.clock()
         line = _Say("conversation", OPENING, "run_x", None, session.epoch, keep=True, script=True, kind="open")
         session.speaking_until = now if begun else now + 60  # the line before it is still being heard
