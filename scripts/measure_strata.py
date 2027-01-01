@@ -1,0 +1,85 @@
+"""B4a (design section 8.2): measure Strata on this PC. Nothing cloud, no key, no company data.
+
+    python scripts/measure_strata.py                     everything, with the 30-minute test (about 45 minutes)
+    python scripts/measure_strata.py --quick             everything but the 30-minute test (about 10 minutes)
+    python scripts/measure_strata.py --only calibration  right after Strata has loaded: how long until it is quick
+    python scripts/measure_strata.py --only two --slots 2    two requests at once, with Strata started with 2 slots
+    python scripts/measure_strata.py --model <id>        another model that Strata serves (a smaller Qwen, a second PC)
+
+Start FounderOS with run.bat first and then Strata, and leave both open: the graphics memory is then as in a meeting.
+For --only calibration close FounderOS, because it sends its own test prompts while Strata warms up.
+
+Writes data/strata_measure/<time>/measurements.csv (one row per answer, and per minute of the long test) and report.md
+(short: paste it). Ctrl+C stops it and still writes the report. Changes no setting.
+Exit code: 0 when it measured (also when a test fails its mark), 2 when Strata or the model is not there.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+
+from loguru import logger
+
+from app.config import PROJECT_ROOT, Settings
+from app.evals.strata_measure import TESTS, Measure, Plan, gpu_name
+from app.llm.base import LLMError
+from app.llm.local_openai import LocalAddressError, LocalOpenAIProvider
+
+
+def main(argv: list[str] | None = None) -> int:
+    fields = Settings.model_fields
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--url", default=fields["local_llm_url"].default, help="this computer only")
+    parser.add_argument("--model", default=fields["local_llm_model"].default, help="the id that /v1/models lists")
+    parser.add_argument("--only", default="", help=f"some tests, with commas between: {', '.join(TESTS)}")
+    parser.add_argument("--quick", action="store_true", help="leave out the 30-minute test")
+    parser.add_argument("--minutes", type=float, default=30.0, help="length of the long test")
+    parser.add_argument("--slots", default="", help="how many requests at once Strata was started with (a note)")
+    parser.add_argument("--strata-version", default="", help="for the report, for example 0.2.34")
+    parser.add_argument("--out", type=Path, help="output folder (default: data/strata_measure/<time>)")
+    args = parser.parse_args(argv)
+    tests = tuple(t.strip() for t in args.only.split(",") if t.strip()) or TESTS
+    unknown = [t for t in tests if t not in TESTS]
+    if unknown:
+        parser.error(f"unknown test(s): {', '.join(unknown)}; there are: {', '.join(TESTS)}")
+    if args.minutes < 1:
+        parser.error("--minutes must be at least 1")
+    if args.quick:
+        tests = tuple(t for t in tests if t != "soak")
+    logger.remove()
+    try:
+        provider = LocalOpenAIProvider(args.url, args.model)
+    except LocalAddressError as exc:
+        parser.error(str(exc))
+    out: Path = args.out or PROJECT_ROOT / "data" / "strata_measure" / datetime.now().strftime("%Y%m%d-%H%M%S")
+    measure = Measure(provider, out, Plan(soak_minutes=args.minutes), say=lambda text: print(text, flush=True))
+    about = {
+        "Model": args.model, "Address": provider.base_url, "GPU": gpu_name(), "Strata": args.strata_version,
+        "Slots": args.slots, "Date": datetime.now().strftime("%Y-%m-%d %H:%M"),
+    }  # fmt: skip
+    print(f"Measuring {args.model} at {provider.base_url}. {about['GPU']}. Ctrl+C stops and writes the report.")
+    code = 0
+    try:
+        asyncio.run(measure.run(tests))
+    except KeyboardInterrupt:
+        measure.stopped = True
+    except LLMError as exc:
+        print(f"Cannot measure: {exc}")
+        print("Start Strata, wait until it has loaded the model, then run this again (--model for another model).")
+        code = 2
+    if code == 0:
+        print()
+        print(measure.report(about))
+        print(f"Report: {out / 'report.md'}")
+        print(f"All numbers: {measure.csv}")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -71,7 +71,7 @@ _MORE_THAN_THANKS = re.compile(
 # switch over to the local model?", "Now I want you to change over to the local LLM, that is AI model.", "Use Ollama",
 # "Can we save on API cost?". Never "the local model is slow" (no request) or "local suppliers" (not the model).
 _LOCAL_NOUN = (
-    r"(?:local\s+(?:llm|ai|model|mode|one|qwen|version)\b|ollama\b|qwen\b|offline\s+model\b|local\b(?=\s*(?:[.,!?;]|$|now|"
+    r"(?:local\s+(?:llm|ai|model|mode|one|qwen|version)\b|ollama\b|strata\b|qwen\s?4?\b|offline\s+model\b|local\b(?=\s*(?:[.,!?;]|$|now|"
     r"please|instead|for\s+now|mode)))"
 )
 LOCAL_REQUEST = re.compile(
@@ -550,7 +550,8 @@ class TurnStep:
         sit.model.mode = "local" if (router.stay_local or not router.cloud_allowed) else "cloud"
         cloud = getattr(router, "cloud", None)
         sit.model.provider = "" if sit.model.mode == "local" else str(getattr(cloud, "name", "") or "")
-        sit.model.model = str(getattr(cloud if sit.model.mode == "cloud" else router.local, "model", "") or "")
+        used = cloud if sit.model.mode == "cloud" else router.local
+        sit.model.model = str(getattr(used, "label", "") or getattr(used, "model", "") or "")  # B4a: "Qwen4"
         sit.cost_usd = float(getattr(router, "spent_usd", 0.0) or 0.0)
         return sit
 

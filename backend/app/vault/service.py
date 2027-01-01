@@ -24,7 +24,9 @@ SAMPLE_VAULT_DIR_NAME = "vault"
 def build_embedder(settings: Settings) -> Embedder:
     if settings.embed_provider == "fake":
         return FakeEmbedder()
-    return OllamaEmbedder(settings.ollama_base_url, settings.ollama_embed_model)
+    return OllamaEmbedder(
+        settings.ollama_base_url, settings.ollama_embed_model, on_cpu=settings.llm_provider == "strata"
+    )
 
 
 def collection_name(workspace_id: str, embedder_name: str, vault_dir: Path | str | None = None) -> str:

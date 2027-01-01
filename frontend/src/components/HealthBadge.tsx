@@ -32,7 +32,7 @@ export function SystemStatus({ health }: { health: HealthState }) {
   );
 }
 
-const LABELS: Record<string, string> = { ollama: "Ollama", qdrant: "Qdrant", cloud: "Cloud", gpu: "GPU", storage: "Storage" };
+const LABELS: Record<string, string> = { strata: "Strata", ollama: "Ollama", qdrant: "Qdrant", cloud: "Cloud", gpu: "GPU", storage: "Storage" };
 
 // Status is never shown by colour alone: every dot has a text label and a state word.
 const STATE_TEXT: Record<DependencyState, string> = {

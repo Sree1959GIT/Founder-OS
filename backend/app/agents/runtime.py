@@ -1145,6 +1145,7 @@ class AgentRunner:
         """The model call. A cloud call that runs well past its usual time is named on the card and to the Advisor
         (`agent.slow`); the member may then continue this agent on Qwen (founder F8). Nothing switches on its own."""
         privacy: Any = "local" if self.on_local else spec.privacy
+        await self.router.wait_warm(privacy, needs_tools=bool(tools), agent_type=spec.name)  # B4a
         if self.router.pool is not None and inst.is_cloud and not self.on_local and self.slow_after_s > 0:
             moved = await self._next_row_when_slow(spec, inst, privacy, messages, tools)
             if moved is not None:
@@ -2351,7 +2352,7 @@ async def advise(
 def template_answer(results: list[AgentResult]) -> str:
     done = [r for r in results if r.status == "done" and r.text]
     if not done:
-        return "The language model is unavailable and there are no findings yet. Check that Ollama is running."
+        return "The language model is unavailable and there are no findings yet. Check that the local model is running."
     return " ".join(r.text for r in done) + " (Answer assembled without the language model.)"
 
 

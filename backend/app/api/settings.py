@@ -21,6 +21,7 @@ from app.agents.setup import build_decisions
 from app.config import DeepProvider, Settings
 from app.llm.ai_model import CONSERVATIVE_PRICE, AIModelStore, SecretBox, build_provider, preset_for
 from app.llm.base import LLMProvider
+from app.llm.local_openai import local_badge
 from app.llm.model_list import ModelListData, ModelListStore, ModelPool, build_pool
 from app.llm.router import build_cloud_provider, build_routes
 
@@ -189,17 +190,18 @@ def with_local_agents(in_use: dict[str, Any] | None, router: Any) -> dict[str, A
     """F166 (fix round 9): the header, the badge and the spoken line agree. While the Advisor is on the cloud model
     and some agents fell to the local model, the header says so: "Groq · openai/gpt-oss-120b · Market Scout on
     local"."""
+    on_local = local_badge(getattr(router, "local", None))
     capped = router.cloud_capped() if in_use and router is not None and hasattr(router, "cloud_capped") else None
     if capped:
         # B3-fix2 item 22: the monthly cap stops the cloud: the header says Local, never the cloud row
         model = getattr(getattr(router, "local", None), "model", "") or "Qwen"
         return {"preset": "qwen_local", "label": "Local", "model": model, "cooling": True, "local": True,
-                "text": f"Local · {model} · cloud limit reached this month", "capped": True}  # fmt: skip
+                "text": f"{on_local} · cloud limit reached this month", "capped": True}  # fmt: skip
     if in_use and router is not None and getattr(router, "stay_local", False) is True:
         # F176 (fix round 11): the meeting runs on the local model (the owner asked, or a limit with no list): the
         # header says Local, never the cloud row.
         model = getattr(getattr(router, "local", None), "model", "") or "Qwen"
-        return {"preset": "qwen_local", "label": "Local", "model": model, "text": f"Local · {model}",
+        return {"preset": "qwen_local", "label": "Local", "model": model, "text": on_local,
                 "cooling": True, "local": True}  # fmt: skip
     if not in_use or in_use.get("cooling") or router is None:
         return in_use

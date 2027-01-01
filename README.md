@@ -17,7 +17,7 @@ polish and the demo) is in progress; see [`HANDOVER.md`](HANDOVER.md).
 | [Python](https://www.python.org/downloads/) | **3.12** (or 3.11) | the backend | setup stops and says so |
 | [Node.js](https://nodejs.org/) | **22 LTS** (or 20.19+) | the web app | setup stops and says so |
 | [Git](https://git-scm.com/download/win) | any | cloning the repo | |
-| [Ollama](https://ollama.com/download) | 0.3 or newer | the local LLM (`qwen3:8b`) and embeddings | agents answer from rules only |
+| [Ollama](https://ollama.com/download) | 0.3 or newer | the local LLM (`qwen3:8b`) and embeddings | agents answer from rules only (or use [Strata](#strata-instead-of-ollama-for-the-chat-model)) |
 | [Docker Desktop](https://www.docker.com/products/docker-desktop/) | any | Qdrant (vector search) | search runs in memory |
 | An NVIDIA GPU with a recent driver | 8 GB VRAM or more (12 GB tested) | fast LLM and speech recognition | slower, CPU speech recognition |
 
@@ -62,6 +62,22 @@ What `run.bat` checks every time:
 ```
 The model names come from `.env` (`OLLAMA_CHAT_MODEL`, `OLLAMA_EMBED_MODEL`, `FAST_LANE_MODEL`, `VOICE_STT_MODEL`,
 `VOICE_TTS_MODEL`). With Ollama in Docker you can also pull by hand: `docker exec ollama ollama pull qwen3:8b`.
+
+#### Strata instead of Ollama for the chat model
+[Strata](https://github.com/niko1221/strata) can serve the chat model on the same PC (tested by the founder with
+Qwen4-35B on a 12 GB card and 96 GB RAM; smaller PCs are not tested yet). In `.env`:
+```
+LLM_PROVIDER=strata
+LOCAL_LLM_URL=http://127.0.0.1:47831/v1
+LOCAL_LLM_MODEL=qwen4-35b-a3b-ud-q4_k_xl
+```
+- **Order: `run.bat` first, then Strata**, because Strata takes the graphics memory that is free when it loads and the
+  voice models need theirs. `run.bat` waits for the voice models and then starts Strata with `STRATA_START_COMMAND`,
+  or says when to start it.
+- The badge says "Local · warming up" until Strata has calibrated, then "Local · Qwen4".
+- It is local: no key, no cost, and only an address on this computer is accepted.
+- Ollama is optional then: it only makes the search vectors, on the CPU. Without it search uses keywords.
+- `.venv\Scripts\python.exe scripts\measure_strata.py` measures speed, two requests at once and a 30-minute run.
 
 ### 4. Reset to the clean demo
 ```powershell

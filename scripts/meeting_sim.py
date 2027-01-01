@@ -10,6 +10,8 @@
                                                           cloud, a fresh workspace; text only (no voice models)
     python scripts/meeting_sim.py --local --script b1     B1 (Context & deliberation): the four item a-d scripts on
                                                           your Ollama qwen3:8b, no keys
+    python scripts/meeting_sim.py --local --provider strata --script all
+                                                          the same on Strata (start it first; --model for another id)
     python scripts/meeting_sim.py --list                  the scripted sequences
 
 Each founder turn is typed into `/ws/voice` exactly as the boardroom's text box does, so the floor, the meeting
@@ -141,6 +143,7 @@ NOTICES = (
 DEFINE_ASK = re.compile(r"\bwhat (?:does|do) (?:the (?:word|term) )?(?P<term>[\w' -]{2,40}?) mean\b", re.I)
 NOT_WITH_YOU = "not quite with you"  # F141 (8 Dec): her line when the floor refuses what the model understood
 OFFER_ASK = re.compile(r"\bdoes that sound good\b", re.I)  # F150: an offer where a hand-over was asked for
+WARMING_LINE = "My full model is still warming up; I can start with the basics."  # B4a, once per warm-up
 LIMIT_SWITCH = "I'm switching to local mode for now."  # F146: the one switch line, once per meeting
 SWITCH_ASK = re.compile(r"^Switch to the (?:cloud|local) model\?$")
 SWITCH_SAID = re.compile(r"\bswitch\w*\b[^.?!]{0,30}\b(?:local|cloud)\s+(?:mode|model)\b|\bswitch over\b", re.I)
@@ -1125,6 +1128,13 @@ SCRIPT_ENV["b3fix5_its_new_qwen17"]["FOUNDEROS_PLAN_DELAY_S"] = "6"
 TIMED_FIRST_WORDS["b3fix5_its_new_qwen17"] = 2.5
 # B3-fix3 item 4: the team run of b3fix2_tpm on Local only, as on the founder's PC on 16 Dec
 SCRIPT_ENV["b3fix2_tpm_qwen"] = {**SCRIPT_ENV["b3fix2_tpm_qwen"], "CLOUD_ALLOWED": "false"}
+# B4a (design 4.2): on a fake Strata that is still calibrating: she says it once, and the talk goes on by the rules
+SCRIPTS["b4_warming_up"] = [
+    Step("Should we open an office in Dubai?", "advisor", until=WARMING_LINE),
+    Step("Our clients there keep asking for local support", "advisor", until="?"),
+    Step("We'd want it running before March", "advisor", until=DEEPER),
+]
+SCRIPT_ENV["b4_warming_up"] = {"LLM_PROVIDER": "strata", "VOICE_INTENT_ON_FAKE": "true"}
 DEFAULT_SCRIPTS = [
     "dubai_5dec",
     "dubai_talk_to",
@@ -1154,6 +1164,8 @@ DEFAULT_SCRIPTS = [
     "b3fix5_its_new_qwen17",
     "b3fix5_echo",
     "b3fix5_echo_qwen17",
+    # B4a: Strata still warming up
+    "b4_warming_up",
 ]
 
 
@@ -1217,6 +1229,41 @@ LOCAL_ONLY_ENV = {
 }
 
 
+def local_env(provider: str = "ollama", model: str = "", url: str = "") -> dict[str, str]:
+    """B4a: `--local` on Ollama's qwen3:8b, or on Strata (`--provider strata`). No key and no cloud either way."""
+    if provider != "strata":
+        return {**LOCAL_ONLY_ENV, **({"OLLAMA_CHAT_MODEL": model} if model else {})}
+    chosen = {"LLM_PROVIDER": "strata", "LOCAL_LLM_MODEL": model, "LOCAL_LLM_URL": url}
+    return {**LOCAL_ONLY_ENV, **{k: v for k, v in chosen.items() if v}}
+
+
+def warming_strata() -> Any:
+    """A fake Strata on this computer that never finishes calibrating (1.5 s to every first word)."""
+    sys.path.insert(0, str(ROOT / "backend"))
+    from tests.fake_strata import FakeStrata
+
+    return FakeStrata(reply="That is worth a careful look.", slow_calls=1_000_000, slow_s=1.5).__enter__()
+
+
+def local_name(env: dict[str, str] | None) -> str:
+    env = env or LOCAL_ONLY_ENV
+    if env["LLM_PROVIDER"] == "strata":
+        return f"Strata {env.get('LOCAL_LLM_MODEL', '')}".strip()
+    return f"Ollama {env['OLLAMA_CHAT_MODEL']}"
+
+
+def wait_for_strata(base: str, limit_s: float = 240.0) -> str:
+    """The state of Strata once it has warmed up ("ready", "slow"), as the app sees it. Raises when it is not there."""
+    deadline, state = time.time() + limit_s, "off"
+    while time.time() < deadline:
+        view = httpx.get(f"{base}/api/health", timeout=10).json().get("local_model") or {}
+        state = view.get("state", "off")
+        if state in ("ready", "slow"):
+            return str(state)
+        time.sleep(1.0)
+    raise SystemExit(f"Strata is not ready ({state}: {view.get('detail', '')}). Start it, then run this again.")
+
+
 class Backend:
     """The real backend on a free port with its own data folder (the Northwind sample data)."""
 
@@ -1228,7 +1275,7 @@ class Backend:
         fake: bool,
         approval: str,
         extra: dict[str, str] | None = None,
-        local: bool = False,
+        local: dict[str, str] | None = None,
     ) -> None:
         self.extra = dict(extra or {})
         self.local = local
@@ -1265,7 +1312,7 @@ class Backend:
                 VOICE_INTENT_ON_FAKE="true",
             )
         if self.local:
-            env.update(LOCAL_ONLY_ENV)
+            env.update(self.local)
         env.update(self.extra)
         python = ROOT / ".venv" / "Scripts" / "python.exe"
         exe = str(python if python.is_file() else sys.executable)
@@ -2764,6 +2811,9 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="start the backend on your own Ollama qwen3:8b only: no keys, nothing cloud (fix round 8)",
     )
+    parser.add_argument("--provider", default="ollama", choices=["ollama", "strata"], help="with --local: whose model")
+    parser.add_argument("--model", default="", help="with --local: another model id")
+    parser.add_argument("--llm-url", default="", help="with --provider strata: its address on this computer")
     parser.add_argument("--runs", type=int, default=1, help="meetings per script")
     parser.add_argument(
         "--script", nargs="*", default=["dubai_5dec"], help=f"scripts: {', '.join(SCRIPTS)}, 'all', or 'b1'"
@@ -2779,7 +2829,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{name}: " + " → ".join(s.say for s in steps))
         return 0
     if args.local and (args.fake or args.url):
-        parser.error("--local starts its own backend on your Ollama qwen3:8b: leave out --fake and --url")
+        parser.error("--local starts its own backend on your local model: leave out --fake and --url")
+    if not args.local and (args.provider != "ollama" or args.model or args.llm_url):
+        parser.error("--provider, --model and --llm-url go with --local")
+    local = local_env(args.provider, args.model, args.llm_url) if args.local else None
     if args.script == ["all"]:
         args.script = DEFAULT_SCRIPTS
     if args.script == ["b1"]:
@@ -2793,6 +2846,7 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     settle = args.settle if args.settle is not None else (1.0 if args.fake else 3.0)
     backends: dict[tuple[tuple[str, str], ...], Backend] = {}
+    servers: list[Any] = []  # B4a: fake Strata servers
 
     def backend_for(script: str) -> Backend:
         """The fake backend for this script: one for all, plus one per extra setting (SCRIPT_ENV)."""
@@ -2801,7 +2855,11 @@ def main(argv: list[str] | None = None) -> int:
             n = len(backends)
             data = out / "data" if not args.fake else Path(tempfile.mkdtemp(prefix="meeting_sim_"))
             log = out / ("backend.log" if not n else f"backend-{n}.log")
-            started = Backend(data, log, fake=args.fake, approval=args.approval, extra=dict(extra), local=args.local)
+            env = dict(extra)
+            if env.get("LLM_PROVIDER") == "strata":
+                servers.append(warming_strata())
+                env["LOCAL_LLM_URL"] = servers[-1].url
+            started = Backend(data, log, fake=args.fake, approval=args.approval, extra=env, local=local)
             if args.fake:
                 seed_records(data)
                 first = next(iter(backends.values()), None)
@@ -2812,6 +2870,8 @@ def main(argv: list[str] | None = None) -> int:
                             shutil.copytree(source, data / WORKSPACE / part, dirs_exist_ok=True)
             started.start()
             backends[extra] = started
+            if args.provider == "strata":
+                print(f"Strata: {wait_for_strata(started.base)}", flush=True)
         return backends[extra]
 
     try:
@@ -2827,7 +2887,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             models = "real local model"
             if args.fake or args.local:
-                models = "fake models" if args.fake else "Ollama qwen3:8b only, no cloud"
+                models = "fake models" if args.fake else f"{local_name(local)} only, no cloud"
             label = f"started here ({models}, approval {args.approval})"
         meetings: list[Meeting] = []
         number = 0
@@ -2863,6 +2923,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         for backend in backends.values():
             backend.stop()
+        for server in servers:
+            server.__exit__(None, None, None)
 
 
 if __name__ == "__main__":
