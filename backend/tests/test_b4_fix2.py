@@ -382,7 +382,9 @@ async def _in_the_meeting(finance: Any, said: str, wait_s: float = 8.0) -> tuple
                 break
         lines = list(says(wire)[mark:])
         # the fake page never says what it has played, so the meeting's own lines come again after the reply: left out
-        again = next((i for i, (_, t) in enumerate(lines) if t.startswith("So the question is whether")), len(lines))
+        # (her Home line "So the question is whether …" came first there until B4-fix6: never said in the room now)
+        agenda = ("So the question is whether", "Everything runs locally on our server.")
+        again = next((i for i, (_, t) in enumerate(lines) if t.startswith(agenda)), len(lines))
         return lines[:again], manager.session(session.session_id), manager
     finally:
         await session.close()

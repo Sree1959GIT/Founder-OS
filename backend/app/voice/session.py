@@ -3924,8 +3924,8 @@ class VoiceSession:
         self._join_timer = None
         first = True
         for s in items:
-            if self._dropped(s):
-                continue
+            if self._dropped(s) or self._stale(s):
+                continue  # (never said, so never the line that carries "As I was saying, ")
             s.epoch = self.epoch
             if first:
                 s.text = f"{RESUME}{s.text}"

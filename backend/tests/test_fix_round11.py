@@ -210,7 +210,10 @@ async def test_f173_a_question_to_the_agent_who_has_the_floor_gets_no_hand_over(
                 await settled(wire, session)
                 after = says(wire)[mark:]
                 assert not any(t.startswith(HAND_OVER) or INTRO in t for _, t in after), after
-                assert not any(w == HOST for w, _ in after), after
+                # B4-fix6 D2: once it has answered, she gives the floor to the raised hands: nothing of hers before that
+                kinds = [m.get("kind") for m in wire.of("say")][mark:]
+                answer = after[: next((i for i, k in enumerate(kinds) if k == "hand_give"), len(after))]
+                assert answer and not any(w == HOST for w, _ in answer), after
             else:
                 outcome = await manager.turn(sid, ask)
                 assert HAND_OVER not in outcome.reply and outcome.talking_to == "regulatory_tax", outcome
