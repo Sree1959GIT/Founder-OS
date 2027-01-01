@@ -138,7 +138,10 @@ def test_thanks_end_phrases() -> None:
 async def _in_one_to_one(finance: Any, path: str) -> tuple[Any, Any, Any]:
     session, wire, manager, _voices = await at_the_table(finance)
     await owner(path, session, wire, manager, "I want to speak to Devil's Advocate.")
-    assert manager.session(session.session_id).floor.talking_to == DA
+    floor = manager.session(session.session_id).floor
+    assert floor.talking_to == DA
+    # B4-fix6 D2: with a hand up, "Continue." gives that hand the floor: here the hands have been served first
+    await wait_for(lambda: not floor.hands, 30)
     return session, wire, manager
 
 
