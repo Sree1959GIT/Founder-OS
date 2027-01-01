@@ -62,8 +62,8 @@ Replay 56 of 65; `measure_strata.py --meeting`: first sound within 1.5 s on ever
 - **Your evening sentences, in order:** `test_evening_the_one_he_asks_answers_first` in `tests/test_meeting_replay.py`; F46 to F49, F42 and F28 are in the corpus table there.
 - **Older tests changed on purpose by D2:** the raised-hand tests of B2, B2b and B4-fix5 (also two browser tests) now expect the hand to be served at once, and a hand to stay up until it has been heard.
 - **Replay with fake models:** 65 of 65. **Intent check:** passes. **Frontend:** lint, types, build and 284 tests pass.
-- **Full backend suite:** 3610 passed, 1 skipped, 1 failed. The one that failed ("Continue." said to one agent) did not wait for the raised hands to be served; the test now waits, and passed 8 times out of 8 with the machine busy.
-- **Simulated meetings** (`meeting_sim.py --fake --strict`): all 102 scripts pass. They found the last three faults above (everyone is heard, the empty "From what I found.", the recap of a recap).
+- **Full backend suite** (on 5a108c3): 3614 passed, 1 skipped, 0 failed.
+- **Simulated meetings** (`meeting_sim.py --fake --strict`): all 102 scripts pass (run here in 13 parts, again on 5a108c3). They found the last three faults above (everyone is heard, the empty "From what I found.", the recap of a recap).
 - **Random meetings** (flow check): 160 pass. **Browser tests:** all 45 passed here, five of them after the tests learnt the longer waiting lines and D2; the voice code changed a little after that run, so CI's run is the one that counts.
 - **Not checked here:** Windows, a GPU, real Strata, your model, real voices. D1's 3 s is proved only by your `--meeting`.
 
