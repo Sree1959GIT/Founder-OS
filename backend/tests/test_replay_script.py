@@ -106,3 +106,78 @@ async def test_the_answer_is_waited_for_past_the_holding_lines(monkeypatch: pyte
     row = await player.play(Socket(), "priya", replay.Step("Do you have a recruitment manager?", "people_ops"), 30.0)
     assert row.faults == [] and row.said == "We have none; I cover hiring."
     assert row.first_ms is not None and row.answer_ms is not None and row.answer_ms - row.first_ms > 900
+
+
+# --- B4-fix5: what the founder's run of 1 January marked wrongly ---------------------------------------------------
+def test_the_selected_seat_is_the_right_one_to_answer() -> None:
+    """Founder answer 3: with Priya selected, "What are the options?" is hers, with the meeting's options."""
+    options = next(s for s in replay.PARTS["priya"] if s.say == "What are the options?")
+    player = replay.Player("http://none", 0.1)
+    assert player.expected(options).who == "advisor"
+    player.selected = "people_ops"
+    step = player.expected(options)
+    assert step.who == "people_ops"
+    assert _row(step, ("people_ops", "So far we have three options. A part-time CFO, not priced yet.")).faults == []
+    assert _row(step, ("people_ops", "Your question is open-ended. What decision?")).faults == ["wrong words"]
+    assert _row(step, ("advisor", "So far we have three options.")).faults == [
+        "the one asked did not answer",
+        "expected Priya",
+    ]
+
+
+def test_yes_to_pick_it_up_or_something_new_picks_it_up() -> None:
+    first, yes, fine = replay.CFO
+    player = replay.Player("http://none", 0.1)
+    ask = "Hire a part-time CFO is still open from before. Pick that up, or is this new?"
+    assert _row(first, ("advisor", ask)).faults == [] and replay.PICK_UP.search(ask)
+    player.asked_to_pick = True
+    picked = player.expected(yes)
+    assert _row(picked, ("advisor", "Back to Hire a part-time CFO: the team leans towards waiting.")).faults == []
+    player.asked_to_pick = False
+    after = player.expected(fine)
+    assert after.new_threads == 0 and _row(after, ("advisor", "Good. George, the cost?")).faults == []
+    assert player.expected(fine) == fine  # only the line right after it
+    player.asked_to_pick = False
+    assert player.expected(yes) == yes  # "Yes" to her offer of the team
+
+
+def test_too_late_and_wrong_words_are_two_things() -> None:
+    close = replay.Step("Close the meeting", "advisor", until="(?i)write the memo")
+    row, player = replay.Row("x", close.say), replay.Player("http://none", 0.1)
+    heard = [replay.Line(1.0, "advisor", "Okay, we'll leave it there.")]
+    player.judge(row, close, heard, False, 0.5)
+    assert row.faults == ["wrong words"]
+    late = replay.Row("x", close.say)
+    player.judge(late, close, heard, False, 0.5, timed_out=True)
+    assert late.faults == ["she did not get there in time"]
+
+
+async def test_wrong_words_are_not_waited_for_to_the_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+    import time
+
+    monkeypatch.setattr(replay, "QUIET_S", 0.5)
+    player = replay.Player("http://none", 0.1)
+    monkeypatch.setattr(player, "threads", list)
+
+    class Socket:
+        async def send(self, _raw: str) -> None:
+            player.take(json.dumps({"type": "turn", "outcome": {}}))
+            player.take(json.dumps({"type": "say", "speaker": "advisor", "text": "Okay, we'll leave it there."}))
+
+    began = time.perf_counter()
+    row = await player.play(Socket(), "close", replay.Step("Close the meeting", "advisor", until="memo"), 30.0)
+    assert row.faults == ["wrong words"] and time.perf_counter() - began < 5
+
+
+async def test_a_card_that_is_not_on_home_is_said_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing was pressed, so "no answer" said nothing about FounderOS."""
+    player = replay.Player("http://none", 0.1)
+    monkeypatch.setattr(player, "threads", lambda: [{"id": "t1", "title": "Dubai office (3)"}])
+
+    class Socket:
+        async def send(self, _raw: str) -> None:
+            return None
+
+    row = await player.play(Socket(), "priya", replay.Step("Hire a part-time CFO", "advisor", card=True), 30.0)
+    assert row.faults == ["no card 'Hire a part-time CFO' on Home (Dubai office (3))"]

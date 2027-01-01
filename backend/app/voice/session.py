@@ -423,6 +423,7 @@ class VoiceSession:
         self.offers = _Offers()
         self.current_turn: TurnMetric | None = None
         self._sending = asyncio.Lock()  # B4-fix5 F45: one line's audio at a time
+        self._kept_for: str | None = None  # the owner's name in the holding lines kept ready
         self._waited: set[str] = set()  # the turns whose one waiting line has been said
         self._ends: dict[str, float] = {}  # turn id -> end of the founder's speech
         self._says: asyncio.Queue[_Say] = asyncio.Queue()
@@ -576,8 +577,9 @@ class VoiceSession:
         keep = getattr(self.tts, "keep", None)
         if keep is None:
             return
+        self._kept_for = self.meeting.profiles.load().first_name or ""
         for speaker in [HOST, *(v.speaker for v in self.meeting.cast.everyone() if v.speaker != HOST)]:
-            for line in hold_lines(self.meeting.profiles.load().first_name or ""):
+            for line in hold_lines(self._kept_for):
                 for _ in range(20):  # at most 2 s
                     if self._current is None and not self._turns_running:
                         break
@@ -1313,6 +1315,8 @@ class VoiceSession:
             self._close_remind.cancel()
             self._close_remind = None
         self._turns_running += 1
+        if self._kept_for not in (None, self.meeting.profiles.load().first_name or ""):
+            self._spawn(self._keep_holding_lines())  # he has given another name since
         self._asked_quiet = False
         waits = self._spawn(self._turn_waits())
         try:
@@ -1465,6 +1469,8 @@ class VoiceSession:
         self.metrics.turns.append(turn)
         self.current_turn = turn
         self._ends[turn.id] = end_t
+        # B4-fix5: whose sentence the lines after this one answer (the replay and the measurement tell them apart)
+        await self._emit({"type": "heard", "id": turn.id, "text": text})
         if len(self._ends) > 200:
             self._ends.pop(next(iter(self._ends)))
         # F149: every owner turn goes into the meeting transcript as heard, however it is then handled below (a heard
@@ -3567,6 +3573,8 @@ class VoiceSession:
             # §11.4, §11.5: the hand goes up (or is given the floor) when the line is heard, not when it is made.
             self._heard_at.append(asyncio.get_running_loop().call_later(starts_in, self._hands_heard, item))
         seats = item.seats
+        # a team's report answers no single sentence: its run began at the question, he agreed to it two turns later
+        team = bool(getattr(self.manager.orchestrator.runs.get(item.run_id or ""), "agree", False))
         if item.intro and seats is not None:
             # B1b (item 5): an introduction line sent once its introduction is over (the meeting's roster is in the
             # record; on a slow machine the line goes out after it) carries the record's seats, never the faces as
@@ -3586,6 +3594,7 @@ class VoiceSession:
                 "text": item.words or item.text,
                 **({"shown": item.shown} if item.shown not in ("", item.words or item.text) else {}),  # F12
                 "run_id": item.run_id,
+                **({"turn": item.turn.id} if item.turn is not None and not team else {}),
                 # M7g-1: the caption names the speaker; an introduction lights up the face it is about.
                 "speaker": item.speaker,
                 "name": voice.name,

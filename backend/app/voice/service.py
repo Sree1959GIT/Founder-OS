@@ -163,7 +163,7 @@ class VoiceService:
                     notes.append(f"STT unavailable: {exc}")
             tts: TTS | None
             if s.voice_tts == "fake":
-                tts = FakeTTS()
+                tts = CachedTTS(FakeTTS())  # as the real one: the holding lines are kept ready (B4-fix5 F45)
             else:
                 try:
                     folder = s.voice_models_path() / "kokoro"

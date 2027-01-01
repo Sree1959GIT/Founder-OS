@@ -1,8 +1,9 @@
 """For `measure_strata.py --meeting` (B4b hardening B3): a meeting of ten sentences on Strata, and its waits.
 
-For every sentence: how long until the first word of the real answer (a holding line such as "One moment" is not the
-answer: its time is shown apart), and the longest silence: no voice and no music. The quiet after a question to him is
-his own time to think and does not count. Not run by itself.
+For every sentence, from its end: how long until the first sound (a holding line such as "One moment" counts), how long
+until the first word of the reply to that very sentence (a late line that answers an earlier one never counts), and the
+longest silence: no voice and no music. The quiet after a question to him is his own time to think and does not count.
+No reply: the turn fails. Not run by itself.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import httpx
 from meeting_sim import Backend, local_env, wait_for_strata
 from replay_meetings import CONCUR, HOST, OPENS, Player, Row, Step
 
-LIMIT_S = 3.0  # the founder's mark (31 Dec), for the first word and for a silence
+LIMIT_S = 3.0  # the founder's mark (1 Jan), for the first sound and for a silence
 SETTLE_S = 4.0  # how long it listens after the last sound: longer than the mark, or a silence at the end is missed
 TURNS = [
     Step("Should we hire a part-time CFO?", HOST),
@@ -126,9 +127,9 @@ def _seconds(ms: float | None) -> str:
 def faults(row: Row, quiet: float) -> list[str]:
     found = []
     if row.answer_ms is None:
-        found.append("no answer")
-    elif row.answer_ms > LIMIT_S * 1000:
-        found.append("slow answer")
+        found.append("no reply")
+    if row.first_ms is not None and row.first_ms > LIMIT_S * 1000:
+        found.append("slow first sound")
     if quiet > LIMIT_S:
         found.append("silence")
     return found
@@ -137,8 +138,8 @@ def faults(row: Row, quiet: float) -> list[str]:
 def turn_line(number: int, row: Row, quiet: float) -> str:
     result = ", ".join(faults(row, quiet)).upper() or "ok"
     return (
-        f'  {number}. "{row.say}": {row.who}, first word of the answer {_seconds(row.answer_ms)} '
-        f"(first sound {_seconds(row.first_ms)}), longest silence {quiet:.1f} s: {result}"
+        f'  {number}. "{row.say}": {row.who}, first sound {_seconds(row.first_ms)}, '
+        f"first word of the reply {_seconds(row.answer_ms)}, longest silence {quiet:.1f} s: {result}"
     )
 
 
@@ -158,12 +159,12 @@ def measure_meeting(measure: Any, url: str, model: str) -> None:
     for number, (row, quiet) in enumerate(rows, 1):
         first = None if row.answer_ms is None else row.answer_ms / 1000
         measure.row("meeting", f"turn {number}", Shot(first_s=first), note=turn_line(number, row, quiet).strip())
-    slowest = max(rows, key=lambda r: float("inf") if r[0].answer_ms is None else r[0].answer_ms)
+    slowest = max(rows, key=lambda r: float("inf") if r[0].first_ms is None else r[0].first_ms)
     longest = max(rows, key=lambda r: r[1])
     measure.verdict(
         "meeting",
         not any(faults(row, quiet) for row, quiet in rows),
-        f'{len(rows)} turns. Slowest first word: {_seconds(slowest[0].answer_ms)} ("{slowest[0].say}").',
+        f'{len(rows)} turns. Slowest first sound: {_seconds(slowest[0].first_ms)} ("{slowest[0].say}").',
         f'Longest silence: {longest[1]:.1f} s ("{longest[0].say}"). The mark is {LIMIT_S:.0f} s for both.',
         "<br>" + "<br>".join(turn_line(i, row, quiet).strip() for i, (row, quiet) in enumerate(rows, 1)),
     )

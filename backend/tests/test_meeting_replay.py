@@ -25,6 +25,7 @@ from tests.test_m7g2b import finance as finance_fixture
 finance = finance_fixture
 pytestmark = pytest.mark.asyncio
 
+GEORGE = "financial_analyst"
 HOST, PRIYA, ARJUN, VICTOR = "advisor", "people_ops", "regulatory_tax", "devils_advocate"
 CENTS = re.compile(r"\d\.\d{2}\b")
 HUM = re.compile(r"(?i)\b(?:hm+|uh+m*|erm*)\b")
@@ -165,6 +166,33 @@ def answered_by(lines: list[tuple[str, str]]) -> str:
     """Who answered: the first to say anything but her announcement that someone joins."""
     said = [(who, t) for who, t in lines if not re.search(r"is joining us\.|has joined\.$", t)]
     return said[0][0] if said else ""
+
+
+# --- 1 January: the founder's re-test of B4-fix4, his sentences in his order ------------------------------------------
+async def test_1_january_his_re_test_in_order(replay: Replay) -> None:
+    """Each answer he got then is named beside it; B4-fix5 (F40 to F44; the parts are in test_b4_fix5.py)."""
+    dubai = replay.manager.threads.all()[0].id
+    await replay.say(*CFO)
+    cfo = await replay.opened()
+    lines = await replay.say("George, can we afford it?")  # "Yes, you can afford it. … 3 thousand dollars a month"
+    said = " ".join(t for _w, t in lines)
+    assert {w for w, _t in lines} == {GEORGE} and "priced" in said and "Yes" not in said, lines
+    await replay.say("I want to talk to Priya")
+    assert answered_by(await replay.say("Hire a part-time CFO")) == PRIYA  # nobody
+    lines = await replay.say("What are the options?")  # "Your question is open-ended - what decision …?"
+    assert answered_by(lines) == PRIYA and "three options" in lines[0][1], lines
+    lines = await replay.say("Close the meeting")  # "Okay, we'll leave it there."
+    assert "leading option" in lines[0][1] and re.search(CLOSE_ASK, lines[0][1]), lines
+    await replay.say("Keep it open for later", "Continue the part-time CFO discussion")
+    assert replay.meeting == cfo
+    lines = await replay.say(POP_UP)  # George: "It depends…"
+    assert lines[0][0] == HOST and "new question" in lines[0][1] and "part-time CFO" in lines[0][1], lines
+    lines = await replay.say("This is something which came up to my mind now")  # "Okay, I'll park Dubai"
+    said = " ".join(t for _w, t in lines)
+    assert "pop-up" in said and "Dubai;" not in said and replay.meeting != cfo, lines
+    assert replay.status("Hire a part-time CFO") == "kept"
+    assert replay.manager.threads.get(dubai).title == "Dubai office (3)"
+    assert replay.manager.threads.get(dubai).status == "kept"
 
 
 # --- F26: Priya, her seat selected -----------------------------------------------------------------------------------
@@ -763,6 +791,7 @@ CORPUS: dict[str, dict[str, str]] = {
         "F26": "test_f26_questions_go_to_priya_while_she_is_selected",
         "F35": "frontend/src/lib/b4fix3.test.tsx::never turns hands-free off",
         "F39": "frontend/src/components/boardroom/boardroom.gate.test.tsx::speaking",
+        "F44": "test_b4_fix5.py::test_f44_a_line_to_the_selected_seat_is_answered",
     },
     "arjun": {
         "F5": "test_arjun_get_him_here",
@@ -772,6 +801,7 @@ CORPUS: dict[str, dict[str, str]] = {
     "popup": {
         "F14": "frontend/src/components/b4fix1OldCard.test.tsx::no card from another thread",
         "F18": "test_f18_the_pop_up_question_becomes_its_own_thread",
+        "F43": "test_b4_fix5.py::test_f43_a_new_question_in_a_meeting",
     },
     "team": {
         "F4": "test_b4_fix1.py::test_f4_she_keeps_understanding_while_the_model_is_busy",
@@ -784,11 +814,14 @@ CORPUS: dict[str, dict[str, str]] = {
         "F29": "test_b4_fix3_gpu.py::test_the_soak_check_fails_when_the_memory_creeps_and_passes_when_it_is_flat",
         "F37": "test_f37_the_team_overrides_the_selected_seat",
         "F38": "test_f38_she_takes_the_floor_back_when_an_agent_has_finished",
+        "F42": "test_b4_fix5.py::test_f42_the_named_agent_then_one_line_of_hers",
+        "F45": "test_b4_fix5.py::test_f45_one_waiting_line_at_once_while_everything_is_busy",
     },
     "close": {
         "F12": "test_close_the_summary_is_said_once",
         "F25": "test_close_then_restart_the_discussion",
         "F40": "test_f40_close_sums_up_and_asks_for_the_memo",
+        "F41": "test_b4_fix5.py::test_f41_an_unpriced_option_is_never_afforded",
     },
     "basic-mode": {
         "F8": "frontend/src/lib/b4fix1.test.ts::says there is no chat model",
@@ -802,7 +835,7 @@ NO_FAULT = {30}  # F30 was never given out
 def test_every_fault_since_b4a_is_played_again() -> None:
     """The table names every fault once at least, and every test in it is there."""
     root = Path(__file__).resolve().parents[2]
-    assert {int(f[1:]) for part in CORPUS.values() for f in part} | NO_FAULT == set(range(1, 41))
+    assert {int(f[1:]) for part in CORPUS.values() for f in part} | NO_FAULT == set(range(1, 46))
     for part, faults in CORPUS.items():
         for fault, where in faults.items():
             name, _, test = where.rpartition("::")

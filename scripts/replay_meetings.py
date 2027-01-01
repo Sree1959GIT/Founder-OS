@@ -24,7 +24,7 @@ import json
 import re
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -59,6 +59,14 @@ RAW = re.compile(
 HUM = re.compile(r"(?i)\b(?:hm+|hmm+|uh+m*|erm*)\b")
 NOBODY = "http://127.0.0.1:9/v1"  # basic mode: an address where no model answers
 MIN_LINE_S = 30.0  # the least time every sentence gets for its real answer
+QUIET_S = 20.0  # answered, and then this long with no sound and no piano: nothing more is coming
+SELECTED = "selected"  # the one he is talking to (founder answer 3): the seat selected as he speaks, else Meera
+OPTIONS = r"(?i)part-time CFO|options"
+NOT_PRICED = r"(?i)not priced|days (?:a|per) week|monthly fee"  # the part-time CFO has no price until he gives one
+AFFORDED = r"(?i)\byes,|\bwe can afford|\byou can afford|3 thousand|three thousand"  # (that is the Dubai pilot's)
+# her question when a discussion with the same subject is open: "Yes" to it picks that discussion up
+PICK_UP = re.compile(r"(?i)\bpick (?:it|that|this|.{3,40}) (?:back )?up\b.*\?|\bsomething new\?|\bis this new\?")
+PICKED_UP = r"Back to |Welcome back"
 
 
 @dataclass
@@ -66,6 +74,7 @@ class Line:
     at: float
     who: str
     text: str
+    turn: str | None = None  # the sentence of his it answers, as the app numbers them
 
 
 @dataclass
@@ -86,12 +95,12 @@ class Step:
 
 
 CFO = [
-    Step("Should we hire a part-time CFO?", HOST, must="part-time CFO"),
+    Step("Should we hire a part-time CFO?", HOST, must="(?i)part-time CFO|pick (?:it|that) up"),
     Step("Yes", HOST, until=OPENS),
     Step("That's fine", HOST, until=CONCUR, new_threads=1, others=True, limit=420.0),
 ]
 PARK = [
-    Step("Close the meeting", HOST, until=r"(?i)memo|keep (?:it|this) open", others=True),
+    Step("Close the meeting", HOST, until=r"(?i)memo|keep (?:it|this) open", never="leave it there", others=True),
     Step("Keep it open for later", HOST, others=True),
 ]
 PARTS: dict[str, list[Step]] = {
@@ -120,8 +129,10 @@ PARTS: dict[str, list[Step]] = {
         Step("Meera, what do you think?", HOST, never=ASKS_NEW + "|(?i:pick (?:it|that) up)", stays=True),
         Step("Who is Priya?", HOST, must="Priya", never=r"(?i)not sure who|not one of", stays=True),
         Step("I want to talk to Priya", others=True, selected="people_ops"),
+        Step("Hire a part-time CFO", SELECTED, never=ASKS_NEW, stays=True, selected="people_ops"),
+        Step("What are the options?", SELECTED, must=OPTIONS, stays=True, selected="people_ops"),
         Step("Hire a part-time CFO", HOST, card=True, selected=HOST, stays=True),
-        Step("What are the options?", HOST, stays=True, others=True, selected=HOST),
+        Step("What are the options?", SELECTED, must=OPTIONS, stays=True, others=True, selected=HOST),
         *PARK,
     ],
     "arjun": [
@@ -135,7 +146,7 @@ PARTS: dict[str, list[Step]] = {
     "popup": [
         Step("Continue the part-time CFO discussion", HOST, until=CONCUR + "|Back to", others=True, limit=240.0),
         Step("Can we do a pop-up store at a trade fair in Dubai?", HOST, must="new question"),
-        Step("This is something which came up to my mind now", HOST, must=r"(?i)pop-up", never=NOT_HEARD),
+        Step("This is something which came up to my mind now", HOST, must="pop-up", never=NOT_HEARD + "|park Dubai"),
         Step("Take that up", HOST, never=NOT_HEARD, until=OPENS),
         Step("That's fine", HOST, until=CONCUR, new_threads=1, others=True, limit=420.0),
         *PARK,
@@ -153,7 +164,7 @@ PARTS: dict[str, list[Step]] = {
     ],
     "close": [
         Step("Continue the part-time CFO discussion", HOST, until=CONCUR + "|Back to", others=True, limit=240.0),
-        Step("George, can we afford it?", "financial_analyst", stays=True),
+        Step("George, can we afford it?", "financial_analyst", must=NOT_PRICED, never=AFFORDED, stays=True),
         Step("Close the meeting", HOST, until=r"(?i)write the memo", must=r"(?i)CFO|option", never="leave it there"),
         Step("Keep it open", HOST),
         Step("Can you restart the discussion on hiring a part-time CFO?", HOST, never="meeting again", until=OPENS),
@@ -191,6 +202,10 @@ class Player:
         self.last = 0.0
         self.music_on_home = False
         self.selected, self.seats = HOST, list[str]()
+        self.piano_on = False
+        self.awaits, self.mine, self.mark = False, "", 0  # his sentence on its way; its number; the lines before it
+        self.asked_to_pick = self.picked = False  # "pick that up, or something new?" stands; he said yes to it
+        self.no_card = False
 
     def take(self, raw: str | bytes) -> None:
         now = time.perf_counter()
@@ -201,16 +216,24 @@ class Player:
         kind = msg.get("type")
         if kind == "say" and str(msg.get("text") or "").strip():
             starts = now + float(msg.get("starts_in_ms") or 0) / 1000
-            self.lines.append(Line(starts, str(msg.get("speaker") or HOST), str(msg["text"])))
+            self.lines.append(Line(starts, str(msg.get("speaker") or HOST), str(msg["text"]), msg.get("turn")))
             self.last = max(self.last, starts)
+        elif kind == "heard" and self.awaits:
+            # what was said before the app had his sentence, or is numbered as an earlier one's, answers that one
+            self.awaits, self.mine, self.mark = False, str(msg.get("id") or ""), len(self.lines)
         elif kind == "turn" and isinstance(msg.get("outcome"), dict):
             self.outcomes += 1
             table = msg["outcome"].get("open_meeting")
             self.meeting = table.get("run_id") if isinstance(table, dict) else None
             self.selected = str(msg["outcome"].get("selected") or self.selected)
             self.seats = [str(x) for x in msg["outcome"].get("seats") or []]
-        elif kind == "music" and msg.get("on") is True and self.meeting is None:
-            self.music_on_home = True
+        elif kind == "music":
+            self.piano_on = msg.get("on") is True
+            self.music_on_home = self.music_on_home or (self.piano_on and self.meeting is None)
+
+    def replies(self) -> list[Line]:
+        """What has been said since his last sentence, without the late lines that answer an earlier one."""
+        return [x for x in self.lines[self.mark :] if not self.mine or x.turn in (None, self.mine)]
 
     def threads(self) -> list[dict[str, Any]]:
         return list(httpx.get(f"{self.base}/api/threads", timeout=20).json()["threads"])
@@ -225,26 +248,38 @@ class Player:
         await ws.send(json.dumps({"type": "left_boardroom"}))
         await asyncio.sleep(0.5)
         found = [t for t in await asyncio.to_thread(self.threads) if str(t["title"]).lower() == step.say.lower()]
+        self.no_card = not found
         if found:
             await ws.send(json.dumps({"type": "open_thread", "id": found[0]["id"]}))
 
     async def play(self, ws: Any, part: str, step: Step, limit: float) -> Row:
         row = Row(part, step.say)
-        titles, table, mark, turns = await asyncio.to_thread(self.titles), self.meeting, len(self.lines), self.outcomes
-        self.music_on_home = False
+        titles, table, turns = await asyncio.to_thread(self.titles), self.meeting, self.outcomes
+        step = self.expected(step)
+        self.awaits, self.mine, self.mark = True, "", len(self.lines)
+        self.music_on_home = self.no_card = False
         sent = time.perf_counter()
         self.last = sent
         await self.send(ws, step)
-        found = False
-        while time.perf_counter() - sent < limit:
-            await asyncio.sleep(0.1)
-            heard = self.lines[mark:]
-            found = any(re.search(step.until, x.text) for x in heard) if step.until else self.answered(step, heard)
-            if found and self.outcomes > turns and time.perf_counter() - self.last > self.settle:
+        found = timed_out = False
+        while not self.no_card:
+            if timed_out := time.perf_counter() - sent >= limit:
                 break
-        heard = self.lines[mark:]
+            await asyncio.sleep(0.1)
+            heard = self.replies()
+            found = any(re.search(step.until, x.text) for x in heard) if step.until else self.answered(step, heard)
+            quiet = time.perf_counter() - self.last
+            if found and self.outcomes > turns and quiet > self.settle:
+                break
+            real = [x for x in heard if not holding(x.text)]
+            if real and self.outcomes > turns and not self.piano_on and quiet > max(QUIET_S, self.settle):
+                break  # answered in other words: nothing more is coming
+        heard = self.replies()
         after = await asyncio.to_thread(self.titles)
-        self.judge(row, step, heard, found, sent)
+        self.judge(row, step, heard, found, sent, timed_out)
+        self.asked_to_pick = any(x.who == HOST and PICK_UP.search(x.text) for x in heard)
+        if self.no_card:
+            row.faults = [f"no card {step.say!r} on Home ({', '.join(after) or 'none'})"]
         if step.selected and self.selected != step.selected:
             row.faults.append(f"{FIRST.get(self.selected, self.selected)} is selected")
         if step.stays and self.meeting != table:
@@ -256,18 +291,34 @@ class Player:
             row.faults.append(f"two discussions with one title: {', '.join(after)}")
         return row
 
+    def expected(self, step: Step) -> Step:
+        """What is right here and now: the seat he has selected answers, and "Yes" to "pick that up, or something new?"
+        picks it up, so the line after it is a follow-up on that discussion and opens nothing."""
+        if step.who == SELECTED:
+            step = replace(step, who=HOST if step.card else self.selected)
+        picks = self.asked_to_pick and re.match(r"(?i)yes\b", step.say) is not None
+        if picks:
+            self.picked = True
+            return replace(step, until=PICKED_UP, others=True, limit=max(step.limit, 240.0))
+        if self.picked:
+            self.picked = False
+            return replace(step, until="", must="", new_threads=0, others=True)
+        return step
+
     def answered(self, step: Step, heard: list[Line]) -> bool:
         real = [x for x in heard if not holding(x.text)]
         if step.all_seats:
             return bool(real) and real[-1].who == HOST and set(self.seats) <= {x.who for x in real}
         return any(x.who == step.who for x in real) if step.who else bool(real)
 
-    def judge(self, row: Row, step: Step, heard: list[Line], found: bool, sent: float) -> None:
+    def judge(self, row: Row, step: Step, heard: list[Line], found: bool, sent: float, timed_out: bool = False) -> None:
         if heard:
             row.first_ms = (heard[0].at - sent) * 1000
         real = [x for x in heard if not holding(x.text) and not is_floor_line(x.text)]
-        if real:
-            row.answer_ms = (real[0].at - sent) * 1000
+        # a line the app numbers as the answer to this sentence, before one that only came after it
+        reply = next((x for x in real if self.mine and x.turn == self.mine), real[0] if real else None)
+        if reply is not None:
+            row.answer_ms = (reply.at - sent) * 1000
         if len([x for x in heard if holding(x.text) and not JOINS.search(x.text)]) > 1:
             row.faults.append("more than one waiting line")
         row.who = FIRST.get(real[0].who, real[0].who) if real else "nobody"
@@ -279,6 +330,8 @@ class Player:
         elif not found:
             row.faults.append(
                 "she did not get there in time"
+                if step.until and timed_out
+                else "wrong words"
                 if step.until
                 else f"not everyone spoke ({', '.join(silent)})"
                 if step.all_seats
@@ -289,8 +342,8 @@ class Player:
         elif step.who and not step.others and any(x.who != step.who for x in real):
             others = {FIRST.get(x.who, x.who) for x in real if x.who != step.who}
             row.faults.append(f"{', '.join(sorted(others))} spoke too")
-        if step.must and not re.search(step.must, said):
-            row.faults.append("the expected words were not said")
+        if step.must and not re.search(step.must, said) and "wrong words" not in row.faults:
+            row.faults.append("wrong words")
         if step.never and (bad := re.search(step.never, said)):
             row.faults.append(f'said "{bad[0]}"')
         if cents := CENTS.search(said):
