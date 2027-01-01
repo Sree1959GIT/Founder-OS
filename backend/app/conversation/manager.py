@@ -8315,6 +8315,8 @@ class ConversationManager:
         yes = self._yes_no(asked, text)
         if yes is None and re.match(r"^(?:please\s+)?(?:continue|carry on|go on|keep going)\b", words):
             yes = True
+        if yes is None and COST_CONTINUE.match(words.replace("\u2019", "'")):
+            yes = True  # B4-fix6: "Yes, continue." is the yes `cost_answer` takes it for, never her question again
         local = wants_local(text)  # B2 A3: "OK. Let's do Local." is local, never the cloud's "OK"
         if yes is None and local:
             yes = True  # F176: "Change over to the local model." carries on, on the local model

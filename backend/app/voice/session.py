@@ -49,7 +49,7 @@ from app.conversation.classifier import by_rules as lane_rules
 from app.conversation.classifier import intent_of, is_filler, is_noise, plain
 from app.conversation.floor import finish_answer, finish_or_stop
 from app.conversation.floor_back import WAIT_MUSIC_S, floor_line, hands_over, is_floor_line, is_waiting_line, once_more
-from app.conversation.manager import ONCE_A_MEETING, ConversationManager, change_reminder, hold_lines, is_hold
+from app.conversation.manager import DEEPER, ONCE_A_MEETING, ConversationManager, change_reminder, hold_lines, is_hold
 from app.conversation.manager import RESUME as GO_ON
 from app.conversation.names import mend_names
 from app.conversation.turn_step import CARRY_ON, COME_BACK, HOLD_FOLLOW_S, VOICE_RULES, turn_log
@@ -1818,6 +1818,8 @@ class VoiceSession:
             return True
         if self._moderating is not None or self._closing_choice is not None or self._naming is not None:
             return True
+        if self.manager.cost_waiting(session):
+            return True  # "We've used about …. Shall I continue?": the team waits for his yes, so do the hands
         asked = self._owner_asked
         return asked is not None and self._turns_taken <= asked[1] and self.clock() < asked[0] + QUESTION_WAIT_S
 
@@ -2412,6 +2414,8 @@ class VoiceSession:
             # B1c item 5: the owner answered "memo, or keep it open?" (or is answering it): never asked again
             asked = self.manager.session(self.session_id).asked
             return asked is None or asked.kind != "close_next" or bool(self._turns_running or self._hearing)
+        if item.text.endswith(DEEPER) and item.turn not in (None, self.current_turn) and self._in_the_room():
+            return True  # B4-fix6: her offer from Home, cut by his "Yes" and held: never made again in the meeting
         closing = floor.state.value in ("closing", "closed")
         if closing and item.kind in AGENDA_KINDS:
             return True
@@ -3453,6 +3457,9 @@ class VoiceSession:
                     continue
                 item = self._says.get_nowait()  # waited long enough: speak
             if item.epoch != self.epoch or self.quiet or self._dropped(item) or self._stale(item):
+                if self.state == "speaking":  # B4-fix6: it was still queued when the last line ended: idle comes now
+                    self._taken = None
+                    self._spawn(self._idle_after(self.speaking_until, self.epoch))
                 continue
             if self.config.spec11 and self._waits_for_owner(item):
                 # §11.42: the room waits for the owner's answer; a reply to a newer turn can still go in front.
@@ -3801,7 +3808,10 @@ class VoiceSession:
         self._spawn(self._idle_after(self.speaking_until, epoch))
 
     async def _idle_after(self, until: float, epoch: int) -> None:
-        await asyncio.sleep(max(0.0, until - self.clock()))
+        # B4-fix6: a sleep can end a hair early (up to 16 ms on Windows): looked at once, the screen then said
+        # "speaking" for good after her last line
+        while self.clock() < until:
+            await asyncio.sleep(max(0.005, until - self.clock()))
         if (
             epoch == self.epoch
             and self.paused_at is None

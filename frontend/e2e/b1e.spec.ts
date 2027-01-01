@@ -154,7 +154,19 @@ test("B1e item 2: the spend check-in, then Continue: the waiting agent's answer 
   await send(wire, { type: "dev_cost_check" });
   await heard(wire, has("Shall I continue?"));
   // Heard to its end first: spoken over in the same moment it is asked once, not twice (B4-fix1 F12, test_b4_fix1.py).
-  await page.waitForTimeout(3000);
+  // B4-fix6 D2: a raised hand may be speaking before her question, so the end is the voice falling silent, not a time.
+  await expect
+    .poll(async () => {
+      await read(wire);
+      const states = wire.log.map((m, i) => (m.includes('"type": "state"') ? i : -1)).filter((i) => i >= 0);
+      const last = states[states.length - 1] ?? -1;
+      const asked = wire.log.map((m) => m.includes("Shall I continue?")).lastIndexOf(true);
+      return last > asked && (wire.log[last] ?? "").includes('"idle"');
+    }, { timeout: 15_000 })
+    .toBe(true)
+    .catch((e) => {
+      throw new Error(`${String(e)}\n${wire.log.slice(-40).join("\n")}`);
+    });
   await read(wire);
   let mark = wire.lines.length;
   await say(wire, "Devil's Advocate, are you okay with our priorities?");

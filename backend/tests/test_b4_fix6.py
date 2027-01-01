@@ -190,6 +190,53 @@ async def test_d2_what_an_agent_found_is_never_lost(replay: Replay) -> None:
     assert floor.points[EMMA] == f"{FOUND} {NOBODY}" and session._hand_reports[EMMA][0] == f"{FOUND} {NOBODY}"
 
 
+async def test_d2_the_hands_wait_while_she_asks_about_the_spend(replay: Replay) -> None:
+    """CI, 1 Jan: "We've used about $0.75 so far. Shall I continue?" and, with no answer yet, "Emma, you're next."."""
+    await with_hands(replay, (EMMA, EMMA_SAYS))
+    session, state = replay.session, replay.state
+    assert replay.manager.dev_cost_check(state.id)
+    try:
+        at = len(spoken(replay))
+        state.floor.raise_point(EMMA, EMMA_SAYS, GEORGE)
+        session._owner_asked = None  # (well after her question)
+        session._serve_hands()
+        await quiet(replay, 2.6)
+        assert EMMA not in who(real(spoken(replay, at))) and state.floor.hands == [EMMA]
+        at = await ask(replay, "Yes, continue")
+        await quiet(replay, 2.6)
+        assert EMMA in who(real(spoken(replay, at))) and not state.floor.hands
+    finally:
+        replay.manager.orchestrator.router.gate_local = False
+
+
+async def test_the_voice_goes_idle_after_her_last_line_even_when_the_sleep_ends_early(
+    replay: Replay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The screen said "Advisor, speaking" for good: the one look at the clock came a hair before the line's end."""
+    session, real_sleep = replay.session, asyncio.sleep
+    session.state = "speaking"
+    session.speaking_until = session.clock() + 0.05
+
+    async def early(seconds: float) -> None:
+        await real_sleep(max(0.0, seconds - 0.01))
+
+    monkeypatch.setattr("app.voice.session.asyncio.sleep", early)
+    await asyncio.wait_for(session._idle_after(session.speaking_until, session.epoch), 5)
+    assert session.state == "idle"
+
+
+async def test_her_offer_from_home_is_not_made_again_in_the_room(replay: Replay) -> None:
+    """CI, 1 Jan: "… That's worth a proper discussion. Want a deeper look?" after the raised hands, in the meeting."""
+    from app.conversation.manager import DEEPER
+    from app.voice.metrics import TurnMetric
+    from app.voice.session import _Say
+
+    offer = _Say("conversation", f"That's worth a discussion. {DEEPER}", None, TurnMetric(), 0, speaker=HOST)
+    assert not replay.session._stale(offer)  # on Home it is hers to make
+    await with_hands(replay)
+    assert replay.session._stale(offer)
+
+
 async def test_d2_one_that_found_nothing_is_still_heard_but_has_no_hand_to_speak_of(replay: Replay) -> None:
     """F129: everyone seated is heard. "Emma, your hand is up: what did you find" -> "Nothing on record yet" is odd."""
     from app.voice.boardroom import NOTHING_TO_ADD, Line
