@@ -18,7 +18,7 @@
 - [x] F43 a new idea inside a meeting
 - [x] F44 never silence with a seat selected; the selected agent knows the meeting
 - [x] F40 the close from every path
-- [ ] F45 holding lines from a cache
+- [x] F45 holding lines from a cache
 - [ ] Tools: `measure_strata.py --meeting` timing, `replay_meetings.py` expectations
 - [ ] Full suite, self-review, CI 5/5, HANDOVER finished
 
@@ -31,7 +31,7 @@ Replay 53 of 63; `measure_strata.py --meeting` FAIL. Passed (must not regress): 
 - [x] F43. A new idea INSIDE a meeting: in the CFO meeting "Can we do a pop-up store at a trade fair in Dubai?" was answered by George ("It depends..."), then "This is something which came up to my mind now" -> "Okay, I'll park Dubai". Expected: Meera's "new question: finish this one or park it and start this one?"; the F18 phrases mean NEW: park the current meeting and start a new thread with the pop-up question (never park the wrong thread).
 - [x] F44. Silence with a seat selected: after "I want to talk to Priya", "Hire a part-time CFO" got no answer at all. Expected: never silence; if the selected agent cannot answer, Meera answers. Priya's "What are the options?" reply ("Your question is open-ended - what decision...?") shows that the selected agent lacks the meeting's topic and options: give selected agents the open meeting's context.
 - [x] F40 (still). "Close the meeting" after talking to Priya -> only "Okay, we'll leave it there." Expected: always the short sum-up and "Shall I write the memo, or keep it open?", from every path.
-- [ ] F45. Silence during slow model turns: the measured meeting had 4.8 s and 6.0 s of silence (first words 3.6 s, 5.5 s, 4.7 s). Expected: holding lines play within about 1.5 s even when Strata and the voice are busy: made once at startup (cached audio, several voices), played from the cache, never through the model. Exactly one per wait ("What's our burn?" got two).
+- [x] F45. Silence during slow model turns: the measured meeting had 4.8 s and 6.0 s of silence (first words 3.6 s, 5.5 s, 4.7 s). Expected: holding lines play within about 1.5 s even when Strata and the voice are busy: made once at startup (cached audio, several voices), played from the cache, never through the model. Exactly one per wait ("What's our burn?" got two).
 - [ ] Tool `measure_strata.py --meeting`: it reported a 0.0 s first word for turns 4 and 6-10 (it timed the wrong line). Expected: each turn from the end of MY sentence to the first word of the reply to THAT sentence; FAIL if no reply arrives.
 - [ ] Tool `replay_meetings.py`: with a seat selected, that agent answering is correct (founder answer 3), so "What are the options?" with Priya selected expects Priya, with the meeting's options. "Yes" after "pick it up or something new?" = pick up; a sensible follow-up after that is accepted. "did not get there in time" only for real timeouts, "wrong words" otherwise.
 

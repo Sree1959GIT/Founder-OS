@@ -462,6 +462,7 @@ _ASKED_BY_NAME = re.compile(
     r"(?:give|tell|walk|explain|update|share|run|take|say|brief|go\s+over|talk)\b",
     re.I,
 )  # B3-fix2 item 19: "Can Financial Analyst George give us an update…"
+HOLD_LEAST_S = 0.6  # B4-fix5 F45: the model always gets this long before her holding line
 HOLD_FOLLOW_S = 7.0  # B3-fix2 item 2: a holding line is followed by a real line within 8 s
 
 
@@ -1081,15 +1082,17 @@ class TurnStep:
         m = self.manager
         loop = asyncio.get_running_loop()
         start, held = loop.time(), False
+        # B4-fix5 F45: counted from the end of his sentence (the voice tells how long that was ago), not from here
+        hold_s = max(min(HOLD_LEAST_S, m.hold_s), m.hold_s - session.waited_s)
         said_at: float | None = None  # B3-fix2 item 2: when her holding line went out (it is followed within 8 s)
         while True:
             limit = self.limit(session)
-            until = start + (limit if held or m.hold_s >= limit else m.hold_s)
+            until = start + (limit if held or hold_s >= limit else hold_s)
             if said_at is not None:
                 until = min(until, said_at + HOLD_FOLLOW_S)
             await asyncio.sleep(max(0.0, min(until - loop.time(), 0.5)))
             now = loop.time()
-            if not held and now - start >= m.hold_s:
+            if not held and now - start >= hold_s:
                 held = True
                 if m.hold_line(session):
                     said_at = now

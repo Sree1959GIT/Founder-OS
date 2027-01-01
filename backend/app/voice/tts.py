@@ -67,6 +67,11 @@ class FakeTTS:
             time.sleep(self.delay_s)  # as slow as a real line: a slow runner's warm-up outlives a test's first steps
         self.warmed.append(text)
 
+    def make(self, text: str, voice: str | None = None) -> np.ndarray:
+        """The audio of a line made ready in advance: like `warm`, it is not speech."""
+        self.warm(text)
+        return self._tone(text)
+
     def synthesize(self, text: str, voice: str | None = None) -> np.ndarray:
         if self.delay_s:
             time.sleep(self.delay_s)
@@ -244,6 +249,19 @@ class CachedTTS:
     def __init__(self, inner: TTS) -> None:
         self.inner = inner
         self._cache: OrderedDict[tuple[str | None, str], np.ndarray] = OrderedDict()
+        # B4-fix5 F45: the holding lines, made once at the start and never pushed out by other lines
+        self._kept: dict[tuple[str | None, str], np.ndarray] = {}
+
+    def keep(self, text: str, voice: str | None = None) -> None:
+        """Make this line in this voice now and keep it for as long as the app runs."""
+        key = (voice, text.strip())
+        if key not in self._kept:
+            make = getattr(self.inner, "make", None) or self.inner.synthesize
+            self._kept[key] = make(key[1], voice) if voice else make(key[1])
+
+    def ready(self, text: str, voice: str | None = None) -> np.ndarray | None:
+        """The audio of a line kept ready, at once and without the engine (it may be busy). None: not kept."""
+        return self._kept.get((voice, text.strip()))
 
     @property
     def name(self) -> str:
@@ -275,6 +293,8 @@ class CachedTTS:
     def synthesize(self, text: str, voice: str | None = None) -> np.ndarray:
         line = text.strip()
         key = (voice, line)
+        if key in self._kept:
+            return self._kept[key]
         if key in self._cache:
             self._cache.move_to_end(key)
             return self._cache[key]

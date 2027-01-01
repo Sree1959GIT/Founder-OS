@@ -264,6 +264,11 @@ def is_hold(line: str) -> bool:
     return any(re.fullmatch(re.escape(x).replace(r"\{name\}", r"(?:, [\w' -]+)?"), line.strip()) for x in HOLD_LINES)
 
 
+def hold_lines(name: str) -> list[str]:
+    """Every holding line as it is said to this owner (the voice keeps them ready, B4-fix5 F45)."""
+    return [line.format(name=f", {name}" if name else "") for line in HOLD_LINES]
+
+
 LOST_IT = "Sorry, I lost that. Could you say it once more?"
 NOTHING_OPEN = "Okay. What would you like to look at next?"
 COST_LOCAL = gate.app_line("Okay, I'll finish on the local model.")
@@ -1367,6 +1372,7 @@ class Session:
         object.__setattr__(self, "situation", Situation(session_id=session_id))
         self.id = session_id
         self.quiet = quiet
+        self.waited_s = 0.0  # B4-fix5 F45: how long ago his sentence ended when its turn began (the voice sets it)
         self.away = False  # B4-fix4 F36: he left the boardroom with the meeting still open
         self.local = LocalContext()
         self.queue: list[QueuedQuestion] = []

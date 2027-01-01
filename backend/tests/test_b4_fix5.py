@@ -3,8 +3,10 @@ pipeline with fake models that answer as his did. Every test here fails on 58c4f
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -296,3 +298,81 @@ async def test_f40_close_again_after_talking_to_somebody(replay: Replay) -> None
     await replay.say("Close the meeting", "I want to talk to Priya")
     said = " ".join(t for _w, t in await replay.say("Close the meeting"))
     assert "leading option" in said and "Shall I write the memo, or keep this open" in said, said
+
+
+# --- F45: her waiting line comes at once, however busy the models are, and once ---------------------------------------
+BUSY_S = 2.0
+HOLD_S = 0.6
+
+
+async def everything_is_busy(replay: Replay, model_s: float = BUSY_S) -> None:
+    """The voice engine and the chat model both take `BUSY_S` for everything, as with a full graphics card."""
+    from app.voice.tts import CachedTTS, FakeTTS
+
+    slow = CachedTTS(FakeTTS())
+    replay.session.tts = slow
+    keep = getattr(replay.session, "_keep_holding_lines", None)
+    if keep is not None:
+        await keep()
+    slow.inner.delay_s = BUSY_S
+    replay.manager.hold_s = HOLD_S
+
+    def slowly(call: Any) -> Any:
+        async def later(*args: Any, **kwargs: Any) -> Any:
+            await asyncio.sleep(model_s)
+            return await call(*args, **kwargs)
+
+        return later
+
+    router, local = replay.manager.router, replay.manager.orchestrator.router.local
+    router.understand, local.complete = slowly(router.understand), slowly(local.complete)
+
+
+async def first_sound(replay: Replay, words: str) -> tuple[float, list[tuple[str, str]]]:
+    """Seconds to the first voice after his sentence, and every line until the answer is out."""
+    from app.conversation.floor_back import is_waiting_line
+    from tests.test_meeting_golden import says
+    from tests.test_voice_round2 import wait_for
+
+    at, began = len(replay.wire.audio), time.perf_counter()
+    lines = len(says(replay.wire))
+    await replay.session.control({"type": "text", "text": words})
+    await wait_for(lambda: len(replay.wire.audio) > at, 15)
+    took = time.perf_counter() - began
+    await wait_for(lambda: any(not is_waiting_line(t) for _w, t in says(replay.wire)[lines:]), 20)
+    return took, says(replay.wire)[lines:]
+
+
+@pytest.mark.parametrize("words", ["What's our burn?", "What should I worry about this month?"])
+async def test_f45_one_waiting_line_at_once_while_everything_is_busy(replay: Replay, words: str) -> None:
+    from app.conversation.floor_back import is_waiting_line
+
+    await everything_is_busy(replay)
+    took, lines = await first_sound(replay, words)
+    assert took < HOLD_S + 0.6, f"{took:.1f} s of silence, then {lines}"
+    assert len([t for _w, t in lines if is_waiting_line(t)]) == 1, lines
+
+
+async def test_f45_an_agent_waits_in_its_own_voice(replay: Replay) -> None:
+    from app.conversation.floor_back import is_waiting_line
+
+    await replay.say(*CFO)
+    await replay.opened()
+    await everything_is_busy(replay)
+    took, lines = await first_sound(replay, "George, what would change your mind?")
+    assert took < HOLD_S + 0.6, f"{took:.1f} s of silence, then {lines}"
+    assert [w for w, t in lines if is_waiting_line(t)] == ["financial_analyst"], lines
+
+
+async def test_f45_the_lines_are_ready_in_every_voice_and_never_made_twice(replay: Replay) -> None:
+    from app.conversation.manager import hold_lines
+    from app.voice.tts import CachedTTS, FakeTTS
+
+    tts = replay.session.tts = CachedTTS(FakeTTS())
+    await replay.session._keep_holding_lines()
+    cast, name = replay.session.meeting.cast, replay.session.meeting.profiles.load().first_name
+    for voice in {v.voice for v in cast.everyone()}:
+        assert all(tts.ready(line, voice) is not None for line in hold_lines(name)), voice
+    made = len(tts.inner.warmed)
+    await replay.session._keep_holding_lines()
+    assert len(tts.inner.warmed) == made and not tts.inner.spoken
