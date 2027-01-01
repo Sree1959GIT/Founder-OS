@@ -2964,6 +2964,7 @@ class VoiceSession:
                 line = self.manager.own_answer(self.session_id, agent, str(run.message or ""))
                 await self._say("answer", line, run_id, turn, speaker=agent)
             elif why:
+                self._answers_heard.add(run_id)
                 await self._emit({"type": "dropped", "run_id": run_id, "agent": agent, "why": why})
             return  # the lane says it was cancelled, failed or held back
         if run_id in self._stopped or run.cancel_requested:
@@ -2987,6 +2988,7 @@ class VoiceSession:
             # asked (or stopped it, asked it something newer, closed the meeting): an agent never starts unasked with
             # an answer nobody is waiting for (it is on screen). The simulator counts any other drop.
             logger.info("{}'s answer is not said ({}; the floor is {})", agent, why, session.floor.talking_to)
+            self._answers_heard.add(run_id)  # B4-fix5 F45: it never comes: her lines do not wait for it (up to 30 s)
             await self._emit({"type": "dropped", "run_id": run_id, "agent": agent, "why": why})
             return
         spoken = summarise(result)
@@ -3162,7 +3164,8 @@ class VoiceSession:
         if self.config.spec11:
             # §11.31 (F106): speech, never read-out text: no lists, headings, markdown, source tags or internal notes.
             text, spoken = speakable(text), speakable(spoken)
-            waiting_for = turn or self.current_turn
+            # (the team's own wait, after his turn is over, is another one: F27's line before the piano is always said)
+            waiting_for = turn or (self.current_turn if self._turns_running else None)
             if waiting_for is not None and lane == "conversation" and kind != "still" and is_waiting_line(text):
                 # B4-fix5 F45 (founder answer 2; 1 Jan: "What's our burn?" got "One moment." and "On it."): one a wait
                 if waiting_for.id in self._waited:

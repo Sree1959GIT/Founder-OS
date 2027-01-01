@@ -413,3 +413,41 @@ async def test_f45_the_lines_are_ready_in_every_voice_and_never_made_twice(repla
     made = len(tts.inner.warmed)
     await replay.session._keep_holding_lines()
     assert len(tts.inner.warmed) == made and not tts.inner.spoken
+
+
+@pytest.mark.parametrize("before", ["One moment.", "Still working on it."])
+async def test_f45_the_teams_long_wait_is_still_explained_before_the_piano(replay: Replay, before: str) -> None:
+    """One waiting line is for his sentence; the team's line before the piano (F27) is another wait's (CI, 1 Jan: it
+    was dropped, and the piano came without a word)."""
+    import asyncio
+
+    from app.voice.music import long_wait_line
+    from tests.test_meeting_golden import says
+
+    await replay.say("What's our burn?")
+    session, turn = replay.session, replay.session.current_turn
+    assert turn is not None and not session._turns_running
+    at = len(says(replay.wire))
+    team = before.startswith("Still")
+    await session._say("conversation", before, "run_1" if team else None, None if team else turn, keep=True)
+    await session._say("conversation", long_wait_line("Sreedhar", True), "run_1", None, keep=True)
+    await asyncio.sleep(0.5)
+    assert any("light music" in t for _w, t in says(replay.wire)[at:]), says(replay.wire)[at:]
+
+
+async def test_f45_nobody_waits_for_an_answer_never_said(replay: Replay, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Meeting-flow checker, seed 390: George's answer was left unsaid (he had moved on); with George's floor later,
+    Meera's line waited up to 30 s for it."""
+    import asyncio
+
+    await replay.say(*CFO)
+    await replay.opened()
+    monkeypatch.setattr(replay.session, "_why_not_said", lambda _run: "moved_on")
+    await replay.session.control({"type": "text", "text": "George, what would change your mind?"})
+    for _ in range(100):
+        await asyncio.sleep(0.05)
+        runs = [r for r in replay.manager.orchestrator.runs.values() if r.solo == GEORGE]
+        if runs and runs[-1].task is not None and runs[-1].task.done():
+            break
+    await asyncio.sleep(0.3)
+    assert runs and not replay.session._agent_answer_unsaid(GEORGE)

@@ -136,7 +136,7 @@ class Pending:
 class Floor:
     # B1b (part 3): the record that holds the team proposed and waiting (`pending`); None: kept here (tests, tools)
     record: Any = field(default=None, repr=False, compare=False)
-    clock: Callable[[], float] = time.monotonic
+    clock: Callable[[], float] = field(default=lambda: time.monotonic())  # read when called: one clock in the tests
     state: FloorState = FloorState.ADVISOR
     agent: str | None = None  # AGENT(x): x
     handed: bool = False  # the Advisor handed the owner's question to x (not the owner's own talk request)
