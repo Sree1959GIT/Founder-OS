@@ -2353,7 +2353,8 @@ class VoiceSession:
         # is "… is joining us.": the one he asked speaks first, however long it takes
         if turn.id in self._replied and not (self._turns_running or self._asked_still_answers(floor)):
             return False
-        if item.speaker not in (HOST, floor.talking_to or HOST) and self._earlier(item, turn) and floor.in_meeting:
+        others = self._with_an_agent() and item.speaker not in (HOST, floor.talking_to)
+        if others and self._earlier(item, turn) and floor.in_meeting:
             return True  # an agent's answer to an earlier sentence, still unheard: not before the one he asked now
         return self._agenda_line(item, turn) and floor.in_meeting
 

@@ -263,6 +263,11 @@ async def test_g52_an_action_the_floor_does_not_allow_becomes_one_question(finan
 SPEC = Path(__file__).resolve().parents[2] / "docs" / "design" / "MEETING_SPEC.md"
 
 
+# B4-fix6 F28, F42 (founder, 1 Jan): these two are said at once, as written: the piano began in the wait for a model's
+# other words for the first, and the second came late, after George's answer
+AS_WRITTEN = {"Let's go to the boardroom.", "Everything runs locally on our server."}
+
+
 def spec_examples() -> set[str]:
     """Every quoted line of MEETING_SPEC §1-11."""
     text = SPEC.read_text(encoding="utf-8").split("## 12.", 1)[0]
@@ -284,7 +289,7 @@ async def test_g53_a_scripted_meeting_never_repeats_a_line_or_reads_the_spec_wor
         lines = [m["text"] for m in spoken if not is_fixed(m["text"])]
         assert len(lines) >= 8
         assert len(lines) == len(set(lines)), [t for t in lines if lines.count(t) > 1]
-        examples = spec_examples()
+        examples = spec_examples() - AS_WRITTEN
         assert not [t for t in lines if t in examples]
         no_loops(wire, voices)
     finally:
@@ -363,7 +368,7 @@ async def test_g55_a_scripted_meeting_on_the_generation_path_never_repeats(finan
         lines = [m["text"] for m in wire.of("say") if m.get("lane") != "answer" and not is_fixed(m["text"])]
         assert manager.speech.generated >= 5  # the model path was used
         assert len(lines) == len(set(lines)), [t for t in lines if lines.count(t) > 1]
-        assert not [t for t in lines if t in spec_examples()]
+        assert not [t for t in lines if t in spec_examples() - AS_WRITTEN]
         no_loops(wire, voices)
     finally:
         await session.close()

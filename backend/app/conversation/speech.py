@@ -44,9 +44,6 @@ FIXED_EXACT = {
     "just to check: shall i stop the team?",
     "okay, the team carries on.",
     "the team has already finished, so there's nothing to stop.",
-    # B4-fix6 F28, F42: said as written (a model's other wording of them was the wait the piano began in)
-    "let's go to the boardroom.",
-    "everything runs locally on our server.",
     # B1c item 1: the turn step's holding and fallback lines are said as written (never a model call while it waits)
     "one moment.",
     "just a moment.",
