@@ -6,10 +6,10 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch, draft PR [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (merge after PR #30)
-**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3; B4-fix5 answered the re-test of B4-fix4, and B4-fix6 (below) answers the re-test of B4-fix5: IN PROGRESS.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3; B4-fix5 answered the re-test of B4-fix4, and B4-fix6 (below) answers the re-test of B4-fix5: FINISHED, AWAITING FOUNDER.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
 
 ### B4-fix6: the founder's evening re-test of B4-fix5 (session start 1 Jan 2027, 14:45 UTC), same branch and PR
-**Status: IN PROGRESS.** Bugs and the founder's two decisions (D1, D2) only, on this branch (PR #31); PRs #30 and #34 are not touched. Fake providers only; `.env` not read. `main` was already merged in.
+**Status: FINISHED, AWAITING FOUNDER.** D1, D2 and every item (F46, F42, F47, F48, F28, F49 a-d, the replay tool) are done, each with a test. **Nothing here ran on Windows with a GPU, real Strata or real voices:** the 3 s of D1 is proved only by your `--meeting`, and your model's answers only by your replay. CI: the checks of the newest commit on PR #31. Next: your re-test below. B4c is not started. Bugs and the founder's two decisions (D1, D2) only, on this branch (PR #31); PRs #30 and #34 are not touched. Fake providers only; `.env` not read. `main` was already merged in.
 
 ### B4-fix6: Progress (a resumed session continues after the last ticked line; finished items are not redone)
 - [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; feedback recorded; D1 and D2 in the PRD.
@@ -20,7 +20,8 @@
 - [x] F28 no piano on the way to the boardroom
 - [x] F49 a-d
 - [x] Tools: replay and `--meeting`
-- [ ] Full suite, self-review, HANDOVER finished, CI 5/5
+- [x] Full suite, all simulated meetings, self-review, HANDOVER finished
+- [ ] CI 5/5 on the newest commit (running; this session watches it and fixes what fails)
 
 ### B4-fix6: Founder feedback (1 Jan evening, real-model re-test of B4-fix5 on ed21237, Windows, RTX 4080 12 GB, Strata, Qwen4)
 Tick a box when the fix is committed with a test that failed on ed21237.
@@ -42,7 +43,8 @@ Replay 56 of 65; `measure_strata.py --meeting`: first sound within 1.5 s on ever
 - **F42:** George, then raised hands if there are any, then you. What followed George in your test was Meera's late greeting or model notice; neither comes there now.
 - **D1:** after a question, the one waiting line is a longer one (about 3 s), made in advance in every voice. After "Yes" or "Okay" it is still a short one.
 - **F47:** scores, confidences given as numbers, and ids are taken out of every line, spoken and shown. Your own figures stay: amounts in any currency, months, percentages, ratios, and credit or customer ratings.
-- **F48:** an "I don't know" or an error is never a finding. With nothing real found she says the last step ("Last time we got as far as the options."). Quoted findings keep their capitals.
+- **Everyone is heard:** when you break into the findings round, an agent that found nothing is asked "Emma, anything from you?", not told its hand is up.
+- **F48:** an "I don't know" or an error is never a finding. With nothing real found she says the last step ("Last time we got as far as the options."). Quoted findings keep their capitals. Also gone: "From what I found." with nothing after it, and "I covered that earlier: I covered that earlier: …".
 - **F28:** "Let's go to the boardroom." and the line that brings the team in are said at once, as written. Before, the piano started while your model was rewording them. There is no piano until somebody has spoken in the room.
 - **F49:** (a) "no change" on the card, "runway unchanged" in a sentence; (b) "I'll put a review in 30 days."; (c) a waiting line is checked again just before it plays, and dropped when nothing is pending; (d) "restart FounderOS" only when FounderOS's own memory has grown by 0.75 GB or more; "close other apps that use the graphics card" only when the others have grown by 1 GB or more; otherwise nothing.
 - **Replay:** it accepts Meera giving the floor and the raised hands after the right answer, and fails a line when somebody speaks out of turn, when a hand comes before the answer, or when a score is said. "Park it and start this one. I'm asking Priya" expects Priya.
@@ -58,7 +60,9 @@ Replay 56 of 65; `measure_strata.py --meeting`: first sound within 1.5 s on ever
 - **Your evening sentences, in order:** `test_evening_the_one_he_asks_answers_first` in `tests/test_meeting_replay.py`; F46 to F49, F42 and F28 are in the corpus table there.
 - **Older tests changed on purpose by D2:** the raised-hand tests of B2, B2b and B4-fix5 (also two browser tests) now expect the hand to be served at once, and a hand to stay up until it has been heard.
 - **Replay with fake models:** 65 of 65. **Intent check:** passes. **Frontend:** lint, types, build and 284 tests pass.
-- @@SUITE@@
+- **Full backend suite:** 3610 passed, 1 skipped, 1 failed. The one that failed ("Continue." said to one agent) did not wait for the raised hands to be served; the test now waits, and passed 8 times out of 8 with the machine busy.
+- **Simulated meetings** (`meeting_sim.py --fake --strict`): all 102 scripts pass. They found the last three faults above (everyone is heard, the empty "From what I found.", the recap of a recap).
+- **Random meetings** (flow check): 160 pass. **Browser tests:** all 45 passed here, five of them after the tests learnt the longer waiting lines and D2; the voice code changed a little after that run, so CI's run is the one that counts.
 - **Not checked here:** Windows, a GPU, real Strata, your model, real voices. D1's 3 s is proved only by your `--meeting`.
 
 ### B4-fix6: Windows re-test (start `run.bat` first, then Strata, leave both open)
