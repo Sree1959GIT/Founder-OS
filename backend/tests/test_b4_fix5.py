@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from tests.test_m7g2b import finance as finance_fixture
-from tests.test_meeting_replay import CFO, HOST, Replay, answered_by
+from tests.test_meeting_replay import CFO, HOST, POP_UP, PRIYA, Replay, answered_by
 from tests.test_meeting_replay import replay as replay_fixture
 
 finance = finance_fixture
@@ -162,3 +162,137 @@ async def test_f42_the_named_agent_then_one_line_of_hers(replay: Replay, when: s
     assert EMMA in replay.state.floor.hands, "her hand stays up until he says so"
     lines = await heard_after(replay, "Go ahead, Emma", 1.0)
     assert (EMMA, "Our notes say we tried this before.") in lines, lines
+
+
+# --- F43: a new idea inside a meeting --------------------------------------------------------------------------------
+UP_TO_HIM = {
+    "a question for George": {"action": "talk_to", "agent": "Financial Analyst"},
+    "a what-if": {"action": "scenario"},
+    "small talk": {"action": "chat", "reply": "That could work, it depends on the stand."},
+    "a new decision": {"action": "new_decision", "decision": POP_UP},
+}
+
+
+@pytest.mark.parametrize("read_as", UP_TO_HIM)
+@pytest.mark.parametrize("answer", ["This is something which came up to my mind now", "Park it and start this one"])
+async def test_f43_a_new_question_in_a_meeting(replay: Replay, read_as: str, answer: str) -> None:
+    await replay.say("Should we open an office in Dubai?", "Pick that.")
+    dubai = await replay.opened()
+    await replay.say("Close the meeting", "Keep it open for later")
+    await replay.say(*CFO)
+    cfo = await replay.opened(before=dubai)
+    replay.manager.router = understands({"pop-up": UP_TO_HIM[read_as]}, {"action": "chat", "reply": "Good point."})
+    lines = await replay.say(POP_UP)
+    assert [who for who, _t in lines] == [HOST] and "new question" in lines[0][1], lines
+    assert "part-time CFO" in lines[0][1] and "park it" in lines[0][1] and replay.meeting == cfo, lines
+    lines = await replay.say(answer)
+    said = " ".join(t for _w, t in lines)
+    assert "pop-up" in said and "park" in said and "park Dubai" not in said and "part-time CFO" in said, lines
+    assert replay.status("Hire a part-time CFO") == "kept" and replay.meeting != cfo
+    assert replay.status("Dubai office (3)") == "kept"
+
+
+async def test_f43_finish_this_one_first(replay: Replay) -> None:
+    await replay.say(*CFO)
+    cfo = await replay.opened()
+    await replay.say(POP_UP)
+    lines = await replay.say("Let's finish this one first")
+    assert "finish hiring a part-time CFO first" in lines[0][1] and replay.meeting == cfo, lines
+    assert replay.status("Hire a part-time CFO") == "open"
+
+
+async def test_f43_answered_by_somebody_the_f18_words_still_park_this_meeting(replay: Replay) -> None:
+    """Priya is selected, so the question is hers (F26); his next words still make it a discussion of its own."""
+    await replay.say(*CFO)
+    cfo = await replay.opened()
+    await replay.say("I want to talk to Priya")
+    assert answered_by(await replay.say(POP_UP)) == "people_ops"
+    lines = await replay.say("This is something which came up to my mind now")
+    said = " ".join(t for _w, t in lines)
+    assert "pop-up" in said and "park hiring a part-time CFO" in said and replay.meeting != cfo, lines
+    assert replay.status("Hire a part-time CFO") == "kept"
+
+
+@pytest.mark.parametrize("words", ["Can we start next month?", "Should we hire a bookkeeper instead?",
+                                   "Do we have a recruitment manager?", "Can we afford it?"])  # fmt: skip
+async def test_f43_a_question_about_this_meeting_is_no_new_one(replay: Replay, words: str) -> None:
+    await replay.say(*CFO)
+    cfo = await replay.opened()
+    replay.manager.router = understands({}, {"action": "scenario"})
+    lines = await replay.say(words)
+    assert not any("new question" in t for _w, t in lines) and replay.meeting == cfo, lines
+
+
+# --- F44: a selected seat always answers, with the meeting's own topic and options; else Meera does ------------------
+async def with_priya(replay: Replay, *before: str) -> None:
+    """His CFO discussion, then Priya; with the floor taken back after an answer, as in the running app."""
+    replay.session.config.floor_back_s = 0.3
+    await replay.say(*(before or CFO))
+    if not before:
+        await replay.opened()
+    await replay.say("I want to talk to Priya")
+
+
+SAYS_NOTHING = (
+    {"action": "chat", "reply": ""},
+    {"action": "talk_to", "agent": "People & Ops"},
+    {"action": "clarify", "reply": ""},
+)
+
+
+@pytest.mark.parametrize("read_as", SAYS_NOTHING, ids=lambda x: x["action"])
+async def test_f44_a_line_to_the_selected_seat_is_answered(replay: Replay, read_as: dict[str, str]) -> None:
+    await with_priya(replay)
+    replay.manager.router = understands({}, read_as)
+    assert answered_by(await replay.say("Do we have a recruitment manager?")) == PRIYA
+    replay.state.floor.back()  # as after 8 s of silence: the agenda took the floor back, the seat stays selected
+    assert replay.state.floor.chosen == PRIYA
+    assert answered_by(await replay.say("Hire a part-time CFO")) == PRIYA
+    replay.state.floor.back()
+    lines = await replay.say("The one we spoke about, the finance person")  # no question: whoever, but never silence
+    assert lines, "nobody answered"
+
+
+@pytest.mark.parametrize("before", [(), CFO[:2], CFO[:1]], ids=["in the meeting", "team proposed", "before the team"])
+async def test_f44_the_selected_agent_knows_the_topic_and_the_options(replay: Replay, before: tuple[str, ...]) -> None:
+    await with_priya(replay, *before)
+    lines = await replay.say("What are the options?")
+    assert answered_by(lines) == PRIYA, lines
+    if not before:
+        said = " ".join(t for who, t in lines if who == PRIYA)
+        assert "three options" in said and "part-time CFO" in said and "outside firm" in said, lines
+        return
+    calls = replay.manager.orchestrator.router.local.calls
+    asked = [p for p in ("\n".join(str(m.content) for m in c["messages"]) for c in calls) if "People & Ops" in p[:600]]
+    assert asked and "about this decision: Should we hire a part-time CFO?" in asked[-1], asked[-1:]
+
+
+async def test_f44_a_seat_asked_after_her_memo_question_answers(replay: Replay) -> None:
+    await with_priya(replay)
+    await replay.say("Close the meeting", "I want to talk to Priya")
+    replay.manager.router = understands({}, {"action": "chat", "reply": ""})
+    assert answered_by(await replay.say("Hire a part-time CFO")) == PRIYA
+
+
+# --- F40: closing always sums up and asks for the memo ---------------------------------------------------------------
+@pytest.mark.parametrize("before", [(), CFO[:2], CFO[:1]], ids=["in the meeting", "team proposed", "before the team"])
+@pytest.mark.parametrize("asked", [(), ("Hire a part-time CFO", "What are the options?")], ids=["at once", "later"])
+async def test_f40_close_after_priya_sums_up_and_asks(
+    replay: Replay, before: tuple[str, ...], asked: tuple[str, ...]
+) -> None:
+    await with_priya(replay, *before)
+    await replay.say(*asked) if asked else None
+    lines = await replay.say("Close the meeting")
+    said = " ".join(t for _w, t in lines)
+    assert {w for w, _t in lines} == {HOST} and "leave it there" not in said, lines
+    assert "Shall I write the memo, or keep this open" in said, lines
+    assert ("part-time CFO" if before else "leading option") in said, lines
+    await replay.say("Keep it open for later")
+    assert replay.status("Hire a part-time CFO") == "kept"
+
+
+async def test_f40_close_again_after_talking_to_somebody(replay: Replay) -> None:
+    await with_priya(replay)
+    await replay.say("Close the meeting", "I want to talk to Priya")
+    said = " ".join(t for _w, t in await replay.say("Close the meeting"))
+    assert "leading option" in said and "Shall I write the memo, or keep this open" in said, said

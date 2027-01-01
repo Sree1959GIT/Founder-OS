@@ -31,6 +31,7 @@ from app.conversation import names, room, team_voice
 from app.conversation.classifier import addressed, by_rules, is_filler, is_noise, plain
 from app.conversation.handoff import named_agents
 from app.conversation.situation import Situation, SituationLog, Waiting
+from app.conversation.topic import is_decision_question
 from app.voice import boardroom
 from app.voice.cast import first_names
 from app.voice.meeting import FINISH, INTRO_REST, MEET_TEAM, STOP_WORK
@@ -619,6 +620,8 @@ class TurnStep:
         to_george = m.spec11 and session.floor.in_meeting and self.chosen(session) in (None, "financial_analyst")
         if to_george and (m.price_given(session, said) or m.price_asked(session, said)):
             return Rule("price")  # B4-fix5 F41: this meeting's own price, or "not priced yet"; never a model's yes
+        if m.spec11 and session.floor.in_meeting and not self.selected_agent(session) and m.raises_new(session, said):
+            return Rule("new_question")  # B4-fix5 F43: another decision inside a meeting: finish this one, or park it?
         narrow = m.narrow_answer(session, said) if m.spec11 else None
         if narrow is not None:
             return narrow  # B4b (6.1): her pending question read against its declared answers, before anything else
@@ -668,7 +671,14 @@ class TurnStep:
         still = self.still(session, said) if m.spec11 else None
         if still is not None:
             return Rule("still", still)
-        if m.spec11 and session.floor.in_meeting and room.options_asked(said) and m.options_line(session):
+        asks_one = self.selected_agent(session) or self.named_question(session, said)  # F44: then it is that agent's
+        if (
+            m.spec11
+            and session.floor.in_meeting
+            and not asks_one
+            and room.options_asked(said)
+            and m.options_line(session)
+        ):
             return Rule("options")  # B3-fix3 item 3: from the meeting's own options, never a lookup
         if m.spec11 and session.floor.in_meeting and room.summary_asked(said) and m.meeting_summary(session):
             return Rule("summary")  # B3-fix3 item 3: this meeting summed up from its record
@@ -746,11 +756,16 @@ class TurnStep:
             return Rule("not_followed")
         if m.spec11 and m.unclear_answer(session, said):
             return Rule("unclear", session.asked.kind)  # B4b (6.3): never an interview: she offers the two readings
+        # B4-fix5 F44: "Hire a part-time CFO" too (1 Jan: with Priya selected it got no answer at all)
+        asks = owner_question(said) or is_decision_question(said)
+        waits = session.asked is not None and session.asked.kind == "close_next"
+        if waits and asks and session.floor.in_meeting and self.selected_agent(session):
+            session.asked = None  # he went on with a seat instead of "memo, or keep it open?": the meeting goes on
         held = self.held(session, said)
         if held is not None:
             return Rule("held", held)  # last: the one-to-one's own record rules (repeat, continue) come first
         chosen = self.chosen(session)
-        if chosen and holder is None and owner_question(said) and not m.not_for_the_agent(session, said):
+        if chosen and holder is None and asks and not m.not_for_the_agent(session, said):
             return Rule("talk_to", chosen)  # B4-fix3 F26: the agenda took the floor back; his question is still hers
         return None
 
@@ -759,6 +774,11 @@ class TurnStep:
         floor = session.floor
         agent = floor.chosen
         return agent if floor.in_meeting and agent in REGISTRY and agent in (floor.seats() or []) else None
+
+    def selected_agent(self, session: Session) -> str | None:
+        """The agent he is talking to (never one she only gave a question of his to)."""
+        floor = session.floor
+        return self.chosen(session) or (floor.talking_to if not floor.handed else None)
 
     def selected(self, session: Session) -> str:
         """B4-fix4 F36: whom his next words go to, for the bar ("Talking to …"): the agent with the floor, the seat he
@@ -1097,7 +1117,11 @@ class TurnStep:
             return False
         if outcome.amendment_id or outcome.answered or outcome.kind == "stop" or outcome.spoken:
             return False
-        if outcome.talking_to not in (None, "advisor") or is_noise(text) or not plain(text):
+        if is_noise(text) or not plain(text):
+            return False
+        if self.selected_agent(session) and session.floor.state.value != "closing":
+            return True  # B4-fix5 F44: a seat is selected, so no agenda speaks next: if that agent does not, she does
+        if outcome.talking_to not in (None, "advisor"):
             return False
         floor = session.floor
         # the agenda or the team speaks next

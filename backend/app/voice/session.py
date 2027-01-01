@@ -41,7 +41,7 @@ from loguru import logger
 from app.agents.runtime import single_metric
 from app.agents.specialists import REGULATORY_NOTE
 from app.agents.verifier import extract_figures
-from app.conversation import basic_mode, gate, spoken_figures
+from app.conversation import basic_mode, gate, room, spoken_figures
 from app.conversation.agree import TO_BOARDROOM, talk_opening
 from app.conversation.agree import name_of as cast_name
 from app.conversation.agree import the as meet_the
@@ -2965,6 +2965,8 @@ class VoiceSession:
         if solo and not table and lead:
             # B2b item 2: a yes/no question gets its verdict first, then the figures behind it, then it stops
             lead = self.manager.straight_answer(self.session_id, agent, str(run.message or ""), lead)
+        if solo and not table and room.options_asked(str(run.message or "")) and getattr(run.context, "by_code", ""):
+            lead = [run.context.by_code]  # B4-fix5 F44: every option of the meeting, whoever he asked
         if solo and not table and lead and turn is not None and lead[0] != said_early:
             # (B4-fix1 F9 (e): the figure said a moment ago, as soon as it was there, is this very answer)
             # F178: never silence; B1c item 4: "covered earlier" only for the same question asked again
