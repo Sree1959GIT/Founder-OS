@@ -30,4 +30,11 @@ describe("what to do about Strata is said in the app", () => {
     render(<SystemStatus health={state({ gpu_warning: "Graphics memory nearly full; restart FounderOS" })} />);
     expect(screen.getByTestId("system-status")).toHaveTextContent("Graphics memory nearly full; restart FounderOS");
   });
+
+  it("B4-fix6 F49: it gives the backend's advice, which blames the program whose memory grew", () => {
+    const advice = "Graphics memory nearly full; close other apps that use the graphics card";
+    render(<SystemStatus health={state({ gpu_warning: advice })} />);
+    expect(screen.getByTestId("system-status")).toHaveTextContent(advice);
+    expect(screen.getByTestId("system-status")).not.toHaveTextContent("restart FounderOS");
+  });
 });

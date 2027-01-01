@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
@@ -20,6 +21,7 @@ from app.llm.local_openai import LocalOpenAIProvider
 from app.llm.model_list import ModelListStore
 from app.llm.router import LLMRouter
 from app.probes import DependencyState, DependencyStatus, ProbeBoard
+from app.voice.gpu_memory import GpuWatch
 from app.voice.service import VoiceService
 
 router = APIRouter(tags=["health"])
@@ -60,7 +62,7 @@ class HealthResponse(BaseModel):
     local_model: LocalModelView | None = None
     notice: ModelNotice | None = None  # B4-fix1 F2, F3: what to do about Strata now
     chat_on_this_pc: bool = False  # B4-fix2 F17: the chat model shares this PC's graphics card with the page
-    gpu_warning: str = ""  # B4-fix3 F29: "Graphics memory nearly full; restart FounderOS", else ""
+    gpu_warning: str = ""  # B4-fix3 F29: the card is nearly full, whose memory grew and what to do about it, else ""
     mode: str = ""  # B4b (7.6): "Basic mode · no chat model" while no chat model answers, else ""
 
 
@@ -93,15 +95,52 @@ def strata_notice(
 
 
 GPU_FULL = "Graphics memory nearly full; restart FounderOS"
+GPU_OTHER = "Graphics memory nearly full; close other apps that use the graphics card"
+OTHERS_GREW_GB = 1.0
 
 
-def gpu_warning(dependencies: list[DependencyStatus], low_free_gb: float) -> str:
-    """B4-fix3 F29: with the card nearly full the chat model slows down two to three times, and nothing said why."""
+def _card(dependencies: list[DependencyStatus]) -> tuple[float, float] | None:
+    """The graphics memory in use and in all, by every program together. None: no NVIDIA card."""
     for dep in dependencies:
         used, total = dep.info.get("vram_used_gb"), dep.info.get("vram_total_gb")
         if dep.name == "gpu" and isinstance(used, int | float) and isinstance(total, int | float):
-            return GPU_FULL if total - used < low_free_gb else ""
+            return float(used), float(total)
+    return None
+
+
+def gpu_warning(
+    dependencies: list[DependencyStatus], low_free_gb: float, watch: GpuWatch, others_at_start: float | None = None
+) -> str:
+    """B4-fix3 F29: with the card nearly full the chat model slows down two to three times, and nothing said why.
+    B4-fix6 F49: a full card alone is no fault (the chat model fills it by design). FounderOS is to be restarted only
+    when its own memory grew; when it is flat and the other programs take clearly more than `others_at_start` (what
+    they held once the chat model was ready), the advice is about them."""
+    card = _card(dependencies)
+    if card is None or card[1] - card[0] >= low_free_gb:
+        return ""
+    if watch.grew:
+        return GPU_FULL
+    if (
+        others_at_start is not None
+        and watch.now is not None
+        and card[0] - watch.now - others_at_start >= OTHERS_GREW_GB
+    ):
+        return GPU_OTHER
     return ""
+
+
+def _gpu_warning(state: Any, dependencies: list[DependencyStatus], low_free_gb: float, ready: bool) -> str:
+    """Reads FounderOS's own share in the background (never in the way of the answer) and judges by the last reading."""
+    card = _card(dependencies)
+    if card is None:
+        return ""
+    if not hasattr(state, "gpu_watch"):
+        state.gpu_watch, state.gpu_others = GpuWatch(), None
+    watch: GpuWatch = state.gpu_watch
+    threading.Thread(target=watch.refresh, name="gpu-watch", daemon=True).start()
+    if state.gpu_others is None and ready and watch.lowest is not None and watch.now is not None:
+        state.gpu_others = card[0] - watch.now
+    return gpu_warning(dependencies, low_free_gb, watch, state.gpu_others)
 
 
 def overall_status(dependencies: list[DependencyStatus]) -> OverallStatus:
@@ -186,7 +225,9 @@ async def health(request: Request, settings: SettingsDep, probes: ProbesDep) -> 
         chat_on_this_pc=_chat_on_this_pc(router),
         local_model=local_model,
         notice=strata_notice(local, getattr(request.app.state, "voice", None), settings),
-        gpu_warning=gpu_warning(dependencies, settings.gpu_low_free_gb),
+        gpu_warning=_gpu_warning(
+            state, dependencies, settings.gpu_low_free_gb, local is None or local.health.state.value == "ready"
+        ),
         mode=basic_mode.BADGE if getattr(conversation, "basic_badge", False) is True else "",
         status=overall_status(dependencies),
         version=__version__,

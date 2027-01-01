@@ -217,7 +217,7 @@ def test_total_silence_after_thanks_until_the_owner_starts_again() -> None:
     floor = _meeting()
     floor.closed()
     floor.thanks_coming()
-    assert floor.guard(HOST, "Okay, I'll keep it open. Next: review in 30 days: me. Thank you, everyone.")
+    assert floor.guard(HOST, "Okay, I'll keep it open. I'll put a review in 30 days. Thank you, everyone.")
     assert floor.guard(HOST, "The memo is ready.") is None
     assert floor.guard(HOST, "Anything else you'd like to discuss on this?") is None
     floor.wake()

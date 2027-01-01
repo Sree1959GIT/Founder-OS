@@ -67,11 +67,32 @@ _AT_WORK = re.compile(
 )
 
 
+# B4-fix6 D1 (founder decision, 1 Jan evening): the first waiting line for a new question is a longer, natural one
+# (about 3 s of speech), so that the wait after it is short. The first is hers alone; an agent says any of the others.
+LONG_HOLDS = (
+    "Good question{name}. Let me pull the team's view together on that.",
+    "Good question{name}. Give me a moment to go through what we have on that.",
+    "Let me look at that properly{name}, so that I give you a straight answer.",
+    "Right{name}. Let me go over what we know about that, and I'll come straight back to you.",
+)
+_LONG_HOLD = re.compile("|".join(re.escape(x).replace(r"\{name\}", r"(?:, [\w' -]{1,30})?") for x in LONG_HOLDS), re.I)
+_A_QUESTION = re.compile(
+    r"(?i)^(?:(?:so|and|but|okay|ok|well|now|then|[a-z]{3,12},)\s+)*(?:what|who|whom|whose|when|where|why|which|how|should|shall|"
+    r"can|could|would|will|do|does|did|is|are|was|were|have|has|tell me|explain|give me)\b"
+)
+
+
+def is_question(text: str) -> bool:
+    """Does he ask something that is to be worked out ("What are the options", with or without its question mark)?"""
+    said = text.strip()
+    return len(said.split()) >= 3 and (said.endswith("?") or bool(_A_QUESTION.match(said)))
+
+
 def is_waiting_line(text: str) -> bool:
     """A line that says only "wait": no answer yet. A line with more in it ("Hold on, George says we can afford it") is
     an answer."""
     said = text.strip().replace("\u2019", "'")
-    if _AT_WORK.match(said):
+    if _AT_WORK.match(said) or _LONG_HOLD.fullmatch(said):
         return True
     if not _WAIT.search(said):
         return False
@@ -87,7 +108,8 @@ def hands_over(text: str) -> bool:
 
 
 _GO_AHEAD = re.compile(
-    r"(?i)\b(?:go (?:ahead|on)|i'm listening|(?:the floor|it)'s yours|you have the floor|fire away)[.!]*$"
+    r"(?i)\b(?:go (?:ahead|on)|i'm listening|(?:the floor|it)'s yours|you have the floor|fire away|"
+    r"back to you(?:, [\w' -]{1,30})?)[.!]*$"
 )
 _NOT_CAUGHT = re.compile(r"(?i)\b(?:didn't|did not) (?:quite )?(?:catch|get|follow|hear)\b|\bsay (?:it|that) again\b")
 NOT_CAUGHT_EITHER = "I'm still not with you, sorry. Can you put it another way?"

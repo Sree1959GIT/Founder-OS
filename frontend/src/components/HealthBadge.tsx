@@ -8,7 +8,7 @@ const SYSTEM_TEXT: Record<SystemWord, string> = {
   offline: "Can't reach FounderOS",
   checking: "Checking…",
   no_model: "No chat model",
-  gpu_full: "Graphics memory nearly full; restart FounderOS",
+  gpu_full: "Graphics memory nearly full",
 };
 const SYSTEM_DOT: Record<SystemWord, string> = {
   ok: "bg-ok",
@@ -31,7 +31,8 @@ export function SystemStatus({ health }: { health: HealthState }) {
       data-state={word}
     >
       <span aria-hidden="true" className={cn("h-2 w-2 rounded-full", SYSTEM_DOT[word])} />
-      <span aria-live="polite">{SYSTEM_TEXT[word]}</span>
+      {/* B4-fix6 F49: the backend knows whose memory grew, so it also gives the advice */}
+      <span aria-live="polite">{(word === "gpu_full" && health.kind === "ready" && health.data.gpu_warning) || SYSTEM_TEXT[word]}</span>
     </a>
   );
 }

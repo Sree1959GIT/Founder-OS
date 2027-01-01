@@ -85,6 +85,7 @@ from app.conversation.counsel import (
 from app.conversation.decision_text import PUT_AS_CHOICE, clean, thing_only, which
 from app.conversation.floor import COVERED, KEEP_GOING, TIME_OFFER, TO_OPTIONS, Floor, FloorState
 from app.conversation.floor import recap as floor_recap
+from app.conversation.floor_back import LONG_HOLDS, is_question
 from app.conversation.handoff import explain_request, named_agents, offered_agent, without_switch_talk
 from app.conversation.intent import LIMITED, IntentRouter, TurnState, Understood, check, no_model, safety
 from app.conversation.record import MeetingRecord
@@ -261,14 +262,27 @@ _GO_ON_ASK = re.compile(
 
 def is_hold(line: str) -> bool:
     """Is `line` one of the holding lines, with or without the owner's name?"""
-    return any(re.fullmatch(re.escape(x).replace(r"\{name\}", r"(?:, [\w' -]+)?"), line.strip()) for x in HOLD_LINES)
+    lines = (*HOLD_LINES, *LONG_HOLDS)
+    return any(re.fullmatch(re.escape(x).replace(r"\{name\}", r"(?:, [\w' -]+)?"), line.strip()) for x in lines)
 
 
-def hold_lines(name: str) -> list[str]:
-    """Every holding line as it is said to this owner (the voice keeps them ready, B4-fix5 F45)."""
-    return [line.format(name=f", {name}" if name else "") for line in HOLD_LINES]
+def hold_lines(name: str, *, hers: bool = True) -> list[str]:
+    """Every holding line as it is said to this owner (the voice keeps them ready, B4-fix5 F45; B4-fix6 D1: the longer
+    ones for a new question first)."""
+    return [line.format(name=f", {name}" if name else "") for line in (*LONG_HOLDS[0 if hers else 1 :], *HOLD_LINES)]
 
 
+# B4-fix6 D2: how she gives a raised hand the floor
+_GIVE_HAND = (
+    "{who}, your hand is up. Briefly, please: your point, your concern, or what you need cleared up.",
+    "{who}, you're next. Your point or your concern, in a sentence or two.",
+    "Over to you, {who}. Keep it short: a point, a concern, or a question.",
+)
+_GIVE_REPORT = (
+    "{who}, your hand is up. Briefly, please: what did you find.",
+    "{who}, you're next. What you found, in a sentence or two.",
+    "Over to you, {who}. Your findings, in short.",
+)
 LOST_IT = "Sorry, I lost that. Could you say it once more?"
 NOTHING_OPEN = "Okay. What would you like to look at next?"
 COST_LOCAL = gate.app_line("Okay, I'll finish on the local model.")
@@ -1689,6 +1703,8 @@ class ConversationManager:
         # B1e item 4: the holding line is rare: the owner turn (situation.turn) that already had one, per session
         self._hold_turns: dict[str, int] = {}
         self._hold_next: dict[str, int] = {}  # B4-fix3 F27: which holding line comes next, per session
+        self._long_next: dict[str, int] = {}  # B4-fix6 D1: the same for the longer lines of a new question
+        self._asks_now: dict[str, bool] = {}  # is what he just said a question?
         self.turn_limit_local_s = turn_limit_local_s
         self.turn_limit_cloud_s = turn_limit_cloud_s
         # F138: how long the local model may take over an owner turn when no cloud model answered (it goes first on
@@ -3890,7 +3906,11 @@ class ConversationManager:
     async def _spoken_naturally(self, session: Session, outcome: TurnOutcome, text: str) -> TurnOutcome:
         """§12.12: her reply said in the moment; §12.3: the one "understanding is limited" note."""
         reply = outcome.reply
-        if self.speech is not None and reply and not outcome.spoken and outcome.talking_to in (None, "advisor"):
+        # B4-fix6 F28: "Let's go to the boardroom." is said at once, as written: a model takes its time over it while
+        # the team starts, and the piano came in that wait ("Let's head to the boardroom.")
+        on_the_way = reply.endswith(meet.TO_BOARDROOM)
+        hers = outcome.talking_to in (None, "advisor") and not on_the_way
+        if self.speech is not None and reply and not outcome.spoken and hers:
             self.speech.owner_name = self.owner_name()
             reply = await self.speech.render(reply, situation=f"The owner just said: {text}")
         if session.back_now and outcome.talking_to in (None, "advisor") and reply.strip():
@@ -5030,7 +5050,14 @@ class ConversationManager:
         return True
 
     def hold_text(self, session: Session) -> str:
-        """The next holding line (B4-fix3 F27: varied, never the same one twice in a row)."""
+        """The next holding line (B4-fix3 F27: varied, never the same one twice in a row). B4-fix6 D1: for a new
+        question a longer one (about 3 s of speech); hers, or any but the first when an agent waits with him."""
+        if self._asks_now.get(session.id):
+            at = self._long_next.get(session.id, 0)
+            lines = LONG_HOLDS if self.for_an_agent(session) is None else LONG_HOLDS[1:]
+            self._long_next[session.id] = at + 1
+            name = self.profiles.load().first_name if self.profiles is not None else ""
+            return lines[at % len(lines)].format(name=f", {name}" if name else "")
         at = self._hold_next.get(session.id, 0)
         self._hold_next[session.id] = at + 1
         name = self.profiles.load().first_name if self.profiles is not None else ""
@@ -5092,6 +5119,7 @@ class ConversationManager:
     def begin_turn(self, session_id: str, text: str) -> Rule | None:
         """B1: the voice begins every spoken turn in the turn step: the rule it names (the voice presents the ones that
         are the voice's to say: next steps' options, meeting the team, the close choice) and the record's turn count."""
+        self._asks_now[session_id] = is_question(text)  # B4-fix6 D1: which waiting line this turn gets
         return self.turn_step.begin(self.session(session_id), text)
 
     def end_turn(self, session_id: str) -> dict[str, Any]:
@@ -6867,16 +6895,14 @@ class ConversationManager:
     def point_after(self, session_id: str, answered: str, answer: str = "", question: str = "") -> str | None:
         """B2 Part B (founder rule): after `answered`'s answer, an agent at the table with something relevant to add
         (it disagrees, corrects a figure, has a related finding) raises a hand: ✋ on its seat. It never takes the
-        floor: the Advisor gives it at the next pause (`give_point`) or the owner says "go ahead <name>". One hand at a
-        time; the agent whose hand went up. None: nobody has anything to add."""
+        floor: the Advisor gives it when the speaker has finished (B4-fix6 D2) or the owner says "go ahead <name>". The
+        next agent whose hand went up (one more each time it is asked). None: nobody else has anything to add."""
         session = self.sessions.get(session_id)
         if session is None or not self.spec11 or not answered or answered == HOST_AGENT:
             return None
         floor = session.floor
-        if floor.hands:
-            return None
         for agent in self.turn_step.seats(session):
-            if agent in (answered, HOST_AGENT) or agent not in REGISTRY:
+            if agent in (answered, HOST_AGENT) or agent not in REGISTRY or agent in floor.hands:
                 continue
             point = self.dev_points.get(agent, "") or self._point_of(session, agent, answer, question)
             if point and floor.raise_point(agent, point, answered):
@@ -6934,15 +6960,66 @@ class ConversationManager:
                 return sentence
         return ""
 
-    def give_line(self, agent: str) -> str:
-        """B2 Part B: the Advisor gives a raised hand the floor: "Victor has a point. Victor?" (the role, without a
-        first name: "The Devil's Advocate has a point. Devil's Advocate?")."""
-        first = first_name(agent)
-        if first:
-            return f"{first} has a point. {first}?"
-        role = meet.name_of(agent)
-        lead = meet.the(role)
-        return f"{lead[0].upper()}{lead[1:]} has a point. {role}?"
+    def give_line(self, agent: str, at: int = 0, *, report: bool = False) -> str:
+        """B4-fix6 D2: the Advisor gives a raised hand the floor, and asks for its point, its concern or what it needs
+        cleared up, briefly (`report`: for what the team's work found). `at` turns the wording."""
+        who = first_name(agent) or meet.name_of(agent)
+        lines = _GIVE_REPORT if report else _GIVE_HAND
+        return lines[at % len(lines)].format(who=who)
+
+    def hand_reply(
+        self, session_id: str, agent: str, point: str, *, report: bool = False, back: bool = False
+    ) -> list[tuple[str, str]]:
+        """B4-fix6 D2: the answer to a raised hand's point: from the agent at the table it concerns, when that one has
+        something of its own on it that has not been said; else the Advisor's own short line. Code's reading of
+        checked sentences: no model call (no wait), no new figure, no promise. `back`: the last hand: then the floor
+        is the owner's again."""
+        session = self.session(session_id)
+        who = first_name(agent) or meet.name_of(agent)
+        name = self.profiles.load().first_name if self.profiles is not None else ""
+        ends = f" Back to you{f', {name}' if name else ''}." if back else ""
+        if report:
+            return [(HOST_AGENT, f"Thank you, {who}.{ends}")]
+        seats = [a for a in self.turn_step.seats(session) if a not in (agent, HOST_AGENT) and a in REGISTRY]
+        owner = role_cards.owner_of(point, seats)
+        said = self._on_point(session, owner, point) if owner is not None else ""
+        if owner is not None and said:
+            theirs = first_name(owner) or meet.name_of(owner)
+            lines = [(HOST_AGENT, f"Thanks, {who}. {theirs}, that one is yours."), (owner, said)]
+            return [*lines, (HOST_AGENT, f"Thank you both.{ends}")] if back else lines
+        if point.rstrip().endswith("?"):
+            line = f"Good question, {who}. We have nothing on that yet, so it stays open."
+        elif _POINT_RISK.search(point):
+            line = f"Thanks, {who}. That's a risk to weigh before we decide."
+        elif boardroom._values(point):
+            line = f"Thanks, {who}. Let's keep that in mind when we compare the options."
+        else:
+            line = f"Thanks, {who}. That's good to know."
+        return [(HOST_AGENT, f"{line}{ends}")]
+
+    def _on_point(self, session: Session, agent: str, point: str) -> str:
+        """What `agent` has of its own on another agent's point, not yet said at the table ("": nothing)."""
+        decision = self.orchestrator.runs.get(session.floor.meeting or "") or self._open_decision(session)
+        result = decision.result if decision is not None else None
+        mine = next((a for a in getattr(result, "agents", []) or [] if a.type == agent and a.status == "done"), None)
+        if mine is None or result is None:
+            return ""
+        record = self.meeting_record(session.id)
+        heard = [point, *self._hand_points.get(session.id, set())]
+        heard += [t.text for t in record.talk] if record is not None else []
+        about, people = boardroom._content(point) - _POINT_FILLER, boardroom.reporters(result)
+        for sentence in boardroom.statements(mine):
+            if (
+                boardroom._DISCLAIMER.search(sentence)
+                or _NOT_A_POINT.search(sentence)
+                or _said_already(sentence, heard)
+                or boardroom.borrowed_point(sentence, mine, people)
+            ):
+                continue
+            if len((boardroom._content(sentence) - _POINT_FILLER) & about) >= 2:
+                self._hand_points.setdefault(session.id, set()).add(sentence)
+                return sentence
+        return ""
 
     def give_point(self, session_id: str, agent: str | None = None) -> tuple[str, str] | None:
         """B2 Part B: the raised hand of `agent` (the first one when None) is given the floor: its hand comes down and
@@ -8703,7 +8780,7 @@ class ConversationManager:
             want = set(re.findall(r"[a-z]{4,}", question.lower()))
             best = max(fresh, key=lambda x: len(want & set(re.findall(r"[a-z]{4,}", x.lower()))))
             used.add(best)
-            return f"From what I found: {best[0].lower()}{best[1:]}" if best[:1].isupper() else best
+            return f"From what I found: {boardroom.in_a_sentence(best)}" if best[:1].isupper() else best
         root = self.brain.vault_root if self.brain is not None else None
         if root is not None:
             with contextlib.suppress(Exception):

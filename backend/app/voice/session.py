@@ -31,7 +31,7 @@ import difflib
 import re
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -49,7 +49,7 @@ from app.conversation.classifier import by_rules as lane_rules
 from app.conversation.classifier import intent_of, is_filler, is_noise, plain
 from app.conversation.floor import finish_answer, finish_or_stop
 from app.conversation.floor_back import WAIT_MUSIC_S, floor_line, hands_over, is_floor_line, is_waiting_line, once_more
-from app.conversation.manager import ONCE_A_MEETING, ConversationManager, change_reminder, hold_lines
+from app.conversation.manager import ONCE_A_MEETING, ConversationManager, change_reminder, hold_lines, is_hold
 from app.conversation.manager import RESUME as GO_ON
 from app.conversation.names import mend_names
 from app.conversation.turn_step import CARRY_ON, COME_BACK, HOLD_FOLLOW_S, VOICE_RULES, turn_log
@@ -134,10 +134,10 @@ STILL_WORKING = "Still working on it."
 JOIN_READY_S = 2.5  # B2 A1: an agent joining is "ready" when its answer begins, or after this long
 HOLD_GRACE_S = 0.3  # B4-fix5 F45: a line being made as the holding line is due gets this long to come first
 SEAT_SLOW_S = 8.0  # B2 A2: past this, an agent's seat shows "still thinking…" (never a spoken holding line)
-# B2 Part B: a raised hand is given the floor after this much quiet (nothing said or on its way); never later than
-# HAND_WAIT_S after it went up (then it comes down unsaid)
-HAND_PAUSE_S = 1.2
-HAND_WAIT_S = 120.0
+# B4-fix6 D2: the raised hands are served as soon as the one who has the floor has finished (this much quiet after it)
+HAND_PAUSE_S = 0.3
+# The lines of that round: she gives the floor, the agent says its point (or what it found), and its answer
+HAND_KINDS = frozenset(("hand_give", "hand_point", "hand_report", "hand_reply"))
 SAY_AGAIN = "Okay. Say it again."
 # MEETING_SPEC §12.8: the one offer of cloud transcription, and its answers (said in the moment, §12.12)
 STT_SWITCHED = gate.app_line("Done. I'm using cloud transcription now, so say that again and I should catch it.")
@@ -348,6 +348,7 @@ class _Say:
     # B4-fix1 F12: every line is worded once, and is one line on the screen
     final: bool = False  # the manager has worded it ("in the moment"): the voice says it as it is
     shown: str = ""  # the line as the screen may have it already: the words said take its place there
+    hands_round: int = 0  # B4-fix6 D2: which round of raised hands this line is of (an older one is not said)
 
 
 @dataclass
@@ -521,6 +522,14 @@ class VoiceSession:
         # said because its "…, you had a point?" was not (its hand never went up)
         self._hands_said: set[str] = set()
         self._skip_add: str | None = None
+        # B4-fix6 D2: the round of raised hands, the hand given the floor (agent, its point, until it has been heard),
+        # and the report behind a hand (its card, its spoken words, its run)
+        self._hands_task: asyncio.Task[Any] | None = None
+        self._hands_no = 0
+        self._arriving_in_room = ""  # F28: "Let's go to the boardroom.", until somebody has spoken in the room
+        self._hand_now: tuple[str, str] | None = None
+        self._hand_reports: dict[str, tuple[str, dict[str, Any] | None, str | None]] = {}
+        self._replied: set[str] = set()  # his turns that have had a word of a real answer (never a waiting line)
         # §11.42: after a question to the owner nothing else is said until the owner replies or QUESTION_WAIT_S pass:
         # (when the question's audio ends, how many owner turns there had been)
         self._owner_asked: tuple[float, int] | None = None
@@ -579,7 +588,7 @@ class VoiceSession:
             return
         self._kept_for = self.meeting.profiles.load().first_name or ""
         for speaker in [HOST, *(v.speaker for v in self.meeting.cast.everyone() if v.speaker != HOST)]:
-            for line in hold_lines(self._kept_for):
+            for line in hold_lines(self._kept_for, hers=speaker == HOST):
                 for _ in range(20):  # at most 2 s
                     if self._current is None and not self._turns_running:
                         break
@@ -603,6 +612,8 @@ class VoiceSession:
             if outcome.get("talking_to") in (None, "advisor") and self.config.spec11 and not self._in_the_room():
                 # F174 / G36: an agreed (or restarted) meeting's own "Let's go to the boardroom." is said once
                 self._go_ok = str(outcome.get("reply") or "")
+            # B4-fix6 F28 (1 Jan evening: the piano at "Let's head to the boardroom"): on the way there is no music
+            self._arriving_in_room = str(outcome.get("reply") or "") if self.place != "boardroom" else ""
             self.place = "boardroom"  # §11.25: the app moves there with this outcome
         if turn:
             message = self._with_seats(message)  # type: ignore[arg-type]
@@ -627,6 +638,8 @@ class VoiceSession:
         reason (B4-fix2 F16), so that a wait without music can be looked up."""
         if on and self.place == "home" and self.config.floor_back_s > 0:
             return  # F28 (B4b hardening): he has gone Home while an answer is made; never there
+        if on and self._arriving_in_room and self.config.floor_back_s > 0:
+            return  # B4-fix6 F28: "Let's go to the boardroom." has not been followed by a line in the room yet
         if on != self.music_on:
             self.music_on = on
             music_log("on" if on else "off", reason)
@@ -995,7 +1008,7 @@ class VoiceSession:
         if self._current is not None and self._current.epoch == self.epoch and not any(self._current is c for c in cut):
             cut.append(self._current)
         cut += [s for s in _drain(self._says) if s.epoch == self.epoch]
-        cut = [self._rest_of_opening(s, heard_until) for s in cut]
+        cut = [self._rest_of_opening(s, heard_until) for s in self._hands_withdrawn(cut)]
         if any(_asks_owner(s) for s in cut):
             self._owner_asked = None  # §11.42: a question cut before it was heard was never asked
         self._playing.clear()
@@ -1466,6 +1479,7 @@ class VoiceSession:
         turn = TurnMetric(session_id=self.session_id, mode=self.config.mode, text=text, speech_ms=speech_ms)
         turn.stt_ms = stt_ms
         self._turns_taken += 1
+        self._arriving_in_room = ""
         self._turn_no[turn.id] = self._turns_taken
         self.metrics.turns.append(turn)
         self.current_turn = turn
@@ -1752,17 +1766,18 @@ class VoiceSession:
         hands = list(self.manager.session(self.session_id).floor.hands)
         await self._emit({"type": "hands", "hands": hands})
 
-    async def _raise_after(self, answered: str, answer: str = "", question: str = "", by_name: bool = False) -> None:
-        """B2 Part B (founder rule): after an agent's answer, another agent at the table with something to add raises
-        a hand (✋ on its seat) and waits: agents never take the floor. The Advisor gives it at the next pause. B2b
-        item 1: "something to add" is read from its own findings against this answer and the meeting record.
-        B4-fix5 F42 (founder rule, 1 Jan): a question put to one agent by name (`by_name`) is answered by that agent
-        only: the hand stays up until he gives it ("Go ahead, Victor"); her floor line (F38) is all that follows."""
-        raised = self.manager.point_after(self.session_id, answered, answer, question)
-        if raised is None:
-            return
-        await self._emit_hands()
-        self._spawn(self._give_at_pause(raised, for_him=by_name and self.config.floor_back_s > 0))
+    async def _raise_after(self, answered: str, answer: str = "", question: str = "") -> None:
+        """B2 Part B (founder rule): after an agent's answer, the others at the table with something to add raise a
+        hand (✋ on the seat): agents never take the floor. B2b item 1: "something to add" is read from their own
+        findings against this answer and the meeting record. B4-fix6 D2 (founder decision, 1 Jan evening): when the
+        agent has finished, the Advisor serves them one after the other (`_hands_round`), whoever he had asked."""
+        raised = False
+        while (agent := self.manager.point_after(self.session_id, answered, answer, question)) is not None:
+            raised = True
+            self._hand_reports.pop(agent, None)
+        if raised:
+            await self._emit_hands()
+            self._serve_hands()
 
     def _busy(self) -> bool:
         """Anything said, being said, or about to be: an answer on its way, a queued line, the owner talking."""
@@ -1779,46 +1794,131 @@ class VoiceSession:
             or self._agent_answer_coming(self.manager.session(self.session_id).floor.talking_to)
         )
 
-    async def _give_at_pause(self, agent: str, for_him: bool = False) -> None:
-        """B2 Part B: the Advisor chairs. At the next pause (nothing said or on its way for `HAND_PAUSE_S`) she gives
-        the raised hand the floor ("Victor has a point. Victor?") and the agent says its point. One hand per pause;
-        a hand the owner gave ("go ahead, Victor") or that came down with the topic is not given again. `for_him`:
-        only he gives this one."""
+    def _hands_up(self) -> list[str]:
+        """The raised hands that have something to say, in the order they went up."""
         floor = self.manager.session(self.session_id).floor
-        loop = asyncio.get_running_loop()
+        return [a for a in floor.hands if a in floor.points]
+
+    def _serve_hands(self) -> None:
+        if self._hands_up() and (self._hands_task is None or self._hands_task.done()):
+            self._hands_task = self._spawn(self._hands_round())
+
+    def _hands_wait(self, session: Any) -> bool:
+        """Not now: he asked for quiet, no model answers, or she has just asked him something (the quiet is his)."""
+        if self.quiet or self._asked_quiet or session.paused or session.floor.hushed or self.manager.basic_badge:
+            return True
+        if self._moderating is not None or self._closing_choice is not None or self._naming is not None:
+            return True
+        asked = self._owner_asked
+        return asked is not None and self._turns_taken <= asked[1] and self.clock() < asked[0] + QUESTION_WAIT_S
+
+    async def _hands_round(self) -> None:
+        """B4-fix6 D2 (founder decision, 1 Jan evening): when the agent who has the floor finishes, the Advisor gives it
+        to the first raised hand at once and asks for its point or concern briefly; she answers it, or brings in the
+        agent it concerns; then the next one, until nobody has a hand up; then the floor is his again. Whenever he
+        speaks the round stops, he is answered first, and it goes on after that answer."""
         quiet_since: float | None = None
-        deadline = loop.time() + HAND_WAIT_S
-        while agent in floor.hands and loop.time() < deadline:
-            now = loop.time()
-            if self._busy():
-                quiet_since = None
-            elif quiet_since is None:
-                quiet_since = now
-            elif not for_him and now - quiet_since >= getattr(self, "hand_pause_s", HAND_PAUSE_S):
-                given = self.manager.give_point(self.session_id, agent)
-                if given is None:
-                    break
-                await self._say("conversation", self.manager.give_line(agent), None, None, keep=True)
-                await self._say("conversation", given[1], None, None, keep=True, speaker=agent)
-                await self._emit_hands()
-                return
+        served = 0
+        while not self._closed:
             await asyncio.sleep(0.05)
-        if agent in floor.hands:
-            floor.hand_down_unsaid(agent)  # never given in time: it comes down unsaid (its point kept, B2b-fix 3)
-            await self._emit_hands()
+            session = self.manager.session(self.session_id)
+            if session.floor.state.value in ("closing", "closed"):
+                if self.manager.lower_hands(self.session_id):
+                    await self._emit_hands()
+                return
+            if self._busy() or self._hands_wait(session):
+                quiet_since = None
+                continue
+            now = self.clock()
+            quiet_since = now if quiet_since is None else quiet_since
+            if now - quiet_since < HAND_PAUSE_S:
+                continue
+            hands = self._hands_up()
+            if not hands:
+                break
+            quiet_since = None
+            await self._give_the_floor(hands[0], served, last=len(hands) == 1)
+            served += 1
+        self._hand_now = None
+        if self._agenda_held and not self._turns_running:
+            self._resume_agenda()  # what is left of the findings round: her question to him
+
+    async def _give_the_floor(self, agent: str, served: int, *, last: bool) -> None:
+        """One raised hand: her line, its point in its own voice, and the answer to it. The seat he selected stays
+        selected: she leads this round, and his next words go where they went before."""
+        floor = self.manager.session(self.session_id).floor
+        point = floor.points[agent]
+        found = self._hand_reports.get(agent)
+        self._hands_no += 1
+        self._hand_now = (agent, point)
+        floor.give_hand(agent)
+        await self._emit_hands()
+        give = self.manager.give_line(agent, served, report=found is not None)
+        await self._hand_line(HOST, give, "hand_give")
+        if found is not None:
+            spoken, card, run_id = found
+            await self._say("answer", point, run_id, None, speaker=agent, spoken=spoken, card=card, final=True,
+                            kind="hand_report", hands_round=self._hands_no)  # fmt: skip
+        else:
+            await self._hand_line(agent, point, "hand_point")
+        back = last and not self._agenda_held
+        for who, line in self.manager.hand_reply(self.session_id, agent, point, report=found is not None, back=back):
+            await self._hand_line(who, line, "hand_reply")
+
+    async def _hand_line(self, speaker: str, line: str, kind: str) -> None:
+        await self._say("conversation", line, None, None, keep=True, script=speaker == HOST, final=True,
+                        speaker=speaker, kind=kind, hands_round=self._hands_no)  # fmt: skip
+
+    def _hands_withdrawn(self, cut: list[_Say]) -> list[_Say]:
+        """He speaks during the round of raised hands: what he has not heard of it is not said now. A point he has not
+        heard to its end goes back to the front of the queue, and is given the floor after his answer."""
+        if not any(s.kind in HAND_KINDS for s in cut):
+            return cut
+        now, self._hand_now = self._hand_now, None
+        self._hands_no += 1
+        unheard = next((s for s in cut if s.kind in ("hand_point", "hand_report")), None)
+        if now is not None and unheard is not None and unheard.speaker == now[0]:
+            self.manager.session(self.session_id).floor.hand_back(*now)
+            self._spawn(self._emit_hands())
+            self._serve_hands()
+        return [s for s in cut if s.kind not in HAND_KINDS]
+
+    def _reports_as_hands(self, lines: Iterable[Any], run_id: str | None) -> list[_Say]:
+        """B4-fix6 F46: what the team working in the background reports while he talks with an agent: each report is a
+        raised hand, never a line over his turn. The calls and small talk of the findings round go with them (she
+        gives the floor herself); what is left (her question on the findings) follows the round."""
+        floor = self.manager.session(self.session_id).floor
+        rest: list[_Say] = []
+        for x in lines:
+            silent = x.kind == "nothing" and x.text not in boardroom.NOTHING_TO_ADD
+            if x.speaker != HOST and (x.kind in ("report", "challenge", "missing") or silent):
+                if floor.raise_point(x.speaker, x.text, floor.talking_to or ""):
+                    self._hand_reports[x.speaker] = (x.spoken, x.card, run_id)
+            elif x.kind in ("concur", "options", "recommendation", "decide", "pre_mortem"):
+                rest.append(_Say("answer", x.text, run_id, None, self.epoch, True, speaker=x.speaker, spoken=x.spoken,
+                                 script=x.speaker == HOST, kind=x.kind))  # fmt: skip
+            elif isinstance(x, _Say) and x.kind not in AGENDA_KINDS:
+                rest.append(x)
+        return rest
+
+    def _held_as_hands(self) -> bool:
+        """The held findings round, while an agent has the floor: its reports go up as hands. False: none in it."""
+        if not any(s.kind in ("report", "challenge") and s.speaker != HOST for s in self._agenda_held):
+            return False
+        held, self._agenda_held = self._agenda_held, []
+        self._agenda_held = self._reports_as_hands(held, held[0].run_id)
+        self._spawn(self._emit_hands())
+        self._serve_hands()
+        return True
 
     async def _hands_after_turn(self, outcome: Any) -> None:
-        """B2 Part B: hands clear when the topic moves on. A follow-up to the agent whose answer the hand responds to
-        keeps it up (given at the pause after that answer); any other turn lowers it."""
-        floor = self.manager.session(self.session_id).floor
-        if not floor.points or outcome.point_by:
-            if outcome.point_by:
-                await self._emit_hands()
-            return
-        if floor.point_topic and floor.talking_to == floor.point_topic and outcome.kind != "stop":
-            return
-        if self.manager.lower_hands(self.session_id):
+        """B4-fix6 D2: the hands stay up, whatever he asks next, until each has had the floor: only the end of the
+        meeting, a stop or "talk to you later" takes them down."""
+        session = self.manager.session(self.session_id)
+        over = outcome.kind == "stop" or not session.floor.in_meeting or session.paused
+        if outcome.point_by or (over and self.manager.lower_hands(self.session_id)):
             await self._emit_hands()
+        self._serve_hands()
 
     def _arriving(self, outcome: Any) -> list[str] | None:
         """B1 (part 8 d): an agent joining the table with this reply ("Sure, I'll bring in People & Ops.", "The
@@ -1965,6 +2065,8 @@ class VoiceSession:
         still being made does not stop it either. Exactly one per wait."""
         hold_s, quiet_from = self.manager.hold_s, self.clock() - self.manager.hold_s
         while not self._closed and waits() and not (turn is not None and turn.id in self._waited):
+            if self._wait_is_over(turn):
+                return
             now = self.clock()
             if self.speaking() or self._hearing or self._owner_speaking():
                 quiet_from = now
@@ -1975,7 +2077,7 @@ class VoiceSession:
             audio = ready(text, self.meeting.cast.voice(who)) if ready is not None else None
             if now - quiet_from >= hold_s + (HOLD_GRACE_S if making else 0) and not self.quiet:
                 if audio is not None:
-                    await self._play_held(text, turn, who, audio)
+                    await self._play_held(text, turn, who, audio, waits)
                     return
                 if not making:
                     await self._say("conversation", text, None, turn, keep=True, first=True, script=True, hold=True,
@@ -1983,15 +2085,27 @@ class VoiceSession:
                     return
             await asyncio.sleep(0.05)
 
-    async def _play_held(self, text: str, turn: TurnMetric | None, speaker: str, audio: np.ndarray) -> None:
+    def _wait_is_over(self, turn: TurnMetric | None) -> bool:
+        """B4-fix6 F49 (1 Jan evening: "Shall we decide?" and then "One moment, Sreedhar."): the line belongs to an
+        earlier sentence of his, and the one after it has been answered; or she has just asked him something."""
+        now, last = self.current_turn, self._last_played
+        if turn is not None and now is not None and now is not turn and now.id in self._replied:
+            return True
+        asked = last is not None and last.speaker == HOST and last.text.rstrip().endswith("?")
+        answering = self._agent_answer_coming(self.manager.session(self.session_id).floor.talking_to)
+        return asked and self._played_at_turn >= self._turns_taken and not answering
+
+    async def _play_held(
+        self, text: str, turn: TurnMetric | None, speaker: str, audio: np.ndarray, waits: Callable[[], bool]
+    ) -> None:
         item = _Say("conversation", text, None, turn, self.epoch, True, speaker=speaker, script=True, hold=True)
         item.shown = text
-        if turn is not None:
-            self._waited.add(turn.id)
-            self._turn_said.add(turn.id)
         async with self._sending:
-            if item.epoch != self.epoch:
-                return
+            if item.epoch != self.epoch or not waits() or self._wait_is_over(turn):
+                return  # (a line of the answer went first)
+            if turn is not None:
+                self._waited.add(turn.id)
+                self._turn_said.add(turn.id)
             await self._first_audio(item, self.clock())
             await self._set_state("speaking")
             await self._play(audio, item.epoch)
@@ -2092,7 +2206,7 @@ class VoiceSession:
         unheard = [s for end, s in self._playing if end > heard_until] + [*queued]
         if self._current is not None:
             unheard.append(self._current)
-        if not any(self._agenda_line(s, turn) for s in unheard):
+        if not any(self._agenda_line(s, turn) or s.kind in HAND_KINDS for s in unheard):
             return
         del playing
         cut = [s for s in await self._interrupt("owner") if not self._answered_now(s, turn)]
@@ -2168,14 +2282,17 @@ class VoiceSession:
         if given_since and hers and not floor.handed:
             # B1e (Windows CI): another turn (typed, or a face tapped) gave an agent the floor while this one waited:
             # the owner's choice, never taken back as "a hand-over that gave no answer"; the agenda waits for the quiet
-            self._spawn(self._resume_after_silence(turn))
+            if not self._held_as_hands():
+                self._spawn(self._resume_after_silence(turn))
             return
         coming = self._agent_answer_coming(floor.talking_to)
         if floor.talking_to not in (None, "advisor") and not floor.handed and (replied or coming) and not hers:
             # The owner chose to talk with one agent: the agenda waits for "back to the Advisor" (§11.5), or for
             # 8 s of silence after that agent's answer (F135). B1f item 1: a slow answer (throttled cloud, a fallback)
             # is still coming: never "a hand-over that gave no answer", the floor stays with the agent.
-            self._spawn(self._resume_after_silence(turn))
+            # B4-fix6 D2: the reports of the team go up as hands, served as soon as the agent has finished
+            if not self._held_as_hands():
+                self._spawn(self._resume_after_silence(turn))
             return
         if floor.talking_to not in (None, "advisor"):
             # F131: a hand-over that gave no answer ends; F135: so does an agent's line the owner broke into with a
@@ -2220,9 +2337,18 @@ class VoiceSession:
     def _before_reply(self, item: _Say) -> bool:
         """§11.42: an agenda line from before the owner's current turn, which has not been answered yet."""
         turn = self.current_turn
-        if not self.config.spec11 or turn is None or turn.first_audio_ms is not None or self._released is turn:
+        if not self.config.spec11 or turn is None or self._released is turn:
             return False
-        return self._agenda_line(item, turn) and self.manager.session(self.session_id).floor.in_meeting
+        floor = self.manager.session(self.session_id).floor
+        # B4-fix6 F46 (1 Jan evening: "Arjun, any tax issue …?" was answered by Emma): "One moment." is no answer, nor
+        # is "… is joining us.": the one he asked speaks first, however long it takes
+        if turn.id in self._replied and not (self._turns_running or self._asked_still_answers(floor)):
+            return False
+        return self._agenda_line(item, turn) and floor.in_meeting
+
+    def _asked_still_answers(self, floor: Any) -> bool:
+        agent = floor.talking_to
+        return agent not in (None, HOST) and not floor.handed and self._agent_answer_unsaid(agent)
 
     async def _release_after(self, turn: TurnMetric) -> None:
         """The agenda lines held by `_before_reply` go on once the turn's reply has been said (at most once a turn,
@@ -2239,6 +2365,7 @@ class VoiceSession:
         self._released = turn
         floor = self.manager.session(self.session_id).floor
         if floor.talking_to not in (None, "advisor") and not floor.handed:
+            self._held_as_hands()
             return
         self._resume_agenda()
 
@@ -2330,6 +2457,9 @@ class VoiceSession:
                 self._says.put_nowait(s)
 
     def _resume_agenda(self) -> None:
+        if self._hands_up() and not self._hands_wait(self.manager.session(self.session_id)):
+            self._serve_hands()  # B4-fix6 D2: the raised hands first; the agenda goes on after them
+            return
         held, self._agenda_held = self._agenda_held, []
         self._moderating = None
         floor = self.manager.session(self.session_id).floor
@@ -2410,6 +2540,7 @@ class VoiceSession:
             run = self.manager.orchestrator.runs.get(run_id) if run_id else None
             busy = run is not None and run.task is not None and not run.task.done()
             idle = self._answers_idle.is_set() and self._says.empty() and self._current is None
+            idle = idle and not self._turns_running  # B4-fix6 F46: after "One moment." it is still being worked out
             if not busy and idle and not self.speaking():
                 return
             await asyncio.sleep(0.05)
@@ -2523,6 +2654,7 @@ class VoiceSession:
             or not self._says.empty()
             or at_work
             or self._agent_answer_coming(session.floor.talking_to)
+            or (bool(self._hands_up()) and not self._hands_wait(session))
         )
 
     def _answers_due(self) -> bool:
@@ -3021,6 +3153,13 @@ class VoiceSession:
                     "charter": self._charter(run, result).as_dict(),
                 }
             )
+        talks_with = session.floor.talking_to
+        if table and self.config.spec11 and talks_with not in (None, HOST) and not session.floor.handed:
+            # B4-fix6 F46: he is talking with an agent: the team's reports wait as raised hands (D2)
+            self._agenda_held = [*self._agenda_held, *self._reports_as_hands(table, run_id)]
+            await self._emit_hands()
+            self._serve_hands()
+            return
         for item in table:
             fixed = (item.speaker == HOST and item.kind in SCRIPTED) or item.kind == "nothing"
             text = item.text if item.speaker == HOST else gate.no_self_intro(item.text, cast_name(item.speaker))
@@ -3075,9 +3214,7 @@ class VoiceSession:
             self._moderate(agent)
             if self.config.spec11 and not table:
                 # B2 Part B: an agent at the table with something to add: ✋ (B2b item 1: judged on this answer)
-                asked = self.manager.session(self.session_id)
-                named = turn is not None and self.manager.turn_step.named_question(asked, turn.text) == agent
-                await self._raise_after(agent, " ".join(lead), str(run.message or ""), by_name=named)
+                await self._raise_after(agent, " ".join(lead), str(run.message or ""))
         if run_id != self.manager.session(self.session_id).run_id:
             return  # the founder has moved on to another run: its summary owns the offers
         self.offers.more = spoken.more
@@ -3159,6 +3296,7 @@ class VoiceSession:
         seats: list[str] | None = None,
         hold: bool = False,
         final: bool = False,
+        hands_round: int = 0,
     ) -> None:
         shown = text.strip()
         if self.config.spec11:
@@ -3231,6 +3369,7 @@ class VoiceSession:
             hold=hold,
             final=final,
             shown=shown,
+            hands_round=hands_round,
         )
         new = [item]
         if self.config.spec11 and not self._model_noticed and lane == "conversation" and speaker == HOST and not intro:
@@ -3238,13 +3377,15 @@ class VoiceSession:
             # session greets the owner by name, and the notice follows it as a short second sentence.
             # §11.38 (F130): when her first line is the reply to the owner's question, no "Hello." and no notice stand
             # in for the reply: the reply comes first, and the notice is added to her first line that asks nothing.
-            if turn is None:
+            if turn is None and self.manager.session(self.session_id).floor.in_meeting and self._owner_spoke:
+                pass  # B4-fix6 F42: "Hello, Sreedhar." is no line for the middle of a meeting, after George's answer
+            elif turn is None:
                 self._model_noticed = True
                 new = self._greeting_first(item)
             elif "?" not in text and not _asks_owner(item):
                 self._model_noticed = True
                 notice = dataclasses.replace(
-                    item, text=self.model_notice(), spoken="", offer=None, change=None, shown="", final=False
+                    item, text=self.model_notice(), spoken="", offer=None, change=None, shown="", final=True
                 )
                 new = [item, notice]
         elif (
@@ -3332,7 +3473,8 @@ class VoiceSession:
                 logger.info("Voice: {!r} is not said: no answer to it follows", item.text)
                 continue
             # (a report's text on screen keeps its exact figures: it is said in its own rounded words)
-            checked = self.manager.right_names(self.session_id, item.speaker, item.text, exact=item.kind == "report")
+            exact = item.kind in ("report", "hand_report")
+            checked = self.manager.right_names(self.session_id, item.speaker, item.text, exact=exact)
             if checked != item.text:  # B4-fix3 F22: no member of the team denied, no point given to the wrong one
                 if not checked:
                     continue
@@ -3480,6 +3622,8 @@ class VoiceSession:
         has already been said (S2)."""
         if item.lane == "answer" and item.run_id is not None and item.run_id in self._stopped:
             return True
+        if item.kind in HAND_KINDS and item.hands_round != self._hands_no:
+            return True  # B4-fix6 D2: he spoke meanwhile: that round was withdrawn
         run = self.manager.orchestrator.runs.get(item.run_id or "") if self.config.spec11 else None
         here = self.manager.session(self.session_id)
         if run is not None and run.agree and not run.reuse and self.manager.finished_elsewhere(here, run):
@@ -3539,6 +3683,10 @@ class VoiceSession:
 
     async def _first_audio(self, item: _Say, started: float) -> None:
         now = self.clock()
+        if not item.hold and item.text.strip() != gate.line(self._arriving_in_room):
+            self._arriving_in_room = ""  # B4-fix6 F28: somebody speaks in the room
+        if item.turn is not None and not (item.hold or is_waiting_line(item.text) or is_hold(item.text)):
+            self._replied.add(item.turn.id)
         if item.offer is not None:
             self._offers_said.append(item.offer)
         if item.change is not None:
@@ -3817,7 +3965,9 @@ class VoiceSession:
         # face takes its seat with the first line of its own introduction (the screen has no intro seating of its own)
         state = self.manager.session(self.session_id)
         table = self.manager.turn_step.introducing(state, seats)
-        await self._say("conversation", lead, run_id, turn, intro=True, seats=[a for a in table if a not in seats])
+        # (B4-fix6 F28: as written: the first line in the room does not wait for a model)
+        before = [a for a in table if a not in seats]
+        await self._say("conversation", lead, run_id, turn, intro=True, seats=before, final=True)
         for i, agent in enumerate(seats):
             voice = cast.get(agent)
             joined = [a for a in table if a not in seats] + seats[: i + 1]

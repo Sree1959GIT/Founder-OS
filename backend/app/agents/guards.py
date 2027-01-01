@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-from app.agents.decision_frame import DecisionFrame, names_goal
+from app.agents.decision_frame import DecisionFrame, names_goal, runway_effect
 from app.agents.verifier import one_money_format, split_sentences
 from app.engine.hybrid_rag import bm25_tokens
 from app.vault.decisions import DecisionRecord
@@ -304,7 +304,7 @@ def _runway_cost(frame: DecisionFrame, name: str) -> float | None:
 def _cost_words(frame: DecisionFrame, name: str) -> str:
     option = next(o for o in frame.options if o.name == name)
     if option.runway_change_months is not None:
-        return f"{option.name}: runway {option.runway_change_months:+.2f} months"
+        return f"{option.name}: {runway_effect(option.runway_change_months)}"
     return f"{option.name}: {one_money_format(f'${option.monthly:,.0f}')} a month"
 
 

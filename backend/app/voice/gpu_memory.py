@@ -138,6 +138,42 @@ def process_gpu_gb(pid: int | None = None) -> float | None:
     return None if used is None else round(used / 2**30, 3)
 
 
+class GpuWatch:
+    """B4-fix6 F49 (1 Jan: "restart FounderOS" while FounderOS stayed at 0.96 GB): whose graphics memory grew. What
+    this process holds is read every two minutes, in the background, because Windows takes a second to say it. What it
+    held once its speech models were loaded is what it needs; only well above that is it to blame."""
+
+    EVERY_S, SETTLED_S = 120.0, 180.0
+    LOADED_GB, GREW_GB = 0.3, 0.75
+
+    def __init__(self, read: Callable[[], float | None] | None = None) -> None:
+        self._read = read
+        self._busy = threading.Lock()
+        self._read_at: float | None = None
+        self._loaded_at: float | None = None
+        self.lowest: float | None = None  # once settled
+        self.now: float | None = None
+
+    def refresh(self, at: float | None = None) -> None:
+        """One reading, unless the last one is fresh or another is being taken."""
+        at = time.monotonic() if at is None else at
+        if (self._read_at is not None and at - self._read_at < self.EVERY_S) or not self._busy.acquire(blocking=False):
+            return
+        try:
+            self._read_at, self.now = at, (self._read or process_gpu_gb)()
+            if self.now is None or self.now < self.LOADED_GB:
+                return
+            self._loaded_at = at if self._loaded_at is None else self._loaded_at
+            if at - self._loaded_at >= self.SETTLED_S:
+                self.lowest = self.now if self.lowest is None else min(self.lowest, self.now)
+        finally:
+            self._busy.release()
+
+    @property
+    def grew(self) -> bool:
+        return self.now is not None and self.lowest is not None and self.now - self.lowest >= self.GREW_GB
+
+
 class Timed:
     """How long a step took, in ms."""
 

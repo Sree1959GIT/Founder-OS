@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { collapseVersions, decisionTitle, itemValue, money, periodLabel, runTitle, syncTitle, withPeriod } from "@/lib/format";
+import { collapseVersions, decisionTitle, itemValue, money, periodLabel, runTitle, signedMonths, syncTitle, withPeriod } from "@/lib/format";
 
 const memo = "---\ntitle: Dubai office\nstatus: proposed\n---\n# Dubai office\n\nBody.\n";
+
+describe("signedMonths (B4-fix6 F49)", () => {
+  it("says no change for an option that costs nothing", () => {
+    expect([signedMonths(0), signedMonths(-0.001)]).toEqual(["no change", "no change"]);
+    expect([signedMonths(-1.2), signedMonths(0.4)]).toEqual(["-1.20 mo", "+0.40 mo"]);
+    expect(signedMonths(null)).toBe("does not run out in the model");
+  });
+});
 
 describe("memo titles", () => {
   it("copies an edited frontmatter title to the heading", () => {

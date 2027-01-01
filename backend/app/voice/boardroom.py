@@ -855,6 +855,7 @@ def closing_summary(result: Any) -> list[str]:
         s
         for s in spoken.lead
         if not s.startswith(("My proposal", "The trade-off", "Part of this", "The costs are", "One warning"))
+        and is_finding(s)  # B4-fix6 F48: never a fallback line as what the team found
         and len(_words(s)) >= 4  # F125: a bare "OK." from the model is not a finding to sum up
     ]
     lines: list[str] = []
@@ -870,7 +871,7 @@ def closing_summary(result: Any) -> list[str]:
     findings = [f for f in findings if not any(gap.search(f) for gap, _i in _GAPS)]  # said once, as "Still open"
     if findings and costliest is None and not _full_finding(findings[0], result):
         found = spoken_point(findings[0], currency)
-        lines.insert(0, f"The team found that {found[0].lower()}{found[1:]}")
+        lines.insert(0, f"The team found that {in_a_sentence(found)}")
     if leading is None and proposal:
         lines.append(spoken_point(proposal, currency))
     state = getattr(getattr(result, "verification", None), "state", "verified")
@@ -1002,8 +1003,8 @@ def next_actions(result: Any) -> str:
     state = getattr(getattr(result, "verification", None), "state", "verified")
     if state == "not_verified":
         actions.append("check the unverified figures on screen: you")
-    actions.append("review in 30 days: me")
-    return "Next: " + "; ".join(actions[:3]) + "."
+    review = "I'll put a review in 30 days."  # B4-fix6 F49: was "Next: review in 30 days: me."
+    return f"Next: {'; '.join(actions[:2])}. {review}" if actions else review
 
 
 def focus_line(topic: str, agent: str | None) -> str:
@@ -1261,15 +1262,54 @@ def conclusion_lines(result: Any, *, depth: str = "quick") -> list[Line]:
     return lines
 
 
+# B4-fix6 F48 (1 Jan evening: "Last time we found that i don't know; I'd need a note or document on it in the vault."):
+# a line that says the speaker has nothing, could not finish or needs something first is no finding.
+_NO_FINDING = re.compile(
+    r"\bI (?:don't|do not) (?:know|have)\b|\bI'(?:d|ll) (?:need|want)\b|\bI would need\b|"
+    r"\bI've (?:looked|got nothing|nothing)\b|\bI (?:couldn't|could not|can't|cannot|tried)\b|"
+    r"^(?:sorry|nothing|no (?:figures|challenge|answer|data|notes?|record)\b)|"
+    r"\bask me again\b|\b(?:timed out|went wrong|try again|an error|failed to (?:answer|load|finish))\b|"
+    r"\b(?:found|have|has|there(?:'s| is)) nothing\b|\bnothing (?:on (?:record|file)|in the (?:vault|notes))\b",
+    re.I,
+)
+# The words a sentence may open with that are written small inside another one; anything else may be a name
+_SMALL_INSIDE = frozenset(
+    ("a", "an", "the", "this", "that", "these", "those", "it", "its", "there", "we", "our", "you", "your", "they",
+     "their",
+     "no", "not", "most", "some", "all", "both", "each", "every", "one", "two", "three", "in", "on", "at", "by", "for",
+     "with", "without", "from", "to", "if", "when", "while", "after", "before", "because", "as", "only", "about",
+     "hiring",
+     "opening", "waiting", "keeping", "cash", "runway", "burn", "revenue", "costs", "rent", "demand", "part-time")
+)  # fmt: skip
+
+
+def is_finding(sentence: str) -> bool:
+    """Something the team found, as against a line that says why it has nothing (F48)."""
+    said = sentence.strip().replace("\u2019", "'")
+    fixed = {*NOTHING_TO_ADD, *NOTHING_BECAUSE.values(), FAILED_ALONE, NOTHING_FAILED, NOTHING_NEW, NOTHING_DEFAULT}
+    return bool(said) and said not in fixed and not _NO_FINDING.search(said)
+
+
+def in_a_sentence(said: str) -> str:
+    """A quoted finding inside a sentence of hers: "The rent is…" -> "the rent is…"; a name keeps its capital ("People &
+    Ops", "Dubai", "I")."""
+    words = said.split(" ", 2)
+    first = words[0].strip("\"'*_,")
+    title = len(words) > 1 and (words[1] == "&" or words[1][:1].isupper())
+    return said if title or first.lower() not in _SMALL_INSIDE else f"{said[:1].lower()}{said[1:]}"
+
+
 def recap(result: Any) -> str:
-    """§11.13: two sentences: "Welcome back. Last time we found … Shall we pick up from the options?"."""
+    """§11.13: two sentences: "Welcome back. Last time we found … Shall we pick up from the options?". Nothing real
+    found: the last step instead (F48)."""
     found = ""
     for agent in reporters(result):
-        said = finding(agent, _currency(result))
+        said = [s for s in finding(agent, _currency(result)) if is_finding(s)]
         if said:
             found = said[0].rstrip(".!")
             break
-    middle = f"Last time we found that {found[0].lower()}{found[1:]}." if found else "Last time we heard the findings."
+    step = "got as far as the options" if _options(getattr(result, "decision_frame", None)) else "heard from the team"
+    middle = f"Last time we found that {in_a_sentence(found)}." if found else f"Last time we {step}."
     return f"{WELCOME_BACK} {middle} {PICK_UP}"
 
 

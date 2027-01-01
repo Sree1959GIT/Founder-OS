@@ -10,6 +10,7 @@ findings text passes through here, whichever path or model produced it. What the
   mode, providers, keys or limits is dropped, and a line that holds one is never handed to a model to reword.
 - F155: no acknowledgement ("Got it", "Sure", …) opens a line when the owner has not spoken (`replying=False`).
 - F158: a card point is a whole sentence: one cut short ("…", "...") is never shown.
+- F47: no internal score, confidence or id ("0.65", "confidence: 0.8", "run_7e3e58c2b3") is said or shown (`no_scores`).
 - F159: citation marks ("【decisions/x.md】", "[decisions/x.md]") never reach speech or card text; the sources stay in
   the card's source chips.
 """
@@ -320,6 +321,70 @@ def no_humming(text: str) -> str:
     return re.sub(r"[ \t]{2,}", " ", _HUM_INSIDE.sub("", out)).strip()
 
 
+# --- B4-fix6 F47: internal scores, confidences and ids ----------------------------------------------------------------
+# 1 Jan evening, the team round: "0.65" was said aloud: the Prioritiser's own weighted score. What a number without a
+# unit between 0 and 1 measures is ours (a score, a weight, a confidence), never something the owner asked for.
+_SCORE = (
+    r"(?:confidence|relevance|similarity|certainty|score|scored|scoring|scores|rank(?:ed|s|ing)?|rated|rating|"
+    r"weight(?:ed|ing)?)"
+)
+_UNIT_0 = r"(?:0?\.\d+|[01]\.0+)"  # 0.65, .65, 1.0
+_ENDS_HERE = r"(?!\d|\.\d|\s*%|\s*(?:percent|per\s+cent)\b)"
+_ID = re.compile(
+    r"(?:\s+(?:from|in|of|see|for))?\s*[(\[]?\b(?:run|vt|ses|sess|session|thr|thread|turn|msg|art|agent|dec)_[0-9a-f]{6,}\b[)\]]?"
+    r"|\s*[(\[]?\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b[)\]]?",
+    re.I,
+)
+_SCORE_NOTE = re.compile(  # "(0.65)", "(score 0.65)", "[confidence: 80%]"
+    rf"\s*[(\[](?:[^()\[\]]*\b{_SCORE}\b[^()\[\]]*\d[^()\[\]]*|\s*{_UNIT_0}\s*)[)\]]", re.I
+)
+_SCORE_SAID = re.compile(  # ", with a confidence of 0.65", "scores 0.65", "Relevance: 82%", "a score of 3.4 out of 5"
+    rf"(?:\s*[,;:\u2013\u2014-])?\s*\b(?:(?:and|with|at|has|have|gets?|got|by|on)\s+)?(?:(?:a|an|the|my|its|our|total|overall|weighted|"
+    rf"combined|highest|lowest|average)\s+)*{_SCORE}\b(?:\s+(?:score|level|rating|is|was|of|at|with|by|highest|lowest|best))*\s*[:=]?\s*"
+    rf"(?:{_UNIT_0}|\d(?:\.\d+)?(?:\s*/\s*\d+|\s+out\s+of\s+\d+)|\d\.\d+|\d{{1,3}}\s*%){_ENDS_HERE}",
+    re.I,
+)
+_HIS_SCORE = re.compile(
+    r"\b(?:credit|nps|promoter|satisfaction|csat|tests?|exams?|reviews?|reviewers|stars?|customers|clients|"
+    r"(?:consumer|business|customer)\s+confidence)\b",
+    re.I,
+)
+_RANKED = re.compile(
+    r"\b(?:scores?|scored|ranks?|ranked|rated)\s+(?:the\s+)?(?:highest|lowest|best|first|last)\b", re.I
+)
+_RANKS = re.compile(r"\b(?:scores|scored|ranks|ranked|rated)\b", re.I)
+_BARE_SCORE = re.compile(  # "…, 0.65.", "at 0.65,", "0.65: the part-time CFO": no unit, no currency, nothing it counts
+    rf"(?:\s*[,;:=\u2013\u2014-])?\s*(?:\b(?:at|is|of|with|to|has)\s+)*(?<![\w.,$\u20ac\u00a3-]){_UNIT_0}"
+    r"(?=\s*(?:[.,;:!?)\u2013\u2014]\s|[.,;:!?)]?$|\b(?:and|or|but|versus|vs|against)\b))",
+    re.I,
+)
+_RATIO = re.compile(r"\b(?:ratio|multiple|coefficient|elasticity|factor|ltv|cac|burn multiple)\b", re.I)
+
+
+def no_scores(sentence: str) -> str:
+    """F47: the sentence without internal scores, confidences and ids; "" when little else is left of it. A figure with
+    a unit (0.65 months, $0.65, 65%), a ratio and a score of his own (credit, NPS) stay."""
+    out = _ID.sub("", sentence)
+    if re.search(r"\d", out):
+        if not _HIS_SCORE.search(out):
+            out = _SCORE_NOTE.sub("", out)
+            for said in [m.group(0) for m in _SCORE_SAID.finditer(out)]:
+                ranked = _RANKED.search(said)  # "… scores highest at 0.65": that it is the highest is worth saying
+                if ranked is None and _RANKS.search(said) and not re.match(r"\s*[,;:(\u2013\u2014-]", said):
+                    return ""  # "The part-time CFO scores 0.65.": the score is all it says
+                out = out.replace(said, f" {ranked.group(0)}" if ranked else "", 1)
+        if not _RATIO.search(out):
+            out = _BARE_SCORE.sub("", out)
+    if out == sentence:
+        return sentence
+    out = re.sub(r"^[\s.,;:\u2013\u2014-]+", "", out)
+    out = re.sub(r"[\s,;:\u2013\u2014-]+([.!?]?)\s*$", r"\1", out)
+    if len(re.findall(r"[A-Za-z]{2,}", out)) < 3:
+        return ""
+    out = out if out.endswith((".", "!", "?")) or not sentence.rstrip().endswith((".", "!", "?")) else f"{out}."
+    return out[:1].upper() + out[1:]
+
+
 def clean(text: str, *, replying: bool = True, caveat_said: bool = False, model_talk: bool = True) -> str:
     """The text as the owner may hear or see it: prose (F170 tables as sentences, F172 no stray markdown or inline
     source notes), no citation marks (F159), no claim of an action the app did not do (B1e item 6: the line saying
@@ -337,6 +402,7 @@ def clean(text: str, *, replying: bool = True, caveat_said: bool = False, model_
     for i in range(0, len(parts), 2):
         sentence = parts[i]
         gap = parts[i + 1] if i + 1 < len(parts) else ""
+        sentence = no_scores(sentence)  # B4-fix6 F47
         if not sentence.strip():
             continue
         claim = action_claim(sentence)

@@ -211,10 +211,12 @@ def _gpu(used: float, total: float) -> list[DependencyStatus]:
 def test_the_status_pill_says_when_the_card_is_nearly_full(make_client: Callable[..., TestClient]) -> None:
     client = make_client([])
     assert GPU_FULL == "Graphics memory nearly full; restart FounderOS"
-    assert gpu_warning(_gpu(11.9, 12.0), 0.6) == GPU_FULL
-    assert gpu_warning(_gpu(11.0, 12.0), 0.6) == ""
-    assert gpu_warning(_gpu(11.9, 12.0), 0.0) == ""  # switched off
-    assert gpu_warning([], 0.6) == ""  # no NVIDIA card
+    grown = gpu_memory.GpuWatch()  # B4-fix6 F49: only when FounderOS's own memory grew (test_b4_fix6.py)
+    grown.lowest, grown.now = 0.96, 2.4
+    assert gpu_warning(_gpu(11.9, 12.0), 0.6, grown) == GPU_FULL
+    assert gpu_warning(_gpu(11.0, 12.0), 0.6, grown) == ""
+    assert gpu_warning(_gpu(11.9, 12.0), 0.0, grown) == ""  # switched off
+    assert gpu_warning([], 0.6, grown) == ""  # no NVIDIA card
     assert client.get("/api/health").json()["gpu_warning"] == ""
 
 

@@ -30,7 +30,7 @@ export interface HealthResponse {
   mode?: string;
   /** B4-fix2 F17: the chat model runs on this PC's graphics card (Strata or Ollama): Lite mode by itself. */
   chat_on_this_pc?: boolean;
-  /** B4-fix3 F29: "Graphics memory nearly full; restart FounderOS", or "". */
+  /** B4-fix3 F29, B4-fix6 F49: the card is nearly full, whose memory grew and what to do, or "". */
   gpu_warning?: string;
   /** B4-fix1 F2, F3: what to do about Strata now ("Now start Strata"), or null. */
   notice?: { kind: "wait_for_voice" | "start_strata" | "restart_strata"; text: string } | null;

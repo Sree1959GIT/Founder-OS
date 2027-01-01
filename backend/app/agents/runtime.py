@@ -22,7 +22,15 @@ from loguru import logger
 from pydantic import BaseModel, Field, field_serializer
 
 from app.agents import role_cards
-from app.agents.decision_frame import NOT_PRICED, DecisionFrame, OptionCost, build_frame, cost_phrase, names_goal
+from app.agents.decision_frame import (
+    NOT_PRICED,
+    DecisionFrame,
+    OptionCost,
+    build_frame,
+    cost_phrase,
+    names_goal,
+    runway_effect,
+)
 from app.agents.dedupe import near_duplicate, without_repeats
 from app.agents.events import Artifact, Citation, EventBus
 from app.agents.guards import guarded, in_role, role_problems
@@ -2000,7 +2008,7 @@ def _option_words(option: OptionCost, currency: str) -> str:
     effect = (
         "runway does not run out in the model"
         if option.runway_change_months is None
-        else f"runway {option.runway_change_months:+.2f} months"
+        else runway_effect(option.runway_change_months)
     )
     return f"{option.name}, {cost}, {effect}"
 

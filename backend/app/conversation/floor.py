@@ -331,14 +331,21 @@ class Floor:
 
     def raise_point(self, agent: str, point: str, topic: str) -> bool:
         """B2 Part B (founder rule): in the discussion, an agent at the table with something to add (it disagrees,
-        corrects a figure, has a related finding) raises a hand (✋ on its seat) and waits. It never takes the floor:
-        the Advisor gives it at the next pause, or the owner says "go ahead <name>". One hand at a time."""
-        if agent == HOST or self.hands or not point.strip():
+        corrects a figure, has a related finding, or the team's work gave it something to report) raises a hand (✋ on
+        its seat) and waits. It never takes the floor: the Advisor gives it, or the owner says "go ahead <name>".
+        B4-fix6 D2: the hands are a queue, one per agent, in the order they went up."""
+        if agent == HOST or agent in self.points or not point.strip():
             return False
-        self.hands.append(agent)
+        if agent not in self.hands:
+            self.hands.append(agent)
         self.points[agent] = point.strip()
         self.point_topic = topic
         return True
+
+    def hand_back(self, agent: str, point: str) -> None:
+        """B4-fix6 D2: the owner spoke before this agent's point was heard: its hand is up again, first in the queue."""
+        self.hands = [agent, *(a for a in self.hands if a != agent)]
+        self.points[agent] = point
 
     def lower_hands(self) -> list[str]:
         """B2 Part B: the topic moved on: the discussion's raised hands (those with a point) come down, unsaid. A hand

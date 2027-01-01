@@ -110,6 +110,11 @@ TYPE_NAMES: dict[str, str] = {
 }
 
 
+def runway_effect(change: float) -> str:
+    """B4-fix6 F49: "runway -1.20 months", and for an option that costs nothing "no change in runway"."""
+    return "no change in runway" if abs(change) < 0.005 else f"runway {change:+.2f} months"
+
+
 def classify_decision(message: str, planner_label: str | None = None) -> DecisionType:
     first = re.split(r"\n", message.strip(), maxsplit=1)[0]
     found = [(m.start(), kind) for kind, cue in _TYPE_CUES if (m := cue.search(first))]
@@ -486,7 +491,7 @@ class OptionCost(BaseModel):
         elif self.runway_change_months is None:
             effect = "runway does not run out in the model"
         else:
-            effect = f"runway {self.runway_change_months:+.2f} months"
+            effect = runway_effect(self.runway_change_months)
         label = f" ({self.basis})" if self.basis and (self.one_off or self.monthly) else ""
         return f"{self.name}: {cost}, {effect}{label}. {self.note}".strip()
 
