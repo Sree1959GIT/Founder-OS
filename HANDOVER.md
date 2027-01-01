@@ -13,28 +13,69 @@
 
 ### B4-fix6: Progress (a resumed session continues after the last ticked line; finished items are not redone)
 - [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; feedback recorded; D1 and D2 in the PRD.
-- [ ] D2 raised hands, with F46 (the one asked answers first) and F42 (one speaker)
-- [ ] D1 a longer first waiting line
-- [ ] F47 no internal scores or ids
-- [ ] F48 the recap
-- [ ] F28 no piano on the way to the boardroom
-- [ ] F49 a-d
-- [ ] Tools: replay and `--meeting`
+- [x] D2 raised hands, with F46 (the one asked answers first) and F42 (one speaker)
+- [x] D1 a longer first waiting line
+- [x] F47 no internal scores or ids
+- [x] F48 the recap
+- [x] F28 no piano on the way to the boardroom
+- [x] F49 a-d
+- [x] Tools: replay and `--meeting`
 - [ ] Full suite, self-review, HANDOVER finished, CI 5/5
 
 ### B4-fix6: Founder feedback (1 Jan evening, real-model re-test of B4-fix5 on ed21237, Windows, RTX 4080 12 GB, Strata, Qwen4)
 Tick a box when the fix is committed with a test that failed on ed21237.
 
 Replay 56 of 65; `measure_strata.py --meeting`: first sound within 1.5 s on every turn, one silence of 3.9 s; voice check F36 PASS, F39 PASS; FounderOS GPU memory 0.96 GB, flat. Passed (must not regress): F41, F44, F43 pop-up, F40 close sum-up, F45 cached holding lines, F36, F39, F37 team/people, F33, F22, F29 memory, basic questions, pickup.
-- [ ] D1 (decision). Silence after the holding line: still ONE waiting line per wait, but the first one for a new question is a longer, natural line of about 3 s of speech ("Good question. Let me pull the team's view together on that."), made in advance like F45. Target: no silence over 3 s in `--meeting`.
-- [ ] D2 (decision, replaces B4-fix5's "wait for Go ahead"). When the agent who has the floor finishes, Meera immediately gives the floor to the first raised hand and tells them to give their point or concern briefly, or ask for clarification. Meera answers it herself or brings in the agent it concerns. Then the next, one at a time, until the queue is empty; then the floor returns to the founder. Nobody speaks out of turn.
-- [ ] F46. Team reports land on top of the founder's turn: "Arjun, any tax issue with a part-time CFO?" was answered by Emma ("I've looked through everything we have on file..."); Emma also spoke on "What are the options?" with Priya selected and on "Victor, what's your take?"; Victor's risk line answered "Park it and start this one. I'm asking Priya". Expected: a named question or the selected seat always answers first; background team reports queue as raised hands (D2).
-- [ ] F42 (still). "George, can we afford it?" -> George answered correctly, then Meera spoke too. Expected: George, then raised hands if any, then the founder.
-- [ ] F47. "0.65" spoken aloud in the team round. Expected: no internal scores, confidences or ids in any spoken or shown line.
-- [ ] F48. Junk recap: "Take that up" -> "Last time we found that i don't know; I'd need a note or document on it in the vault." Expected: never an error or fallback text as a finding; with nothing real found, the last step instead. Quoted findings keep their capitals ("People & Ops").
-- [ ] F28 (still). The piano played at "Let's head to the boardroom".
-- [ ] F49. (a) an option with no cost shows "Runway 0.00 mo" -> "no change"; (b) "Next: review in 30 days: me." -> "I'll put a review in 30 days."; (c) "Shall we decide?" followed at once by "One moment, Sreedhar." -> no holding line when no wait is pending; (d) "Graphics memory nearly full; restart FounderOS" while FounderOS stayed flat at 0.96 GB -> blame the right process, give the right advice, and don't say it when FounderOS's own memory is flat.
-- [ ] Tool `replay_meetings.py`: "Park it and start this one. I'm asking Priya" expects Priya.
+- [x] D1 (decision). Silence after the holding line: still ONE waiting line per wait, but the first one for a new question is a longer, natural line of about 3 s of speech ("Good question. Let me pull the team's view together on that."), made in advance like F45. Target: no silence over 3 s in `--meeting`.
+- [x] D2 (decision, replaces B4-fix5's "wait for Go ahead"). When the agent who has the floor finishes, Meera immediately gives the floor to the first raised hand and tells them to give their point or concern briefly, or ask for clarification. Meera answers it herself or brings in the agent it concerns. Then the next, one at a time, until the queue is empty; then the floor returns to the founder. Nobody speaks out of turn.
+- [x] F46. Team reports land on top of the founder's turn: "Arjun, any tax issue with a part-time CFO?" was answered by Emma ("I've looked through everything we have on file..."); Emma also spoke on "What are the options?" with Priya selected and on "Victor, what's your take?"; Victor's risk line answered "Park it and start this one. I'm asking Priya". Expected: a named question or the selected seat always answers first; background team reports queue as raised hands (D2).
+- [x] F42 (still). "George, can we afford it?" -> George answered correctly, then Meera spoke too. Expected: George, then raised hands if any, then the founder.
+- [x] F47. "0.65" spoken aloud in the team round. Expected: no internal scores, confidences or ids in any spoken or shown line.
+- [x] F48. Junk recap: "Take that up" -> "Last time we found that i don't know; I'd need a note or document on it in the vault." Expected: never an error or fallback text as a finding; with nothing real found, the last step instead. Quoted findings keep their capitals ("People & Ops").
+- [x] F28 (still). The piano played at "Let's head to the boardroom".
+- [x] F49. (a) an option with no cost shows "Runway 0.00 mo" -> "no change"; (b) "Next: review in 30 days: me." -> "I'll put a review in 30 days."; (c) "Shall we decide?" followed at once by "One moment, Sreedhar." -> no holding line when no wait is pending; (d) "Graphics memory nearly full; restart FounderOS" while FounderOS stayed flat at 0.96 GB -> blame the right process, give the right advice, and don't say it when FounderOS's own memory is flat.
+- [x] Tool `replay_meetings.py`: "Park it and start this one. I'm asking Priya" expects Priya.
+
+### B4-fix6: what changed (short)
+- **D2, raised hands:** when the agent who has the floor finishes, Meera gives the floor to the first raised hand ("Emma, your hand is up. Briefly, please: your point, your concern, or what you need cleared up."). She answers the point herself, or brings in the agent it concerns. Then the next hand, and after the last one "Back to you, Sreedhar." If you speak in between, you are answered first and the round goes on afterwards; a point you did not hear comes again.
+- **F46:** the agent you name, or the seat you selected, always speaks first. What the team reports in the background while you talk with an agent becomes a raised hand, never an answer to you.
+- **F42:** George, then raised hands if there are any, then you. What followed George in your test was Meera's late greeting or model notice; neither comes there now.
+- **D1:** after a question, the one waiting line is a longer one (about 3 s), made in advance in every voice. After "Yes" or "Okay" it is still a short one.
+- **F47:** scores, confidences given as numbers, and ids are taken out of every line, spoken and shown. Your own figures stay: amounts in any currency, months, percentages, ratios, and credit or customer ratings.
+- **F48:** an "I don't know" or an error is never a finding. With nothing real found she says the last step ("Last time we got as far as the options."). Quoted findings keep their capitals.
+- **F28:** "Let's go to the boardroom." and the line that brings the team in are said at once, as written. Before, the piano started while your model was rewording them. There is no piano until somebody has spoken in the room.
+- **F49:** (a) "no change" on the card, "runway unchanged" in a sentence; (b) "I'll put a review in 30 days."; (c) a waiting line is checked again just before it plays, and dropped when nothing is pending; (d) "restart FounderOS" only when FounderOS's own memory has grown by 0.75 GB or more; "close other apps that use the graphics card" only when the others have grown by 1 GB or more; otherwise nothing.
+- **Replay:** it accepts Meera giving the floor and the raised hands after the right answer, and fails a line when somebody speaks out of turn, when a hand comes before the answer, or when a score is said. "Park it and start this one. I'm asking Priya" expects Priya.
+
+### B4-fix6: Questions for founder (the safe default is in; say if you want it otherwise)
+1. **Meera's answers to a raised hand are fixed short lines, not written by your model** ("Thanks, Emma. That's good to know."). That keeps the round quick and adds no figures. Good?
+2. **After the round, the seat you selected stays selected.** You talk to George, Victor makes his point, and your next words still go to George. Good?
+3. **With no hand up, Meera still says one short line about 2 s after George** (your F38 rule: no dead air). Keep it, or silence after a question by name?
+4. **"With medium confidence" stays** in her recommendation: it is a word, not a score. Keep?
+
+### B4-fix6: checks
+- **Single tests:** `backend/tests/test_b4_fix6.py`, one or more for each item. On ed21237 they fail, except the ones that guard what must stay (your own figures).
+- **Your evening sentences, in order:** `test_evening_the_one_he_asks_answers_first` in `tests/test_meeting_replay.py`; F46 to F49, F42 and F28 are in the corpus table there.
+- **Older tests changed on purpose by D2:** the raised-hand tests of B2, B2b and B4-fix5 (also two browser tests) now expect the hand to be served at once, and a hand to stay up until it has been heard.
+- **Replay with fake models:** 65 of 65. **Intent check:** passes. **Frontend:** lint, types, build and 284 tests pass.
+- @@SUITE@@
+- **Not checked here:** Windows, a GPU, real Strata, your model, real voices. D1's 3 s is proved only by your `--meeting`.
+
+### B4-fix6: Windows re-test (start `run.bat` first, then Strata, leave both open)
+1. **Replay, all parts** (about half an hour, typed, in a folder of its own). **Expected:** 65 of 65, or a reason on each line that fails. Send `report.md` if any line fails.
+
+```powershell
+.venv\Scripts\python.exe scripts\replay_meetings.py
+```
+
+2. **One measured meeting** (about 10 minutes, do not talk meanwhile). **Expected:** PASS: no first sound over 3 s and no silence over 3 s. Send `report.md` either way.
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --meeting
+```
+
+3. **Five minutes by voice, for D2.** In the part-time CFO meeting, ask "George, can we afford it?" and watch for a raised hand while he answers. **Expected:** George finishes; Meera gives the floor to that hand; it makes its point; Meera answers; then the next hand; then "Back to you". Ask a second question in the middle of a round: you are answered first.
+4. **Still untested from before, in this order:** F25, F16, F20 (the B4-fix2 list below), then F7, F8/F9, F11, F14 (the B4-fix1 list below).
 
 ### B4-fix5: the founder's real-model re-test of B4-fix4 (session start 1 Jan 2027, 08:45 UTC), same branch and PR
 **Status: FINISHED, AWAITING FOUNDER.** All six faults (F40 to F45) and both tools are fixed, each with a test. **Nothing here ran on Windows, a GPU, real Strata or real voices:** the speed of F45 is proved only by your `--meeting`, and your model's answers only by your replay. CI: the checks of the newest commit on PR #31. Next: your re-test below. B4c is not started. Bugs only, on this branch (PR #31); PRs #30, #33 and #34 are not touched. Fake providers only; `.env` not read. `main` (docs only, PR #33) is merged in.
