@@ -423,7 +423,7 @@ def test_voice_sample_plays_in_the_agents_voice(client: Any) -> None:
     assert response.status_code == 200 and response.headers["content-type"] == "audio/wav"
     with wave.open(io.BytesIO(response.content)) as w:
         assert w.getframerate() == 24000 and w.getnframes() > 0
-    tts = client.app.state.voice.engines.tts
+    tts = client.app.state.voice.engines.tts.inner  # (the voice itself, behind its cache)
     assert tts.voices[-1] == load_cast().voice("market_scout")
     named = client.post("/api/voice/sample", json={"speaker": "advisor", "text": "Hello, Shreedhar."})
     assert named.status_code == 200 and tts.spoken[-1] == "Hello, Shreedhar."

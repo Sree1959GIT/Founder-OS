@@ -774,6 +774,7 @@ class VoiceSession:
         elif kind == "continue_intros":
             await self._continue_intros(None)  # M7g-2b (F47)
         elif kind == "talk_to" and isinstance(message.get("agent"), str):
+            self.manager.session(self.session_id).asked_once = None  # F43: a seat tapped is a seat selected
             # M7g-2a (brief item 3): a face tapped. Only that agent comes; the Advisor's face brings her back.
             agent = str(message["agent"])
             held = self.config.spec11 and self.manager.session(self.session_id).floor.talking_to == agent
@@ -1751,15 +1752,17 @@ class VoiceSession:
         hands = list(self.manager.session(self.session_id).floor.hands)
         await self._emit({"type": "hands", "hands": hands})
 
-    async def _raise_after(self, answered: str, answer: str = "", question: str = "") -> None:
+    async def _raise_after(self, answered: str, answer: str = "", question: str = "", by_name: bool = False) -> None:
         """B2 Part B (founder rule): after an agent's answer, another agent at the table with something to add raises
         a hand (✋ on its seat) and waits: agents never take the floor. The Advisor gives it at the next pause. B2b
-        item 1: "something to add" is read from its own findings against this answer and the meeting record."""
+        item 1: "something to add" is read from its own findings against this answer and the meeting record.
+        B4-fix5 F42 (founder rule, 1 Jan): a question put to one agent by name (`by_name`) is answered by that agent
+        only: the hand stays up until he gives it ("Go ahead, Victor"); her floor line (F38) is all that follows."""
         raised = self.manager.point_after(self.session_id, answered, answer, question)
         if raised is None:
             return
         await self._emit_hands()
-        self._spawn(self._give_at_pause(raised))
+        self._spawn(self._give_at_pause(raised, for_him=by_name and self.config.floor_back_s > 0))
 
     def _busy(self) -> bool:
         """Anything said, being said, or about to be: an answer on its way, a queued line, the owner talking."""
@@ -1776,10 +1779,11 @@ class VoiceSession:
             or self._agent_answer_coming(self.manager.session(self.session_id).floor.talking_to)
         )
 
-    async def _give_at_pause(self, agent: str) -> None:
+    async def _give_at_pause(self, agent: str, for_him: bool = False) -> None:
         """B2 Part B: the Advisor chairs. At the next pause (nothing said or on its way for `HAND_PAUSE_S`) she gives
         the raised hand the floor ("Victor has a point. Victor?") and the agent says its point. One hand per pause;
-        a hand the owner gave ("go ahead, Victor") or that came down with the topic is not given again."""
+        a hand the owner gave ("go ahead, Victor") or that came down with the topic is not given again. `for_him`:
+        only he gives this one."""
         floor = self.manager.session(self.session_id).floor
         loop = asyncio.get_running_loop()
         quiet_since: float | None = None
@@ -1790,11 +1794,7 @@ class VoiceSession:
                 quiet_since = None
             elif quiet_since is None:
                 quiet_since = now
-            elif self.config.floor_back_s > 0:
-                # B4-fix5 F42 (founder rule, 1 Jan): a question to one agent is answered by that agent only. The hand
-                # stays up on its seat until he gives it ("Go ahead, Victor"); her floor line (F38) is all that follows
-                pass
-            elif now - quiet_since >= getattr(self, "hand_pause_s", HAND_PAUSE_S):
+            elif not for_him and now - quiet_since >= getattr(self, "hand_pause_s", HAND_PAUSE_S):
                 given = self.manager.give_point(self.session_id, agent)
                 if given is None:
                     break
@@ -3073,7 +3073,9 @@ class VoiceSession:
             self._moderate(agent)
             if self.config.spec11 and not table:
                 # B2 Part B: an agent at the table with something to add: ✋ (B2b item 1: judged on this answer)
-                await self._raise_after(agent, " ".join(lead), str(run.message or ""))
+                asked = self.manager.session(self.session_id)
+                named = turn is not None and self.manager.turn_step.named_question(asked, turn.text) == agent
+                await self._raise_after(agent, " ".join(lead), str(run.message or ""), by_name=named)
         if run_id != self.manager.session(self.session_id).run_id:
             return  # the founder has moved on to another run: its summary owns the offers
         self.offers.more = spoken.more

@@ -1642,7 +1642,12 @@ _STARTS_A_THING = re.compile(
 _NO_THING = {
     "next", "this", "week", "month", "quarter", "year", "today", "tomorrow", "now", "soon", "later", "again", "meeting",
     "discussion", "option", "options", "finding", "findings", "number", "numbers", "memo", "team", "one", "them",
-    "part", "time", "same", "first", "second",
+    "part", "time", "same", "first", "second", "right",
+}  # fmt: skip
+# the meeting itself ("I would like to close the meeting right now", "Can we have a break?"): never another subject
+_THE_MEETING = {
+    "meeting", "discussion", "boardroom", "agenda", "break", "pause", "memo", "option", "options", "finding",
+    "findings", "numbers", "figures", "minutes", "topic", "question", "questions",
 }  # fmt: skip
 # how the thing at the table is done ("Can we start with a trial?"): about this decision, whatever it is
 _HOW_TO_DO_IT = {
@@ -6612,7 +6617,7 @@ class ConversationManager:
         if thing is None or single_metric(text) or room.missing_role(text, self.agent_named) is not None:
             return False
         about = content_words(thing["what"])
-        if not about - _NO_THING or about & _HOW_TO_DO_IT:
+        if not about - _NO_THING or about & (_HOW_TO_DO_IT | _THE_MEETING):
             return False
         return not self._related(session, text, self._table_question(session) or record.objective)
 

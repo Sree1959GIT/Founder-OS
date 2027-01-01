@@ -166,6 +166,17 @@ async def test_f42_the_named_agent_then_one_line_of_hers(replay: Replay, when: s
     assert (EMMA, "Our notes say we tried this before.") in lines, lines
 
 
+async def test_f42_after_a_question_to_nobody_by_name_she_gives_a_raised_hand_the_floor(replay: Replay) -> None:
+    """The founder's B2 rule stands there: the Advisor gives it at the pause."""
+    replay.session.config.floor_back_s = 1.8
+    await replay.say(*CFO)
+    await replay.opened()
+    await replay.say("I want to talk to George")
+    replay.manager.dev_points[EMMA] = "Our notes say we tried this before."
+    lines = await heard_after(replay, "How sure are you of the numbers?")
+    assert (EMMA, "Our notes say we tried this before.") in lines, lines
+
+
 # --- F43: a new idea inside a meeting --------------------------------------------------------------------------------
 UP_TO_HIM = {
     "a question for George": {"action": "talk_to", "agent": "Financial Analyst"},
@@ -222,6 +233,8 @@ async def test_f43_after_a_question_to_george_by_name(replay: Replay) -> None:
     await replay.say("George, can we afford it?")
     lines = await replay.say(POP_UP)
     assert [w for w, _t in lines] == [HOST] and "new question" in lines[0][1] and replay.meeting == cfo, lines
+    await replay.say("Finish this one first", "George, can we afford it?", "I want to talk to George")
+    assert answered_by(await replay.say(POP_UP)) == GEORGE  # selected now: founder answer 3
 
 
 ABOUT_THIS_ONE = (
@@ -230,16 +243,23 @@ ABOUT_THIS_ONE = (
     "Should we hire a bookkeeper instead?",
     "Do we have a recruitment manager?",
     "Can we afford it?",
+    "I would like to close the meeting right now",
+    "I want to leave the meeting",
+    "We have to drop the second option",
+    "I want to run through the numbers once more",
+    "Can we have a break?",
 )
 
 
-@pytest.mark.parametrize("words", ABOUT_THIS_ONE)
-async def test_f43_a_question_about_this_meeting_is_no_new_one(replay: Replay, words: str) -> None:
+async def test_f43_a_question_about_this_meeting_is_no_new_one(replay: Replay) -> None:
     await replay.say(*CFO)
     cfo = await replay.opened()
+    assert replay.manager.raises_new(replay.state, POP_UP)  # the rule is in force here
+    assert [w for w in ABOUT_THIS_ONE if replay.manager.raises_new(replay.state, w)] == []
     replay.manager.router = understands({}, {"action": "scenario"})
-    lines = await replay.say(words)
-    assert not any("new question" in t for _w, t in lines) and replay.meeting == cfo, lines
+    for words in ABOUT_THIS_ONE[:3]:
+        lines = await replay.say(words)
+        assert not any("new question" in t for _w, t in lines) and replay.meeting == cfo, lines
 
 
 # --- F44: a selected seat always answers, with the meeting's own topic and options; else Meera does ------------------

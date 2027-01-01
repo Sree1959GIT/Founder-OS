@@ -205,7 +205,9 @@ test("B2b item 3: 'That's okay' starts the team; the Advisor opens right after t
   await send(wire, { type: "dev_team", delay_s: 0 });
 });
 
-test("B2b item 1: George raises a hand from his own findings after another agent's answer; Meera gives him the floor", async ({ page }) => {
+// B4-fix5 F42 (founder rule, 1 Jan): a question put to one agent by name is answered by that agent only; another agent's
+// hand stays up until he says "Go ahead, George."
+test("B2b item 1: George raises a hand from his own findings after another agent's answer; he gets the floor when told", async ({ page }) => {
   test.setTimeout(180_000);
   const wire = await voiceOn(page);
   await atTheTable(wire);
@@ -216,12 +218,14 @@ test("B2b item 1: George raises a hand from his own findings after another agent
   const mark = wire.lines.length;
   await say(wire, "Victor, what should we confirm first?");
   await expect(seat(page, "financial_analyst").getByTestId("raised-hand")).toBeVisible({ timeout: 45_000 });
-  const given = await heard(wire, (l) => l.text === "George has a point. George?", mark, 45_000);
-  expect(given.speaker).toBe("advisor");
+  await heard(wire, (l) => l.speaker === "devils_advocate", mark, 45_000);
+  await page.waitForTimeout(4000);
+  await read(wire);
+  expect(wire.lines.slice(mark).filter((l) => l.speaker === "financial_analyst")).toEqual([]); // not before he says so
+  await expect(seat(page, "financial_analyst").getByTestId("raised-hand")).toBeVisible();
+  await say(wire, "Go ahead, George.");
   const said = await heard(wire, (l) => l.text === point, mark, 30_000);
   expect(said.speaker).toBe("financial_analyst");
-  const lines = wire.lines.slice(mark);
-  expect(lines.findIndex((l) => l.speaker === "devils_advocate")).toBeLessThan(lines.findIndex((l) => l.text === given.text));
   await expect(seat(page, "financial_analyst").getByTestId("raised-hand")).toHaveCount(0, { timeout: 15_000 });
 });
 
@@ -263,7 +267,8 @@ test("B2b-fix item 4: Victor's raised hand says a sentence from his risk card, n
   await read(wire);
   const mark = wire.lines.length;
   await say(wire, "George, what will the contractors in Dubai cost us?");
-  await heard(wire, (l) => l.text === "Victor has a point. Victor?", mark, 45_000);
+  await expect(seat(page, "devils_advocate").getByTestId("raised-hand")).toBeVisible({ timeout: 45_000 });
+  await say(wire, "Go ahead, Victor."); // B4-fix5 F42: George was asked by name, so the hand waits for him
   const point = await heard(wire, (l) => l.speaker === "devils_advocate", mark, 30_000);
   expect(point.text).toBe("Contractor costs in Dubai could rise well above the plan.");
   await expect(page.getByTestId("caption-bar")).toContainText("Contractor costs in Dubai", { timeout: 30_000 });

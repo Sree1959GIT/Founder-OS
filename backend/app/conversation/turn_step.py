@@ -1031,8 +1031,11 @@ class TurnStep:
         if rule is not None and rule.name in VOICE_RULES:
             rule = rule.then  # the voice had nothing of the presentation to say: the step's own rule takes the turn
         holder = session.floor.talking_to
-        if rule is not None and rule.name == "talk_to" and self.selected_agent(session) != rule.agent:
-            session.asked_once = rule.agent if self.named_question(session, text) == rule.agent else None
+        if rule is not None and rule.name == "talk_to":
+            if self.named_question(session, text) != rule.agent:
+                session.asked_once = None  # "I want to talk to George": now he is selected
+            elif self.selected_agent(session) != rule.agent:
+                session.asked_once = rule.agent
         outcome = await self._watched(session, rule, text, spoken)
         if session.floor.talking_to != holder:
             # B1f item 1: the owner's turn moved the floor (thanks, back to the team, a command): an owner's move

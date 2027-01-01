@@ -469,7 +469,9 @@ class AgentOrchestrator:
             # B4-fix5 F41: asked alone in a meeting, its costs are that meeting's, never those of another one
             runner.charter = str(getattr(started_from, "charter", "") or "")
             runner.table = getattr(started_from, "table", None)
-            runner.by_code = str(getattr(started_from, "by_code", "") or "") if run.solo == inst.type else ""
+            runner.by_code = (
+                str(getattr(started_from, "by_code", "") or "") if getattr(run, "solo", None) == inst.type else ""
+            )
             runner.memory = lambda: brains.Remembered(run.thread_id, run.run_id, run.decision or run.message)
         # B4-fix1 F5, F13: an agent he asked never waits for a seat behind the working team (Arjun stayed on "still
         # thinking…" for three questions): the local model's gate lets it go first

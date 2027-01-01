@@ -6,10 +6,10 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch, draft PR [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (merge after PR #30)
-**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3; B4-fix5 (below) answers the re-test of B4-fix4: IN PROGRESS.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3; B4-fix5 (below) answers the re-test of B4-fix4: FINISHED, AWAITING FOUNDER.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
 
 ### B4-fix5: the founder's real-model re-test of B4-fix4 (session start 1 Jan 2027, 08:45 UTC), same branch and PR
-**Status: IN PROGRESS.** Bugs only, on this branch (PR #31); PRs #30, #33 and #34 are not touched. Fake providers only; `.env` not read. `main` (docs only, PR #33) is merged in.
+**Status: FINISHED, AWAITING FOUNDER.** All six faults (F40 to F45) and both tools are fixed, each with a test. **Nothing here ran on Windows, a GPU, real Strata or real voices:** the speed of F45 is proved only by your `--meeting`, and your model's answers only by your replay. CI: the checks of the newest commit on PR #31. Next: your re-test below. B4c is not started. Bugs only, on this branch (PR #31); PRs #30, #33 and #34 are not touched. Fake providers only; `.env` not read. `main` (docs only, PR #33) is merged in.
 
 ### B4-fix5: Progress (a resumed session continues after the last ticked line; finished items are not redone)
 - [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; `main` merged in; feedback recorded.
@@ -19,8 +19,8 @@
 - [x] F44 never silence with a seat selected; the selected agent knows the meeting
 - [x] F40 the close from every path
 - [x] F45 holding lines from a cache
-- [ ] Tools: `measure_strata.py --meeting` timing, `replay_meetings.py` expectations
-- [ ] Full suite, self-review, CI 5/5, HANDOVER finished
+- [x] Tools: `measure_strata.py --meeting` timing, `replay_meetings.py` expectations
+- [x] Full suite, self-review, HANDOVER finished (CI runs on the newest commit; the backend jobs take about 2 hours)
 
 ### B4-fix5: Founder feedback (1 Jan real-model re-test of B4-fix4 on 58c4ff2, Windows, RTX 4080 12 GB, Strata, Qwen4-35B-A3B)
 Tick a box when the fix is committed with a test that failed on 58c4ff2.
@@ -32,8 +32,46 @@ Replay 53 of 63; `measure_strata.py --meeting` FAIL. Passed (must not regress): 
 - [x] F44. Silence with a seat selected: after "I want to talk to Priya", "Hire a part-time CFO" got no answer at all. Expected: never silence; if the selected agent cannot answer, Meera answers. Priya's "What are the options?" reply ("Your question is open-ended - what decision...?") shows that the selected agent lacks the meeting's topic and options: give selected agents the open meeting's context.
 - [x] F40 (still). "Close the meeting" after talking to Priya -> only "Okay, we'll leave it there." Expected: always the short sum-up and "Shall I write the memo, or keep it open?", from every path.
 - [x] F45. Silence during slow model turns: the measured meeting had 4.8 s and 6.0 s of silence (first words 3.6 s, 5.5 s, 4.7 s). Expected: holding lines play within about 1.5 s even when Strata and the voice are busy: made once at startup (cached audio, several voices), played from the cache, never through the model. Exactly one per wait ("What's our burn?" got two).
-- [ ] Tool `measure_strata.py --meeting`: it reported a 0.0 s first word for turns 4 and 6-10 (it timed the wrong line). Expected: each turn from the end of MY sentence to the first word of the reply to THAT sentence; FAIL if no reply arrives.
-- [ ] Tool `replay_meetings.py`: with a seat selected, that agent answering is correct (founder answer 3), so "What are the options?" with Priya selected expects Priya, with the meeting's options. "Yes" after "pick it up or something new?" = pick up; a sensible follow-up after that is accepted. "did not get there in time" only for real timeouts, "wrong words" otherwise.
+- [x] Tool `measure_strata.py --meeting`: it reported a 0.0 s first word for turns 4 and 6-10 (it timed the wrong line). Expected: each turn from the end of MY sentence to the first word of the reply to THAT sentence; FAIL if no reply arrives.
+- [x] Tool `replay_meetings.py`: with a seat selected, that agent answering is correct (founder answer 3), so "What are the options?" with Priya selected expects Priya, with the meeting's options. "Yes" after "pick it up or something new?" = pick up; a sensible follow-up after that is accepted. "did not get there in time" only for real timeouts, "wrong words" otherwise.
+
+### B4-fix5: what changed (short)
+- **F41:** in a meeting, every figure comes from that meeting's own options. An option without a price gets "not priced yet" and a request for days per week or a monthly fee, never yes or no. Give a figure and it is priced from that. Two runways that round to the same words are now said once ("stays at about eleven months").
+- **F42:** a question to one agent is answered by that agent only. Meera's one short line follows only when nobody speaks.
+- **F43:** a new decision said inside a meeting gets Meera's "new question: finish this one, or park it and start this one?". Your F18 phrases then park the meeting at the table, by its own name, and start the new one. This is a fixed rule; your model does not decide it.
+- **F44:** the selected agent knows the meeting's question and its options, also before the team has started. If the agent has nothing to say, Meera answers.
+- **F40:** closing always gives the short sum-up and "Shall I write the memo, or keep it open?". With nothing decided yet she says so, and "keep it open" puts the decision on Home.
+- **F45:** the holding lines are made once, in every voice, in the background when you first open the app, and then play from memory. They wait for neither Strata nor the voice engine. The 1.5 s count from the end of your sentence. One waiting line per wait.
+- **`--meeting`:** each turn is timed from the end of your sentence to the first sound and to the first word of the reply to that sentence. A late line of the turn before no longer counts. No reply is a FAIL.
+- **Replay:** the selected agent is the right one to answer; "Yes" to "pick it up, or something new?" picks it up; "wrong words" and "did not get there in time" are now two different results; a card that is not on Home is named as that.
+
+### B4-fix5: Questions for founder (the safe default is in; say if you want it otherwise)
+1. **After a question by name, a raised hand waits for you.** You ask "George, …?" and Victor has something to add: his hand stays up until you say "Go ahead, Victor". After a question without a name, Meera still gives him the floor at the pause, as before. Good?
+2. **With a seat selected, a new idea stays with that agent** (your rule from 31 Dec). "This is something which came up to my mind now" then parks the meeting and starts the new one. Good?
+3. **`--meeting` now judges the first sound** against your 3 s, as you asked; a holding line counts. The first word of the real reply is shown beside it but does not fail the turn. This replaces question 7 of B4-fix4.
+
+### B4-fix5: checks
+- **Your sentences of 1 January, in order:** `test_1_january_his_re_test_in_order` in `tests/test_meeting_replay.py`; it fails on 58c4ff2 and passes now. F41 to F45 are in the corpus table there; the single tests are in `tests/test_b4_fix5.py`.
+- **Replay with fake models:** all 65 lines pass. It was 63: the "Hire a part-time CFO" and "What are the options?" steps are now played both with Priya selected and after opening from Home.
+- **Full backend suite here, on 82235fc:** 3560 passed, 1 skipped, 5 failed. One was a real fault of this fix ("I would like to close the meeting right now" was taken as a new idea); it is corrected. The other four were tests that did not know a new field or the voice cache. All five pass now, and so do the meeting, voice and hand tests on the final code (768 passed, 1 skipped).
+- **Browser tests:** CI on 64ba029 failed three raised-hand tests: the one-speaker rule had gone too far and held back every hand. It now holds only after a question by name. Two of the three ask by name, so they now expect your "Go ahead"; the third passes unchanged.
+- **Intent check:** 109 of 109. **Simulated meetings:** running; the result follows here.
+
+### B4-fix5: Windows re-test (start `run.bat` first, then Strata, leave both open)
+1. **Replay, all parts** (about half an hour, typed, in a folder of its own). **Expected:** 65 of 65, or a reason on each line that fails. Send `report.md` if any line fails.
+
+```powershell
+.venv\Scripts\python.exe scripts\replay_meetings.py
+```
+
+2. **One measured meeting** (about 10 minutes, do not talk meanwhile). **Expected:** PASS: no turn over 3 s to the first sound, no silence over 3 s, no 0.0 s. Send `report.md` either way.
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --meeting
+```
+
+3. **Five minutes by voice.** F36: select Priya in a meeting, go Home, press "Continue Hire a part-time CFO": the bar shows Meera, no agent. F39: ask George, then Priya, and watch the seats: one "speaking" at a time, on the voice you hear.
+4. **Still untested from before, in this order:** F25, F16, F20 (the B4-fix2 list below), then F7, F8/F9, F11, F14 (the B4-fix1 list below).
 
 ### B4-fix4 + B4 hardening: the founder's evening re-test (session start 31 Dec 2026, 16:00 UTC), same branch and PR
 **Status: re-tested by the founder on 1 Jan; what was left is B4-fix5 above.** Bugs and tests only, on this branch (PR #31); PR #30's branch is not touched. Fake providers only; `.env` not read. `main` was already contained in the branch (nothing to merge). Part C (web-research design) is on its own branch, docs only.
