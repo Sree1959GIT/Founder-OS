@@ -6,7 +6,35 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch, draft PR [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (merge after PR #30)
-**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3; B4-fix5 (below) answers the re-test of B4-fix4: FINISHED, AWAITING FOUNDER.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3; B4-fix5 answered the re-test of B4-fix4, and B4-fix6 (below) answers the re-test of B4-fix5: IN PROGRESS.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+
+### B4-fix6: the founder's evening re-test of B4-fix5 (session start 1 Jan 2027, 14:45 UTC), same branch and PR
+**Status: IN PROGRESS.** Bugs and the founder's two decisions (D1, D2) only, on this branch (PR #31); PRs #30 and #34 are not touched. Fake providers only; `.env` not read. `main` was already merged in.
+
+### B4-fix6: Progress (a resumed session continues after the last ticked line; finished items are not redone)
+- [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; feedback recorded; D1 and D2 in the PRD.
+- [ ] D2 raised hands, with F46 (the one asked answers first) and F42 (one speaker)
+- [ ] D1 a longer first waiting line
+- [ ] F47 no internal scores or ids
+- [ ] F48 the recap
+- [ ] F28 no piano on the way to the boardroom
+- [ ] F49 a-d
+- [ ] Tools: replay and `--meeting`
+- [ ] Full suite, self-review, HANDOVER finished, CI 5/5
+
+### B4-fix6: Founder feedback (1 Jan evening, real-model re-test of B4-fix5 on ed21237, Windows, RTX 4080 12 GB, Strata, Qwen4)
+Tick a box when the fix is committed with a test that failed on ed21237.
+
+Replay 56 of 65; `measure_strata.py --meeting`: first sound within 1.5 s on every turn, one silence of 3.9 s; voice check F36 PASS, F39 PASS; FounderOS GPU memory 0.96 GB, flat. Passed (must not regress): F41, F44, F43 pop-up, F40 close sum-up, F45 cached holding lines, F36, F39, F37 team/people, F33, F22, F29 memory, basic questions, pickup.
+- [ ] D1 (decision). Silence after the holding line: still ONE waiting line per wait, but the first one for a new question is a longer, natural line of about 3 s of speech ("Good question. Let me pull the team's view together on that."), made in advance like F45. Target: no silence over 3 s in `--meeting`.
+- [ ] D2 (decision, replaces B4-fix5's "wait for Go ahead"). When the agent who has the floor finishes, Meera immediately gives the floor to the first raised hand and tells them to give their point or concern briefly, or ask for clarification. Meera answers it herself or brings in the agent it concerns. Then the next, one at a time, until the queue is empty; then the floor returns to the founder. Nobody speaks out of turn.
+- [ ] F46. Team reports land on top of the founder's turn: "Arjun, any tax issue with a part-time CFO?" was answered by Emma ("I've looked through everything we have on file..."); Emma also spoke on "What are the options?" with Priya selected and on "Victor, what's your take?"; Victor's risk line answered "Park it and start this one. I'm asking Priya". Expected: a named question or the selected seat always answers first; background team reports queue as raised hands (D2).
+- [ ] F42 (still). "George, can we afford it?" -> George answered correctly, then Meera spoke too. Expected: George, then raised hands if any, then the founder.
+- [ ] F47. "0.65" spoken aloud in the team round. Expected: no internal scores, confidences or ids in any spoken or shown line.
+- [ ] F48. Junk recap: "Take that up" -> "Last time we found that i don't know; I'd need a note or document on it in the vault." Expected: never an error or fallback text as a finding; with nothing real found, the last step instead. Quoted findings keep their capitals ("People & Ops").
+- [ ] F28 (still). The piano played at "Let's head to the boardroom".
+- [ ] F49. (a) an option with no cost shows "Runway 0.00 mo" -> "no change"; (b) "Next: review in 30 days: me." -> "I'll put a review in 30 days."; (c) "Shall we decide?" followed at once by "One moment, Sreedhar." -> no holding line when no wait is pending; (d) "Graphics memory nearly full; restart FounderOS" while FounderOS stayed flat at 0.96 GB -> blame the right process, give the right advice, and don't say it when FounderOS's own memory is flat.
+- [ ] Tool `replay_meetings.py`: "Park it and start this one. I'm asking Priya" expects Priya.
 
 ### B4-fix5: the founder's real-model re-test of B4-fix4 (session start 1 Jan 2027, 08:45 UTC), same branch and PR
 **Status: FINISHED, AWAITING FOUNDER.** All six faults (F40 to F45) and both tools are fixed, each with a test. **Nothing here ran on Windows, a GPU, real Strata or real voices:** the speed of F45 is proved only by your `--meeting`, and your model's answers only by your replay. CI: the checks of the newest commit on PR #31. Next: your re-test below. B4c is not started. Bugs only, on this branch (PR #31); PRs #30, #33 and #34 are not touched. Fake providers only; `.env` not read. `main` (docs only, PR #33) is merged in.
