@@ -6,10 +6,37 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch, draft PR [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (merge after PR #30)
-**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3: FINISHED, AWAITING FOUNDER.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3; B4-fix5 (below) answers the re-test of B4-fix4: IN PROGRESS.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+
+### B4-fix5: the founder's real-model re-test of B4-fix4 (session start 1 Jan 2027, 08:45 UTC), same branch and PR
+**Status: IN PROGRESS.** Bugs only, on this branch (PR #31); PRs #30, #33 and #34 are not touched. Fake providers only; `.env` not read. `main` (docs only, PR #33) is merged in.
+
+### B4-fix5: Progress (a resumed session continues after the last ticked line; finished items are not redone)
+- [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; `main` merged in; feedback recorded.
+- [ ] F41 figures of the open meeting only
+- [ ] F42 one speaker for a named question
+- [ ] F43 a new idea inside a meeting
+- [ ] F44 never silence with a seat selected; the selected agent knows the meeting
+- [ ] F40 the close from every path
+- [ ] F45 holding lines from a cache
+- [ ] Tools: `measure_strata.py --meeting` timing, `replay_meetings.py` expectations
+- [ ] Full suite, self-review, CI 5/5, HANDOVER finished
+
+### B4-fix5: Founder feedback (1 Jan real-model re-test of B4-fix4 on 58c4ff2, Windows, RTX 4080 12 GB, Strata, Qwen4-35B-A3B)
+Tick a box when the fix is committed with a test that failed on 58c4ff2.
+
+Replay 53 of 63; `measure_strata.py --meeting` FAIL. Passed (must not regress): F37 team/people rounds, F33 Mira, F18 on Home, F22 Victor/Arjun/Leo, bring-in requests, basic questions, pickup (Dubai "three backup" / "Pick that"), F29 memory.
+- [ ] F41 (SERIOUS). Wrong numbers from another meeting: in the part-time CFO meeting "George, can we afford it?" -> "Yes, you can afford it. This changes costs by 3 thousand dollars a month...". The part-time CFO is not priced; $3,000 a month is the Dubai "Travel-led pilot" figure. Expected: every scenario, cost, runway figure and "can we afford it" answer comes from the OPEN meeting's options only; if the option is unpriced the answer is "not priced yet, tell me days per week or a monthly fee", never yes or no. Also the wording "from about eleven months to eleven months".
+- [ ] F42. Two speakers for a named question: after George answered, Meera spoke too. Expected: a question to a named agent gets that agent only, then the floor returns per F38 (one short Meera line only if the floor is empty).
+- [ ] F43. A new idea INSIDE a meeting: in the CFO meeting "Can we do a pop-up store at a trade fair in Dubai?" was answered by George ("It depends..."), then "This is something which came up to my mind now" -> "Okay, I'll park Dubai". Expected: Meera's "new question: finish this one or park it and start this one?"; the F18 phrases mean NEW: park the current meeting and start a new thread with the pop-up question (never park the wrong thread).
+- [ ] F44. Silence with a seat selected: after "I want to talk to Priya", "Hire a part-time CFO" got no answer at all. Expected: never silence; if the selected agent cannot answer, Meera answers. Priya's "What are the options?" reply ("Your question is open-ended - what decision...?") shows that the selected agent lacks the meeting's topic and options: give selected agents the open meeting's context.
+- [ ] F40 (still). "Close the meeting" after talking to Priya -> only "Okay, we'll leave it there." Expected: always the short sum-up and "Shall I write the memo, or keep it open?", from every path.
+- [ ] F45. Silence during slow model turns: the measured meeting had 4.8 s and 6.0 s of silence (first words 3.6 s, 5.5 s, 4.7 s). Expected: holding lines play within about 1.5 s even when Strata and the voice are busy: made once at startup (cached audio, several voices), played from the cache, never through the model. Exactly one per wait ("What's our burn?" got two).
+- [ ] Tool `measure_strata.py --meeting`: it reported a 0.0 s first word for turns 4 and 6-10 (it timed the wrong line). Expected: each turn from the end of MY sentence to the first word of the reply to THAT sentence; FAIL if no reply arrives.
+- [ ] Tool `replay_meetings.py`: with a seat selected, that agent answering is correct (founder answer 3), so "What are the options?" with Priya selected expects Priya, with the meeting's options. "Yes" after "pick it up or something new?" = pick up; a sensible follow-up after that is accepted. "did not get there in time" only for real timeouts, "wrong words" otherwise.
 
 ### B4-fix4 + B4 hardening: the founder's evening re-test (session start 31 Dec 2026, 16:00 UTC), same branch and PR
-**Status: FINISHED, AWAITING FOUNDER (re-test list below).** Bugs and tests only, on this branch (PR #31); PR #30's branch is not touched. Fake providers only; `.env` not read. `main` was already contained in the branch (nothing to merge). Part C (web-research design) is on its own branch, docs only.
+**Status: re-tested by the founder on 1 Jan; what was left is B4-fix5 above.** Bugs and tests only, on this branch (PR #31); PR #30's branch is not touched. Fake providers only; `.env` not read. `main` was already contained in the branch (nothing to merge). Part C (web-research design) is on its own branch, docs only.
 
 ### B4-fix4: Progress (a resumed session continues after the last ticked line; finished items are not redone)
 - [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; feedback recorded.
