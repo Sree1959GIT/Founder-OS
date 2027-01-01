@@ -259,6 +259,23 @@ async def test_d1_a_new_question_gets_a_longer_waiting_line_and_only_one(replay:
     assert len(replay.manager.hold_text(replay.state).split()) <= 9
 
 
+async def test_d1_never_the_same_line_twice_running_whoever_waits_with_him(
+    replay: Replay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hers, an agent's, hers ...: one counter for both, and the first line ("the team's view") is hers alone."""
+    import itertools
+
+    manager, state = replay.manager, replay.state
+    for pattern in itertools.product((None, GEORGE), repeat=6):
+        manager._asks_now[state.id] = True
+        lines = []
+        for agent in pattern:
+            monkeypatch.setattr(manager, "for_an_agent", lambda _s, agent=agent: agent)
+            lines.append(manager.hold_text(state))
+            assert agent is None or "the team's view" not in lines[-1]
+        assert not [a for a, b in itertools.pairwise(lines) if a == b], (pattern, lines)
+
+
 async def test_d1_the_longer_lines_are_made_when_the_app_starts(tmp_path: Any) -> None:
     from app.conversation.floor_back import LONG_HOLDS
     from app.conversation.manager import hold_lines

@@ -107,7 +107,13 @@ NEW_RUN = ("Team:", DEEPER, PROPOSAL)
 # Lines the founder's own request brings again (a second hand-over to the same agent): not a loop
 ASKED_AGAIN = ("Sure, I'll hand over to", "Let me look at that", "Okay, let's finish", "Let's go to the boardroom")
 # B1c item 1: her holding line while the model works (no line out after 3 s): not the answer, never a loop
-HOLD = ("One moment", "Just a second", "Bear with me", "I'm just coming in.", "Let me think about that for a second.")
+HOLD = (
+    "One moment", "Just a second", "Bear with me", "I'm just coming in.", "Let me think about that for a second.",
+    # B4-fix6 D1: the longer ones after a question, with and without his name (LONG_HOLDS in conversation/floor_back.py)
+    *(f"{start}{name}{rest}" for name in ("", ", Sreedhar") for start, rest in (
+        ("Good question", ". Let me pull the team's view"), ("Good question", ". Give me a moment to go through"),
+        ("Let me look at that properly", ""), ("Right", ". Let me go over what we know"))),
+)  # fmt: skip
 HOLD_FOLLOW_S = 8.0  # B3-fix2 item 2: a holding line is followed by a real line within this long
 # B3-fix2 item 5: her protocol questions, counted by their own checks (never "repeated question")
 PROTOCOL_QUESTIONS = (
@@ -814,9 +820,10 @@ SCRIPTS: dict[str, list[Step]] = {
         Step(
             "George, do you have enough money with us to whatever Sarah said?",
             "financial_analyst",
+            until=DA_POINT,  # B4-fix6 D2: Victor's hand gets the floor when George has finished, with no word of his
             before={"type": "dev_agent", "agent": "devils_advocate", "disagree": DA_POINT},
         ),
-        Step("Keep hashing out things.", until=DA_POINT),
+        Step("Keep hashing out things."),
         Step("Yes, let's continue."),
         Step("I think Devil's Advocate had a point. He had raised his hands."),
         Step("Can we get people and scout inside the boardroom?", "advisor", until="has joined."),

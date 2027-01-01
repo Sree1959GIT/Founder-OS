@@ -5053,11 +5053,12 @@ class ConversationManager:
         """The next holding line (B4-fix3 F27: varied, never the same one twice in a row). B4-fix6 D1: for a new
         question a longer one (about 3 s of speech); hers, or any but the first when an agent waits with him."""
         if self._asks_now.get(session.id):
-            at = self._long_next.get(session.id, 0)
-            lines = LONG_HOLDS if self.for_an_agent(session) is None else LONG_HOLDS[1:]
+            at = self._long_next.get(session.id, 0) % len(LONG_HOLDS)
+            if at == 0 and self.for_an_agent(session) is not None:
+                at = 1  # the first one speaks of "the team's view": hers alone
             self._long_next[session.id] = at + 1
             name = self.profiles.load().first_name if self.profiles is not None else ""
-            return lines[at % len(lines)].format(name=f", {name}" if name else "")
+            return LONG_HOLDS[at].format(name=f", {name}" if name else "")
         at = self._hold_next.get(session.id, 0)
         self._hold_next[session.id] = at + 1
         name = self.profiles.load().first_name if self.profiles is not None else ""
