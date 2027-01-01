@@ -176,6 +176,33 @@ async def test_d2_he_speaks_during_the_round_and_is_answered_first(replay: Repla
     assert said.count(EMMA_SAYS) == said.count(NOBODY) == 1 and said.index(EMMA_SAYS) < said.index(NOBODY), said
 
 
+async def test_d2_what_an_agent_found_is_never_lost(replay: Replay) -> None:
+    """One hand per agent: a finding of the team takes the place of its waiting point, and two findings are one."""
+    from app.voice.boardroom import Line
+
+    await with_hands(replay, (EMMA, EMMA_SAYS))
+    session, floor = replay.session, replay.state.floor
+    floor.raise_point(EMMA, EMMA_SAYS, GEORGE)
+    session._asked_quiet = True  # nobody is given the floor yet
+    session._reports_as_hands([Line(EMMA, FOUND, "report"), Line(VICTOR, RISK, "challenge")], replay.meeting)
+    assert floor.hands == [EMMA, VICTOR] and floor.points == {EMMA: FOUND, VICTOR: RISK}
+    session._reports_as_hands([Line(EMMA, NOBODY, "report")], replay.meeting)
+    assert floor.points[EMMA] == f"{FOUND} {NOBODY}" and session._hand_reports[EMMA][0] == f"{FOUND} {NOBODY}"
+
+
+async def test_d2_cut_at_her_line_the_point_is_still_to_come(replay: Replay) -> None:
+    """He speaks while she gives the floor, before the point itself is in the queue: the hand is up again."""
+    from app.voice.session import _Say
+
+    await with_hands(replay, (EMMA, EMMA_SAYS))
+    session, floor = replay.session, replay.state.floor
+    session._asked_quiet = True
+    session._hand_now = (EMMA, EMMA_SAYS)
+    give = _Say("conversation", "Emma, your hand is up.", None, None, session.epoch, speaker=HOST, kind="hand_give")
+    assert session._hands_withdrawn([give]) == []
+    assert floor.hands[0] == EMMA and floor.points[EMMA] == EMMA_SAYS
+
+
 async def test_d2_the_agent_it_concerns_is_brought_in(replay: Replay, monkeypatch: pytest.MonkeyPatch) -> None:
     await with_hands(replay, (VICTOR, "The cash could run out before the hire pays for itself."))
     monkeypatch.setattr(

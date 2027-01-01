@@ -1885,8 +1885,8 @@ class VoiceSession:
             return cut
         now, self._hand_now = self._hand_now, None
         self._hands_no += 1
-        unheard = next((s for s in cut if s.kind in ("hand_point", "hand_report")), None)
-        if now is not None and unheard is not None and unheard.speaker == now[0]:
+        # (her line that gives the floor was cut: then the point after it was not heard either)
+        if now is not None and any(s.kind in ("hand_give", "hand_point", "hand_report") for s in cut):
             self.manager.session(self.session_id).floor.hand_back(*now)
             self._spawn(self._emit_hands())
             self._serve_hands()
@@ -1901,8 +1901,16 @@ class VoiceSession:
         for x in lines:
             silent = x.kind == "nothing" and x.text not in boardroom.NOTHING_TO_ADD
             if x.speaker != HOST and (x.kind in ("report", "challenge", "missing") or silent):
-                if floor.raise_point(x.speaker, x.text, floor.talking_to or ""):
-                    self._hand_reports[x.speaker] = (x.spoken, x.card, run_id)
+                # one hand per agent: what it found takes the place of a point still waiting, and joins another finding
+                before = self._hand_reports.get(x.speaker) if x.speaker in floor.points else None
+                text, spoken, card = x.text, x.spoken, x.card
+                if before is not None and floor.points[x.speaker] != x.text:
+                    was = floor.points[x.speaker]
+                    text, card = f"{was} {x.text}", before[1] or x.card
+                    spoken = f"{before[0] or was} {x.spoken or x.text}"
+                floor.raise_point(x.speaker, text, floor.talking_to or "")
+                floor.points[x.speaker] = text
+                self._hand_reports[x.speaker] = (spoken, card, run_id)
             elif x.kind in ("concur", "options", "recommendation", "decide", "pre_mortem"):
                 rest.append(_Say("answer", x.text, run_id, None, self.epoch, True, speaker=x.speaker, spoken=x.spoken,
                                  script=x.speaker == HOST, kind=x.kind))  # fmt: skip
