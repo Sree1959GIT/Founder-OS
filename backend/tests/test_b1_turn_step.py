@@ -23,7 +23,7 @@ import pytest
 from app.conversation.manager import Asked
 from app.voice import boardroom
 from app.voice.cast import HOST
-from tests.test_fix_round11 import at_the_table, settled, spoken
+from tests.test_fix_round11 import at_the_table, hands_served, settled, spoken
 from tests.test_m7g2b import finance as finance_fixture
 from tests.test_meeting_golden import golden, says
 from tests.test_voice_round2 import wait_for
@@ -141,7 +141,8 @@ async def _in_one_to_one(finance: Any, path: str) -> tuple[Any, Any, Any]:
     floor = manager.session(session.session_id).floor
     assert floor.talking_to == DA
     # B4-fix6 D2: with a hand up, "Continue." gives that hand the floor: here the hands have been served first
-    await wait_for(lambda: not floor.hands, 30)
+    if path == "voice":  # (typed straight to the manager, the voice has no turn and serves nothing)
+        await hands_served(session)
     return session, wire, manager
 
 
