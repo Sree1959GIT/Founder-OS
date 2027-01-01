@@ -504,7 +504,7 @@ class Floor:
                 if self.said and _key(self.said[-1][1]) == _key(line):
                     return None
             elif earlier is not None and not new_question:
-                line = covered(earlier[1], line)
+                line = covered(earlier[1], line if earlier[0] == speaker else NOTHING_EITHER)
                 if self.said and _key(self.said[-1][1]) == _key(line):
                     line = NOTHING_MORE  # asked again straight after: still an answer, never the same line twice
                     if _key(self.said[-1][1]) == _key(line):
