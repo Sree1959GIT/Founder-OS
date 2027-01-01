@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { HOLDS } from "./holds";
+import { answeredBy, HOLDS } from "./holds";
 
 // B2b (founder cloud test 14 Dec, Groq): the founder's exact lines through the real frontend, the real backend and its
 // voice socket (tests/e2e_app.py: scripted model, fake recogniser and voice). Item 1: a hand from George's own findings
@@ -205,9 +205,9 @@ test("B2b item 3: 'That's okay' starts the team; the Advisor opens right after t
   await send(wire, { type: "dev_team", delay_s: 0 });
 });
 
-// B4-fix5 F42 (founder rule, 1 Jan): a question put to one agent by name is answered by that agent only; another agent's
-// hand stays up until he says "Go ahead, George."
-test("B2b item 1: George raises a hand from his own findings after another agent's answer; he gets the floor when told", async ({ page }) => {
+// B4-fix6 D2 (founder decision, 1 Jan evening): the one he asks by name answers; when it has finished, she gives the
+// floor to the raised hand herself, answers its point, and the floor is his again.
+test("B2b item 1: George raises a hand from his own findings after another agent's answer, and she gives him the floor", async ({ page }) => {
   test.setTimeout(180_000);
   const wire = await voiceOn(page);
   await atTheTable(wire);
@@ -218,14 +218,15 @@ test("B2b item 1: George raises a hand from his own findings after another agent
   const mark = wire.lines.length;
   await say(wire, "Victor, what should we confirm first?");
   await expect(seat(page, "financial_analyst").getByTestId("raised-hand")).toBeVisible({ timeout: 45_000 });
-  await heard(wire, (l) => l.speaker === "devils_advocate", mark, 45_000);
-  await page.waitForTimeout(4000);
-  await read(wire);
-  expect(wire.lines.slice(mark).filter((l) => l.speaker === "financial_analyst")).toEqual([]); // not before he says so
-  await expect(seat(page, "financial_analyst").getByTestId("raised-hand")).toBeVisible();
-  await say(wire, "Go ahead, George.");
-  const said = await heard(wire, (l) => l.text === point, mark, 30_000);
+  const said = await heard(wire, (l) => l.text === point, mark, 45_000);
   expect(said.speaker).toBe("financial_analyst");
+  await heard(wire, (l) => l.speaker === "advisor" && l.text.includes("Back to you"), mark, 30_000);
+  const lines = wire.lines.slice(mark);
+  const victor = lines.findIndex(answeredBy("devils_advocate"));
+  const given = lines.findIndex((l) => l.speaker === "advisor" && l.text.startsWith("George, your hand is up."));
+  expect(victor).toBeGreaterThanOrEqual(0);
+  expect(given).toBeGreaterThan(victor); // never before Victor has answered
+  expect(lines.findIndex((l) => l.speaker === "financial_analyst")).toBe(given + 1); // and only when she says so
   await expect(seat(page, "financial_analyst").getByTestId("raised-hand")).toHaveCount(0, { timeout: 15_000 });
 });
 
