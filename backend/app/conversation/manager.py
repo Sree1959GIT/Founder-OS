@@ -4402,9 +4402,9 @@ class ConversationManager:
             return added.model_copy(update={"reply": line})
         if len(here) == 2:
             line = f"{meet.name_of(pair[0])} and {meet.name_of(pair[1])} are both here."
-            if any(said.text == line for said in session.situation.lines[-6:]):
+            if any(said.text == line for said in session.situation.lines[-14:]):
                 line = f"Both are at the table already: {meet.name_of(pair[0])} and {meet.name_of(pair[1])}."
-            if any(said.text == line for said in session.situation.lines[-6:]):
+            if any(said.text == line for said in session.situation.lines[-14:]):
                 line = "They're both with us. Who would you like to hear from?"
             return self._reply(session, rules, line, session.run_id)
         session.asked = Asked(kind="add_which", text="|".join(pair))
@@ -8758,6 +8758,9 @@ class ConversationManager:
         result = decision.result if decision is not None else None
         mine = next((a for a in getattr(result, "agents", []) or [] if a.type == agent and a.status == "done"), None)
         said = boardroom.statements(mine) if mine is not None else []
+        # B4-fix6 F48: the app's caveat ("Costs only: no new revenue …") is no finding and is said once in a meeting: as
+        # an answer it left "From what I found." with nothing after it
+        said = [x for x in said if gate.clean(x, caveat_said=True).strip()]
         used = self._own_said.setdefault((session.id, agent), set())
         if agent == "prioritiser" and result is not None:
             leading = boardroom.leading_option(result)

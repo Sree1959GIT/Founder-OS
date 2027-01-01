@@ -140,7 +140,8 @@ QUESTION_WAIT_S = 8.0
 AGENDA = re.compile(
     r"^(?:Our objective:|Let me bring in the team on|Anything to add before I sum up\?|Now the challenge\.|"
     r"Noted\. That risk|Do you agree with the findings)|(?:, what do we know\?|, you had a point\?|, your reply\?|"
-    r", what would change that\?)$|^(?!Switch to the )[A-Z][\w&' ]{2,30}\?$"
+    r", what would change that\?)$|^(?!Switch to the )[A-Z][\w&' ]{2,30}\?$|"
+    r"^[A-Z][\w' -]{1,20}, (?:your hand is up|you're next)\.|^Over to you, "  # B4-fix6 D2: the findings as raised hands
 )
 GREETING_ONLY = re.compile(
     r"^(?:Hello|Hi|Good (?:morning|afternoon|evening))\b[^.?!]{0,30}[.!]$|runs locally on our "
@@ -824,7 +825,6 @@ SCRIPTS: dict[str, list[Step]] = {
             before={"type": "dev_agent", "agent": "devils_advocate", "disagree": DA_POINT},
         ),
         Step("Keep hashing out things."),
-        Step("Yes, let's continue."),
         Step("I think Devil's Advocate had a point. He had raised his hands."),
         Step("Can we get people and scout inside the boardroom?", "advisor", until="has joined."),
         Step("Meera, can you get People & Scout in the boardroom?", "advisor"),

@@ -366,6 +366,25 @@ def test_f48_a_fallback_is_never_a_finding_and_names_keep_their_capitals() -> No
     assert "we found that the rent is the largest" in boardroom.recap(_run((EMMA, rent)))
 
 
+async def test_f48_the_apps_caveat_is_never_an_agents_finding(replay: Replay, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Asked a second time, George said "From what I found." and nothing else: what followed was the caveat "Costs only:
+    no new revenue from this decision is assumed.", which is said once in a meeting and so was cut out."""
+    from types import SimpleNamespace
+
+    from app.voice import boardroom
+
+    mine = SimpleNamespace(type=GEORGE, status="done", name="Financial Analyst", text="")
+    decision = SimpleNamespace(result=SimpleNamespace(agents=[mine]), message="")
+    monkeypatch.setattr(replay.manager.orchestrator, "runs", {"run_x": decision})
+    monkeypatch.setattr(replay.manager, "option_answer", lambda *_a: "")
+    caveat = "Costs only: no new revenue from this decision is assumed."
+    monkeypatch.setattr(boardroom, "statements", lambda _a: ["Hiring locally is the biggest cost.", caveat])
+    replay.state.floor.meeting = "run_x"
+    lines = [replay.manager.own_answer(replay.state.id, GEORGE, "And the rest?") for _ in range(3)]
+    assert lines[0] == "From what I found: hiring locally is the biggest cost."
+    assert not [x for x in lines if "no new revenue" in x], lines
+
+
 # --- F28: no piano on the way to the boardroom -----------------------------------------------------------------------
 class SlowWords:
     """Her lines in a model's words, as on his PC: the model is busy with the team, so they take a while."""

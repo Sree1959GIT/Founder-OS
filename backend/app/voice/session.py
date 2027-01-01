@@ -1899,8 +1899,7 @@ class VoiceSession:
         floor = self.manager.session(self.session_id).floor
         rest: list[_Say] = []
         for x in lines:
-            silent = x.kind == "nothing" and x.text not in boardroom.NOTHING_TO_ADD
-            if x.speaker != HOST and (x.kind in ("report", "challenge", "missing") or silent):
+            if x.speaker != HOST and x.kind in ("report", "challenge", "add"):  # ("nothing from me yet": no hand)
                 # one hand per agent: what it found takes the place of a point still waiting, and joins another finding
                 before = self._hand_reports.get(x.speaker) if x.speaker in floor.points else None
                 text, spoken, card = x.text, x.spoken, x.card
