@@ -78,8 +78,11 @@ async def test_f135_eight_seconds_of_silence_resume_the_held_agenda(finance: Any
         await say(session, "I want to speak to the Devil's Advocate")
         await wait_for(lambda: session._agenda_held, 20)
         mark = len(texts(wire))
-        await wait_for(lambda: boardroom.CONCUR_ASK in texts(wire)[mark:], 40)  # nobody says anything
+        # B4-fix6 D2: nobody says anything: what the team found comes as raised hands, one at a time, then her question
+        await wait_for(lambda: boardroom.CONCUR_ASK in texts(wire)[mark:], 60)
         assert manager.session(session.session_id).floor.talking_to is None  # the Advisor took the floor back
+        kinds = [m.get("kind") for m in wire.of("say")][mark:]
+        assert "hand_report" in kinds and "report" not in kinds, kinds
     finally:
         await session.close()
 

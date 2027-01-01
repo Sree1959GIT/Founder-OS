@@ -792,16 +792,20 @@ CORPUS: dict[str, dict[str, str]] = {
         "F35": "frontend/src/lib/b4fix3.test.tsx::never turns hands-free off",
         "F39": "frontend/src/components/boardroom/boardroom.gate.test.tsx::speaking",
         "F44": "test_b4_fix5.py::test_f44_a_line_to_the_selected_seat_is_answered",
+        "F46": "test_b4_fix6.py::test_f46_the_teams_reports_never_answer_his_sentence",
     },
     "arjun": {
         "F5": "test_arjun_get_him_here",
         "F22": "test_f22_arjun_is_known_joins_and_answers_himself",
         "F24": "test_f24_a_part_time_question_saved_with_the_full_time_price",
+        "F46": "test_evening_the_one_he_asks_answers_first",
     },
     "popup": {
         "F14": "frontend/src/components/b4fix1OldCard.test.tsx::no card from another thread",
         "F18": "test_f18_the_pop_up_question_becomes_its_own_thread",
+        "F28": "test_b4_fix6.py::test_f28_no_piano_at_lets_go_to_the_boardroom",
         "F43": "test_b4_fix5.py::test_f43_a_new_question_in_a_meeting",
+        "F48": "test_b4_fix6.py::test_f48_a_fallback_is_never_a_finding_and_names_keep_their_capitals",
     },
     "team": {
         "F4": "test_b4_fix1.py::test_f4_she_keeps_understanding_while_the_model_is_busy",
@@ -816,12 +820,15 @@ CORPUS: dict[str, dict[str, str]] = {
         "F38": "test_f38_she_takes_the_floor_back_when_an_agent_has_finished",
         "F42": "test_b4_fix5.py::test_f42_the_named_agent_then_one_line_of_hers",
         "F45": "test_b4_fix5.py::test_f45_one_waiting_line_at_once_while_everything_is_busy",
+        "F47": "test_b4_fix6.py::test_f47_the_team_round_says_no_score",
     },
     "close": {
         "F12": "test_close_the_summary_is_said_once",
         "F25": "test_close_then_restart_the_discussion",
         "F40": "test_f40_close_sums_up_and_asks_for_the_memo",
         "F41": "test_b4_fix5.py::test_f41_an_unpriced_option_is_never_afforded",
+        "F42": "test_b4_fix6.py::test_f42_george_then_the_floor_is_his",
+        "F49": "test_b4_fix6.py::test_f49_the_review_is_hers_to_put",
     },
     "basic-mode": {
         "F8": "frontend/src/lib/b4fix1.test.ts::says there is no chat model",
@@ -835,7 +842,7 @@ NO_FAULT = {30}  # F30 was never given out
 def test_every_fault_since_b4a_is_played_again() -> None:
     """The table names every fault once at least, and every test in it is there."""
     root = Path(__file__).resolve().parents[2]
-    assert {int(f[1:]) for part in CORPUS.values() for f in part} | NO_FAULT == set(range(1, 46))
+    assert {int(f[1:]) for part in CORPUS.values() for f in part} | NO_FAULT == set(range(1, 50))
     for part, faults in CORPUS.items():
         for fault, where in faults.items():
             name, _, test = where.rpartition("::")
@@ -935,6 +942,38 @@ async def test_basic_mode_his_ten_lines(replay: Replay) -> None:
     assert replay.titles().count("Raise prices by 10%") == 1 and not any(
         "decide last week" in t.lower() for t in replay.titles()
     )
+
+
+async def test_evening_the_one_he_asks_answers_first(replay: Replay) -> None:
+    """B4-fix6 (1 Jan evening, build ed21237): his sentences in his order, with the floor lines and the raised hands
+    on. The one he asks (by name, or by his selected seat) speaks first; nobody else unless she gives the floor."""
+    from tests.test_b4_fix6 import ask, quiet, real, spoken, who
+
+    replay.session.config.floor_back_s = 1.8
+    await replay.say(*CFO)
+    await replay.opened()
+    for words, agent in (
+        ("Victor, what's your take?", VICTOR),
+        ("Can we get Arjun in?", None),
+        ("Arjun, any tax issue with a part-time CFO?", ARJUN),
+        ("I want to talk to Priya", None),
+        ("Park it and start this one. I'm asking Priya", PRIYA),
+        ("What are the options?", PRIYA),
+        ("George, can we afford it?", "financial_analyst"),
+        ("Meera, what do you think?", HOST),
+    ):
+        at = await ask(replay, words)
+        await quiet(replay, 2.4)
+        lines = real(spoken(replay, at))
+        said = [(m["speaker"], m["kind"], m["text"]) for m in lines]
+        if agent is None:
+            continue
+        assert lines and who(lines)[0] == agent, (words, said)
+        for before, m in itertools.pairwise(lines):
+            if m["speaker"] not in (HOST, agent):
+                given = before["speaker"] == HOST and before["kind"] in ("hand_give", "hand_reply")
+                assert given, (words, said)
+        assert not [t for _w, _k, t in said if t.startswith("Hello")], (words, said)
 
 
 # --- B4b hardening B2: what the meeting-flow checker found (tests/meeting_flow.py), each in its shortest form ---------

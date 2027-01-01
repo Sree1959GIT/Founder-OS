@@ -56,6 +56,39 @@ def test_what_he_met_on_31_december_is_a_fail() -> None:
     assert _row(meera, music, music).faults == ["music at the wrong moment"]
 
 
+def test_the_raised_hands_after_an_answer_are_right_and_out_of_turn_is_not() -> None:
+    """B4-fix6 D2, F46, F47, F48: what the replay says about the round of raised hands, a spoken score, a junk recap."""
+    george = replay.Step("George, can we afford it?", "financial_analyst")
+    give = ("advisor", "Emma, your hand is up. Briefly, please: your point.", "hand_give")
+    point = ("librarian", "We tried this in spring.", "hand_point")
+    reply = ("advisor", "Thanks, Emma. That's good to know. Back to you, Sreedhar.", "hand_reply")
+    answer = ("financial_analyst", "It isn't priced yet.", "")
+
+    def judged(step: replay.Step, *lines: tuple[str, str, str]) -> list[str]:
+        row, player = replay.Row("x", step.say), replay.Player("http://none", 0.1)
+        heard = [replay.Line(1.0 + i, who, text, None, kind) for i, (who, text, kind) in enumerate(lines)]
+        player.judge(row, step, heard, player.answered(step, heard), 0.5)
+        return row.faults
+
+    assert judged(george, answer, give, point, reply) == []
+    assert judged(george, answer, point) == ["Emma spoke out of turn"]
+    assert judged(george, answer, ("advisor", "The team leans to waiting.", "")) == ["Meera spoke too"]
+    assert "a raised hand came before the answer" in judged(george, give, point, answer)
+    assert judged(george, answer, ("financial_analyst", "Part-time comes first, 0.65.", "")) == [
+        "cents were said (0.65)",
+        "an internal score was said",
+    ]
+    junk = ("advisor", "Last time we found that i don't know; I'd need a note.", "")
+    assert judged(replay.Step("Take that up", "advisor"), junk) == ['said "found that i don\'t"']
+
+
+def test_park_it_im_asking_priya_expects_priya() -> None:
+    steps = [
+        s for part in replay.PARTS.values() for s in part if s.say == "Park it and start this one. I'm asking Priya"
+    ]
+    assert steps and all(s.who == "people_ops" for s in steps)
+
+
 @pytest.mark.parametrize(
     ("line", "waits"),
     [

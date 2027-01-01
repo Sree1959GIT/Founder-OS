@@ -255,6 +255,8 @@ async def test_d1_the_longer_lines_are_made_when_the_app_starts(tmp_path: Any) -
         # what he may hear: a unit, a currency, a ratio, a score of his own
         ("Runway falls by 0.65 months.", "Runway falls by 0.65 months."),
         ("It adds $0.65 to every order.", "It adds $0.65 to every order."),
+        ("This should cost about ₹0.05–0.10.", "This should cost about ₹0.05–0.10."),
+        ("This should cost about INR 0.10.", "This should cost about INR 0.10."),
         ("Churn is 0.65% a month.", "Churn is 0.65% a month."),
         ("Your LTV to CAC ratio is 0.65.", "Your LTV to CAC ratio is 0.65."),
         ("Customers rated us 4.5 out of 5.", "Customers rated us 4.5 out of 5."),
@@ -391,7 +393,7 @@ def test_f49_an_option_that_costs_nothing_changes_nothing() -> None:
     from app.agents.decision_frame import OptionCost
 
     wait = OptionCost(name="Wait", modelled=True, one_off=0, monthly=0, runway_change_months=0.0)
-    assert wait.line("USD").endswith(", no change in runway.")
+    assert wait.line("USD").endswith(", runway unchanged.")
 
 
 def test_f49_the_full_card_is_blamed_on_the_program_that_grew() -> None:

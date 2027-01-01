@@ -245,7 +245,7 @@ async def test_a2_a_slow_agent_named_is_never_held_by_her_its_seat_shows_thinkin
         _agent(manager, "Prioritiser", delay=2.5)
         mark, shown = len(says(wire)), len(wire.messages)
         await say(session, wire, "Prioritiser, what should be our priority now?")
-        await wait_for(lambda: any(s == PR and len(t.split()) > 3 for s, t in says(wire)[mark:]), 20)
+        await wait_for(lambda: any(s == PR and len(t.split()) > 3 and not is_hold(t) for s, t in says(wire)[mark:]), 20)
         lines = says(wire)[mark:]
         holds = [s for s, t in lines if is_hold(t) or t == boardroom.LOOK_AT_THAT or "still working" in t]
         assert holds == [PR], lines
@@ -281,7 +281,7 @@ async def _da_hand_up(finance: Any, monkeypatch: Any, pause: float) -> tuple[Any
 @pytest.mark.asyncio
 async def test_b_a_hand_goes_up_and_the_advisor_gives_it_the_floor_at_the_pause(finance: Any, monkeypatch: Any) -> None:
     """The Financial Analyst answers; the Devil's Advocate disagrees: ✋ on its seat, it waits (never takes the floor),
-    and at the next pause the Advisor says "Victor has a point. Victor?" and it says its point. One hand per turn."""
+    and when George has finished the Advisor gives it the floor and it says its point, once."""
     session, wire, manager, shown = await _da_hand_up(finance, monkeypatch, pause=0.3)
     try:
         mark = len(says(wire))
@@ -289,13 +289,14 @@ async def test_b_a_hand_goes_up_and_the_advisor_gives_it_the_floor_at_the_pause(
         await wait_for(lambda: (DA, POINT) in says(wire)[mark:], 20)
         await settled(wire, session)
         lines = says(wire)[mark:]
-        give = (HOST, manager.give_line(DA))
-        assert give == (HOST, "Victor has a point. Victor?")
+        give = (HOST, manager.give_line(DA))  # B4-fix6 D2: she asks for the point or the concern, briefly
+        assert give[1].startswith("Victor, your hand is up.") and "riefly" in give[1]
         answer = next(i for i, (s, t) in enumerate(lines) if s == FA)
         assert answer < lines.index(give) < lines.index((DA, POINT)), lines
         assert [t for s, t in lines if s == DA] == [POINT], lines  # it spoke once, when given the floor
         assert [h for h in _hands(wire, shown) if h] == [[DA]] and _hands(wire, shown)[-1] == [], _hands(wire, shown)
-        assert manager.session(session.session_id).floor.talking_to == DA  # its follow-up is its own (A4)
+        # B4-fix6 D2 (founder decision, 1 Jan): the floor goes back to him, and the seat he selected stays selected
+        assert manager.session(session.session_id).floor.talking_to == FA
     finally:
         await session.close()
 
@@ -316,8 +317,9 @@ async def test_b_the_owner_says_go_ahead_and_the_agent_makes_its_point(finance: 
 
 
 @pytest.mark.asyncio
-async def test_b_hands_come_down_when_the_topic_moves_on(finance: Any, monkeypatch: Any) -> None:
-    """The owner moves on (another agent): the hand comes down unsaid; a follow-up to the same agent keeps it up."""
+async def test_b_hands_wait_their_turn_and_come_down_at_the_close(finance: Any, monkeypatch: Any) -> None:
+    """B4-fix6 D2 (founder decision, 1 Jan; before, a hand came down unsaid when he asked another agent): whatever he
+    asks next, a hand stays up until it has had the floor. The close takes it down."""
     session, wire, manager, shown = await _da_hand_up(finance, monkeypatch, pause=30.0)
     try:
         await say(session, wire, "What is our runway?")
@@ -326,7 +328,10 @@ async def test_b_hands_come_down_when_the_topic_moves_on(finance: Any, monkeypat
         await say(session, wire, "And how does that change next year?")
         assert manager.session(session.session_id).floor.hands == [DA]  # a follow-up: same topic
         await say(session, wire, "I want to speak to the Prioritiser.")
-        assert manager.session(session.session_id).floor.hands == [] and _hands(wire, shown)[-1] == []
+        assert manager.session(session.session_id).floor.hands == [DA] and _hands(wire, shown)[-1] == [DA]
+        await say(session, wire, "Close the meeting.")
+        await wait_for(lambda: _hands(wire, shown)[-1] == [], 10)
+        assert manager.session(session.session_id).floor.hands == []
         assert POINT not in [t for _s, t in says(wire)]
     finally:
         await session.close()

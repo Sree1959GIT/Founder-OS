@@ -153,7 +153,7 @@ async def test_item1_george_raises_a_hand_from_his_own_findings_each_time_he_has
         await wait_for(lambda: (FA, RISING) in says(wire)[mark:], 20)
         lines = says(wire)[mark:]
         victor = next(i for i, (s, _t) in enumerate(lines) if s == DA)
-        give = lines.index((HOST, "George has a point. George?"))
+        give = lines.index((HOST, manager.give_line(FA)))
         assert victor < give < lines.index((FA, RISING)), lines
         assert [FA] in _hands(wire, shown), _hands(wire, shown)
         # the second time
@@ -161,7 +161,7 @@ async def test_item1_george_raises_a_hand_from_his_own_findings_each_time_he_has
         await say(session, wire, "Victor, what worries you most?")
         await wait_for(lambda: (FA, NOBODY) in says(wire)[mark:], 20)
         lines = says(wire)[mark:]
-        assert lines.index((HOST, "George has a point. George?")) < lines.index((FA, NOBODY)), lines
+        assert lines.index((HOST, manager.give_line(FA))) < lines.index((FA, NOBODY)), lines
         assert [t for s, t in says(wire) if s == FA].count(RISING) == 1  # each point once
     finally:
         await session.close()

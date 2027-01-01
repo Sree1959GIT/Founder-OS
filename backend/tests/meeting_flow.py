@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from app.conversation.floor_back import hands_over
+from app.voice.cast import first_name
 
 HOST = "advisor"
 SILENCE_S = 3.0  # the founder's rule of 31 December
@@ -153,9 +154,10 @@ class Listener:
     def _say(self, message: dict[str, Any], now: float) -> None:
         who, text = str(message.get("speaker") or HOST), str(message["text"])
         start = now + float(message.get("starts_in_ms") or 0) / 1000
-        self.note(f"{who}: {text}")
+        self.note(f"{who}: {text}" + (f" [{message['kind']}]" if message.get("kind") else ""))
         if self.lines and self.lines[-1].end > start + 0.05:
             self.fault(f"two speakers at once: {self.lines[-1].who} and {who}")
+        self._in_turn(who, text, str(message.get("kind") or ""))
         self.lines.append(Heard(start, start, who, text))
         spoken = self.session.tts.spoken[-1] if self.session.tts.spoken else ""  # a report's words on screen are exact
         if CENTS.search(spoken):
@@ -168,6 +170,25 @@ class Listener:
             self.fault(f"music announced on Home: {text}")
         if self.question == CFO and re.search(r"11[ ,]?(?:423|thousand|k\b)|(?i:hire 1 as asked)", text):
             self.fault(f"the full-time price for a part-time hire: {text}")
+
+    asked_one: str = ""  # the agent he has just asked by name; "": nobody in particular, or it has answered
+    gave_to: str = ""  # the agent she has just given the floor
+
+    def _in_turn(self, who: str, text: str, kind: str) -> None:
+        """B4-fix6 D2 and F46: the one he asks by name answers first; a raised hand speaks only when given the floor."""
+        if kind in ("hand_point", "hand_report") and self.gave_to != who:
+            self.fault(f"{who} spoke out of turn: {text}")
+        if kind == "hand_give":
+            named = [a for a in self.session.manager.session(self.session.session_id).floor.seats() or [] if a != HOST]
+            first = {a: first_name(a) for a in named}
+            self.gave_to = next((a for a, n in first.items() if n and n in text), "")
+        elif who != HOST:
+            self.gave_to = ""
+        if self.asked_one and who == self.asked_one:
+            self.asked_one = ""
+        elif self.asked_one and who != HOST:
+            self.fault(f"{who} answered a question to {self.asked_one}: {text}")
+            self.asked_one = ""
 
     def _music(self, on: bool, now: float, reason: str) -> None:
         self.note(f"piano {'on' if on else 'off'} ({reason})")
@@ -331,6 +352,9 @@ class Meeting:
 
     async def say(self, words: str, *, lets_finish: bool = True) -> None:
         self.moves += 1
+        seats = self.session.manager.session(self.session.session_id).floor.seats() or []
+        named = next((a for a in seats if a != HOST and words.startswith(f"{first_name(a)},")), "")
+        self.ear.asked_one, self.ear.gave_to = named if self.ear.meeting else "", ""
         await self.do({"type": "text", "text": words}, words)
         if lets_finish:
             mark = self.ear.clock()

@@ -1803,6 +1803,11 @@ class VoiceSession:
         if self._hands_up() and (self._hands_task is None or self._hands_task.done()):
             self._hands_task = self._spawn(self._hands_round())
 
+    def _with_an_agent(self) -> bool:
+        """He has chosen to talk with one agent (not one she handed the floor to for an answer)."""
+        floor = self.manager.session(self.session_id).floor
+        return floor.talking_to not in (None, HOST) and not floor.handed
+
     def _hands_wait(self, session: Any) -> bool:
         """Not now: he asked for quiet, no model answers, or she has just asked him something (the quiet is his)."""
         if self.quiet or self._asked_quiet or session.paused or session.floor.hushed or self.manager.basic_badge:
@@ -1840,8 +1845,12 @@ class VoiceSession:
             await self._give_the_floor(hands[0], served, last=len(hands) == 1)
             served += 1
         self._hand_now = None
-        if self._agenda_held and not self._turns_running:
-            self._resume_agenda()  # what is left of the findings round: her question to him
+        if self._agenda_held and not self._turns_running:  # what is left of the findings round: her question to him
+            if self._with_an_agent():
+                if self.current_turn is not None:  # he talks with an agent: the floor is his, her question waits
+                    self._spawn(self._resume_after_silence(self.current_turn))
+            else:
+                self._resume_agenda()
 
     async def _give_the_floor(self, agent: str, served: int, *, last: bool) -> None:
         """One raised hand: her line, its point in its own voice, and the answer to it. The seat he selected stays
@@ -1861,7 +1870,7 @@ class VoiceSession:
                             kind="hand_report", hands_round=self._hands_no)  # fmt: skip
         else:
             await self._hand_line(agent, point, "hand_point")
-        back = last and not self._agenda_held
+        back = last and (self._with_an_agent() or not self._agenda_held)
         for who, line in self.manager.hand_reply(self.session_id, agent, point, report=found is not None, back=back):
             await self._hand_line(who, line, "hand_reply")
 
@@ -1872,7 +1881,7 @@ class VoiceSession:
     def _hands_withdrawn(self, cut: list[_Say]) -> list[_Say]:
         """He speaks during the round of raised hands: what he has not heard of it is not said now. A point he has not
         heard to its end goes back to the front of the queue, and is given the floor after his answer."""
-        if not any(s.kind in HAND_KINDS for s in cut):
+        if not any(getattr(s, "kind", "") in HAND_KINDS for s in cut):
             return cut
         now, self._hand_now = self._hand_now, None
         self._hands_no += 1
@@ -1897,8 +1906,8 @@ class VoiceSession:
             elif x.kind in ("concur", "options", "recommendation", "decide", "pre_mortem"):
                 rest.append(_Say("answer", x.text, run_id, None, self.epoch, True, speaker=x.speaker, spoken=x.spoken,
                                  script=x.speaker == HOST, kind=x.kind))  # fmt: skip
-            elif isinstance(x, _Say) and x.kind not in AGENDA_KINDS:
-                rest.append(x)
+            elif isinstance(x, _Say) and x.kind not in AGENDA_KINDS and not x.intro:
+                rest.append(x)  # (nobody is introduced any more once the hands are served)
         return rest
 
     def _held_as_hands(self) -> bool:
@@ -2344,6 +2353,8 @@ class VoiceSession:
         # is "… is joining us.": the one he asked speaks first, however long it takes
         if turn.id in self._replied and not (self._turns_running or self._asked_still_answers(floor)):
             return False
+        if item.speaker not in (HOST, floor.talking_to or HOST) and self._earlier(item, turn) and floor.in_meeting:
+            return True  # an agent's answer to an earlier sentence, still unheard: not before the one he asked now
         return self._agenda_line(item, turn) and floor.in_meeting
 
     def _asked_still_answers(self, floor: Any) -> bool:

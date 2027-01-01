@@ -358,7 +358,16 @@ _BARE_SCORE = re.compile(  # "…, 0.65.", "at 0.65,", "0.65: the part-time CFO"
     r"(?=\s*(?:[.,;:!?)\u2013\u2014]\s|[.,;:!?)]?$|\b(?:and|or|but|versus|vs|against)\b))",
     re.I,
 )
+_MONEY_BEFORE = re.compile(  # "₹0.05", "INR 0.10", "$0.05–0.10": an amount, whatever its currency
+    r"(?:[$\u20ac\u00a3\u00a5\u20b9]|\b[A-Z]{3}|\bRs\.?)\s?[\d.,]*\s*(?:[\u2013\u2014-]|to|and)?\s*$"
+)
 _RATIO = re.compile(r"\b(?:ratio|multiple|coefficient|elasticity|factor|ltv|cac|burn multiple)\b", re.I)
+
+
+def _bare_score(found: re.Match[str]) -> str:
+    """What is left of a bare 0.65: nothing, unless a currency stands before it."""
+    figure = found.start() + re.search(r"(?:0?\.\d+|[01]\.0+)$", found.group(0)).start()  # type: ignore[union-attr]
+    return found.group(0) if _MONEY_BEFORE.search(found.string[:figure]) else ""
 
 
 def no_scores(sentence: str) -> str:
@@ -374,7 +383,7 @@ def no_scores(sentence: str) -> str:
                     return ""  # "The part-time CFO scores 0.65.": the score is all it says
                 out = out.replace(said, f" {ranked.group(0)}" if ranked else "", 1)
         if not _RATIO.search(out):
-            out = _BARE_SCORE.sub("", out)
+            out = _BARE_SCORE.sub(_bare_score, out)
     if out == sentence:
         return sentence
     out = re.sub(r"^[\s.,;:\u2013\u2014-]+", "", out)

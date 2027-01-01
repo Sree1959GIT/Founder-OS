@@ -111,8 +111,9 @@ TYPE_NAMES: dict[str, str] = {
 
 
 def runway_effect(change: float) -> str:
-    """B4-fix6 F49: "runway -1.20 months", and for an option that costs nothing "no change in runway"."""
-    return "no change in runway" if abs(change) < 0.005 else f"runway {change:+.2f} months"
+    """B4-fix6 F49: "runway -1.20 months", and for an option that costs nothing "runway unchanged" (her own words for it; "no
+    change in runway" reads as a claim to the goal check's guard, which takes such a sentence out)."""
+    return "runway unchanged" if abs(change) < 0.005 else f"runway {change:+.2f} months"
 
 
 def classify_decision(message: str, planner_label: str | None = None) -> DecisionType:

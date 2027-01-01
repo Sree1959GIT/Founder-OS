@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import itertools
 import json
 import re
 import sys
@@ -54,7 +55,7 @@ NOT_HEARD = r"(?i)didn't quite catch|say (?:it|that) again|didn't get that"
 OUT_RATE = 24_000  # samples a second of the sound the app sends
 RAW = re.compile(
     r"(?i)sorry, i didn't follow|let's go to the boardroom\?|hire 1 as asked|"
-    r"(?:contractor|agency|outside)[^.;]*no new cost"
+    r"(?:contractor|agency|outside)[^.;]*no new cost|found that i(?:'d| don't| ha)\w*|runway 0\.00"
 )
 HUM = re.compile(r"(?i)\b(?:hm+|hmm+|uh+m*|erm*)\b")
 NOBODY = "http://127.0.0.1:9/v1"  # basic mode: an address where no model answers
@@ -75,6 +76,7 @@ class Line:
     who: str
     text: str
     turn: str | None = None  # the sentence of his it answers, as the app numbers them
+    kind: str = ""  # "hand_give", "hand_point", "hand_report", "hand_reply": the round of raised hands (B4-fix6 D2)
 
 
 @dataclass
@@ -216,7 +218,8 @@ class Player:
         kind = msg.get("type")
         if kind == "say" and str(msg.get("text") or "").strip():
             starts = now + float(msg.get("starts_in_ms") or 0) / 1000
-            self.lines.append(Line(starts, str(msg.get("speaker") or HOST), str(msg["text"]), msg.get("turn")))
+            who, kind_said = str(msg.get("speaker") or HOST), str(msg.get("kind") or "")
+            self.lines.append(Line(starts, who, str(msg["text"]), msg.get("turn"), kind_said))
             self.last = max(self.last, starts)
         elif kind == "heard" and self.awaits:
             # what was said before the app had his sentence, or is numbered as an earlier one's, answers that one
@@ -227,6 +230,8 @@ class Player:
             self.meeting = table.get("run_id") if isinstance(table, dict) else None
             self.selected = str(msg["outcome"].get("selected") or self.selected)
             self.seats = [str(x) for x in msg["outcome"].get("seats") or []]
+        elif kind == "meeting":  # the discussion opens (or is picked up): it is at the table from here on
+            self.meeting = str(msg.get("run_id") or "") or self.meeting
         elif kind == "music":
             self.piano_on = msg.get("on") is True
             self.music_on_home = self.music_on_home or (self.piano_on and self.meeting is None)
@@ -339,9 +344,14 @@ class Player:
             )
         if step.who and real and real[0].who != step.who:
             row.faults.append(f"expected {FIRST.get(step.who, step.who)}")
-        elif step.who and not step.others and any(x.who != step.who for x in real):
-            others = {FIRST.get(x.who, x.who) for x in real if x.who != step.who}
+        elif step.who and not step.others and any(x.who != step.who for x in real if not in_the_round(x)):
+            others = {FIRST.get(x.who, x.who) for x in real if x.who != step.who and not in_the_round(x)}
             row.faults.append(f"{', '.join(sorted(others))} spoke too")
+        for before, x in itertools.pairwise([Line(0, "", ""), *real]):
+            if x.kind in ("hand_point", "hand_report") and before.kind != "hand_give":
+                row.faults.append(f"{FIRST.get(x.who, x.who)} spoke out of turn")
+        if step.who and real and in_the_round(real[0]):
+            row.faults.append("a raised hand came before the answer")
         if step.must and not re.search(step.must, said) and "wrong words" not in row.faults:
             row.faults.append("wrong words")
         if step.never and (bad := re.search(step.never, said)):
@@ -350,6 +360,8 @@ class Player:
             row.faults.append(f"cents were said ({cents[0]})")
         if raw := RAW.search(said):
             row.faults.append(f'said "{raw[0]}"')
+        if any(scored(x.text) for x in heard):
+            row.faults.append("an internal score was said")
         if any(HUM.search(x.text) for x in heard):
             row.faults.append("hummed")
         if not step.question and any("?" in x.text for x in real):
@@ -374,6 +386,19 @@ def holding(line: str) -> bool:
     from app.conversation.manager import is_hold
 
     return is_hold(line) or is_waiting_line(line) or bool(JOINS.search(line))
+
+
+def scored(line: str) -> bool:
+    """B4-fix6 F47: a score, a confidence or an id of the app's own in a line he hears."""
+    from app.conversation.gate import no_scores
+
+    return any(no_scores(part) != part for part in re.split(r"(?<=[.!?])\s+", line))
+
+
+def in_the_round(line: Line) -> bool:
+    """B4-fix6 D2: after the answer she gives the floor to each raised hand in turn, and answers it: right, and no
+    answer to him."""
+    return line.kind.startswith("hand_")
 
 
 def is_floor_line(line: str) -> bool:

@@ -4,6 +4,7 @@ pipeline with fake models that answer as his did. Every test here fails on 58c4f
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import re
 import time
@@ -158,12 +159,15 @@ async def test_f42_the_named_agent_then_one_line_of_hers(replay: Replay, when: s
         await replay.say("Meera, what are the options?")
     replay.manager.dev_points[EMMA] = "Our notes say we tried this before."  # a raised hand waits for him
     lines = await heard_after(replay, asked)
-    speakers = [who for who, _t in lines]
-    assert speakers and set(speakers[:-1]) == {GEORGE} and speakers[-1] == HOST, lines
+    # B4-fix6 D2 (founder decision, 1 Jan evening; fix5 let the hand wait for "Go ahead, Emma"): George, then she gives
+    # the raised hand the floor, answers it, and the floor is his
+    speakers = [who for who, _k in itertools.groupby(lines, key=lambda x: x[0])]
+    assert speakers == [GEORGE, HOST, EMMA, HOST], lines
+    assert (EMMA, "Our notes say we tried this before.") in lines and "Back to you" in lines[-1][1], lines
+    assert EMMA not in replay.state.floor.hands
+    lines = await heard_after(replay, asked)  # nobody has a hand up now: George, then one line of hers
+    assert {who for who, _t in lines[:-1]} == {GEORGE} and lines[-1][0] == HOST, lines
     assert is_floor_line(lines[-1][1]) and len(lines[-1][1].split()) <= 14, lines
-    assert EMMA in replay.state.floor.hands, "her hand stays up until he says so"
-    lines = await heard_after(replay, "Go ahead, Emma", 1.0)
-    assert (EMMA, "Our notes say we tried this before.") in lines, lines
 
 
 async def test_f42_after_a_question_to_nobody_by_name_she_gives_a_raised_hand_the_floor(replay: Replay) -> None:
@@ -403,13 +407,15 @@ async def test_f45_an_agent_waits_in_its_own_voice(replay: Replay) -> None:
 
 async def test_f45_the_lines_are_ready_in_every_voice_and_never_made_twice(replay: Replay) -> None:
     from app.conversation.manager import hold_lines
+    from app.voice.cast import HOST
     from app.voice.tts import CachedTTS, FakeTTS
 
     tts = replay.session.tts = CachedTTS(FakeTTS())
     await replay.session._keep_holding_lines()
     cast, name = replay.session.meeting.cast, replay.session.meeting.profiles.load().first_name
     for voice in {v.voice for v in cast.everyone()}:
-        assert all(tts.ready(line, voice) is not None for line in hold_lines(name)), voice
+        hers = voice == cast.voice(HOST)  # B4-fix6 D1: one of the longer lines is hers alone
+        assert all(tts.ready(line, voice) is not None for line in hold_lines(name, hers=hers)), voice
     made = len(tts.inner.warmed)
     await replay.session._keep_holding_lines()
     assert len(tts.inner.warmed) == made and not tts.inner.spoken
