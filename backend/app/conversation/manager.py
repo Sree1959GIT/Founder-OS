@@ -1373,6 +1373,7 @@ class Session:
         self.id = session_id
         self.quiet = quiet
         self.waited_s = 0.0  # B4-fix5 F45: how long ago his sentence ended when its turn began (the voice sets it)
+        self.asked_once: str | None = None  # B4-fix5 F43: an agent he only put one question to by name: no seat chosen
         self.away = False  # B4-fix4 F36: he left the boardroom with the meeting still open
         self.local = LocalContext()
         self.queue: list[QueuedQuestion] = []
@@ -1638,39 +1639,17 @@ _STARTS_A_THING = re.compile(
     r"lease|have)\s+(?P<what>.+)$",
     re.I,
 )
-_NO_THING = frozenset(
-    [
-        "next",
-        "this",
-        "week",
-        "month",
-        "quarter",
-        "year",
-        "today",
-        "tomorrow",
-        "now",
-        "soon",
-        "later",
-        "again",
-        "meeting",
-        "discussion",
-        "option",
-        "options",
-        "finding",
-        "findings",
-        "number",
-        "numbers",
-        "memo",
-        "team",
-        "one",
-        "them",
-        "part",
-        "time",
-        "same",
-        "first",
-        "second",
-    ]
-)
+_NO_THING = {
+    "next", "this", "week", "month", "quarter", "year", "today", "tomorrow", "now", "soon", "later", "again", "meeting",
+    "discussion", "option", "options", "finding", "findings", "number", "numbers", "memo", "team", "one", "them",
+    "part", "time", "same", "first", "second",
+}  # fmt: skip
+# how the thing at the table is done ("Can we start with a trial?"): about this decision, whatever it is
+_HOW_TO_DO_IT = {
+    "trial", "pilot", "test", "contract", "probation", "interview", "interviews", "candidate", "candidates", "agency",
+    "freelancer", "contractor", "consultant", "salary", "salaries", "pay", "rate", "budget", "cost", "costs", "notice",
+    "review", "agreement", "deadline", "date", "call", "check", "hours", "days", "months", "phase", "phases", "small",
+}  # fmt: skip
 
 
 class ConversationManager:
@@ -6632,7 +6611,8 @@ class ConversationManager:
             return False  # "Do we have a recruitment manager?" asks what there is
         if thing is None or single_metric(text) or room.missing_role(text, self.agent_named) is not None:
             return False
-        if not content_words(thing["what"]) - _NO_THING:
+        about = content_words(thing["what"])
+        if not about - _NO_THING or about & _HOW_TO_DO_IT:
             return False
         return not self._related(session, text, self._table_question(session) or record.objective)
 

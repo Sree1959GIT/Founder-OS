@@ -621,7 +621,9 @@ class TurnStep:
         to_george = m.spec11 and session.floor.in_meeting and self.chosen(session) in (None, "financial_analyst")
         if to_george and (m.price_given(session, said) or m.price_asked(session, said)):
             return Rule("price")  # B4-fix5 F41: this meeting's own price, or "not priced yet"; never a model's yes
-        if m.spec11 and session.floor.in_meeting and not self.selected_agent(session) and m.raises_new(session, said):
+        seat = self.selected_agent(session)  # (the seat he selected answers his questions, F26)
+        hers = seat is None or seat == session.asked_once
+        if m.spec11 and session.floor.in_meeting and hers and m.raises_new(session, said):
             return Rule("new_question")  # B4-fix5 F43: another decision inside a meeting: finish this one, or park it?
         narrow = m.narrow_answer(session, said) if m.spec11 else None
         if narrow is not None:
@@ -1029,6 +1031,8 @@ class TurnStep:
         if rule is not None and rule.name in VOICE_RULES:
             rule = rule.then  # the voice had nothing of the presentation to say: the step's own rule takes the turn
         holder = session.floor.talking_to
+        if rule is not None and rule.name == "talk_to" and self.selected_agent(session) != rule.agent:
+            session.asked_once = rule.agent if self.named_question(session, text) == rule.agent else None
         outcome = await self._watched(session, rule, text, spoken)
         if session.floor.talking_to != holder:
             # B1f item 1: the owner's turn moved the floor (thanks, back to the team, a command): an owner's move

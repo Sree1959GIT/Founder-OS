@@ -215,8 +215,25 @@ async def test_f43_answered_by_somebody_the_f18_words_still_park_this_meeting(re
     assert replay.status("Hire a part-time CFO") == "kept"
 
 
-@pytest.mark.parametrize("words", ["Can we start next month?", "Should we hire a bookkeeper instead?",
-                                   "Do we have a recruitment manager?", "Can we afford it?"])  # fmt: skip
+async def test_f43_after_a_question_to_george_by_name(replay: Replay) -> None:
+    """One question by name selects no seat for good: the next idea is a new question, and hers."""
+    await replay.say(*CFO)
+    cfo = await replay.opened()
+    await replay.say("George, can we afford it?")
+    lines = await replay.say(POP_UP)
+    assert [w for w, _t in lines] == [HOST] and "new question" in lines[0][1] and replay.meeting == cfo, lines
+
+
+ABOUT_THIS_ONE = (
+    "Can we start next month?",
+    "Can we start with a three-month trial?",
+    "Should we hire a bookkeeper instead?",
+    "Do we have a recruitment manager?",
+    "Can we afford it?",
+)
+
+
+@pytest.mark.parametrize("words", ABOUT_THIS_ONE)
 async def test_f43_a_question_about_this_meeting_is_no_new_one(replay: Replay, words: str) -> None:
     await replay.say(*CFO)
     cfo = await replay.opened()
