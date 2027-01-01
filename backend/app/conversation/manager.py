@@ -29,9 +29,11 @@ from pydantic import BaseModel, Field
 from app.agents import role_cards
 from app.agents.decision_frame import _NUMBER_WORDS as _COUNT_NAMES
 from app.agents.decision_frame import (
+    NOT_PRICED,
     _place,
     classify_decision,
     inputs_question,
+    names_a_price,
     parse_inputs,
     part_time_role,
     units_of,
@@ -39,7 +41,15 @@ from app.agents.decision_frame import (
 from app.agents.events import AgentEvent, EventBus, EventType
 from app.agents.graph import AgentOrchestrator, RunContext, TeamEdit
 from app.agents.registry import REGISTRY
-from app.agents.runtime import AgentInstance, AgentResult, Plan, _instance, provider_label, single_metric
+from app.agents.runtime import (
+    AgentInstance,
+    AgentResult,
+    Plan,
+    _instance,
+    hires_in_message,
+    provider_label,
+    single_metric,
+)
 from app.agents.specialists import tax_points
 from app.agents.verifier import extract_figures, format_money, split_sentences
 from app.conversation import agree as meet
@@ -116,7 +126,7 @@ from app.voice import boardroom
 from app.voice.cast import called, first_name, first_names, load_cast
 from app.voice.domain import count_reading
 from app.voice.music import MUSIC_OFF, MUSIC_ON
-from app.voice.spoken import MITIGATION_LEAD, no_cents, spoken_text, summarise
+from app.voice.spoken import MITIGATION_LEAD, no_cents, same_months, spoken_text, summarise
 
 MAX_SESSIONS = 100
 ASSUMPTION_QUESTION = 'While the team works on "{request}": which assumption would change your mind if it were wrong?'
@@ -489,6 +499,104 @@ _RUNWAY_TARGET = re.compile(
 )
 _ENOUGH = re.compile(r"\benough\b|\bafford\b|\bfunds?\b|\bpay\s+for\b", re.I)
 _GEORGES = "The money is {george}'s part: he has the figures. Ask him, or I can go on with mine."
+# B4-fix5 F41: what an option costs, or whether there is money for it (never a figure of the books: "what's our cash?")
+_AFFORDED = re.compile(
+    r"\bafford\b|\b(?:cost|costs|price|priced|expensive|cheap)\b|\bpay\s+for\b|\bbudget\s+for\b|"
+    r"\b(?:enough|the)\s+(?:money|cash|funds?|budget)\b.*\b(?:for|to)\b",
+    re.I,
+)
+_AFFORD_ONLY = re.compile(r"\bafford\b|\bpay\s+for\b|\bbudget\s+for\b|\b(?:enough|the)\s+(?:money|funds?)\b", re.I)
+_PRICE_WORDS = frozenset(
+    [
+        "afford",
+        "cost",
+        "costs",
+        "price",
+        "priced",
+        "expensive",
+        "cheap",
+        "pay",
+        "budget",
+        "enough",
+        "money",
+        "cash",
+        "funds",
+        "fund",
+        "runway",
+        "much",
+        "many",
+        "really",
+        "actually",
+        "right",
+        "now",
+        "then",
+        "there",
+        "here",
+        "still",
+        "one",
+        "ones",
+        "that",
+        "this",
+        "these",
+        "those",
+        "them",
+        "option",
+        "options",
+        "idea",
+        "plan",
+        "decision",
+        "hire",
+        "hiring",
+        "person",
+        "someone",
+        "someone's",
+        "month",
+        "monthly",
+        "week",
+        "weekly",
+        "year",
+        "day",
+        "days",
+        "two",
+        "three",
+        "four",
+        "part",
+        "time",
+        "give",
+        "tell",
+        "think",
+        "say",
+        "know",
+        "get",
+        "going",
+        "make",
+        "want",
+        "need",
+        "also",
+        "just",
+        "okay",
+        "please",
+        "sure",
+        "yes",
+        "will",
+        "would",
+        "could",
+        "should",
+        "can",
+        "does",
+        "did",
+        "have",
+        "has",
+        "been",
+        "what's",
+        "it's",
+        "let's",
+        "we're",
+    ]
+)
+_PART_TIME_NEEDS = "Tell me how many days a week, or the monthly fee."
+_PRICE_NEEDS = "Tell me what it costs up front or each month, and I'll work out what it does to the runway."
+_QUOTE_NEEDS = "Tell me the monthly fee they quote, and I'll work out what it does to the runway."
 _MONEY_ASKED = re.compile(r"\b(?:money|cost|costs|afford|spend|budget|cash|runway|price|expensive|cheap)\b", re.I)
 # §11.40 (F115): "Can I get the Prioritiser for this meeting?", "Add the Prioritiser", "Bring in the Prioritiser",
 # "Bring the Prioritiser in", "I want the Prioritiser in this meeting".
@@ -1623,6 +1731,7 @@ class ConversationManager:
         self.local_since: tuple[str, float] | None = None
         self.limit_clear_s = LIMIT_CLEAR_S
         self.dev_fault = False  # the simulator's "the next owner turn fails inside" (fake models only)
+        self._prices: dict[str, str] = {}  # B4-fix5 F41: meeting run -> his words that price its part-time hire
         self._own_said: dict[tuple[str, str], set[str]] = {}  # F128: findings an agent has given as its own answer
         self.limit_announced: set[str] = set()  # meetings told of the switch (once each)
         self.owner_local = False  # B1b item 2: the owner asked for the local model outside a meeting: it holds
@@ -1748,6 +1857,7 @@ class ConversationManager:
         include: list[str] | None = None,
         lookup: bool = False,
         meeting: str = "",
+        by_code: str = "",
     ) -> RunContext:
         session.asked = None  # a new run: whatever was being asked about the old one is over
         session.more = None
@@ -1761,6 +1871,10 @@ class ConversationManager:
             recent_turns=session.local.recent(),
             amendment_of=amendment_of,
             meeting=meeting,
+            by_code=by_code,
+            # B4-fix5 F41: an agent asked alone in a meeting works on that meeting's question and options only
+            charter=self._open_question(session) if solo else "",
+            table=self._table_frame(session) if solo else None,
         )
         if agree or solo or lookup:
             run = self.orchestrator.start(
@@ -2454,6 +2568,8 @@ class ConversationManager:
             return self.no_such_member(session, agent)
         if name == "still":
             return self.still_turn(session, agent)
+        if name == "price":
+            return self.price_turn(session, text)
         if name == "member":
             return self.member_turn(session, *agent.split(":", 1))
         if name == "asking":
@@ -5051,7 +5167,7 @@ class ConversationManager:
             if state:
                 logger.info("Not said (the team is still working): {!r}", line)
                 return state
-        line = line if exact else no_cents(line)  # F24
+        line = line if exact else same_months(no_cents(line))  # F24, B4-fix5 F41
         record = self.meeting_record(session.id)
         if record is None:
             return line
@@ -5659,7 +5775,10 @@ class ConversationManager:
                 f"{boardroom.option_line(found[0], found[1])} (engine figures: use exactly these numbers; answer the "
                 "question as asked, about this option and when the owner said)."
             ).strip()
-        run = self._start_run(session, text, plan_override=plan_, solo=agent, lookup=True, meeting=meeting)
+        by_code = self._price_answer(session, agent, text) if self.spec11 else ""
+        run = self._start_run(
+            session, text, plan_override=plan_, solo=agent, lookup=True, meeting=meeting, by_code=by_code
+        )
         self._count_one_to_one(session, agent, run.run_id, text)
         self._thread_note(session, agent, "asked", text)  # B3 B1: what the owner asked it, on the thread
         return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True, talking_to=agent)
@@ -8206,6 +8325,119 @@ class ConversationManager:
         said = [t.text for t in record.talk if t.speaker == who and _point(t.text)]
         return _substance(said[-1]) if said else ""
 
+    # --- B4-fix5 F41: every price is the open meeting's -----------------------------------------------------------
+    def _open_question(self, session: Session) -> str:
+        """The question of the meeting at the table ("" when none is open)."""
+        run = self.orchestrator.runs.get(session.floor.meeting or "") if session.floor.in_meeting else None
+        return str(run.message).split("\n")[0] if run is not None else ""
+
+    def _table_frame(self, session: Session) -> Any:
+        """The options of the meeting at the table, also while its team still works, with the days a week or the fee he
+        gave since. None: no meeting is open, or nothing of it is worked out yet."""
+        run = self.orchestrator.runs.get(session.floor.meeting or "") if session.floor.in_meeting else None
+        if run is None:
+            return None
+        frame = getattr(run.result, "decision_frame", None) or getattr(run.plan, "frame", None)
+        given = self._prices.get(run.run_id)
+        if frame is None or not given or given in frame.message:
+            return frame
+        from app.agents.decision_frame import build_frame
+
+        question = frame.message.split("\n")[0]
+        priced = build_frame(f"{question}\n{given}", self.orchestrator.ctx_factory(""))
+        if priced.cost_model is None:
+            return frame
+        if run.result is not None:
+            # its price changes, never what the team recommended: that is said again when he asks for it
+            keep = {"default_option": frame.default_option, "settled": frame.settled, "goals": priced.goals}
+            run.result.decision_frame = priced = priced.model_copy(update=keep)
+            record = self.meeting_record(session.id)
+            if record is not None:
+                record.options = [boardroom.option_line(o, priced.currency) for o in boardroom._options(priced)]
+                record.save()
+            thread = self.thread_of(session)
+            if thread is not None and thread.result:
+                thread.result["decision_frame"] = priced.model_dump(mode="json")
+                self.threads.save(thread, touch=False)
+        logger.info("Priced from his words ({!r}): {}", given, priced.cost_model.sentence())
+        return priced
+
+    def price_given(self, session: Session, text: str) -> bool:
+        """ "Two days a week", "Say 4,000 dollars a month" in a meeting about a part-time hire: its price."""
+        frame = self._table_frame(session)
+        return bool(frame is not None and frame.part_time and names_a_price(text) and not clean(text))
+
+    def price_asked(self, session: Session, text: str) -> bool:
+        """ "Can we afford it?" about an option of this meeting that has no price, or about something that is none of
+        its options: code answers, whoever he asks."""
+        return bool(_AFFORDED.search(text) or names_a_price(text)) and bool(self._unpriced(session, text))
+
+    def _unpriced(self, session: Session, text: str) -> str:
+        """ "A part-time CFO is not priced yet. Tell me how many days a week, or the monthly fee." "": it is priced, or
+        he asked about something else."""
+        frame = self._table_frame(session)
+        if frame is None or not _AFFORDED.search(text):
+            return ""
+        full = next((o for o in frame.options if o.is_full), None)
+        referent = self.mentioned_point(session, text)  # "… or whatever Sarah mentioned"
+        found = (self.named_option(session, referent) if referent else None) or self.named_option(session, text)
+        if referent and found is None:
+            return ""
+        option = found[0] if found is not None and (full is None or found[0].name != full.name) else None
+        about = self._priced_thing(text)
+        decision = content_words(f"{frame.message} {frame.subject} {frame.part_time} {full.name if full else ''}")
+        if option is None and about <= decision:
+            if full is not None and full.modelled:
+                return ""
+            if frame.part_time:
+                return f"A {frame.part_time[0].lower()}{frame.part_time[1:]} is {NOT_PRICED}. {_PART_TIME_NEEDS}"
+            return "" if frame.cost_model is not None else f"This is {NOT_PRICED}. {_PRICE_NEEDS}"
+        if option is not None:
+            return "" if option.modelled else f"{option.name} is {NOT_PRICED}. {_QUOTE_NEEDS}"
+        if hires_in_message(text) is not None or extract_figures(text) or not _AFFORD_ONLY.search(text):
+            return ""  # a what-if he priced himself, a hire (priced from the payroll), or a figure of the books
+        return f"That is {NOT_PRICED}: it is none of the options in this meeting. {_PRICE_NEEDS}"
+
+    @staticmethod
+    def _priced_thing(text: str) -> set[str]:
+        """What he asks the price of, without the money words and the names of the team: nothing for "can we afford
+        it?", {"laptop"} for "George, can we afford a laptop?"."""
+        team = {w for a in REGISTRY for w in content_words(f"{first_name(a) or ''} {REGISTRY[a].name}")}
+        return content_words(text) - _PRICE_WORDS - team
+
+    def _price_answer(self, session: Session, agent: str, text: str) -> str:
+        """The answer to a money question about the open meeting's options that no model may word: "not priced yet" from
+        whoever he asked; once he has given the price, George's verdict on it. "": the agent answers itself."""
+        run = self.orchestrator.runs.get(session.floor.meeting or "") if session.floor.in_meeting else None
+        if run is not None and self.price_given_in(session, text):
+            self._prices[run.run_id] = text
+        frame = self._table_frame(session)
+        if frame is None:
+            return ""
+        if agent == "financial_analyst" and names_a_price(text) and frame.part_time and frame.cost_model is not None:
+            full = next(o for o in frame.options if o.is_full)
+            cost = boardroom.option_line(full, frame.currency).split(": ", 1)[-1]
+            cost = re.split(r",\s*runway\b", cost, maxsplit=1)[0]
+            how = (
+                "the fee you gave" if full.basis == "you said" else "a share of your average loaded cost, an assumption"
+            )
+            verdict = " ".join(self._money_verdict(session, "Can we afford it?"))
+            return f"Then it costs {cost}: {how}. {verdict}".strip()
+        return self._unpriced(session, text)
+
+    def price_given_in(self, session: Session, text: str) -> bool:
+        """His words name a price for this meeting's part-time hire, alone or in his question ("can we afford it at
+        two days a week?")."""
+        frame = self._table_frame(session)
+        return bool(frame is not None and frame.part_time and names_a_price(text))
+
+    def price_turn(self, session: Session, text: str) -> TurnOutcome:
+        """George answers what the open meeting's option costs; with him not at the table, she does."""
+        if "financial_analyst" in (session.floor.seats() or []) and boardroom.to_advisor(text) is None:
+            return self._scenario_turn(session, text, "financial_analyst")
+        answer = self._price_answer(session, "financial_analyst", text)
+        return self._reply(session, Classified(kind="answerable_now", by="rules"), answer, session.run_id)
+
     def straight_answer(self, session_id: str, agent: str, question: str, lead: list[str]) -> list[str]:
         """B2b item 2 (founder rule, every agent): a direct yes/no or "can we / do we have" question is answered first
         in one sentence (yes / no / only if …), then the one or two figures behind it from the record, then it stops.
@@ -8242,12 +8474,19 @@ class ConversationManager:
         []: no option or cost model to go on."""
         decision = self.orchestrator.runs.get(session.floor.meeting or "") or self._open_decision(session)
         result = decision.result if decision is not None else None
-        frame = getattr(result, "decision_frame", None)
+        frame = self._table_frame(session) or getattr(result, "decision_frame", None)
         if frame is None:
             return []
-        currency = boardroom._currency(result)
+        if unpriced := self._unpriced(session, question):
+            return [unpriced]  # B4-fix5 F41: never a yes or a no about something with no price
+        currency = boardroom._currency(result) if result is not None else frame.currency
         referent = self.mentioned_point(session, question)
         found = (self.named_option(session, referent) if referent else None) or self.named_option(session, question)
+        full_one = next((o for o in frame.options if o.is_full and o.modelled), None)
+        if found is None and not referent and full_one is not None and _AFFORDED.search(question):
+            about = self._priced_thing(question)
+            if about <= content_words(f"{frame.message} {frame.subject} {full_one.name}"):
+                found = (full_one, currency)  # B4-fix5 F41: "can we afford it?" is this meeting's own question
         model = frame.cost_model
         base = model.case("base") if model is not None else None
         before = base.base_runway_months if base is not None else None
@@ -8255,6 +8494,8 @@ class ConversationManager:
             option = found[0]
             when = _WHEN.search(question)  # B1f item 2: "in January, 2027?" is answered as asked
             name = _in_a_sentence(option.name)  # "the money for one remote rep", never "for One remote rep"
+            if option.is_full and frame.part_time:
+                name = f"a {frame.part_time[0].lower()}{frame.part_time[1:]}"
             name = f"{name} from {when.group(0).replace(',', '')}" if when else name
             change, full = option.runway_change_months, option.is_full
             cost = boardroom.option_line(option, currency).split(": ", 1)[-1]
@@ -8378,6 +8619,9 @@ class ConversationManager:
 
         session = self.session(session_id)
         runs = [self.orchestrator.runs.get(r) for r in (session.floor.meeting, session.decision_run_id, run_id) if r]
+        question = self._open_question(session)
+        if question:  # B4-fix5 F41: in a meeting, a figure of another decision is not this meeting's
+            runs = [r for r in runs if r is not None and (r.run_id == run_id or r.message.split("\n")[0] == question)]
         values: list[tuple[float, str]] = []
         seen: set[int] = set()
         for run in runs:

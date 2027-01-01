@@ -13,8 +13,8 @@
 
 ### B4-fix5: Progress (a resumed session continues after the last ticked line; finished items are not redone)
 - [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; `main` merged in; feedback recorded.
-- [ ] F41 figures of the open meeting only
-- [ ] F42 one speaker for a named question
+- [x] F41 figures of the open meeting only
+- [x] F42 one speaker for a named question
 - [ ] F43 a new idea inside a meeting
 - [ ] F44 never silence with a seat selected; the selected agent knows the meeting
 - [ ] F40 the close from every path
@@ -26,8 +26,8 @@
 Tick a box when the fix is committed with a test that failed on 58c4ff2.
 
 Replay 53 of 63; `measure_strata.py --meeting` FAIL. Passed (must not regress): F37 team/people rounds, F33 Mira, F18 on Home, F22 Victor/Arjun/Leo, bring-in requests, basic questions, pickup (Dubai "three backup" / "Pick that"), F29 memory.
-- [ ] F41 (SERIOUS). Wrong numbers from another meeting: in the part-time CFO meeting "George, can we afford it?" -> "Yes, you can afford it. This changes costs by 3 thousand dollars a month...". The part-time CFO is not priced; $3,000 a month is the Dubai "Travel-led pilot" figure. Expected: every scenario, cost, runway figure and "can we afford it" answer comes from the OPEN meeting's options only; if the option is unpriced the answer is "not priced yet, tell me days per week or a monthly fee", never yes or no. Also the wording "from about eleven months to eleven months".
-- [ ] F42. Two speakers for a named question: after George answered, Meera spoke too. Expected: a question to a named agent gets that agent only, then the floor returns per F38 (one short Meera line only if the floor is empty).
+- [x] F41 (SERIOUS). Wrong numbers from another meeting: in the part-time CFO meeting "George, can we afford it?" -> "Yes, you can afford it. This changes costs by 3 thousand dollars a month...". The part-time CFO is not priced; $3,000 a month is the Dubai "Travel-led pilot" figure. Expected: every scenario, cost, runway figure and "can we afford it" answer comes from the OPEN meeting's options only; if the option is unpriced the answer is "not priced yet, tell me days per week or a monthly fee", never yes or no. Also the wording "from about eleven months to eleven months".
+- [x] F42. Two speakers for a named question: after George answered, Meera spoke too. Expected: a question to a named agent gets that agent only, then the floor returns per F38 (one short Meera line only if the floor is empty).
 - [ ] F43. A new idea INSIDE a meeting: in the CFO meeting "Can we do a pop-up store at a trade fair in Dubai?" was answered by George ("It depends..."), then "This is something which came up to my mind now" -> "Okay, I'll park Dubai". Expected: Meera's "new question: finish this one or park it and start this one?"; the F18 phrases mean NEW: park the current meeting and start a new thread with the pop-up question (never park the wrong thread).
 - [ ] F44. Silence with a seat selected: after "I want to talk to Priya", "Hire a part-time CFO" got no answer at all. Expected: never silence; if the selected agent cannot answer, Meera answers. Priya's "What are the options?" reply ("Your question is open-ended - what decision...?") shows that the selected agent lacks the meeting's topic and options: give selected agents the open meeting's context.
 - [ ] F40 (still). "Close the meeting" after talking to Priya -> only "Okay, we'll leave it there." Expected: always the short sum-up and "Shall I write the memo, or keep it open?", from every path.

@@ -1763,6 +1763,10 @@ class VoiceSession:
                 quiet_since = None
             elif quiet_since is None:
                 quiet_since = now
+            elif self.config.floor_back_s > 0:
+                # B4-fix5 F42 (founder rule, 1 Jan): a question to one agent is answered by that agent only. The hand
+                # stays up on its seat until he gives it ("Go ahead, Victor"); her floor line (F38) is all that follows
+                pass
             elif now - quiet_since >= getattr(self, "hand_pause_s", HAND_PAUSE_S):
                 given = self.manager.give_point(self.session_id, agent)
                 if given is None:

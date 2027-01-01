@@ -204,6 +204,35 @@ def no_cents(line: str) -> str:
     return _CENTS.sub(said, line)
 
 
+_WORD_MONTHS = r"(?:about |around )?(?:[a-z]+(?:-[a-z]+)?(?: and a half)?|\d+) months?"
+_SAME_MONTHS = re.compile(
+    rf"(?P<verb>\b\w+(?:ing|es|s|e|ed)\b\s+)?(?P<what>(?:(?:the|our|your|projected)\s+)*runway\s+)?"
+    rf"(?P<goes>\b(?:would\s+)?(?:go|goes|going|move|moves|fall|falls|drop|drops|change|changes)\s+)?"
+    rf"from (?P<a>{_WORD_MONTHS}) to (?P<b>{_WORD_MONTHS})",
+    re.I,
+)
+
+
+def same_months(line: str) -> str:
+    """B4-fix5 F41 (1 Jan: "moving projected runway from about eleven months to eleven months"): two runways that round
+    to the same words are said once, as staying there."""
+
+    def once(m: re.Match[str]) -> str:
+        bare = [re.sub(r"(?i)^(?:about|around) ", "", m[k]).lower() for k in ("a", "b")]
+        if bare[0] != bare[1]:
+            return m.group(0)
+        verb, what = m["verb"] or "", (m["what"] or "").strip()
+        stays = f"about {bare[0]}"
+        if what and m["goes"]:
+            return f"{verb}{what} stays at {stays}"
+        if what and verb:
+            ing = verb.strip().lower().endswith("ing")
+            return f"with {what} staying at {stays}" if ing else f"leaves {what} at {stays}"
+        return f"stays at {stays}" if verb or m["goes"] else f"{what} at {stays}".strip()
+
+    return _SAME_MONTHS.sub(once, line)
+
+
 def spoken_text(text: str, currency: str = "USD") -> str:
     """Any sentence with its figures said the spoken way. Words are untouched; only the numbers change."""
 
@@ -243,7 +272,7 @@ def spoken_text(text: str, currency: str = "USD") -> str:
     out = _ISO_DATE.sub(lambda m: say_date(m.group(0)), out)
     out = _BIG_NUMBER.sub(big, out)
     out = re.sub(r"\babout (about|around)\b", r"\1", out)
-    return re.sub(r"\s{2,}", " ", out).replace(" ,", ",").replace(" .", ".").strip()
+    return same_months(re.sub(r"\s{2,}", " ", out).replace(" ,", ",").replace(" .", ".").strip())
 
 
 # --- the team, at the start and stage by stage -----------------------------------------------------------------------

@@ -653,6 +653,12 @@ class AgentRunner:
         self.cloud_started: float | None = None
         # MEETING_SPEC §11.20: inside a meeting, the meeting record (charter, findings, challenge, options, last turns)
         self.meeting = ""
+        # B4-fix5 F41: the open meeting's question and options when this agent is asked alone in it, and the answer code
+        # already has for it
+        self.charter = ""
+        self.table: DecisionFrame | None = None
+        self.by_code = ""
+        self.asked = ""  # his words of this turn
         # B4b (7.7): what this agent's finding is remembered under (thread, turn, clean decision), read at the job's end
         self.memory: Callable[[], brains.Remembered] | None = None
 
@@ -673,7 +679,7 @@ class AgentRunner:
         upstream = upstream or []
         if frame is None and spec.name == "memo_writer":
             frame = await asyncio.to_thread(build_frame, user_message, self.ctx_factory(inst.id))
-        self.frame = frame
+        self.frame, self.asked = frame, user_message
         result = AgentResult(
             agent_id=inst.id,
             type=inst.type,
@@ -684,6 +690,10 @@ class AgentRunner:
             inherited_impact=team_impact(upstream),
         )
         self._emit("agent.status", inst.id, status="thinking")
+        if self.by_code:
+            result.text, result.provider, result.verified = self.by_code, "rules", True
+            result.facts.extend(self.table.facts if self.table is not None else [])
+            return self._finish(inst, result, started)
         await self._look_up_past_decisions(spec, inst, user_message, result)
         findings = f"\nTeam findings so far:\n{findings_for_advisor(upstream)}" if upstream else ""
         framed = frame.for_agents() if frame is not None else ""
@@ -693,7 +703,7 @@ class AgentRunner:
                 spec.prompt()
                 + role_cards.prompt_block(spec.name)
                 # MEETING_SPEC §12.11: its own brain first (what it found before, what it still lacks), then the vault
-                + brains.brain_block(self.ctx_factory(inst.id).vault, spec.name, user_message)
+                + brains.brain_block(self.ctx_factory(inst.id).vault, spec.name, user_message, self.charter)
                 + await self._data_context(spec)
                 + _decisions_context(result, user_message)
                 + framed
@@ -1123,10 +1133,14 @@ class AgentRunner:
             # B4-fix2 F24: `new_hires` is a full-time person at the average loaded cost: never this decision's cost
             outcome = ToolOutcome({}, error=f"{part_time} is not a full-time hire: use the cost you were given, or say "
                                   "it is not priced yet")  # fmt: skip
+        elif refused := self._cost_of_another_matter(call):
+            outcome = ToolOutcome({}, error=refused)
         elif call.name == "web_search" and "web_search" in spec.tools:
             outcome = await self._search_web(spec, inst, call)
         else:
             ctx = self.ctx_factory(inst.id)
+            if self.frame is None and self.charter:
+                ctx = dataclasses.replace(ctx, charter=self.charter)
             if self.frame is not None:
                 ctx = dataclasses.replace(ctx, charter=self.frame.message)  # F24: findings on another question stay out
             outcome = await run_tool(call.name, ctx, call.arguments, spec.tools)
@@ -1152,6 +1166,31 @@ class AgentRunner:
             result.artifacts.append(artifact)
             self._emit("agent.artifact", inst.id, artifact=artifact.model_dump(mode="json"))
         return outcome
+
+    def _cost_of_another_matter(self, call: ToolCall) -> str:
+        """B4-fix5 F41 (1 Jan: George priced the CFO with the $3,000 a month of Dubai's pilot): asked alone
+        in a meeting, a what-if takes only a cost of that meeting's options or one he said himself. Why it is refused,
+        or ""."""
+        if self.table is None or self.frame is not None or call.name not in ("run_scenario", "run_monte_carlo"):
+            return ""
+        own = [f.value for f in extract_figures(self.asked)]
+        for option in self.table.options:
+            own += [option.monthly, option.one_off]
+        if self.table.cost_model is not None:
+            own += [x for case in self.table.cost_model.cases for x in (case.monthly, case.one_off)]
+        args = call.arguments
+        costs = [args.get(k) for k in ("spend_change_monthly", "one_off_cost", "cost_per_hire_monthly")]
+        for cost in costs:
+            if isinstance(cost, int | float) and cost and not any(abs(abs(cost) - abs(x)) < 1 for x in own):
+                return (
+                    f"{cost:g} is not a cost of this meeting's options and the founder did not say it. Use only: "
+                    + "; ".join(o.line(self.table.currency) for o in self.table.options)
+                )
+        if args.get("new_hires") and self.table.type != "hire" and hires_in_message(self.asked) is None:
+            return "this decision is not a hire: its costs are in the meeting's options"
+        if args.get("new_hires") and self.table.part_time and hires_in_message(self.asked) is None:
+            return f"{self.table.part_time} is not a full-time hire: {self.table.not_priced() or 'use its own cost'}"
+        return ""
 
     async def _search_web(self, spec: AgentType, inst: AgentInstance, call: ToolCall) -> ToolOutcome:
         query = str(call.arguments.get("query", "")).strip()

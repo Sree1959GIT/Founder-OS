@@ -1375,11 +1375,16 @@ _PART_TIME_ROLES = (
 _DAYS = re.compile(r"\b(one|two|three|four|1|2|3|4)\s+days?\s+(?:a|per|each|every)\s+week\b", re.I)
 _MONTHLY_FEE = re.compile(
     r"(?:[$€£₹]\s?|\b(?:usd|eur|gbp|inr|aed)\s)(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s?(?P<scale>k\b|thousand\b)?"
-    r"\s*(?:a|per|each|every|/)\s*month\b|\b(?P<num2>\d{1,3}(?:,\d{3})+|\d{3,})\s+(?:dollars|euros|pounds|rupees)\s+(?:a|per)"
-    r"\s+month\b",
+    r"\s*(?:a|per|each|every|/)\s*month\b|\b(?P<num2>\d{1,3}(?:,\d{3})+|\d{3,}|\d{1,3}(?P<scale2>\s?k\b|\s+thousand\b))"
+    r"\s*(?:dollars|euros|pounds|rupees)?\s+(?:a|per|each|every)\s+month\b",
     re.I,
 )
 _WORK_DAYS = 5
+
+
+def names_a_price(text: str) -> bool:
+    """B4-fix5 F41: "Two days a week", "Say 4,000 dollars a month": what prices a part-time hire."""
+    return bool(_DAYS.search(text) or _MONTHLY_FEE.search(text))
 
 
 def part_time_role(message: str) -> str:
@@ -1401,7 +1406,7 @@ def _frame_part_time(frame: DecisionFrame, finance: Any, hires: int) -> None:
     note = ""
     if fees:
         fee = fees[-1]
-        each = float((fee["num"] or fee["num2"]).replace(",", "")) * (1000 if fee["scale"] else 1)
+        each = float((fee["num"] or fee["num2"]).replace(",", "")) * (1000 if fee["scale"] or fee["scale2"] else 1)
         note, basis = "At the monthly fee you gave.", "founder"
     elif days:
         count = int(days[-1]) if days[-1].isdigit() else _NUMBER_WORDS[days[-1].lower()]

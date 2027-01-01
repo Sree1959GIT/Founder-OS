@@ -464,7 +464,12 @@ class AgentOrchestrator:
             runner.go_local = run.go_local.setdefault(inst.id, asyncio.Event())
             runner.slow_after_s, runner.slow_min_s = self.slow_after_s, self.slow_min_s
             # MEETING_SPEC §11.20: an agent turn inside a meeting reads the meeting record.
-            runner.meeting = str(getattr(getattr(run, "context", None), "meeting", "") or "")
+            started_from = getattr(run, "context", None)
+            runner.meeting = str(getattr(started_from, "meeting", "") or "")
+            # B4-fix5 F41: asked alone in a meeting, its costs are that meeting's, never those of another one
+            runner.charter = str(getattr(started_from, "charter", "") or "")
+            runner.table = getattr(started_from, "table", None)
+            runner.by_code = str(getattr(started_from, "by_code", "") or "") if run.solo == inst.type else ""
             runner.memory = lambda: brains.Remembered(run.thread_id, run.run_id, run.decision or run.message)
         # B4-fix1 F5, F13: an agent he asked never waits for a seat behind the working team (Arjun stayed on "still
         # thinking…" for three questions): the local model's gate lets it go first

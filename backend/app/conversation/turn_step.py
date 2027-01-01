@@ -616,6 +616,9 @@ class TurnStep:
                 return Rule("new_topic")  # F18: "something which came up to my mind now", in a meeting too
         if m.spec11 and m.restart_on(session, said):
             return Rule("restart")  # B4-fix2 F25: "restart the discussion on …" restarts it
+        to_george = m.spec11 and session.floor.in_meeting and self.chosen(session) in (None, "financial_analyst")
+        if to_george and (m.price_given(session, said) or m.price_asked(session, said)):
+            return Rule("price")  # B4-fix5 F41: this meeting's own price, or "not priced yet"; never a model's yes
         narrow = m.narrow_answer(session, said) if m.spec11 else None
         if narrow is not None:
             return narrow  # B4b (6.1): her pending question read against its declared answers, before anything else

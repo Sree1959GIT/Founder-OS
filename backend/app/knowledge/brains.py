@@ -226,9 +226,11 @@ class AgentBrain:
         scored = sorted(enumerate(found), key=lambda p: (-len(want & words(p[1].text)), -p[0]))
         return [s for _, s in scored[:k]]
 
-    def prompt_block(self, question: str) -> str:
-        """Read first, before the shared vault: what this agent already knows and still lacks."""
-        found = self.relevant(question)
+    def prompt_block(self, question: str, charter: str = "") -> str:
+        """Read first, before the shared vault: what this agent already knows and still lacks. `charter` (B4-fix5 F41):
+        the question of the meeting it is asked in: what it found for another one is background, however the turn is
+        worded ("can we afford it?"), and George, whose figures are costs, is not shown it at all."""
+        found = self.relevant(f"{question} {charter}".strip())
         missing = self.missing()[-5:]
         notes = self.notes()
         if not (found or missing or notes):
@@ -239,9 +241,10 @@ class AgentBrain:
 
             # B4-fix2 F24 (29 Dec: a part-time CFO got the full-time findings of the week before): for a decision, only
             # what was found for that same decision is reused; the rest is background, with no figure to quote
-            deciding = bool(clean(question))
-            mine = [s for s in found if not deciding or same_matter(s.text.split("?: ", 1)[0], question)]
-            other = [s for s in found if s not in mine]
+            matter = charter or question
+            deciding = bool(charter or clean(question))
+            mine = [s for s in found if not deciding or same_matter(s.text.split("?: ", 1)[0], matter)]
+            other = [s for s in found if s not in mine and not (charter and self.agent == "financial_analyst")]
             if mine:
                 lines.append("What you found before (with dates and sources; reuse it if it still answers the brief):")
                 lines += [f"- {s.date}: {_one_line(s.text, 300)}" for s in mine]
@@ -337,11 +340,11 @@ def remember_result(vault: Any, agent: str, question: str, result: Any, memory: 
         logger.warning("{}'s brain not updated: {}", agent, exc)
 
 
-def brain_block(vault: Any, agent: str, question: str) -> str:
+def brain_block(vault: Any, agent: str, question: str, charter: str = "") -> str:
     if not enabled(vault):
         return ""
     brain = AgentBrain.of(vault, agent)
-    return brain.prompt_block(question) if brain is not None else ""
+    return brain.prompt_block(question, charter) if brain is not None else ""
 
 
 def advisor_summary(root: Path | None, agents: list[str] | None = None) -> str:
