@@ -385,6 +385,19 @@ async def test_f48_the_apps_caveat_is_never_an_agents_finding(replay: Replay, mo
     assert not [x for x in lines if "no new revenue" in x], lines
 
 
+def test_f48_a_recap_never_recaps_a_recap_or_a_nothing_new() -> None:
+    """ "I covered that earlier: I covered that earlier: …" and "I covered that earlier: Nothing new from me …"."""
+    from app.conversation.floor import NOTHING_MORE, Floor
+
+    for line in ("I covered that earlier: a full Dubai office shortens the runway by two months.", NOTHING_MORE):
+        floor = Floor()
+        said = []
+        for _ in range(3):
+            said.append(floor.guard(GEORGE, line, answer=True, question="Can we afford it?"))
+            floor.guard("advisor", f"Thank you, George. {len(said)}")
+        assert said == [line] * 3, said
+
+
 # --- F28: no piano on the way to the boardroom -----------------------------------------------------------------------
 class SlowWords:
     """Her lines in a model's words, as on his PC: the model is busy with the team, so they take a while."""

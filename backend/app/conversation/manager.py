@@ -8741,6 +8741,12 @@ class ConversationManager:
             line = f"Yes, we have the money for {name}: {moved}."
         return [f"{line}{chance}"]
 
+    def recap_unheard(self, session_id: str, agent: str, line: str) -> None:
+        """He spoke over an agent's recap ("I covered that earlier: …"): asked again, it may give it once more."""
+        if line.startswith(COVERED.format(recap="").rstrip()):
+            used = self._own_said.get((session_id, agent), set())
+            used -= {x for x in used if x.startswith("covered:")}
+
     def own_answer(self, session_id: str, agent: str, question: str) -> str:
         """F128: an agent asked directly whose answer came back as a word or two ("OK.") answers from what it found
         in this meeting (its checked statements), then from its own brain (found before, with the date), else says

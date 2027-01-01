@@ -445,16 +445,22 @@ async def test_item1_asked_again_after_his_answer_was_cut_he_recaps_it(finance: 
             (HIRING, 3.5),
             ("I want to speak to the Market Scout", 1.5),
             ("What would three support hires cost us?", 2.5),
-            ("Can I get response from Financial Analyst?", 1.3),
-            ("Can I have Devil's Advocate comment on that?", 1.6),
         ]:
             await g.say(session, text)
             await asyncio.sleep(pause)
+        # B4-fix6 F48: his second answer is a whole recap now (it was a bare "From what I found."), cut as it begins
+        before = len(says(wire))
+        await g.say(session, "Can I get response from Financial Analyst?")
+        await wait_for(lambda: any(s == FA for s, _t in says(wire)[before:]), 15)
+        await session._barge_in_now("voice")
+        await g.say(session, "Can I have Devil's Advocate comment on that?")
+        await asyncio.sleep(1.6)
         mark = len(says(wire))
         await g.say(session, "I want Financial Analyst to answer my question")
         await wait_for(lambda: any(s == FA for s, _t in says(wire)[mark:]), 15)
         fa = [t for s, t in says(wire)[mark:] if s == FA]
-        assert fa[0].startswith("I covered that earlier: ") and len(fa[0].split()) > 6, fa
+        recap = [t for t in fa if t.startswith("I covered that earlier: ")]
+        assert recap and recap[0].startswith("I covered that earlier: A full Dubai office is modelled at "), fa
     finally:
         await session.close()
 

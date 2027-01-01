@@ -1009,6 +1009,8 @@ class VoiceSession:
             cut.append(self._current)
         cut += [s for s in _drain(self._says) if s.epoch == self.epoch]
         cut = [self._rest_of_opening(s, heard_until) for s in self._hands_withdrawn(cut)]
+        for s in cut:
+            self.manager.recap_unheard(self.session_id, getattr(s, "speaker", HOST), s.text)
         if any(_asks_owner(s) for s in cut):
             self._owner_asked = None  # §11.42: a question cut before it was heard was never asked
         self._playing.clear()

@@ -105,6 +105,13 @@ def _key(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
 
 
+def covered(finding: str, line: str) -> str:
+    """What is said in place of an answer already given. B4-fix6 F48: never a recap of a recap ("I covered that
+    earlier: I covered that earlier: …"), nor "I covered that earlier: Nothing new from me …" (then `line` as it is)."""
+    finding = finding.removeprefix(COVERED.format(recap=""))
+    return line if finding in (NOTHING_MORE, NOTHING_EITHER) else COVERED.format(recap=finding)
+
+
 def recap(line: str) -> str:
     """The one-line recap of an answer: its first sentence. B1c item 4: a list's number is no sentence end, so a
     recap never stops mid-list ("Key person: …. First steps: 1." is "Key person: …."), and a heading left dangling
@@ -497,7 +504,7 @@ class Floor:
                 if self.said and _key(self.said[-1][1]) == _key(line):
                     return None
             elif earlier is not None and not new_question:
-                line = COVERED.format(recap=earlier[1])
+                line = covered(earlier[1], line)
                 if self.said and _key(self.said[-1][1]) == _key(line):
                     line = NOTHING_MORE  # asked again straight after: still an answer, never the same line twice
                     if _key(self.said[-1][1]) == _key(line):
@@ -524,7 +531,7 @@ class Floor:
         earlier = self.answers.get(key)
         if earlier is not None and earlier[0] == self.said[-1][0] and self._new_question(earlier, question):
             return line
-        return COVERED.format(recap=earlier[1]) if earlier is not None else NOTHING_MORE
+        return covered(earlier[1], NOTHING_MORE) if earlier is not None else NOTHING_MORE
 
     def snapshot(self) -> dict[str, object]:
         """For the screen and for the decision record seam (§8, next session)."""
