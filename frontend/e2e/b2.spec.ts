@@ -212,7 +212,7 @@ test("B2 Part B: an agent with a point raises a hand (✋ on its seat); the Advi
   const mark = wire.lines.length;
   await say(wire, "What is our runway?");
   await expect(seat(page, "devils_advocate").getByTestId("raised-hand")).toBeVisible({ timeout: 45_000 });
-  const given = await heard(wire, has("has a point."), mark, 45_000);
+  const given = await heard(wire, has("your hand is up"), mark, 45_000);
   expect(given.speaker).toBe("advisor");
   const said = await heard(wire, (l) => l.text === point, mark, 30_000);
   expect(said.speaker).toBe("devils_advocate");

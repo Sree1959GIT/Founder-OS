@@ -358,7 +358,7 @@ _BARE_SCORE = re.compile(  # "…, 0.65.", "at 0.65,", "0.65: the part-time CFO"
     r"(?=\s*(?:[.,;:!?)\u2013\u2014]\s|[.,;:!?)]?$|\b(?:and|or|but|versus|vs|against)\b))",
     re.I,
 )
-_MONEY_BEFORE = re.compile(  # "₹0.05", "INR 0.10", "$0.05–0.10": an amount, whatever its currency
+_MONEY_BEFORE = re.compile(  # "₹0.05", "INR 0.10", a range of them: an amount, whatever its currency
     r"(?:[$\u20ac\u00a3\u00a5\u20b9]|\b[A-Z]{3}|\bRs\.?)\s?[\d.,]*\s*(?:[\u2013\u2014-]|to|and)?\s*$"
 )
 _RATIO = re.compile(r"\b(?:ratio|multiple|coefficient|elasticity|factor|ltv|cac|burn multiple)\b", re.I)

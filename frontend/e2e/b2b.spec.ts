@@ -248,7 +248,7 @@ test("B2b-fix item 3: 'Yes, let's continue.' with Victor's hand up gives Victor 
   await read(wire);
   mark = wire.lines.length;
   await say(wire, "Yes, let's continue.");
-  const given = await heard(wire, (l) => l.text === "Victor has a point. Victor?", mark, 30_000);
+  const given = await heard(wire, (l) => l.text.startsWith("Victor, your hand is up."), mark, 30_000);
   expect(given.speaker).toBe("advisor");
   const point = await heard(wire, (l) => l.speaker === "devils_advocate", mark, 30_000);
   expect(point.text).not.toMatch(LABEL);
@@ -268,7 +268,8 @@ test("B2b-fix item 4: Victor's raised hand says a sentence from his risk card, n
   const mark = wire.lines.length;
   await say(wire, "George, what will the contractors in Dubai cost us?");
   await expect(seat(page, "devils_advocate").getByTestId("raised-hand")).toBeVisible({ timeout: 45_000 });
-  await say(wire, "Go ahead, Victor."); // B4-fix5 F42: George was asked by name, so the hand waits for him
+  // B4-fix6 D2 (founder decision): when George has finished she gives Victor the floor, with no word of his
+  await heard(wire, (l) => l.text.startsWith("Victor, your hand is up."), mark, 45_000);
   const point = await heard(wire, (l) => l.speaker === "devils_advocate", mark, 30_000);
   expect(point.text).toBe("Contractor costs in Dubai could rise well above the plan.");
   await expect(page.getByTestId("caption-bar")).toContainText("Contractor costs in Dubai", { timeout: 30_000 });
