@@ -55,7 +55,7 @@ Replay 53 of 63; `measure_strata.py --meeting` FAIL. Passed (must not regress): 
 - **Replay with fake models:** all 65 lines pass. It was 63: the "Hire a part-time CFO" and "What are the options?" steps are now played both with Priya selected and after opening from Home.
 - **Full backend suite here, on 82235fc:** 3560 passed, 1 skipped, 5 failed. One was a real fault of this fix ("I would like to close the meeting right now" was taken as a new idea); it is corrected. The other four were tests that did not know a new field or the voice cache. All five pass now, and so do the meeting, voice and hand tests on the final code (768 passed, 1 skipped).
 - **Browser tests:** CI on 64ba029 failed three raised-hand tests: the one-speaker rule had gone too far and held back every hand. It now holds only after a question by name. Two of the three ask by name, so they now expect your "Go ahead"; the third passes unchanged.
-- **Intent check:** 109 of 109. **Simulated meetings:** running; the result follows here.
+- **Intent check:** 109 of 109. **Simulated meetings** (`meeting_sim.py --fake --strict`, all 102 scripts, run in groups): 101 pass. `b2b_fix_afternoon` is marked for three lines ("… are both here" said twice, "Yes, let's continue." with no answer); its transcript is the same on 58c4ff2, so this fix did not cause it, and it is not changed here. The Dubai scripts need an earlier Dubai discussion: run alone or out of order they miss lines, on 58c4ff2 too.
 
 ### B4-fix5: Windows re-test (start `run.bat` first, then Strata, leave both open)
 1. **Replay, all parts** (about half an hour, typed, in a folder of its own). **Expected:** 65 of 65, or a reason on each line that fails. Send `report.md` if any line fails.
