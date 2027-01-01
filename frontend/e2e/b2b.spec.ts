@@ -269,11 +269,17 @@ test("B2b-fix item 4: Victor's raised hand says a sentence from his risk card, n
   const mark = wire.lines.length;
   await say(wire, "George, what will the contractors in Dubai cost us?");
   await expect(seat(page, "devils_advocate").getByTestId("raised-hand")).toBeVisible({ timeout: 45_000 });
+  // his sentence on the screen: watched from now on, since her answer to it takes its place as soon as he has said it
+  const shown = page.waitForFunction(
+    () => document.querySelector('[data-testid="caption-bar"]')?.textContent?.includes("Contractor costs in Dubai"),
+    undefined,
+    { timeout: 80_000 },
+  );
   // B4-fix6 D2 (founder decision): when George has finished she gives Victor the floor, with no word of his
   await heard(wire, (l) => l.text.startsWith("Victor, your hand is up."), mark, 45_000);
   const point = await heard(wire, (l) => l.speaker === "devils_advocate", mark, 30_000);
   expect(point.text).toBe("Contractor costs in Dubai could rise well above the plan.");
-  await expect(page.getByTestId("caption-bar")).toContainText("Contractor costs in Dubai", { timeout: 30_000 });
+  await shown;
   await read(wire);
   expect(wire.lines.filter((l) => LABEL.test(l.text))).toEqual([]);
 });
