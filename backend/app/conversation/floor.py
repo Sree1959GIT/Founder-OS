@@ -73,6 +73,11 @@ STOP_NOW = re.compile(
 COVERED = "I covered that earlier: {recap}"
 NOTHING_MORE = "Nothing new from me beyond what I said earlier."  # = boardroom.NOTHING_NEW
 NOTHING_EITHER = "Nothing new from me either."  # B1e: right after another agent's NOTHING_MORE
+# B4-fix6 F48: the same agent asked again with still nothing new: other words, and a way on
+NOTHING_AGAIN = (
+    "I've still nothing to add. Ask me something specific and I'll look.",
+    "That's all I have for now. What should I look into?",
+)
 AGREE = "I agree with the {name}: {recap}"  # B1d: another agent's answer said again by this one
 
 
@@ -107,7 +112,7 @@ def _key(text: str) -> str:
 
 def covered(finding: str, line: str) -> str:
     """What is said in place of an answer already given. B4-fix6 F48: never a recap of a recap ("I covered that
-    earlier: I covered that earlier: …"), nor "I covered that earlier: Nothing new from me …" (then `line` as it is)."""
+    earlier: I covered that earlier: …"), nor "I covered that earlier: Nothing new from me …" (then `line`)."""
     finding = finding.removeprefix(COVERED.format(recap=""))
     return line if finding in (NOTHING_MORE, NOTHING_EITHER) else COVERED.format(recap=finding)
 
@@ -504,7 +509,8 @@ class Floor:
                 if self.said and _key(self.said[-1][1]) == _key(line):
                     return None
             elif earlier is not None and not new_question:
-                line = covered(earlier[1], line if earlier[0] == speaker else NOTHING_EITHER)
+                unsaid = [x for x in NOTHING_AGAIN if (speaker, x) not in self.said]
+                line = covered(earlier[1], (unsaid or NOTHING_AGAIN)[0] if earlier[0] == speaker else NOTHING_EITHER)
                 if self.said and _key(self.said[-1][1]) == _key(line):
                     line = NOTHING_MORE  # asked again straight after: still an answer, never the same line twice
                     if _key(self.said[-1][1]) == _key(line):

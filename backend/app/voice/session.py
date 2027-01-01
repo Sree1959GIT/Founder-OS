@@ -529,6 +529,7 @@ class VoiceSession:
         self._arriving_in_room = ""  # F28: "Let's go to the boardroom.", until somebody has spoken in the room
         self._hand_now: tuple[str, str] | None = None
         self._hand_reports: dict[str, tuple[str, dict[str, Any] | None, str | None]] = {}
+        self._hand_quiet: set[str] = set()  # of these, the ones that found nothing (F129: still heard)
         self._replied: set[str] = set()  # his turns that have had a word of a real answer (never a waiting line)
         # §11.42: after a question to the owner nothing else is said until the owner replies or QUESTION_WAIT_S pass:
         # (when the question's audio ends, how many owner turns there had been)
@@ -1777,6 +1778,7 @@ class VoiceSession:
         while (agent := self.manager.point_after(self.session_id, answered, answer, question)) is not None:
             raised = True
             self._hand_reports.pop(agent, None)
+            self._hand_quiet.discard(agent)
         if raised:
             await self._emit_hands()
             self._serve_hands()
@@ -1864,7 +1866,7 @@ class VoiceSession:
         self._hand_now = (agent, point)
         floor.give_hand(agent)
         await self._emit_hands()
-        give = self.manager.give_line(agent, served, report=found is not None)
+        give = self.manager.give_line(agent, served, report=found is not None, quiet=agent in self._hand_quiet)
         await self._hand_line(HOST, give, "hand_give")
         if found is not None:
             spoken, card, run_id = found
@@ -1901,17 +1903,21 @@ class VoiceSession:
         floor = self.manager.session(self.session_id).floor
         rest: list[_Say] = []
         for x in lines:
-            if x.speaker != HOST and x.kind in ("report", "challenge", "add"):  # ("nothing from me yet": no hand)
+            silent = x.kind == "missing" or (x.kind == "nothing" and x.text not in boardroom.NOTHING_TO_ADD)
+            if x.speaker != HOST and silent and x.speaker in floor.points:
+                continue  # (it has something to say already)
+            if x.speaker != HOST and (x.kind in ("report", "challenge", "add") or silent):
                 # one hand per agent: what it found takes the place of a point still waiting, and joins another finding
                 before = self._hand_reports.get(x.speaker) if x.speaker in floor.points else None
                 text, spoken, card = x.text, x.spoken, x.card
-                if before is not None and floor.points[x.speaker] != x.text:
+                if before is not None and floor.points[x.speaker] != x.text and x.speaker not in self._hand_quiet:
                     was = floor.points[x.speaker]
                     text, card = f"{was} {x.text}", before[1] or x.card
                     spoken = f"{before[0] or was} {x.spoken or x.text}"
                 floor.raise_point(x.speaker, text, floor.talking_to or "")
                 floor.points[x.speaker] = text
                 self._hand_reports[x.speaker] = (spoken, card, run_id)
+                (self._hand_quiet.add if silent else self._hand_quiet.discard)(x.speaker)
             elif x.kind in ("concur", "options", "recommendation", "decide", "pre_mortem"):
                 rest.append(_Say("answer", x.text, run_id, None, self.epoch, True, speaker=x.speaker, spoken=x.spoken,
                                  script=x.speaker == HOST, kind=x.kind))  # fmt: skip

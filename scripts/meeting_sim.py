@@ -141,7 +141,8 @@ AGENDA = re.compile(
     r"^(?:Our objective:|Let me bring in the team on|Anything to add before I sum up\?|Now the challenge\.|"
     r"Noted\. That risk|Do you agree with the findings)|(?:, what do we know\?|, you had a point\?|, your reply\?|"
     r", what would change that\?)$|^(?!Switch to the )[A-Z][\w&' ]{2,30}\?$|"
-    r"^[A-Z][\w' -]{1,20}, (?:your hand is up|you're next)\.|^Over to you, "  # B4-fix6 D2: the findings as raised hands
+    r"^[A-Z][\w' -]{1,20}, (?:your hand is up\.|you're next\.|anything from you\?)|"
+    r"^Over to you, |^And you, "  # B4-fix6 D2: the findings as raised hands
 )
 GREETING_ONLY = re.compile(
     r"^(?:Hello|Hi|Good (?:morning|afternoon|evening))\b[^.?!]{0,30}[.!]$|runs locally on our "

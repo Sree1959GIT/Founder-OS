@@ -283,6 +283,8 @@ _GIVE_REPORT = (
     "{who}, you're next. What you found, in a sentence or two.",
     "Over to you, {who}. Your findings, in short.",
 )
+# F129: everyone seated is heard; one that found nothing has no hand up to speak of
+_GIVE_QUIET = ("{who}, anything from you?", "And you, {who}? Anything from you?")
 LOST_IT = "Sorry, I lost that. Could you say it once more?"
 NOTHING_OPEN = "Okay. What would you like to look at next?"
 COST_LOCAL = gate.app_line("Okay, I'll finish on the local model.")
@@ -6961,11 +6963,11 @@ class ConversationManager:
                 return sentence
         return ""
 
-    def give_line(self, agent: str, at: int = 0, *, report: bool = False) -> str:
+    def give_line(self, agent: str, at: int = 0, *, report: bool = False, quiet: bool = False) -> str:
         """B4-fix6 D2: the Advisor gives a raised hand the floor, and asks for its point, its concern or what it needs
-        cleared up, briefly (`report`: for what the team's work found). `at` turns the wording."""
+        cleared up, briefly (`report`: for what the team's work found; `quiet`: it found nothing). `at`: the wording."""
         who = first_name(agent) or meet.name_of(agent)
-        lines = _GIVE_REPORT if report else _GIVE_HAND
+        lines = _GIVE_QUIET if quiet else _GIVE_REPORT if report else _GIVE_HAND
         return lines[at % len(lines)].format(who=who)
 
     def hand_reply(

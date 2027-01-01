@@ -190,6 +190,24 @@ async def test_d2_what_an_agent_found_is_never_lost(replay: Replay) -> None:
     assert floor.points[EMMA] == f"{FOUND} {NOBODY}" and session._hand_reports[EMMA][0] == f"{FOUND} {NOBODY}"
 
 
+async def test_d2_one_that_found_nothing_is_still_heard_but_has_no_hand_to_speak_of(replay: Replay) -> None:
+    """F129: everyone seated is heard. "Emma, your hand is up: what did you find" -> "Nothing on record yet" is odd."""
+    from app.voice.boardroom import NOTHING_TO_ADD, Line
+
+    nothing = "Nothing on record yet: no earlier decision or memo on this."
+    await with_hands(replay, (EMMA, EMMA_SAYS))
+    session, floor, give = replay.session, replay.state.floor, replay.manager.give_line
+    floor.hands.clear()
+    floor.points.clear()
+    session._asked_quiet = True  # nobody is given the floor yet
+    lines = [Line(VICTOR, RISK, "report"), Line(EMMA, nothing, "nothing"), Line(VICTOR, NOTHING_TO_ADD[0], "nothing")]
+    session._reports_as_hands(lines, replay.meeting)
+    assert floor.points == {VICTOR: RISK, EMMA: nothing} and session._hand_quiet == {EMMA}
+    assert give(EMMA, 0, report=True, quiet=True) == "Emma, anything from you?"
+    session._reports_as_hands([Line(EMMA, FOUND, "report")], replay.meeting)  # then it did find something
+    assert floor.points[EMMA] == FOUND and not session._hand_quiet
+
+
 async def test_d2_cut_at_her_line_the_point_is_still_to_come(replay: Replay) -> None:
     """He speaks while she gives the floor, before the point itself is in the queue: the hand is up again."""
     from app.voice.session import _Say
@@ -387,15 +405,16 @@ async def test_f48_the_apps_caveat_is_never_an_agents_finding(replay: Replay, mo
 
 def test_f48_a_recap_never_recaps_a_recap_or_a_nothing_new() -> None:
     """ "I covered that earlier: I covered that earlier: …" and "I covered that earlier: Nothing new from me …"."""
-    from app.conversation.floor import NOTHING_MORE, Floor
+    from app.conversation.floor import NOTHING_AGAIN, NOTHING_MORE, Floor
 
-    for line in ("I covered that earlier: a full Dubai office shortens the runway by two months.", NOTHING_MORE):
+    recap = "I covered that earlier: a full Dubai office shortens the runway by two months."
+    for line, want in ((recap, [recap] * 3), (NOTHING_MORE, [NOTHING_MORE, *NOTHING_AGAIN])):
         floor = Floor()
         said = []
         for _ in range(3):
             said.append(floor.guard(GEORGE, line, answer=True, question="Can we afford it?"))
             floor.guard("advisor", f"Thank you, George. {len(said)}")
-        assert said == [line] * 3, said
+        assert said == want, said
 
 
 # --- F28: no piano on the way to the boardroom -----------------------------------------------------------------------
