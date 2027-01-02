@@ -77,9 +77,9 @@ async def test_g13_instant_acknowledgement_and_one_model_notice(finance: Any, po
         await wait_for(lambda: any(w == "market_scout" for w, _t in says(wire)[mark:]), 15)  # the answer itself
         # B1e item 4 (founder rule, 12 Dec, replaces the 0.8 s acknowledgement): an answer within ~6 s gets no holding
         # line or acknowledgement in front of it
-        from app.conversation.manager import HOLD_LINES
+        from app.conversation.manager import is_hold
 
-        assert not [t for _w, t in says(wire)[mark:] if t == boardroom.LOOK_AT_THAT or t in HOLD_LINES]
+        assert not [t for _w, t in says(wire)[mark:] if t == boardroom.LOOK_AT_THAT or is_hold(t)]
         await say(session, "Back to the Advisor")
         await asyncio.sleep(0.3)
         notices = [(who, t) for who, t in says(wire) if t == MODEL_LOCAL]

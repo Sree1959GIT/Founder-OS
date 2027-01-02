@@ -10,8 +10,9 @@ from __future__ import annotations
 import asyncio
 import importlib
 import os
+from collections.abc import Callable
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
 from loguru import logger
@@ -19,12 +20,16 @@ from pydantic import BaseModel
 
 from app.config import DeepProvider, Settings
 
+if TYPE_CHECKING:
+    from app.llm.local_openai import LocalOpenAIProvider
+
 
 class DependencyState(StrEnum):
     OK = "ok"
     DEGRADED = "degraded"
     UNAVAILABLE = "unavailable"
     NOT_CONFIGURED = "not_configured"
+    CHECKING = "checking"  # B4-fix1 F1: its first look is still on its way
 
 
 class DependencyStatus(BaseModel):
@@ -51,9 +56,13 @@ class OllamaProbe:
     def __init__(self, settings: Settings, client: httpx.AsyncClient) -> None:
         self._settings = settings
         self._client = client
+        # B4a: with Strata as the chat model Ollama only makes the search embeddings, and the app runs without it
+        self._embeddings_only = settings.llm_provider == "strata"
+        self.required = not self._embeddings_only
 
     async def check(self) -> DependencyStatus:
         url = f"{self._settings.ollama_base_url}/api/tags"
+        without = "; document search uses keywords only" if self._embeddings_only else ""
         try:
             response = await self._client.get(url, timeout=self._settings.health_probe_timeout_s)
             response.raise_for_status()
@@ -64,9 +73,11 @@ class OllamaProbe:
                 name=self.name,
                 required=self.required,
                 state=DependencyState.UNAVAILABLE,
-                detail=f"Ollama not reachable at {self._settings.ollama_base_url} ({type(exc).__name__})",
+                detail=f"Ollama not reachable at {self._settings.ollama_base_url} ({type(exc).__name__}){without}",
             )
-        wanted = [self._settings.ollama_chat_model, self._settings.ollama_embed_model]
+        wanted = [self._settings.ollama_embed_model]
+        if not self._embeddings_only:
+            wanted.insert(0, self._settings.ollama_chat_model)
         missing = [m for m in wanted if not _model_present(m, models)]
         loaded = await self._loaded()
         in_vram = ", ".join("{} {} GB".format(m["name"], m["vram_gb"]) for m in loaded)
@@ -74,14 +85,16 @@ class OllamaProbe:
         if missing:
             return DependencyStatus(
                 name=self.name,
+                required=self.required,
                 state=DependencyState.DEGRADED,
-                detail=f"Ollama is running but these models are not pulled: {', '.join(missing)}",
+                detail=f"Ollama is running but these models are not pulled: {', '.join(missing)}{without}",
                 info={"missing_models": missing, "loaded": loaded},
             )
         return DependencyStatus(
             name=self.name,
+            required=self.required,
             state=DependencyState.OK,
-            detail=f"Ollama is running{vram}",
+            detail=f"Ollama is running{' (search embeddings, on the CPU)' if self._embeddings_only else ''}{vram}",
             info={"models": wanted, "loaded": loaded},
         )
 
@@ -101,6 +114,48 @@ class OllamaProbe:
             for m in raw
             if isinstance(m, dict)
         ]
+
+
+class StrataProbe:
+    """B4a: is Strata answering, with the configured model? While the app watches it, its state is what the watch
+    knows: a look at the app's health is never a request to Strata (B4-fix1 F1, F6)."""
+
+    name = "strata"
+    required = True
+
+    def __init__(self, settings: Settings, watched: Callable[[], LocalOpenAIProvider | None] = lambda: None) -> None:
+        self._settings = settings
+        self._watched = watched
+
+    async def check(self) -> DependencyStatus:
+        from app.llm.base import LLMError
+        from app.llm.local_health import LocalState
+        from app.llm.router import build_strata_provider
+
+        if (known := self._watched()) is not None:
+            health = known.health
+            state = {LocalState.READY: DependencyState.OK, LocalState.OFF: DependencyState.UNAVAILABLE}.get(
+                health.state, DependencyState.DEGRADED
+            )
+            return DependencyStatus(
+                name=self.name,
+                state=state,
+                detail=f"{known.model}: {health.state.value.replace('_', ' ')}: {health.detail}",
+                required=self.required,
+                info={"model": known.model},
+            )
+        provider = build_strata_provider(self._settings)
+        state, info = DependencyState.OK, {"model": provider.model}
+        try:
+            models = await provider.models(self._settings.health_probe_timeout_s)
+        except LLMError as exc:
+            state, detail = DependencyState.UNAVAILABLE, str(exc)
+        else:
+            detail = f"Strata is running {provider.model}"
+            if provider.model not in models:
+                state = DependencyState.DEGRADED
+                detail = f"Strata does not list {provider.model}; it lists: {', '.join(models) or 'nothing yet'}"
+        return DependencyStatus(name=self.name, state=state, detail=detail, required=self.required, info=info)
 
 
 def _model_present(model: str, available: set[str]) -> bool:
@@ -264,19 +319,54 @@ class StorageProbe:
         return DependencyStatus(name=self.name, state=DependencyState.OK, detail="Workspace folders OK", info=info)
 
 
+class ProbeBoard:
+    """B4-fix1 F1: what each service last said, for a health answer that never waits for one. A closed port on Windows
+    takes about 2 s to refuse: the look goes on in the background, and the answer has its last result."""
+
+    WAIT_S = 0.3
+
+    def __init__(self) -> None:
+        self._looks: dict[str, asyncio.Task[DependencyStatus]] = {}
+        self._last: dict[str, DependencyStatus] = {}
+
+    def _keep(self, name: str, look: asyncio.Task[DependencyStatus] | None) -> None:
+        if look is not None and look.done() and not look.cancelled():
+            self._last[name] = look.result()
+
+    async def read(self, probes: list[DependencyProbe], timeout_s: float) -> list[DependencyStatus]:
+        loop = asyncio.get_running_loop()
+        for probe in probes:
+            look = self._looks.get(probe.name)
+            self._keep(probe.name, look)  # it ended since the last answer
+            if look is None or look.done() or look.get_loop() is not loop:
+                self._looks[probe.name] = asyncio.create_task(run_probe(probe, timeout_s))
+        looks = {p.name: self._looks[p.name] for p in probes}
+        if looks:
+            await asyncio.wait(looks.values(), timeout=self.WAIT_S)
+        for name, look in looks.items():
+            self._keep(name, look)
+        return [
+            self._last[p.name].model_copy(deep=True)
+            if p.name in self._last
+            else DependencyStatus(
+                name=p.name, state=DependencyState.CHECKING, detail="first look under way", required=p.required
+            )
+            for p in probes
+        ]
+
+
+async def run_probe(probe: DependencyProbe, timeout_s: float) -> DependencyStatus:
+    """One look. A probe that hangs or raises is reported as unavailable."""
+    try:
+        return await asyncio.wait_for(probe.check(), timeout=timeout_s)
+    except TimeoutError:
+        detail = f"health check timed out after {timeout_s:g}s"
+    except Exception as exc:
+        logger.exception("Health probe {} failed", probe.name)
+        detail = f"health check failed ({type(exc).__name__})"
+    return DependencyStatus(name=probe.name, state=DependencyState.UNAVAILABLE, detail=detail, required=probe.required)
+
+
 async def run_probes(probes: list[DependencyProbe], timeout_s: float) -> list[DependencyStatus]:
-    """Run all probes concurrently. A probe that hangs or raises is reported as unavailable."""
-
-    async def guarded(probe: DependencyProbe) -> DependencyStatus:
-        try:
-            return await asyncio.wait_for(probe.check(), timeout=timeout_s)
-        except TimeoutError:
-            detail = f"health check timed out after {timeout_s:g}s"
-        except Exception as exc:
-            logger.exception("Health probe {} failed", probe.name)
-            detail = f"health check failed ({type(exc).__name__})"
-        return DependencyStatus(
-            name=probe.name, state=DependencyState.UNAVAILABLE, detail=detail, required=probe.required
-        )
-
-    return list(await asyncio.gather(*(guarded(p) for p in probes)))
+    """Run all probes concurrently and wait for each."""
+    return list(await asyncio.gather(*(run_probe(p, timeout_s) for p in probes)))

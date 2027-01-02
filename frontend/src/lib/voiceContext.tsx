@@ -8,6 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 
 import { VoiceClient, type Charter, type PresenterCard, type VoiceBargeIn, type VoiceLine, type VoiceMode, type VoiceState, type VoiceTurnMetric } from "@/lib/voice";
 import { leftBoardroom, type TurnOutcome } from "@/lib/api";
+import { loadMic, saveMic } from "@/lib/micPrefs";
 import { memberOf } from "@/components/boardroom/faces";
 import { onHomeNow } from "@/hooks/useRoute";
 import { seatsIn, useWorkspace } from "@/lib/workspace";
@@ -45,7 +46,7 @@ export interface VoiceApi {
   switchMode: (mode: VoiceMode) => void;
   /** Founder F27: who the member is talking to (a face they tapped), or null. */
   talkingTo: { id: string; name: string } | null;
-  /** Tap a face: voice on if needed, hands-free, talking to that agent. The same face again stops listening. */
+  /** Tap a face: voice on if needed, hands-free, talking to that agent. Never turns hands-free off. */
   talkTo: (id: string, name: string) => Promise<void>;
   /** Stop all speech now. Never stops the team. */
   hush: () => void;
@@ -95,6 +96,8 @@ export interface VoiceApi {
   setDepth: (depth: "quick" | "thorough") => void;
   muted: boolean;
   toggleMute: () => void;
+  /** F31: the top bar's button with the voice off: hands-free listening, unmuted, on any page. */
+  micOn: () => Promise<boolean>;
 }
 
 const Context = createContext<VoiceApi | null>(null);
@@ -127,7 +130,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const { state, spoken, send, dispatch } = useWorkspace();
   const client = useRef<VoiceClient | null>(null);
   const [voice, setVoice] = useState<VoiceState>("off");
-  const [mode, setMode] = useState<VoiceMode>("ptt");
+  const [mode, setMode] = useState<VoiceMode>(() => loadMic().mode);
   const [level, setLevel] = useState(0);
   const [heard, setHeard] = useState("");
   const [lastHeard, setLastHeard] = useState("");
@@ -138,7 +141,8 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const [turn, setTurn] = useState<VoiceTurnMetric | null>(null);
   const [barge, setBarge] = useState<VoiceBargeIn | null>(null);
   const [talkingTo, setTalkingTo] = useState<{ id: string; name: string } | null>(null);
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState(() => loadMic().muted); // F31: one state, kept across pages and reloads
+  const mutedRef = useRef(muted);
   const [speaker, setSpeaker] = useState<{ id: string; name: string }>({ id: "advisor", name: "Advisor" });
   const [introTeam, setIntroTeam] = useState<string[]>([]);
   const [joined, setJoined] = useState<string[]>([]);
@@ -170,6 +174,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       const seats = seatsIn(outcome as unknown as Record<string, unknown>);
       if (seats !== undefined) dispatch({ type: "seats", seats });
       if (outcome.topic) dispatch({ type: "topic", topic: outcome.topic }); // F179 (fix round 11)
+      if (outcome.open_meeting !== undefined) dispatch({ type: "open-meeting", meeting: outcome.open_meeting }); // F32
       if (outcome.meeting === "kept" || outcome.meeting === "closed") dispatch({ type: "meeting", closed: true });
     },
     [dispatch],
@@ -192,6 +197,23 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  /** B4-fix2 F21: the mic on or off. Unmuted always means listening hands-free: whatever was pressed while muted (her
+   *  face, Space, Join in) had left the mic on "hold to talk", so every turn needed a click, on every page. */
+  const mute = useCallback((next: boolean) => {
+    mutedRef.current = next;
+    setMuted(next);
+    saveMic({ muted: next });
+    client.current?.setMuted(next);
+    if (next) return;
+    beforeJoin.current = null;
+    saveMic({ mode: "duplex" });
+    if (modeRef.current !== "duplex") {
+      setMode("duplex");
+      modeRef.current = "duplex";
+      client.current?.setMode("duplex");
+    }
+  }, []);
+
   const connect = useCallback(async () => {
     if (client.current) return; // already on: a second tap never opens a second socket
     setError(null);
@@ -208,13 +230,16 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         setHeard("");
         setMissed(true);
       },
+      onOpening: (text) => setSaying(text),
       onUnsure: (text) => {
         setHeard("");
         setUnsure(text);
       },
       onTurn: (text, outcome) => {
         if (text.trim()) restoreMode(); // Join in: the member has spoken
-        if (outcome.talking_to) setTalkingTo(outcome.talking_to === "advisor" ? null : { id: outcome.talking_to, name: memberOf(outcome.talking_to).name });
+        // B4-fix4 F36: every outcome says which seat is selected ("Talking to …" was left over from an earlier meeting)
+        const to = outcome.selected ?? outcome.talking_to;
+        if (to) setTalkingTo(to === "advisor" ? null : { id: to, name: memberOf(to).name });
         setHeard("");
         setMissed(false);
         setUnsure("");
@@ -231,7 +256,8 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       onSay: (_lane, text, line?: VoiceLine) => {
         setSaying(text);
         // B3-fix item 2: the line is in the transcript as it is heard, with the name of the agent who said it
-        dispatch({ type: "said", text, who: line && line.speaker !== "advisor" ? line.name : undefined });
+        const who = line && line.speaker !== "advisor" ? line.name : undefined;
+        dispatch({ type: "said", text, who, shown: line?.shown });
         setNote("");
         if (text.startsWith("As I was saying")) restoreMode(); // Join in with nothing said: she carries on
         setSpeaker({ id: line?.speaker ?? "advisor", name: line?.name ?? "Advisor" });
@@ -259,8 +285,9 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
           return status ? { ...next, [agent]: status } : next;
         }),
       onHands: (list) => setHands(list),
-      onMeeting: (next) => {
+      onMeeting: (next, selected) => {
         setCharter(next);
+        if (selected === "advisor") setTalkingTo(null); // F36: a meeting that opens has no seat selected
         setHands([]);
       },
       onKept: (next) => setKept(next),
@@ -282,7 +309,9 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     });
     client.current = c;
     try {
+      c.muted = mutedRef.current; // F31: muted before a reload is still muted: nothing is sent, not even a moment
       await c.start(sessionRef.current, modeRef.current);
+      if (mutedRef.current) c.setMuted(true);
       c.setDepth(depthRef.current); // queued until the socket is ready (F51)
     } catch (err) {
       client.current = null;
@@ -296,7 +325,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     setVoice("off");
     setSaying("");
     setTalkingTo(null);
-    setMuted(false);
+    beforeJoin.current = null;
     setSpeaker({ id: "advisor", name: "Advisor" });
     setIntroducing(false);
     setPresenting(null);
@@ -335,6 +364,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
 
   const switchMode = useCallback((next: VoiceMode) => {
     setMode(next);
+    modeRef.current = next;
     client.current?.setMode(next);
   }, []);
   const pttStart = useCallback(() => client.current?.pttStart(), []);
@@ -357,56 +387,56 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     if (place === "home" && !onHomeNow()) return;
     client.current?.greet(undefined, place);
   }, []);
+  // F35: the mode kept over a reload is the owner's own (never the moment Space is held, or a Join in)
+  const keepMode = useCallback((next: VoiceMode) => saveMic({ mode: next }), []);
   const toggleMute = useCallback(() => {
-    setMuted((m) => {
-      client.current?.setMuted(!m);
-      return !m;
-    });
-  }, []);
+    mute(!mutedRef.current);
+  }, [mute]);
   const talkTo = useCallback(
     async (id: string, name: string) => {
-      // B3-fix4 B6 (17 Dec: tapping a face did not switch hands-free on or off): the same face again, while hands-free
-      // is on for it, turns hands-free off. For the Advisor "talking to her" is hands-free with no agent chosen (a
-      // turn of hers clears `talkingTo`, so it never decides the toggle on its own).
-      const current = talkingRef.current?.id ?? (modeRef.current === "duplex" ? "advisor" : null);
-      if (client.current && modeRef.current === "duplex" && current === id) {
-        // The same face again: stop listening hands-free (voice stays on; Space still holds to talk).
-        setTalkingTo(null);
-        switchMode("ptt");
-        return;
-      }
+      // B4-fix4 (founder, 31 Dec evening): a tap on a face is only ever a wish to talk to that one. It turns hands-free
+      // on, and never off, anywhere: the top bar's Mute is how he stops being heard.
+      if (client.current && mutedRef.current) mute(false); // F21: a tap on a face is a wish to be heard
       const before = talkingRef.current;
       setTalkingTo({ id, name });
       // M7g-2a (brief item 3): another agent's face brings only that agent; the Advisor's face brings her back.
       const ask = id !== "advisor" || (before !== null && before.id !== "advisor");
       if (client.current) {
         switchMode("duplex");
+        keepMode("duplex");
         if (ask) client.current.talkTo(id);
         return;
       }
+      if (mutedRef.current) mute(false); // F21: a tap on a face is a wish to be heard
       setMode("duplex");
       modeRef.current = "duplex";
+      keepMode("duplex");
       await connect();
       const opened = client.current as VoiceClient | null; // set by connect()
       if (!opened) setTalkingTo(null); // the mic or the socket failed: nobody is being talked to
       else if (ask) opened.talkTo(id);
     },
-    [connect, switchMode],
+    [connect, keepMode, mute, switchMode],
   );
 
-  /** Voice on (hands-free) if needed; true once the socket is there. */
+  /** Voice on (hands-free, not muted) if needed; true once the socket is there. */
   const ensureHandsFree = useCallback(async (): Promise<boolean> => {
     if (!client.current) {
+      if (mutedRef.current) mute(false);
       setMode("duplex");
       modeRef.current = "duplex";
+      keepMode("duplex");
       await connect();
       return client.current !== null;
     }
+    if (mutedRef.current) mute(false);
     if (modeRef.current !== "duplex") switchMode("duplex");
     return true;
-  }, [connect, switchMode]);
+  }, [connect, keepMode, mute, switchMode]);
+  const micOn = ensureHandsFree;
   const joinIn = useCallback(async () => {
-    const before = modeRef.current;
+    // F21: with the voice off, or the mic muted, there is no mode to go back to: it stays hands-free
+    const before = client.current && !mutedRef.current ? modeRef.current : "duplex";
     if (await ensureHandsFree()) {
       if (client.current && beforeJoin.current === null) beforeJoin.current = before;
       client.current?.joinIn();
@@ -450,6 +480,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   // Boardroom (founder F40: on every other page it scrolls and never touches the mic): hold to talk, or, while
   // someone speaks, Join in (M7g-1).
   const held = useRef(false);
+  const handsFreeBefore = useRef(false); // F21: Space held while hands-free goes back to hands-free
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -469,9 +500,10 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         held.current = true;
         void (async () => {
           if (!client.current) await connect();
+          else if (mutedRef.current) mute(false);
           if (modeRef.current !== "ptt") {
+            handsFreeBefore.current = true;
             switchMode("ptt");
-            setTalkingTo(null); // holding to talk ends hands-free talking to a face
           }
           if (held.current) client.current?.pttStart();
         })();
@@ -484,14 +516,22 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       if (e.code !== "Space" || !held.current) return;
       held.current = false;
       client.current?.pttEnd();
+      if (handsFreeBefore.current) switchMode("duplex");
+      handsFreeBefore.current = false;
+    };
+    // F35: Space let go in another window never reaches this page: the mode went on as "Hold to talk"
+    const away = () => {
+      if (held.current) up(new KeyboardEvent("keyup", { code: "Space" }));
     };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
+    window.addEventListener("blur", away);
     return () => {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", away);
     };
-  }, [connect, joinIn, skip, switchMode, toggleMute]);
+  }, [connect, joinIn, mute, skip, switchMode, toggleMute]);
 
   const setDepth = useCallback((next: "quick" | "thorough") => {
     setDepthState(next);
@@ -523,6 +563,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       hush,
       muted,
       toggleMute,
+      micOn,
       speaker,
       skip,
       joinIn,
@@ -550,7 +591,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       depth,
       setDepth,
     }),
-    [charter, hands, thinking, presenting, kept, continueMeeting, costAsk, continueSpend, depth, setDepth, voice, mode, level, heard, lastHeard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, speaker, skip, joinIn, raiseHand, handUp, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, openThread, greet, note],
+    [charter, hands, thinking, presenting, kept, continueMeeting, costAsk, continueSpend, depth, setDepth, voice, mode, level, heard, lastHeard, saying, missed, unsure, error, turn, barge, connect, disconnect, pttStart, pttEnd, switchMode, talkingTo, talkTo, hush, muted, toggleMute, micOn, speaker, skip, joinIn, raiseHand, handUp, introTeam, joined, introducing, skipIntro, meetTeam, introLeft, continueIntros, sendText, openThread, greet, note],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

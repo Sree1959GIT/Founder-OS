@@ -38,6 +38,7 @@ def cost_phrase(one_off: float, monthly: float, money: Any, sep: str = " and ") 
 
 DecisionType = Literal["hire", "new_office", "pricing", "spend", "fundraise", "new_product", "other"]
 ASSUMPTION_LABEL = "assumption, confirm"
+NOT_PRICED = "not priced yet"  # B4-fix2 F24: said and shown for an option with no cost; never "no new cost" or $0
 COMPANY_NOTE = "profile/company.md"
 COSTS_ONLY = "Costs only: no new revenue from this decision is assumed."
 
@@ -107,6 +108,12 @@ TYPE_NAMES: dict[str, str] = {
     "new_product": "new product line",
     "other": "other decision",
 }
+
+
+def runway_effect(change: float) -> str:
+    """B4-fix6 F49: "runway -1.20 months"; for one that costs nothing "runway unchanged" (her own words for it; "no
+    change in runway" reads as a claim to the goal check's guard, which takes such a sentence out)."""
+    return "runway unchanged" if abs(change) < 0.005 else f"runway {change:+.2f} months"
 
 
 def classify_decision(message: str, planner_label: str | None = None) -> DecisionType:
@@ -477,7 +484,7 @@ class OptionCost(BaseModel):
 
     def line(self, currency: str) -> str:
         if not self.modelled and not self.one_off and not self.monthly:
-            return f"{self.name}: cost not modelled. {self.note}".strip()
+            return f"{self.name}: {NOT_PRICED}. {self.note}".strip()
         # On screen and in the memo both parts stay: the eval reads "up front" as "this option has a cost".
         cost = f"{format_money(self.one_off, currency)} up front, {format_money(self.monthly, currency)} a month"
         if not self.modelled:
@@ -485,7 +492,7 @@ class OptionCost(BaseModel):
         elif self.runway_change_months is None:
             effect = "runway does not run out in the model"
         else:
-            effect = f"runway {self.runway_change_months:+.2f} months"
+            effect = runway_effect(self.runway_change_months)
         label = f" ({self.basis})" if self.basis and (self.one_off or self.monthly) else ""
         return f"{self.name}: {cost}, {effect}{label}. {self.note}".strip()
 
@@ -541,6 +548,7 @@ class DecisionFrame(BaseModel):
     questions: list[str] = Field(default_factory=list)
     baseline: list[BaselineFigure] = Field(default_factory=list)
     hires: int | None = None
+    part_time: str = Field("", description="F24: the part-time role asked about ('Part-time CFO'), else ''")
     predictions: list[Outcome] = Field(default_factory=list)
     kill_criteria: list[Outcome] = Field(default_factory=list)
     currency: str = "USD"
@@ -559,8 +567,14 @@ class DecisionFrame(BaseModel):
         if self.cost_model is not None:
             return self.cost_model.sentence()
         if self.type == "hire":
-            return ""
+            return self.not_priced()
         return "The cost of this is not modelled yet: tell me what it costs up front and each month."
+
+    def not_priced(self) -> str:
+        """F24 (29 Dec): a part-time hire with no days or fee given has no price; never the full-time average."""
+        if not self.part_time or self.cost_model is not None:
+            return ""
+        return f"{self.part_time}: {NOT_PRICED}. Tell me how many days a week, or the monthly fee."
 
     def goal_sentences(self) -> list[str]:
         """What the founder must hear plainly: moving away from a goal, or a goal that is still an open question."""
@@ -571,6 +585,12 @@ class DecisionFrame(BaseModel):
     def for_agents(self) -> str:
         """A short block for an agent's instructions. It must fit an 8k context."""
         lines = [f"\n\nDecision type: {TYPE_NAMES[self.type]}."]
+        if self.part_time:
+            lines.append(
+                f'The question is about a PART-TIME hire ("{self.part_time}"). Never give the cost of a full-time '
+                "person, the average loaded cost per person, or an earlier finding about a full-time hire as its cost. "
+                + (self.not_priced() or "Its cost is worked out from what the founder said, in the options below.")
+            )
         if self.cost_model is not None and self.non_hire:
             lines.append(
                 f"Cost model, computed in code: {self.cost_model.sentence()} Labelled assumptions are placeholders the "
@@ -592,6 +612,8 @@ class DecisionFrame(BaseModel):
 
     def findings_block(self) -> list[str]:
         lines = [f"Decision type: {TYPE_NAMES[self.type]}."]
+        if self.not_priced():
+            lines.append(f"Cost of this decision (state this; no other figure is its cost): {self.not_priced()}")
         if self.cost_model is not None and self.non_hire:
             lines.append("Cost of this decision, computed in code (state this; no other figure is its cost):")
             lines.append(f"- {self.cost_model.sentence()}")
@@ -789,6 +811,10 @@ def _trade_off(name: str) -> str:
         return _TRADE_OFFS[name]
     if name.startswith("Change prices by"):
         return "it risks more churn while you learn how customers react."
+    if name.startswith("Part-time "):
+        return "a few days a week builds knowledge slowly, and the person has other clients."
+    if name == "An outside firm or adviser":
+        return "an outside firm builds less lasting knowledge in the team."
     if name.startswith("Hire "):
         return "it commits the most before you have evidence that it works."
     return ""
@@ -1335,13 +1361,96 @@ def _hires_word(message: str) -> str | None:
     return max(found)[1].lower() if found else None
 
 
+_PART_TIME = re.compile(
+    r"\b(part[\s-]time|fractional|half[\s-]time|interim|(?:one|two|three|four|[1-4])\s+days?\s+(?:a|per)\s+week)\b",
+    re.I,
+)
+_AFTER_IT = r"(?:for|at|to|on|in|by|now|before|after|this|next|who|with|or|and|as|from|instead|basis)"
+_PART_TIME_ROLES = (
+    re.compile(
+        rf"\b(?:part[\s-]time|fractional|half[\s-]time|interim)\s+(?P<role>(?!{_AFTER_IT}\b)[A-Za-z&]+"
+        rf"(?:\s(?!{_AFTER_IT}\b)[A-Za-z&]+)?)",
+        re.I,
+    ),  # "a part-time CFO", "a fractional finance lead"
+    re.compile(
+        r"\bhir(?:e|ing)\s+(?:an?|one|another|our|the)\s+(?P<role>[A-Za-z&]+(?:\s[A-Za-z&]+)?)\s+"
+        r"(?:part[\s-]time|half[\s-]time|on\s+a|for\s+\w+\s+days?)\b",
+        re.I,
+    ),  # "a CFO part time", "a CFO for two days a week"
+)
+_DAYS = re.compile(r"\b(one|two|three|four|1|2|3|4)\s+days?\s+(?:a|per|each|every)\s+week\b", re.I)
+_MONTHLY_FEE = re.compile(
+    r"(?:[$€£₹]\s?|\b(?:usd|eur|gbp|inr|aed)\s)(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s?(?P<scale>k\b|thousand\b)?"
+    r"\s*(?:a|per|each|every|/)\s*month\b|\b(?P<num2>\d{1,3}(?:,\d{3})+|\d{3,}|\d{1,3}(?P<scale2>\s?k\b|\s+thousand\b))"
+    r"\s*(?:dollars|euros|pounds|rupees)?\s+(?:a|per|each|every)\s+month\b",
+    re.I,
+)
+_WORK_DAYS = 5
+
+
+def names_a_price(text: str) -> bool:
+    """B4-fix5 F41: "Two days a week", "Say 4,000 dollars a month": what prices a part-time hire."""
+    return bool(_DAYS.search(text) or _MONTHLY_FEE.search(text))
+
+
+def part_time_role(message: str) -> str:
+    """F24: "Part-time CFO" for "Should we hire a part-time (or fractional) CFO?"; "" when the hire is not part-time."""
+    first = message.strip().split("\n", 1)[0]
+    if not _PART_TIME.search(message):
+        return ""
+    role = next((found["role"].strip() for shape in _PART_TIME_ROLES if (found := shape.search(first))), "")
+    return f"Part-time {role}" if role and role.lower() not in ("hire", "person", "someone") else "Part-time hire"
+
+
+def _frame_part_time(frame: DecisionFrame, finance: Any, hires: int) -> None:
+    """F24 (29 Dec: "Should we hire a part-time CFO?" was priced as "Hire 1 as asked" at the full-time average): priced
+    only from what he said: the monthly fee, or the days a week as a share of your average loaded cost. With neither,
+    the options say "not priced yet" and she asks."""
+    fees = list(_MONTHLY_FEE.finditer(frame.message))
+    days = _DAYS.findall(frame.message)
+    each: float | None = None
+    note = ""
+    if fees:
+        fee = fees[-1]
+        each = float((fee["num"] or fee["num2"]).replace(",", "")) * (1000 if fee["scale"] or fee["scale2"] else 1)
+        note, basis = "At the monthly fee you gave.", "founder"
+    elif days:
+        count = int(days[-1]) if days[-1].isdigit() else _NUMBER_WORDS[days[-1].lower()]
+        case, _ = _scenario_case(finance, "base", 0, 0, 1)
+        each = round(case.monthly * count / _WORK_DAYS, 2)
+        week = f"{count} day{'' if count == 1 else 's'} a week"
+        note, basis = f"{week.capitalize()}, as a share of your average loaded cost.", "assumption"
+    name = f"{frame.part_time}, as asked"
+    if each is None:
+        frame.questions = ["how many days a week, or the monthly fee"]
+        asked = OptionCost(name=name, note="Tell me the days a week or the monthly fee.", modelled=False, is_full=True)
+    else:
+        frame.questions = []
+        monthly = round(each * hires, 2)
+        item = CostItem(
+            key="fee", name=frame.part_time, cadence="monthly", low=monthly, base=monthly, high=monthly, basis=basis
+        )  # fmt: skip
+        frame.cost_model, _ = _cost_model("hire", frame.part_time, [item], finance)
+        asked = _option(finance, name, note, monthly=monthly).model_copy(
+            update={"is_full": True, "basis": "you said" if basis == "founder" else ASSUMPTION_LABEL}
+        )
+    outside = OptionCost(
+        name="An outside firm or adviser", note="Paid by the month or by the project; ask for a quote.", modelled=False
+    )
+    frame.options = [asked, outside, _option(finance, "Do not hire now", "Keep the team as it is.")]
+    frame.default_option = name if asked.modelled else outside.name
+
+
 def _frame_hire(frame: DecisionFrame, finance: Any) -> None:
     word = _hires_word(frame.message)
+    frame.part_time = part_time_role(frame.message)
     if word is None:
         frame.questions = ["how many people you mean"]
         return
     hires = int(word) if word.isdigit() else {"a": 1, "an": 1, **_NUMBER_WORDS}[word]
     frame.hires = hires
+    if frame.part_time:
+        return _frame_part_time(frame, finance, hires)
     frame.questions = []
     item = CostItem(key="hires", name="New hires", cadence="count", low=hires, base=hires, high=hires, basis="founder")
     frame.cost_model, _ = _cost_model("hire", "This hire", [item], finance)

@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.agents.decision_frame import names_goal
+from app.agents.decision_frame import NOT_PRICED, names_goal
 from app.agents.events import EventBus
 from app.agents.graph import AgentOrchestrator, ChatResult
 from app.agents.sources import citation_inside_the_sentence, cited_sources
@@ -269,7 +269,7 @@ def check_decision(
     for line in rejected:
         if "Not proposed, though" in line or line.rstrip().endswith("Not chosen for now."):
             problems.append(f"a rejected option has no reason: {line}")
-    costed = [line for line in options if "$" in line or "cost not modelled" in line]
+    costed = [line for line in options if "$" in line or NOT_PRICED in line]
     if len(costed) != len(options):
         problems.append("an option has no cost")
     # Outcomes

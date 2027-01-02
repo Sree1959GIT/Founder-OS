@@ -7,22 +7,18 @@
 - `ModelPool` is the list at run time: the providers built from the rows, and each row's state (ready, cooling until
   its reset, key failed, off). `chain()` gives the cloud rows to try, in order ("In order (fallback)") or rotating
   rows of the same provider+model first ("Share the load"). The router puts Local after them (item 3).
-- `LocalGate` lets an owner turn go first on the local model while agents use it (item 9): an owner call starts at
-  once, and an agent call waits while one is pending.
+- `LocalGate` (item 9, `app.llm.local_gate`) lets an owner turn go first on the local model while agents use it.
 
 Nothing here logs or returns a key. Tests use fake providers only.
 """
 
 from __future__ import annotations
 
-import asyncio
-import contextvars
 import json
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -329,39 +325,6 @@ class ModelPool:
         state.cooling_until, state.reason = self.clock() + seconds, kind
         logger.info("AI models: {} {} cools for {:.0f} s ({})", row.preset, row.model, seconds, reason)
         return kind
-
-
-# --- item 9: the owner's turn goes first on the local model ----------------------------------------------------------
-OWNER_TURN: contextvars.ContextVar[bool] = contextvars.ContextVar("owner_turn", default=False)
-
-
-class LocalGate:
-    """An owner-turn call (understanding, her spoken line) starts at once; an agent call waits while one is pending,
-    so the local model takes the owner's turn before the next agent call."""
-
-    def __init__(self) -> None:
-        self.owner = 0
-        self._waiters: list[asyncio.Future[None]] = []
-
-    @asynccontextmanager
-    async def slot(self) -> AsyncIterator[None]:
-        if OWNER_TURN.get():
-            self.owner += 1
-            try:
-                yield
-            finally:
-                self.owner -= 1
-                if not self.owner:
-                    waiters, self._waiters = self._waiters, []
-                    for waiter in waiters:
-                        if not waiter.done():
-                            waiter.set_result(None)
-            return
-        while self.owner:
-            waiter = asyncio.get_running_loop().create_future()
-            self._waiters.append(waiter)
-            await waiter
-        yield
 
 
 def build_pool(

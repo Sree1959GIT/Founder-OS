@@ -155,15 +155,12 @@ async def test_item3_mute_mid_utterance_never_leaves_the_voice_paused(finance: A
 
 
 # --- item 4: the holding line is rare ---------------------------------------------------------------------------------
-def test_item4_the_holding_line_waits_about_six_seconds() -> None:
-    """12 Dec: "One moment." on almost every turn (cloud first words ~2.9 s against a 3 s trigger). Now ~6 s."""
-    import inspect
-
+def test_item4_the_holding_line_waits_about_one_and_a_half_seconds() -> None:
+    """12 Dec: "One moment." on almost every turn, so ~6 s. Changed on purpose by the founder's F27 (31 Dec: "I wondered
+    if she had gone"): ~1.5 s, under a new name, so that `TURN_HOLD_S=6` in an existing .env no longer holds it back."""
     from app.config import Settings
-    from app.conversation.manager import ConversationManager
 
-    assert Settings(_env_file=None).turn_hold_s == 6.0  # type: ignore[call-arg]
-    assert inspect.signature(ConversationManager.__init__).parameters["hold_s"].default == 6.0
+    assert Settings(_env_file=None).holding_line_s == 1.5  # type: ignore[call-arg]
 
 
 @pytest.mark.asyncio
@@ -171,7 +168,7 @@ async def test_item4_at_most_one_holding_line_per_turn(finance: Any) -> None:
     """A slow agent: the turn's watchdog, the agent's watchdog and the acknowledgement each wanted a line ("One
     moment.", "Let me look at that…"). Now one holding line for the turn, whichever comes first. Updated to B2 A2
     (founder rule, 13 Dec): for a question addressed to an agent that one is none at all (its seat shows it)."""
-    from app.conversation.manager import HOLD_LINES
+    from app.conversation.manager import is_hold
     from tests.test_b1c import SlowModel, with_model
     from tests.test_b1d import _agent_hangs, chat
 
@@ -182,8 +179,10 @@ async def test_item4_at_most_one_holding_line_per_turn(finance: Any) -> None:
         mark = len(says(wire))
         await turn("voice", session, wire, manager, "Financial Analyst, can we spend that kind of money?")
         await asyncio.sleep(1.5)
-        holding = [t for _s, t in says(wire)[mark:] if t in HOLD_LINES or t == boardroom.LOOK_AT_THAT]
-        assert holding == [], says(wire)[mark:]
+        holding = [t for _s, t in says(wire)[mark:] if is_hold(t) or t == boardroom.LOOK_AT_THAT]
+        # B4-fix3 F27 (founder, 31 Dec: "every wait gets exactly one"): one, in the agent's own voice, never hers
+        assert len(holding) == 1, says(wire)[mark:]
+        assert [s for s, t in says(wire)[mark:] if is_hold(t)] == ["financial_analyst"], says(wire)[mark:]
     finally:
         await session.close()
 
@@ -191,7 +190,7 @@ async def test_item4_at_most_one_holding_line_per_turn(finance: Any) -> None:
 @pytest.mark.asyncio
 async def test_item4_never_a_holding_line_while_a_line_plays(finance: Any) -> None:
     """Never while an agent speaks or is about to: the watchdog fires while a line is still playing: no line."""
-    from app.conversation.manager import HOLD_LINES
+    from app.conversation.manager import is_hold
     from tests.test_b1c import SlowModel, understood, with_model
 
     session, wire, manager, _ = await at_the_table(finance)
@@ -202,7 +201,7 @@ async def test_item4_never_a_holding_line_while_a_line_plays(finance: Any) -> No
         session.speaking_until = session.clock() + 30  # an agent's line is still being heard
         task = asyncio.ensure_future(session.control({"type": "text", "text": "What do you think about the rent?"}))
         await asyncio.sleep(1.0)
-        assert not [t for _s, t in says(wire)[mark:] if t in HOLD_LINES], says(wire)[mark:]
+        assert not [t for _s, t in says(wire)[mark:] if is_hold(t)], says(wire)[mark:]
         await task
     finally:
         await session.close()
@@ -446,16 +445,22 @@ async def test_item1_asked_again_after_his_answer_was_cut_he_recaps_it(finance: 
             (HIRING, 3.5),
             ("I want to speak to the Market Scout", 1.5),
             ("What would three support hires cost us?", 2.5),
-            ("Can I get response from Financial Analyst?", 1.3),
-            ("Can I have Devil's Advocate comment on that?", 1.6),
         ]:
             await g.say(session, text)
             await asyncio.sleep(pause)
+        # B4-fix6 F48: his second answer is a whole recap now (it was a bare "From what I found."), cut as it begins
+        before = len(says(wire))
+        await g.say(session, "Can I get response from Financial Analyst?")
+        await wait_for(lambda: any(s == FA for s, _t in says(wire)[before:]), 15)
+        await session._barge_in_now("voice")
+        await g.say(session, "Can I have Devil's Advocate comment on that?")
+        await asyncio.sleep(1.6)
         mark = len(says(wire))
         await g.say(session, "I want Financial Analyst to answer my question")
         await wait_for(lambda: any(s == FA for s, _t in says(wire)[mark:]), 15)
         fa = [t for s, t in says(wire)[mark:] if s == FA]
-        assert fa[0].startswith("I covered that earlier: ") and len(fa[0].split()) > 6, fa
+        recap = [t for t in fa if t.startswith("I covered that earlier: ")]
+        assert recap and recap[0].startswith("I covered that earlier: A full Dubai office is modelled at "), fa
     finally:
         await session.close()
 

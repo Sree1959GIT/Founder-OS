@@ -434,7 +434,8 @@ def test_f128_a_bare_ok_is_never_kept_or_repeated_as_a_finding(tmp_path: Any) ->
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr("app.knowledge.brains.enabled", lambda v: True)
         mp.setattr(AgentBrain, "of", staticmethod(lambda v, a: brain))
-        remember_result(vault, "devils_advocate", "Your take?", SimpleNamespace(text="OK.", citations=[]))
+        dubai = "Should we open an office in Dubai?"
+        remember_result(vault, "devils_advocate", dubai, SimpleNamespace(text="OK.", citations=[]))
     assert not brain.found()
     assert _finding("OK. Sources: the books") == "OK."
 

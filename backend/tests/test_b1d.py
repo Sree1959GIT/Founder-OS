@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from app.conversation import turn_step
-from app.conversation.manager import HOLD_LINES, PARK_IT
+from app.conversation.manager import PARK_IT, is_hold
 from app.voice import boardroom
 from app.voice.cast import HOST
 from app.voice.session import MODEL_LOCAL
@@ -435,9 +435,9 @@ def _agent_hangs(manager: Any, *, fail: bool = False) -> None:
 
 
 async def test_a_slow_agent_gets_a_holding_line_then_says_it_is_still_working(finance: Any, monkeypatch: Any) -> None:
-    """11 Dec (local): "Prioritiser, please respond.", "What are the first steps?" … got no visible reply. Updated to
-    B2 A2 (founder rule, 13 Dec): a question addressed to an agent gets no spoken holding line from anyone; the reply
-    is visible on its seat ("thinking…", then "still thinking…"), and the answer follows when ready."""
+    """11 Dec (local): "Prioritiser, please respond.", "What are the first steps?" … got no visible reply. B2 A2: the
+    Advisor says no holding line over an agent's turn; the seat shows "thinking…", then "still thinking…". Updated
+    to B4-fix3 F27 (31 Dec: silent gaps): the agent itself says one short line, once."""
     import app.voice.session as voice
     from app.voice.session import AGENT_STILL
 
@@ -452,7 +452,8 @@ async def test_a_slow_agent_gets_a_holding_line_then_says_it_is_still_working(fi
         await wait_for(lambda: (FA, "slow") in seats(), 10)
         assert (FA, "thinking") in seats()
         said = says(wire)[mark:]
-        assert not [t for _w, t in said if t in HOLD_LINES or t == AGENT_STILL], said
+        assert [w for w, t in said if is_hold(t)] == [FA], said
+        assert not [t for _w, t in said if t == AGENT_STILL], said
     finally:
         await session.close()
 

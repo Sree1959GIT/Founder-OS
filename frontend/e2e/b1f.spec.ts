@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { HOLDS } from "./holds";
 
 // B1f (founder cloud test 13 Dec on 23ab193, Groq). Items 1-2 through the real frontend, the real backend and its
 // real voice socket (tests/e2e_app.py: scripted model, fake recogniser and voice). A slow agent and an agent whose own
@@ -118,7 +119,6 @@ async function meeting(wire: Wire) {
 }
 
 
-const HOLDS = /^(Let me look at that|One moment|Just a moment|Bear with me|Still working on it)/;
 const answerBy = (agent: string) => (l: Line) => l.speaker === agent && !HOLDS.test(l.text) && l.text.split(" ").length > 3;
 
 type Dropped = { run_id: string; agent: string; why: string };

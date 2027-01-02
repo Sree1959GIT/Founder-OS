@@ -137,7 +137,10 @@ async def test_item3_options_so_far_come_from_the_record_leading_first(finance: 
         assert line.index("Travel-led pilot".lower()) < line.index("full office"), line
         assert "thousand" in line and ".00" not in line and "$" not in line, line  # rounded, spoken figures
         assert not [t for _w, t in said if any(h in t for h in HOME_LINES)], said
-        assert len(manager.orchestrator.runs) == runs  # no lookup
+        # no lookup: the code's own line. Leo is selected, so he says it (B4-fix5 F44, founder answer 3)
+        new = list(manager.orchestrator.runs.values())[runs:]
+        assert all(r.context.by_code.startswith("So far we have") for r in new), new
+        assert {w for w, t in said if t.startswith("So far we have")} == {"market_scout"}, said
     finally:
         await session.close()
 

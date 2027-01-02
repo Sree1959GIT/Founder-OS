@@ -78,8 +78,11 @@ async def test_f135_eight_seconds_of_silence_resume_the_held_agenda(finance: Any
         await say(session, "I want to speak to the Devil's Advocate")
         await wait_for(lambda: session._agenda_held, 20)
         mark = len(texts(wire))
-        await wait_for(lambda: boardroom.CONCUR_ASK in texts(wire)[mark:], 40)  # nobody says anything
+        # B4-fix6 D2: nobody says anything: what the team found comes as raised hands, one at a time, then her question
+        await wait_for(lambda: boardroom.CONCUR_ASK in texts(wire)[mark:], 60)
         assert manager.session(session.session_id).floor.talking_to is None  # the Advisor took the floor back
+        kinds = [m.get("kind") for m in wire.of("say")][mark:]
+        assert "hand_report" in kinds and "report" not in kinds, kinds
     finally:
         await session.close()
 
@@ -201,12 +204,13 @@ async def test_f138_when_the_cloud_is_limited_understanding_uses_local_with_the_
     assert len(groq.calls) == 1 and len(local.fake.calls) == 1
     assert local.fake.calls[0]["messages"] == groq.calls[0]["messages"]  # the very same context
     assert router.pool.status(router.pool.rows[0]) == "cooling"
-    again = await manager.turn(session.id, "Yes, that's it")  # the row cools: Local at once, no cloud call
+    # the row cools: Local at once, no cloud call (B4-fix7 F51: a plain yes is read by rule, so he says more than that)
+    again = await manager.turn(session.id, "Our clients there keep asking for local support")
     assert len(groq.calls) == 1 and len(local.fake.calls) == 2 and LIMITED not in again.reply
 
 
 async def test_f138_keywords_only_when_no_model_answers_at_all(finance: Any) -> None:
-    from app.conversation.intent import LIMITED
+    from app.conversation.basic_mode import UNAVAILABLE
     from app.conversation.manager import ConversationManager
 
     _session, _wire, golden_manager, _voices = golden(finance, "always")
@@ -223,7 +227,9 @@ async def test_f138_keywords_only_when_no_model_answers_at_all(finance: Any) -> 
                                   spec11=True, agree_team=True, converse=True)  # fmt: skip
     session = manager.session()
     outcome = await manager.turn(session.id, "Should we open an office in Dubai?")
-    assert session.limited_said and LIMITED in outcome.reply, outcome.reply  # no model at all: the rules, said once
+    # B4b (design 7.6) replaces "simpler understanding" here: no model at all is basic mode, said once, no team
+    assert session.basic.said and outcome.reply.startswith(UNAVAILABLE), outcome.reply
+    assert not outcome.run_id and [t.title for t in manager.threads.all()] == ["Dubai office"]
 
 
 # --- M7h-lite item 7 (replaced by F146 on 9 Dec): a row-to-row switch is shown, never said --------------------------

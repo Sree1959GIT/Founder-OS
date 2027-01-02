@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.agents.verifier import split_sentences
+from app.conversation.raw_text import without_raw
 
 _ONES = [
     "zero",
@@ -181,6 +182,57 @@ def _number(text: str) -> float:
     return float(text.replace(",", ""))
 
 
+_CENTS = re.compile(
+    r"[$₹€£]\s?\d[\d,]*\.\d{2}(?!\d)"
+    r"|\b\d[\d,]*\.\d{2}\s(?:USD|INR|EUR|GBP|AED|dollars|rupees|euros|pounds)\b"
+)
+_UNIT_OF = {"dollars": "USD", "rupees": "INR", "euros": "EUR", "pounds": "GBP"}
+
+
+def no_cents(line: str) -> str:
+    """B4-fix3 F24: an amount with cents in a line being said ("$11,423.62 a month") as it is spoken ("about 11 thousand
+    dollars a month"), in her caption too. The exact figure stays on the card."""
+
+    def said(m: re.Match[str]) -> str:
+        shown = m.group(0)
+        num = _number(re.search(r"\d[\d,]*\.\d{2}", shown)[0])  # type: ignore[index]
+        if num < 10:
+            return shown  # the price of a small model call ("about ₹0.35"): the decimals are the amount
+        word = shown.split()[-1] if " " in shown.strip() else ""
+        return say_money(num, _SYMBOLS.get(shown[0]) or _UNIT_OF.get(word, word))
+
+    return _CENTS.sub(said, line)
+
+
+_WORD_MONTHS = r"(?:about |around )?(?:[a-z]+(?:-[a-z]+)?(?: and a half)?|\d+) months?"
+_SAME_MONTHS = re.compile(
+    rf"(?P<verb>\b\w+(?:ing|es|s|e|ed)\b\s+)?(?P<what>(?:(?:the|our|your|projected)\s+)*runway\s+)?"
+    rf"(?P<goes>\b(?:would\s+)?(?:go|goes|going|move|moves|fall|falls|drop|drops|change|changes)\s+)?"
+    rf"from (?P<a>{_WORD_MONTHS}) to (?P<b>{_WORD_MONTHS})",
+    re.I,
+)
+
+
+def same_months(line: str) -> str:
+    """B4-fix5 F41 (1 Jan: "moving projected runway from about eleven months to eleven months"): two runways that round
+    to the same words are said once, as staying there."""
+
+    def once(m: re.Match[str]) -> str:
+        bare = [re.sub(r"(?i)^(?:about|around) ", "", m[k]).lower() for k in ("a", "b")]
+        if bare[0] != bare[1]:
+            return m.group(0)
+        verb, what = m["verb"] or "", (m["what"] or "").strip()
+        stays = f"about {bare[0]}"
+        if what and m["goes"]:
+            return f"{verb}{what} stays at {stays}"
+        if what and verb:
+            ing = verb.strip().lower().endswith("ing")
+            return f"with {what} staying at {stays}" if ing else f"leaves {what} at {stays}"
+        return f"stays at {stays}" if verb or m["goes"] else f"{what} at {stays}".strip()
+
+    return _SAME_MONTHS.sub(once, line)
+
+
 def spoken_text(text: str, currency: str = "USD") -> str:
     """Any sentence with its figures said the spoken way. Words are untouched; only the numbers change."""
 
@@ -220,7 +272,7 @@ def spoken_text(text: str, currency: str = "USD") -> str:
     out = _ISO_DATE.sub(lambda m: say_date(m.group(0)), out)
     out = _BIG_NUMBER.sub(big, out)
     out = re.sub(r"\babout (about|around)\b", r"\1", out)
-    return re.sub(r"\s{2,}", " ", out).replace(" ,", ",").replace(" .", ".").strip()
+    return same_months(re.sub(r"\s{2,}", " ", out).replace(" ,", ",").replace(" .", ".").strip())
 
 
 # --- the team, at the start and stage by stage -----------------------------------------------------------------------
@@ -320,7 +372,7 @@ def cash_risk_line(probability: float) -> str:
 
 def _cost_words(option: Any, currency: str) -> str:
     if not getattr(option, "modelled", True):
-        return "its cost is not modelled"
+        return "it is not priced yet"  # B4-fix2 F24
     one_off, monthly = float(option.one_off or 0), float(option.monthly or 0)
     if one_off and monthly:
         return f"{say_money(one_off, currency)} up front and {say_money(monthly, currency)} a month"
@@ -374,7 +426,7 @@ def summarise(result: Any) -> Spoken:
     through the normaliser. Only an answer with neither a metric nor a frame is taken from the checked text, and then
     only its first two sentences.
     """
-    answer = str(getattr(result, "answer", "") or "")
+    answer = without_raw(str(getattr(result, "answer", "") or ""))  # B4-fix2 F20
     if getattr(result, "status", "done") != "done":
         return Spoken(lead=_sentences(answer)[:2])
     frame = getattr(result, "decision_frame", None)

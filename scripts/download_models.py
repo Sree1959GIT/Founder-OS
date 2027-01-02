@@ -34,6 +34,8 @@ from app.config import Settings  # noqa: E402
 
 def ollama_models(settings: Settings) -> list[str]:
     names = [settings.ollama_chat_model, settings.ollama_embed_model, settings.fast_lane_model]
+    if settings.llm_provider == "strata":  # B4a: chat runs on Strata; Ollama only makes the search embeddings
+        names = [settings.ollama_embed_model]
     return list(dict.fromkeys(n.strip() for n in names if n and n.strip()))
 
 
@@ -85,6 +87,9 @@ def do_ollama(settings: Settings, check: bool) -> bool:
     base = settings.ollama_base_url.rstrip("/")
     print(f"Ollama at {base}:")
     pulled = pulled_models(base)
+    if pulled is None and settings.llm_provider == "strata":
+        print("  Not running. It is optional with Strata: without it, search uses keywords only.")
+        return True
     if pulled is None:
         print("  [MISSING] Ollama is not answering. Start the Ollama app or its Docker container")
         print("            (or set OLLAMA_BASE_URL in .env), then run this script again.")

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { answeredBy, HOLDS } from "./holds";
 
 // B2b (founder cloud test 14 Dec, Groq): the founder's exact lines through the real frontend, the real backend and its
 // voice socket (tests/e2e_app.py: scripted model, fake recogniser and voice). Item 1: a hand from George's own findings
@@ -117,7 +118,6 @@ async function meeting(wire: Wire) {
 }
 
 
-const HOLDS = /^(Let me look at that|One moment|Just a moment|Bear with me|Still working on it)/;
 const answerBy = (agent: string) => (l: Line) => l.speaker === agent && !HOLDS.test(l.text) && l.text.split(" ").length > 3;
 
 async function atTheTable(wire: Wire) {
@@ -205,7 +205,9 @@ test("B2b item 3: 'That's okay' starts the team; the Advisor opens right after t
   await send(wire, { type: "dev_team", delay_s: 0 });
 });
 
-test("B2b item 1: George raises a hand from his own findings after another agent's answer; Meera gives him the floor", async ({ page }) => {
+// B4-fix6 D2 (founder decision, 1 Jan evening): the one he asks by name answers; when it has finished, she gives the
+// floor to the raised hand herself, answers its point, and the floor is his again.
+test("B2b item 1: George raises a hand from his own findings after another agent's answer, and she gives him the floor", async ({ page }) => {
   test.setTimeout(180_000);
   const wire = await voiceOn(page);
   await atTheTable(wire);
@@ -216,12 +218,15 @@ test("B2b item 1: George raises a hand from his own findings after another agent
   const mark = wire.lines.length;
   await say(wire, "Victor, what should we confirm first?");
   await expect(seat(page, "financial_analyst").getByTestId("raised-hand")).toBeVisible({ timeout: 45_000 });
-  const given = await heard(wire, (l) => l.text === "George has a point. George?", mark, 45_000);
-  expect(given.speaker).toBe("advisor");
-  const said = await heard(wire, (l) => l.text === point, mark, 30_000);
+  const said = await heard(wire, (l) => l.text === point, mark, 45_000);
   expect(said.speaker).toBe("financial_analyst");
+  await heard(wire, (l) => l.speaker === "advisor" && l.text.includes("Back to you"), mark, 30_000);
   const lines = wire.lines.slice(mark);
-  expect(lines.findIndex((l) => l.speaker === "devils_advocate")).toBeLessThan(lines.findIndex((l) => l.text === given.text));
+  const victor = lines.findIndex(answeredBy("devils_advocate"));
+  const given = lines.findIndex((l) => l.speaker === "advisor" && l.text.startsWith("George, your hand is up."));
+  expect(victor).toBeGreaterThanOrEqual(0);
+  expect(given).toBeGreaterThan(victor); // never before Victor has answered
+  expect(lines.findIndex((l) => l.speaker === "financial_analyst")).toBe(given + 1); // and only when she says so
   await expect(seat(page, "financial_analyst").getByTestId("raised-hand")).toHaveCount(0, { timeout: 15_000 });
 });
 
@@ -244,7 +249,7 @@ test("B2b-fix item 3: 'Yes, let's continue.' with Victor's hand up gives Victor 
   await read(wire);
   mark = wire.lines.length;
   await say(wire, "Yes, let's continue.");
-  const given = await heard(wire, (l) => l.text === "Victor has a point. Victor?", mark, 30_000);
+  const given = await heard(wire, (l) => l.text.startsWith("Victor, your hand is up."), mark, 30_000);
   expect(given.speaker).toBe("advisor");
   const point = await heard(wire, (l) => l.speaker === "devils_advocate", mark, 30_000);
   expect(point.text).not.toMatch(LABEL);
@@ -263,10 +268,18 @@ test("B2b-fix item 4: Victor's raised hand says a sentence from his risk card, n
   await read(wire);
   const mark = wire.lines.length;
   await say(wire, "George, what will the contractors in Dubai cost us?");
-  await heard(wire, (l) => l.text === "Victor has a point. Victor?", mark, 45_000);
+  await expect(seat(page, "devils_advocate").getByTestId("raised-hand")).toBeVisible({ timeout: 45_000 });
+  // his sentence on the screen: watched from now on, since her answer to it takes its place as soon as he has said it
+  const shown = page.waitForFunction(
+    () => document.querySelector('[data-testid="caption-bar"]')?.textContent?.includes("Contractor costs in Dubai"),
+    undefined,
+    { timeout: 80_000 },
+  );
+  // B4-fix6 D2 (founder decision): when George has finished she gives Victor the floor, with no word of his
+  await heard(wire, (l) => l.text.startsWith("Victor, your hand is up."), mark, 45_000);
   const point = await heard(wire, (l) => l.speaker === "devils_advocate", mark, 30_000);
   expect(point.text).toBe("Contractor costs in Dubai could rise well above the plan.");
-  await expect(page.getByTestId("caption-bar")).toContainText("Contractor costs in Dubai", { timeout: 30_000 });
+  await shown;
   await read(wire);
   expect(wire.lines.filter((l) => LABEL.test(l.text))).toEqual([]);
 });

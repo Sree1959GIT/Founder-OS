@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 import threading
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ FOLDER = "agents"
 FILES = ("role.md", "found.md", "missing.md", "notes.md")
 KEEP_FOUND = 40  # entries kept in found.md (the oldest drop off; the meeting records keep the full history)
 IN_PROMPT = 5  # past findings shown to the agent at the top of a turn
+_MARK = re.compile(r"\n?<!-- .*? -->")
 _ENTRY = re.compile(r"^## (?P<date>\d{4}-\d{2}-\d{2}) · (?P<q>.+)$", re.M)
 _NEED = re.compile(r"I don't know;? I'?d need (?P<need>[^.]+)", re.I)
 _lock = threading.Lock()
@@ -34,6 +36,53 @@ _lock = threading.Lock()
 
 _BRAIN_PATH = re.compile(r"(?:^|[/\\])agents[/\\]([a-z_]+)[/\\]")
 _CITED = re.compile(r"\[([^\]]+)\]")
+
+
+# B4-fix2 F24: what makes two questions different although their words are nearly the same: a part-time CFO is not a
+# full-time one. Each group is one side of a contrast; a word of a group in one question only, and they differ.
+_CONTRAST = (
+    re.compile(r"\b(?:part[\s-]time|fractional|half[\s-]time|interim|days?\s+a\s+week)\b", re.I),
+    re.compile(r"\b(?:contractors?|freelancers?|outsourc\w*|agency)\b", re.I),
+    re.compile(r"\b(?:remote)\b", re.I),
+)
+_NUMBER = re.compile(r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b", re.I)
+_MONEY = re.compile(r"(?:[$€£₹]\s?|\b(?:USD|EUR|GBP|INR|AED)\s?)\d[\d,]*(?:\.\d+)?\s?(?:k|m|thousand|million)?\b", re.I)
+
+
+def same_matter(asked: str, charter: str) -> bool:
+    """F24: were these findings made for the decision the team works on now? The same topic (most words shared), with
+    no contrast between them: part-time or not, contractor or not, another place, another number."""
+    from app.conversation.threads import content_words, places_in
+
+    if any(bool(side.search(asked)) != bool(side.search(charter)) for side in _CONTRAST):
+        return False
+    a, b = content_words(asked), content_words(charter)
+    if places_in(a) != places_in(b):
+        return False
+    counts = {n.lower() for n in _NUMBER.findall(asked)}, {n.lower() for n in _NUMBER.findall(charter)}
+    if counts[0] and counts[1] and counts[0] != counts[1]:
+        return False
+    return bool(a & b) and len(a & b) / min(len(a), len(b)) >= 0.6
+
+
+def entries_on(body: str, charter: str) -> list[str]:
+    """F24: the entries of an agent's `found.md` (or of a passage from it) that were made for this decision (every one
+    when there is no charter), without those that hold raw text (F20)."""
+    from app.conversation.raw_text import raw_inside
+
+    entries = [e.strip() for e in re.split(r"(?m)^(?=## )", body)]
+    return [
+        e
+        for e in entries
+        if (found := _ENTRY.match(e)) is not None
+        and not raw_inside(e)
+        and (not charter or same_matter(found["q"], charter))
+    ]
+
+
+def without_figures(text: str) -> str:
+    """An old finding as background: what was found, without its amounts (they were another question's)."""
+    return _MONEY.sub("(an old figure)", text)
 
 
 def brain_owner(path: str) -> str | None:
@@ -119,8 +168,11 @@ class AgentBrain:
             if not (self.folder / name).exists():
                 self._write(name, f"---\nagent: {self.agent}\n---\n# {title}: {head}\n\n")
 
-    def add_found(self, question: str, finding: str, sources: list[str], when: date | None = None) -> None:
-        """One finding, dated, with its question and sources. The oldest entries drop off past `KEEP_FOUND`."""
+    def add_found(
+        self, question: str, finding: str, sources: list[str], when: date | None = None, mark: str = ""
+    ) -> None:
+        """One finding, dated, with its question and sources. The oldest entries drop off past `KEEP_FOUND`.
+        `mark` (B4b): the thread and the turn it came from, as a comment, so the entry can be withdrawn."""
         if not finding.strip():
             return
         when = when or date.today()
@@ -129,6 +181,7 @@ class AgentBrain:
             text = self._read("found.md")
             src = ", ".join(f"[[{s.removesuffix('.md')}]]" for s in dict.fromkeys(sources) if s) or "the books"
             entry = f"## {when.isoformat()} · {_one_line(question, 120)}\n{_one_line(finding, 600)}\nSources: {src}\n"
+            entry += f"<!-- {mark} -->\n" if mark else ""
             head, *rest = text.split("\n## ")
             entries = [f"## {e.rstrip()}\n" for e in rest if e.strip()][-(KEEP_FOUND - 1) :]
             self._write("found.md", head.rstrip("\n") + "\n\n" + "\n".join([*entries, entry]))
@@ -147,10 +200,14 @@ class AgentBrain:
 
     # ------------------------------------------------------------------------------------------- reading
     def found(self) -> list[Snippet]:
+        from app.conversation.raw_text import raw_inside
+
         text = self._read("found.md")
         out = []
         for match in _ENTRY.finditer(text):
-            body = text[match.end() :].split("\n## ", 1)[0].strip()
+            body = _MARK.sub("", text[match.end() :].split("\n## ", 1)[0]).strip()
+            if raw_inside(match["q"]) or raw_inside(body):
+                continue  # B4-fix2 F20: filed before the guard; the clean-up script moves it out
             out.append(Snippet(text=f"{match['q']}: {body}", source=f"{FOLDER}/{self.agent}/found.md",
                                title=self.agent, date=match["date"], layer="agent"))  # fmt: skip
         return out
@@ -169,17 +226,34 @@ class AgentBrain:
         scored = sorted(enumerate(found), key=lambda p: (-len(want & words(p[1].text)), -p[0]))
         return [s for _, s in scored[:k]]
 
-    def prompt_block(self, question: str) -> str:
-        """Read first, before the shared vault: what this agent already knows and still lacks."""
-        found = self.relevant(question)
+    def prompt_block(self, question: str, charter: str = "") -> str:
+        """Read first, before the shared vault: what this agent already knows and still lacks. `charter` (B4-fix5 F41):
+        the question of the meeting it is asked in: what it found for another one is background, however the turn is
+        worded ("can we afford it?"), and George, whose figures are costs, is not shown it at all."""
+        found = self.relevant(f"{question} {charter}".strip())
         missing = self.missing()[-5:]
         notes = self.notes()
         if not (found or missing or notes):
             return ""
         lines = ["", "", "## Your own brain (read this first; research only what is missing)"]
         if found:
-            lines.append("What you found before (with dates and sources; reuse it if it still answers the brief):")
-            lines += [f"- {s.date}: {_one_line(s.text, 300)}" for s in found]
+            from app.conversation.decision_text import clean  # here: the conversation package imports the agents
+
+            # B4-fix2 F24 (29 Dec: a part-time CFO got the full-time findings of the week before): for a decision, only
+            # what was found for that same decision is reused; the rest is background, with no figure to quote
+            matter = charter or question
+            deciding = bool(charter or clean(question))
+            mine = [s for s in found if not deciding or same_matter(s.text.split("?: ", 1)[0], matter)]
+            other = [s for s in found if s not in mine and not (charter and self.agent == "financial_analyst")]
+            if mine:
+                lines.append("What you found before (with dates and sources; reuse it if it still answers the brief):")
+                lines += [f"- {s.date}: {_one_line(s.text, 300)}" for s in mine]
+            if other:
+                lines.append(
+                    "Background only: what you found for OTHER questions (each line starts with its question). Never "
+                    "give it as an answer to the question you have now, and never a cost or runway effect from it:"
+                )
+                lines += [f"- {s.date}: {_one_line(without_figures(s.text), 300)}" for s in other]
         if missing:
             lines.append("What you were still missing: " + "; ".join(missing))
         if notes:
@@ -199,31 +273,78 @@ class AgentBrain:
         return "; ".join(parts)
 
 
-def remember_result(vault: Any, agent: str, question: str, result: Any) -> None:
-    """After an agent's turn: its finding (with the sources it named) into found.md, and what it said it would need
-    into missing.md. Only when brains are on; a disk problem never breaks the run."""
+@dataclass(frozen=True)
+class Remembered:
+    """B4b (design 7.7): what an agent's finding is kept under: the thread, the turn (run) and the clean decision."""
+
+    thread_id: str = ""
+    turn_id: str = ""
+    decision: str = ""
+
+    def mark(self) -> str:
+        return f"{self.thread_id or 'no thread'} · {self.turn_id}" if self.thread_id or self.turn_id else ""
+
+
+def withdraw(vault: Any, turn_id: str) -> int:
+    """B4b (7.7): the turn was dropped later: what the agents kept from it goes with it. How many entries went."""
+    root = _root(vault)
+    if not enabled(vault) or root is None or not turn_id or not (root / FOLDER).is_dir():
+        return 0
+    gone = 0
+    for path in sorted((root / FOLDER).glob("*/found.md")):
+        with _lock:
+            try:
+                head, *entries = path.read_text(encoding="utf-8").split("\n## ")
+                kept = [e for e in entries if not re.search(rf"<!-- .* · {re.escape(turn_id)} -->", e)]
+                if len(kept) < len(entries):
+                    gone += len(entries) - len(kept)
+                    path.write_text("\n## ".join([head, *kept]).rstrip("\n") + "\n", encoding="utf-8")
+            except OSError as exc:
+                logger.warning("{} not updated: {}", path, exc)
+    if gone:
+        logger.info("Agent memory: {} entries of the dropped turn {} withdrawn", gone, turn_id)
+    return gone
+
+
+def remember_result(vault: Any, agent: str, question: str, result: Any, memory: Remembered | None = None) -> None:
+    """When an agent's job ends: its finding (with the sources it named) into found.md, and what it said it would need
+    into missing.md. Only when brains are on; a disk problem never breaks the run.
+
+    B4b (7.7), the guard: kept under the thread's clean decision (`memory`), never the raw message, and only when
+    that decision is one and the Verifier passed the finding. An echo or an apology is nobody's memory."""
     if not enabled(vault) or agent in ("memo_writer", "verifier", "planner"):
         return
     brain = AgentBrain.of(vault, agent)
     if brain is None:
         return
     try:
-        text = str(getattr(result, "text", "") or "")
+        from app.conversation.raw_text import without_raw  # here: the conversation package imports the agents
+
+        text = without_raw(str(getattr(result, "text", "") or ""))  # B4-fix2 F20: never her "I didn't follow that"
         # F148: another agent's brain is never recorded as one of this agent's own sources
         sources = [c.path for c in getattr(result, "citations", []) or [] if borrowed_from(c.path, agent) is None]
         needs = [m["need"] for m in _NEED.finditer(text)]
         if len(re.findall(r"[A-Za-z]+", text)) >= 3 and not needs:  # F128: a bare "OK." is not a finding
-            brain.add_found(question, text, sources)
+            memory = memory or Remembered(decision=question)
+            from app.conversation.decision_text import clean  # here: the conversation package imports the agents
+
+            decision = clean(memory.decision)
+            if not decision:
+                logger.info("Agent memory: refused for {} (no clean decision: {!r})", agent, memory.decision[:120])
+            elif not getattr(result, "verified", True):
+                logger.info("Agent memory: refused for {} (the Verifier did not pass the finding)", agent)
+            else:
+                brain.add_found(decision, text, sources, mark=memory.mark())
         brain.note_missing(needs)
     except OSError as exc:
         logger.warning("{}'s brain not updated: {}", agent, exc)
 
 
-def brain_block(vault: Any, agent: str, question: str) -> str:
+def brain_block(vault: Any, agent: str, question: str, charter: str = "") -> str:
     if not enabled(vault):
         return ""
     brain = AgentBrain.of(vault, agent)
-    return brain.prompt_block(question) if brain is not None else ""
+    return brain.prompt_block(question, charter) if brain is not None else ""
 
 
 def advisor_summary(root: Path | None, agents: list[str] | None = None) -> str:

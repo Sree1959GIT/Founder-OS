@@ -12,8 +12,9 @@ from typing import Any
 
 import pytest
 
+from app.conversation.decision_text import clean  # B4b: the one door (was manager.as_question)
 from app.conversation.intent import ACTIONS, IntentRouter, TurnState, Understood, check, safety
-from app.conversation.manager import as_question, keeps_figures
+from app.conversation.manager import keeps_figures
 from app.conversation.speech import Speech, is_fixed, keeps_facts
 from app.knowledge.brains import AgentBrain, advisor_summary, brain_block, remember_result
 from app.knowledge.layers import AdvisorBrain
@@ -113,10 +114,10 @@ async def test_a_slow_model_falls_back() -> None:
 
 
 def test_decisions_become_clean_questions_and_replies_keep_given_figures() -> None:
-    assert as_question("whether to open a Dubai office with two engineers") == (
+    assert clean("whether to open a Dubai office with two engineers") == (
         "Should we open a Dubai office with two engineers?"
     )
-    assert as_question("Should we hire three people?") == "Should we hire three people?"
+    assert clean("Should we hire three people?") == "Should we hire three people?"
     assert keeps_figures("Your runway is 14 months.", "Runway: 14 months (engine)")
     assert not keeps_figures("Your runway is 15 months.", "Runway: 14 months (engine)")
 
@@ -186,7 +187,7 @@ def test_brains_are_written_only_when_the_app_turns_them_on(tmp_path: Path) -> N
     remember_result(vault, "market_scout", "Dubai?", result)
     assert not (tmp_path / "agents").exists()
     vault.brains_enabled = True
-    remember_result(vault, "market_scout", "Dubai?", result)
+    remember_result(vault, "market_scout", "Should we open an office in Dubai?", result)  # B4b: a decision only
     needs = SimpleNamespace(text="I don't know; I'd need the rent quotes.", citations=[])
     remember_result(vault, "market_scout", "Rent?", needs)
     assert "Demand looks strong" in brain_block(vault, "market_scout", "Dubai demand")

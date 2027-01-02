@@ -217,7 +217,7 @@ def test_options_are_realistic_alternatives_with_costs(ctx: ToolContext) -> None
     assert full.monthly == frame.cost_model.case("base").monthly  # type: ignore[union-attr]
     assert frame.options[0].runway_change_months > full.runway_change_months  # type: ignore[operator]
     fixed_term = build_frame("Should we hire two SDRs?", ctx).options[2]
-    assert "cost not modelled" in fixed_term.line("USD") and "$0.00" not in fixed_term.line("USD")
+    assert "not priced yet" in fixed_term.line("USD") and "$0.00" not in fixed_term.line("USD")
 
 
 # --- goals -----------------------------------------------------------------------------------------------------------

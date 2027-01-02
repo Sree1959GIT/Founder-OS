@@ -7,12 +7,16 @@ const SYSTEM_TEXT: Record<SystemWord, string> = {
   slow: "Slow right now",
   offline: "Can't reach FounderOS",
   checking: "Checking…",
+  no_model: "No chat model",
+  gpu_full: "Graphics memory nearly full",
 };
 const SYSTEM_DOT: Record<SystemWord, string> = {
   ok: "bg-ok",
   slow: "bg-signal",
   offline: "bg-danger",
   checking: "bg-muted-foreground/60",
+  no_model: "bg-signal",
+  gpu_full: "bg-signal",
 };
 
 /** The top bar's one line; the details are in Settings → System. */
@@ -27,12 +31,13 @@ export function SystemStatus({ health }: { health: HealthState }) {
       data-state={word}
     >
       <span aria-hidden="true" className={cn("h-2 w-2 rounded-full", SYSTEM_DOT[word])} />
-      <span aria-live="polite">{SYSTEM_TEXT[word]}</span>
+      {/* B4-fix6 F49: the backend knows whose memory grew, so it also gives the advice */}
+      <span aria-live="polite">{(word === "gpu_full" && health.kind === "ready" && health.data.gpu_warning) || SYSTEM_TEXT[word]}</span>
     </a>
   );
 }
 
-const LABELS: Record<string, string> = { ollama: "Ollama", qdrant: "Qdrant", cloud: "Cloud", gpu: "GPU", storage: "Storage" };
+const LABELS: Record<string, string> = { strata: "Strata", ollama: "Ollama", qdrant: "Qdrant", cloud: "Cloud", gpu: "GPU", storage: "Storage" };
 
 // Status is never shown by colour alone: every dot has a text label and a state word.
 const STATE_TEXT: Record<DependencyState, string> = {
@@ -40,6 +45,7 @@ const STATE_TEXT: Record<DependencyState, string> = {
   degraded: "degraded",
   unavailable: "down",
   not_configured: "off",
+  checking: "checking",
 };
 
 const DOT: Record<DependencyState, string> = {
@@ -47,6 +53,7 @@ const DOT: Record<DependencyState, string> = {
   degraded: "bg-signal",
   unavailable: "bg-danger",
   not_configured: "bg-muted-foreground/60",
+  checking: "bg-muted-foreground/60",
 };
 
 function dependencyLabel(dep: DependencyStatus): string {

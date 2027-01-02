@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import operator
 import re
 import time
@@ -58,7 +59,9 @@ from app.agents.verification import Verification, not_run, verification
 from app.agents.verifier import extract_figures, number_supported, verify_numbers
 from app.decision.base import DecisionService
 from app.engine.metrics import METRICS
+from app.knowledge import brains
 from app.llm.base import Usage
+from app.llm.local_gate import ASKED
 from app.llm.router import LLMRouter
 from app.llm.spend import SpendReport, money, spend_of, usd_text
 from app.vault.decisions import DecisionRecord
@@ -223,12 +226,15 @@ class RunContext:
     # B1f item 1: the agent the owner asked, kept when its run gives no answer of its own (`solo` is then cleared so
     # the screen shows the Advisor's text), so the voice still answers in that agent's voice and never drops it.
     asked_agent: str | None = None
-    asked_at: float = field(default_factory=time.perf_counter)  # B1f: when the owner asked (moves after count)
+    asked_at: float = field(default_factory=lambda: time.perf_counter())  # B1f: when he asked (moves after count)
     # Founder answers (3 Dec): agents a proposed team always has (the agent the founder was talking to; Market
     # Scout for a place). The founder can still take anyone off.
     include: list[str] = field(default_factory=list)
     # F53, MEETING_SPEC §9: an exploring lookup or a one-to-one question. Not a team, so never waits for approval.
     lookup: bool = False
+    # B4b (7.7): the thread this run belongs to and its decision in clean words: what an agent's memory is kept under
+    thread_id: str = ""
+    decision: str = ""
 
 
 class TeamEdit(BaseModel):
@@ -325,7 +331,11 @@ class AgentOrchestrator:
         started = time.perf_counter()
         if run.agree and run.plan_override is None and self.dev_plan_s > 0:
             await asyncio.sleep(self.dev_plan_s)  # B3-fix5 C4 (dev only, fake models): qwen3:8b's slow planner
-        the_plan = run.plan_override or await plan(state["message"], self.router, self.decisions)
+        he_waits = ASKED.set(True)  # for the plan, before the team's own work
+        try:
+            the_plan = run.plan_override or await plan(state["message"], self.router, self.decisions)
+        finally:
+            ASKED.reset(he_waits)
         if run.agree and run.plan_override is None and the_plan.intent != "decision":
             # F55 (founder re-test, 4 Dec): the lane heard a decision ("Can we open dubai office?") and the team
             # must be agreed first. The intent model may still call it "finance", which skipped the agreement and,
@@ -454,8 +464,19 @@ class AgentOrchestrator:
             runner.go_local = run.go_local.setdefault(inst.id, asyncio.Event())
             runner.slow_after_s, runner.slow_min_s = self.slow_after_s, self.slow_min_s
             # MEETING_SPEC §11.20: an agent turn inside a meeting reads the meeting record.
-            runner.meeting = str(getattr(getattr(run, "context", None), "meeting", "") or "")
-        async with slots:
+            started_from = getattr(run, "context", None)
+            runner.meeting = str(getattr(started_from, "meeting", "") or "")
+            # B4-fix5 F41: asked alone in a meeting, its costs are that meeting's, never those of another one
+            runner.charter = str(getattr(started_from, "charter", "") or "")
+            runner.table = getattr(started_from, "table", None)
+            runner.by_code = (
+                str(getattr(started_from, "by_code", "") or "") if getattr(run, "solo", None) == inst.type else ""
+            )
+            runner.memory = lambda: brains.Remembered(run.thread_id, run.run_id, run.decision or run.message)
+        # B4-fix1 F5, F13: an agent he asked never waits for a seat behind the working team (Arjun stayed on "still
+        # thinking…" for three questions): the local model's gate lets it go first
+        asked = bool(getattr(run, "solo", None)) and not inst.is_cloud
+        async with contextlib.nullcontext() if asked else slots:
             return await runner.run(inst, state["message"], state.get("results", []), state["plan"].frame)
 
     async def _agent_node(self, state: GraphState) -> dict[str, Any]:
@@ -476,6 +497,7 @@ class AgentOrchestrator:
                 agent_id=inst.id, type=inst.type, name=inst.name, brief=inst.brief, status="failed", error=error
             )
             return {"results": [failed]}
+        asked_as, retried = inst.brief, False
         while True:
             task = asyncio.create_task(self._in_a_slot(inst, state))
             run.agent_tasks[inst.id] = task
@@ -489,7 +511,7 @@ class AgentOrchestrator:
                     raise
                 brief = run.new_briefs.pop(inst.id, None)
                 if brief is not None:
-                    inst = inst.model_copy(update={"brief": brief})
+                    inst, asked_as = inst.model_copy(update={"brief": brief}), brief
                     self.bus.emit("agent.rerun", state["run_id"], inst.id, brief=brief)
                     continue
                 run.stop_agents.discard(inst.id)
@@ -503,6 +525,11 @@ class AgentOrchestrator:
                     error="cancelled by the founder",
                 )
             except Exception as exc:  # one broken agent must not sink the team
+                if not retried and not run.solo:
+                    retried = True
+                    logger.warning("Agent {} failed ({}): tried once more", inst.name, exc)
+                    self.bus.emit("agent.step", state["run_id"], inst.id, step="it failed: trying once more")
+                    continue
                 logger.exception("Agent {} failed", inst.name)
                 result = AgentResult(
                     agent_id=inst.id, type=inst.type, name=inst.name, brief=inst.brief, status="failed", error=str(exc)
@@ -510,7 +537,14 @@ class AgentOrchestrator:
                 self.bus.emit("agent.done", state["run_id"], inst.id, status="failed", error=str(exc))
             finally:
                 run.agent_tasks.pop(inst.id, None)
-            return {"results": [result]}
+            if not retried and not run.solo and result.status == "done" and _said_nothing(result):
+                # B4-fix2 F22 (29 Dec: "Emma couldn't finish; I'll come back to her", and nobody did): once more, now
+                retried = True
+                logger.info("Agent {} gave no finding: tried once more", inst.name)
+                self.bus.emit("agent.step", state["run_id"], inst.id, step="no finding yet: trying once more")
+                inst = inst.model_copy(update={"brief": f"{asked_as}\n{_SAY_SOMETHING}"})
+                continue
+            return {"results": [result.model_copy(update={"brief": asked_as})]}
 
     def _kept(self, run: RunContext, inst: AgentInstance, earlier: AgentResult) -> AgentResult:
         """An agent whose findings stand from the run before: shown as done, with its cards, at no new cost."""
@@ -632,6 +666,7 @@ class AgentOrchestrator:
 
     async def _execute(self, run: RunContext) -> ChatResult:
         started = time.perf_counter()
+        ASKED.set(bool(run.solo or run.lookup))  # a one-to-one answer or a look-up goes before the team's work
         self.bus.emit("run.started", run.run_id, message=run.message)
         try:
             slow = float(self.dev_agents.get(run.solo or "", {}).get("delay_s") or 0) if run.solo else 0.0
@@ -869,6 +904,10 @@ class AgentOrchestrator:
             return False
         run.cancel_requested = True
         run.task.cancel()
+        try:  # B4b (7.7): the turn is dropped: what its agents already kept goes with it
+            brains.withdraw(self.ctx_factory("cancel").vault, run_id)
+        except Exception as exc:  # a memory never stops a stop
+            logger.warning("Agent memory of {} not withdrawn: {}", run_id, exc)
         return True
 
     def cancel_agent(self, run_id: str, agent_id: str) -> bool:
@@ -931,6 +970,16 @@ class AgentOrchestrator:
         finished = [rid for rid, r in self.runs.items() if r.task is not None and r.task.done()]
         for rid in finished[: max(0, len(self.runs) - keep)]:
             self.runs.pop(rid, None)
+
+
+_SAY_SOMETHING = (
+    "Answer in two or three plain sentences: what you found, with its figure or source, or exactly what is missing."
+)
+
+
+def _said_nothing(result: AgentResult) -> bool:
+    """F22: "", "OK.": the agent is done and has said nothing the table can hear."""
+    return result.memo is None and len(re.findall(r"[A-Za-z]{2,}", result.text)) < 3
 
 
 # A sentence that ends twice: ".." but never an ellipsis.

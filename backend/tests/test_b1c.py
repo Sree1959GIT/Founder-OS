@@ -24,7 +24,7 @@ import pytest
 
 from app.conversation import floor as floor_mod
 from app.conversation.intent import IntentRouter
-from app.conversation.manager import HOLD_LINES, LOST_IT, NOTHING_OPEN, SAY_AGAIN, Asked
+from app.conversation.manager import LOST_IT, NOTHING_OPEN, SAY_AGAIN, Asked, is_hold
 from app.conversation.situation import Situation
 from app.conversation.turn_step import app_request, status_follow_up, status_question
 from app.llm.base import Completion
@@ -82,7 +82,7 @@ async def answered(path: str, session: Any, wire: Any, manager: Any, text: str, 
         before = list(lines)
         outcome = await asyncio.wait_for(manager.turn(session.session_id, text), timeout)
         held = [x.text for x in lines if x.speaker == "advisor" and all(x is not b for b in before)]
-        return [*[x for x in held if x in HOLD_LINES], outcome.reply]
+        return [*[x for x in held if is_hold(x)], outcome.reply]
     await asyncio.wait_for(owner(path, session, wire, manager, text), timeout)
     await wait_for(lambda: bool(her_lines(wire, mark)), timeout)
     await settled(wire, session)
@@ -99,12 +99,12 @@ async def test_a_model_that_never_answers_gets_a_holding_line_then_the_fallback(
     try:
         with_model(manager, SlowModel(60))
         lines = await answered(path, session, wire, manager, "I want to start the Dubai office.")
-        assert lines[0] in HOLD_LINES, lines
+        assert is_hold(lines[0]), lines
         assert lines[-1] == LOST_IT, lines
         state = manager.session(session.session_id)
         assert state.situation.last_rule == "timeout"
         again = await answered(path, session, wire, manager, "I want to start the Dubai office.")
-        assert again[0] in HOLD_LINES and again[0] != lines[0], (lines, again)  # never the same holding line twice
+        assert is_hold(again[0]) and again[0] != lines[0], (lines, again)  # never the same holding line twice
         assert again[-1] and again[-1] != LOST_IT, again  # nor the same fallback
     finally:
         await session.close()
@@ -117,7 +117,7 @@ async def test_a_slow_model_gets_one_holding_line_and_its_answer(finance: Any, p
         reply = "Opening in Dubai starts with the licence. Which free zone are you looking at?"
         with_model(manager, SlowModel(0.6, understood("chat", reply)))
         lines = await answered(path, session, wire, manager, "I want to start the Dubai office.")
-        assert lines[0] in HOLD_LINES and sum(x in HOLD_LINES for x in lines) == 1, lines
+        assert is_hold(lines[0]) and sum(is_hold(x) for x in lines) == 1, lines
         assert any("free zone" in x for x in lines[1:]), lines
         assert LOST_IT not in lines
     finally:
@@ -130,7 +130,7 @@ async def test_a_quick_model_gets_no_holding_line(finance: Any, path: str) -> No
     try:
         with_model(manager, SlowModel(0.0, understood("chat", "Dubai rents are high. Which area?")), hold=1.0)
         lines = await answered(path, session, wire, manager, "Tell me about Dubai rents.")
-        assert not any(x in HOLD_LINES for x in lines), lines
+        assert not any(is_hold(x) for x in lines), lines
     finally:
         await session.close()
 
@@ -208,7 +208,7 @@ def test_the_hard_limit_is_local_or_cloud(finance: Any) -> None:
     from app.config import Settings
 
     s = Settings(_env_file=None)
-    assert (s.turn_hold_s, s.turn_limit_local_s, s.turn_limit_cloud_s) == (6.0, 25.0, 10.0)  # B1e item 4: 6 s
+    assert (s.holding_line_s, s.turn_limit_local_s, s.turn_limit_cloud_s) == (1.5, 25.0, 10.0)  # B4-fix3 F27
 
 
 # --- 2. the model turn sees the record ------------------------------------------------------------------------------

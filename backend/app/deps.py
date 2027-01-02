@@ -12,7 +12,16 @@ from app.engine.calibration import CalibrationStore
 from app.engine.duckdb_engine import FinanceDB
 from app.engine.metrics import MetricsEngine
 from app.engine.scenario import ScenarioEngine
-from app.probes import CloudProvidersProbe, DependencyProbe, GpuProbe, OllamaProbe, QdrantProbe, StorageProbe
+from app.llm.local_openai import LocalOpenAIProvider
+from app.probes import (
+    CloudProvidersProbe,
+    DependencyProbe,
+    GpuProbe,
+    OllamaProbe,
+    QdrantProbe,
+    StorageProbe,
+    StrataProbe,
+)
 from app.vault.service import VaultService
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -24,10 +33,17 @@ def get_http_client(request: Request) -> httpx.AsyncClient:
     return client
 
 
+def watched_model(request: Request) -> LocalOpenAIProvider | None:
+    """Strata as the app's own watch knows it (None: another chat model)."""
+    local = getattr(getattr(getattr(request.app.state, "orchestrator", None), "router", None), "local", None)
+    return local if isinstance(local, LocalOpenAIProvider) else None
+
+
 def get_probes(
-    settings: SettingsDep, client: Annotated[httpx.AsyncClient, Depends(get_http_client)]
+    request: Request, settings: SettingsDep, client: Annotated[httpx.AsyncClient, Depends(get_http_client)]
 ) -> list[DependencyProbe]:
     return [
+        *([StrataProbe(settings, lambda: watched_model(request))] if settings.llm_provider == "strata" else []),
         OllamaProbe(settings, client),
         QdrantProbe(settings, client),
         CloudProvidersProbe(settings),

@@ -9,6 +9,7 @@ Any cloud failure falls back to the local provider, and the completion records `
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Literal
@@ -31,7 +32,10 @@ from app.llm.budget import RETRY_WAIT_S, NearLimit, TokenBudget, estimate_tokens
 from app.llm.cloud import AnthropicAPIProvider, GeminiProvider, OpenAICompatibleProvider
 from app.llm.costs import CallRecord, CostLedger
 from app.llm.fake import FakeProvider
-from app.llm.model_list import LocalGate, ModelPool
+from app.llm.local_gate import LocalGate
+from app.llm.local_health import LocalModelHealth
+from app.llm.local_openai import LocalOpenAIProvider
+from app.llm.model_list import ModelPool
 from app.llm.ollama import OllamaProvider
 from app.llm.privacy import FilterReport, NameIndex, NamesUnavailable, StreamRestorer, filter_messages, filter_text
 
@@ -236,6 +240,13 @@ class LLMRouter:
         self._busy(provider.name)
         return max(wait, 0.2)
 
+    async def wait_warm(self, privacy: Privacy, *, needs_tools: bool = False, agent_type: str = "") -> None:
+        """B4a: an agent's call that goes to a local model still warming up waits until it is ready (or found slow, or
+        off). The owner's own turns never wait here."""
+        health = getattr(self.primary(privacy, needs_tools=needs_tools, agent_type=agent_type), "health", None)
+        if isinstance(health, LocalModelHealth):
+            await health.wait_warm()
+
     def cloud_ready(self, agent_type: str = "") -> bool:
         """Is any cloud model ready for a `cloud` call now (allowed, not cooling, under the cap)?"""
         return any(p.is_cloud for p in self.chain("cloud", agent_type=agent_type))
@@ -244,8 +255,9 @@ class LLMRouter:
         self, provider: LLMProvider, messages: list[Message], json_schema: dict[str, Any] | None = None
     ) -> Completion:
         """A call on a local model, through the gate (an owner turn goes first, item 9)."""
-        async with self.gate.slot():
-            return await provider.complete(messages, json_schema=json_schema)
+        return await self.gate.run(
+            lambda: provider.complete(messages, json_schema=json_schema), cuttable=getattr(provider, "cuttable", False)
+        )
 
     def _cloud_for(self, agent_type: str) -> LLMProvider | None:
         return self.routes.get(agent_type, self.cloud)
@@ -404,8 +416,10 @@ class LLMRouter:
                     if provider.is_cloud:
                         completion = await provider.complete(payload, tools=tools, json_schema=json_schema)
                     else:
-                        async with self.gate.slot():
-                            completion = await provider.complete(payload, tools=tools, json_schema=json_schema)
+                        completion = await self.gate.run(
+                            lambda: provider.complete(payload, tools=tools, json_schema=json_schema),  # noqa: B023
+                            cuttable=getattr(provider, "cuttable", False),
+                        )
                 except NearLimit as near:
                     if agent_type == "advisor":
                         # B3-fix2 item 1: her own minute is full: this one turn is the local model's (said by nobody;
@@ -482,12 +496,21 @@ class LLMRouter:
             started_at = time.perf_counter()
             started = False
             restorer = StreamRestorer(self.names if provider.is_cloud else None)
+            chunks: AsyncIterator[StreamChunk] | None = None
             try:
                 if (provider.is_cloud or self.gate_local) and self.cloud_gate is not None:
                     await self.cloud_gate()
                 payload, report = self._payload(provider, messages)
                 await self._admit(provider, payload, tools, local_ok=self._team_local_ok(chain, i, agent_type))
-                async for chunk in await provider.complete(payload, tools=tools, json_schema=json_schema, stream=True):
+                if getattr(provider, "cuttable", False):
+                    # B4-fix1: a streamed answer waits for the owner's turn too, or is cut for it
+                    chunks = self.gate.stream(
+                        lambda m: provider.complete(m, tools=tools, json_schema=json_schema, stream=True),  # noqa: B023
+                        payload,
+                    )
+                else:
+                    chunks = await provider.complete(payload, tools=tools, json_schema=json_schema, stream=True)
+                async for chunk in chunks:
                     started = True
                     if chunk.done:
                         delta = restorer.feed(chunk.delta) + restorer.flush()
@@ -531,6 +554,11 @@ class LLMRouter:
                 failed, reason = provider.name, fallback_reason(exc)
                 self._limited(provider, exc, chain[i + 1], agent_type)
                 i += 1
+            finally:
+                close = getattr(chunks, "aclose", None)
+                if close is not None:  # B4a: a stream nobody reads any more is closed now, so the model stops working
+                    with contextlib.suppress(Exception):
+                        await close()
 
     def _local_after(self, chain: list[LLMProvider], i: int) -> bool:
         """B2b-fix item 6: the owner chose the local model (`stay_local`) and the local model is later in this chain (a
@@ -576,6 +604,8 @@ def build_local_provider(settings: Settings) -> LLMProvider:
         return FakeProvider(
             name="fake", model="fake-model", text=settings.llm_fake_text or "OK.", intent_json=settings.llm_fake_intent
         )
+    if settings.llm_provider == "strata":
+        return build_strata_provider(settings)
     return OllamaProvider(
         settings.ollama_base_url,
         settings.ollama_chat_model,
@@ -587,8 +617,26 @@ def build_local_provider(settings: Settings) -> LLMProvider:
     )
 
 
+def build_strata_provider(settings: Settings) -> LocalOpenAIProvider:
+    """B4a: Strata (or any server on this computer that speaks OpenAI's API)."""
+    return LocalOpenAIProvider(
+        settings.local_llm_url,
+        settings.local_llm_model,
+        label=settings.local_llm_label,
+        max_tokens=settings.local_llm_max_tokens,
+        tools_mode=settings.local_llm_tools,
+        json_mode=settings.local_llm_json,
+        timeout_s=settings.llm_timeout_s,
+        health=LocalModelHealth(slow_turn_s=settings.local_slow_turn_s),
+    )
+
+
 def build_fast_provider(settings: Settings) -> LLMProvider | None:
     """The conversation lane's small model, or None (then the lane answers from templates)."""
+    if settings.fast_lane_model and settings.llm_provider == "strata":
+        # B4 decision 1: one model for everything spoken. A second one in Ollama would take the GPU memory it needs.
+        logger.info("FAST_LANE_MODEL is not used while Strata is the chat model")
+        return None
     if not settings.fast_lane_model or settings.llm_provider == "fake":
         return None
     return OllamaProvider(

@@ -73,6 +73,11 @@ STOP_NOW = re.compile(
 COVERED = "I covered that earlier: {recap}"
 NOTHING_MORE = "Nothing new from me beyond what I said earlier."  # = boardroom.NOTHING_NEW
 NOTHING_EITHER = "Nothing new from me either."  # B1e: right after another agent's NOTHING_MORE
+# B4-fix6 F48: the same agent asked again with still nothing new: other words, and a way on
+NOTHING_AGAIN = (
+    "I've still nothing to add. Ask me something specific and I'll look.",
+    "That's all I have for now. What should I look into?",
+)
 AGREE = "I agree with the {name}: {recap}"  # B1d: another agent's answer said again by this one
 
 
@@ -103,6 +108,13 @@ def finish_answer(text: str) -> str | None:
 
 def _key(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def covered(finding: str, line: str) -> str:
+    """What is said in place of an answer already given. B4-fix6 F48: never a recap of a recap ("I covered that
+    earlier: I covered that earlier: …"), nor "I covered that earlier: Nothing new from me …" (then `line`)."""
+    finding = finding.removeprefix(COVERED.format(recap=""))
+    return line if finding in (NOTHING_MORE, NOTHING_EITHER) else COVERED.format(recap=finding)
 
 
 def recap(line: str) -> str:
@@ -136,7 +148,7 @@ class Pending:
 class Floor:
     # B1b (part 3): the record that holds the team proposed and waiting (`pending`); None: kept here (tests, tools)
     record: Any = field(default=None, repr=False, compare=False)
-    clock: Callable[[], float] = time.monotonic
+    clock: Callable[[], float] = field(default=lambda: time.monotonic())  # read when called: one clock in the tests
     state: FloorState = FloorState.ADVISOR
     agent: str | None = None  # AGENT(x): x
     handed: bool = False  # the Advisor handed the owner's question to x (not the owner's own talk request)
@@ -179,6 +191,9 @@ class Floor:
     last_roster: list[str] = field(default_factory=list)
     # B1f item 1: the owner's own floor moves, (time.monotonic(), to whom), the last 20
     moves: list[tuple[float, str]] = field(default_factory=list)
+    # B4-fix3 F26: the agent he chose himself (its face tapped, its name said) and has not left. His questions are for
+    # that agent, also when the agenda gave the floor back to her in between (its seat still reads "Talking to Priya").
+    chosen: str | None = None
 
     # ------------------------------------------------------------------------------------------------ B1f item 1
     def owner_moved(self, to: str | None) -> None:
@@ -187,6 +202,7 @@ class Floor:
         # perf_counter, not monotonic: on Windows monotonic ticks every ~16 ms, so a tap right after the run
         # started read as the same instant and was not counted (CI, B1f)
         self.moves = [*self.moves[-19:], (time.perf_counter(), to or HOST)]
+        self.chosen = to if to and to != HOST else None
 
     def moved_on(self, agent: str | None, since: float) -> bool:
         """Did the owner move on to someone other than `agent` after `since` (time.perf_counter)? The app's own resets
@@ -233,7 +249,7 @@ class Floor:
         if roster is not None:
             self.seat_team(roster)
         self.meeting, self.objective, self.depth = run_id, objective or self.objective, depth or "quick"
-        self.state, self.agent, self.handed = FloorState.ROUND, None, False
+        self.state, self.agent, self.handed, self.chosen = FloorState.ROUND, None, False, None
         self.round_started = self.clock()
         self.memo_table = None
         self.time_offered = self.keep_going = False
@@ -246,10 +262,11 @@ class Floor:
 
     def closing(self) -> None:
         self.state, self.agent, self.handed, self.closing_asked = FloorState.CLOSING, None, False, None
+        self.chosen = None
 
     def closed(self) -> None:
         """The agents leave the table; no agent speaks again until a new meeting."""
-        self.state, self.agent, self.handed = FloorState.CLOSED, None, False
+        self.state, self.agent, self.handed, self.chosen = FloorState.CLOSED, None, False, None
         self.meeting, self.pending, self.closing_asked = None, None, None
         self.approved = False
         self.hands, self.waiting, self.agent_since = [], None, None
@@ -279,6 +296,7 @@ class Floor:
         if agent not in self.roster:
             return False
         self.roster.remove(agent)
+        self.chosen = None if self.chosen == agent else self.chosen
         if self.agent == agent and self.state is FloorState.AGENT:
             self.back()
         return True
@@ -325,14 +343,21 @@ class Floor:
 
     def raise_point(self, agent: str, point: str, topic: str) -> bool:
         """B2 Part B (founder rule): in the discussion, an agent at the table with something to add (it disagrees,
-        corrects a figure, has a related finding) raises a hand (✋ on its seat) and waits. It never takes the floor:
-        the Advisor gives it at the next pause, or the owner says "go ahead <name>". One hand at a time."""
-        if agent == HOST or self.hands or not point.strip():
+        corrects a figure, has a related finding, or the team's work gave it something to report) raises a hand (✋ on
+        its seat) and waits. It never takes the floor: the Advisor gives it, or the owner says "go ahead <name>".
+        B4-fix6 D2: the hands are a queue, one per agent, in the order they went up."""
+        if agent == HOST or agent in self.points or not point.strip():
             return False
-        self.hands.append(agent)
+        if agent not in self.hands:
+            self.hands.append(agent)
         self.points[agent] = point.strip()
         self.point_topic = topic
         return True
+
+    def hand_back(self, agent: str, point: str) -> None:
+        """B4-fix6 D2: the owner spoke before this agent's point was heard: its hand is up again, first in the queue."""
+        self.hands = [agent, *(a for a in self.hands if a != agent)]
+        self.points[agent] = point
 
     def lower_hands(self) -> list[str]:
         """B2 Part B: the topic moved on: the discussion's raised hands (those with a point) come down, unsaid. A hand
@@ -435,6 +460,11 @@ class Floor:
         return None
 
     # ------------------------------------------------------------------------------------------------ no loops
+    def may_say(self, speaker: str, line: str) -> bool:
+        """Would `guard` let this line of a script through (without saying it)?"""
+        repeated = bool(self.said) and _key(self.said[-1][1]) == _key(line)
+        return bool(line.strip()) and self.may_speak(speaker) and not self.hushed and not repeated
+
     def guard(
         self, speaker: str, line: str, *, answer: bool = False, question: str = "", asked: bool = False
     ) -> str | None:
@@ -465,7 +495,12 @@ class Floor:
             del self.said[:-50]
             return NOTHING_EITHER
         if self.said and _key(self.said[-1][1]) == key and not new_question:
-            return None
+            other = self.said[-1][0] != speaker and speaker != "advisor"
+            if not other or (len(key.split()) > 8 and earlier is None):
+                return None
+            if earlier is None:
+                # B4b hardening: a second face tapped ("Yes, I'm here. Go ahead." again, in another voice) was silence
+                line = f"{_title(speaker)} here. {re.split(r'(?<=[.!?]) +', line.strip())[-1]}"
         if answer and len(key) > 30:
             if earlier is not None and earlier[0] not in (speaker, "advisor") and earlier[1] != NOTHING_MORE:
                 # B1d: another agent's answer in the same words is never "I covered that earlier" (this agent never
@@ -474,7 +509,8 @@ class Floor:
                 if self.said and _key(self.said[-1][1]) == _key(line):
                     return None
             elif earlier is not None and not new_question:
-                line = COVERED.format(recap=earlier[1])
+                unsaid = [x for x in NOTHING_AGAIN if (speaker, x) not in self.said]
+                line = covered(earlier[1], (unsaid or NOTHING_AGAIN)[0] if earlier[0] == speaker else NOTHING_EITHER)
                 if self.said and _key(self.said[-1][1]) == _key(line):
                     line = NOTHING_MORE  # asked again straight after: still an answer, never the same line twice
                     if _key(self.said[-1][1]) == _key(line):
@@ -501,7 +537,7 @@ class Floor:
         earlier = self.answers.get(key)
         if earlier is not None and earlier[0] == self.said[-1][0] and self._new_question(earlier, question):
             return line
-        return COVERED.format(recap=earlier[1]) if earlier is not None else NOTHING_MORE
+        return covered(earlier[1], NOTHING_MORE) if earlier is not None else NOTHING_MORE
 
     def snapshot(self) -> dict[str, object]:
         """For the screen and for the decision record seam (§8, next session)."""

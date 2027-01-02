@@ -6,6 +6,7 @@ import { BoardroomStage, OptionsPanel, PhoneBar } from "@/components/boardroom/B
 import { CanvasCards } from "@/components/canvas/Canvas";
 import { AdvisorPanel } from "@/components/chat/AdvisorPanel";
 import { ResizeHandle } from "@/components/layout/ResizeHandle";
+import { ModelNotice } from "@/components/ModelNotice";
 import { TopBar } from "@/components/layout/TopBar";
 import { MemoView } from "@/components/memo/MemoView";
 import { DataPanel } from "@/components/panels/DataPanel";
@@ -17,6 +18,7 @@ import { useRoute } from "@/hooks/useRoute";
 import { fetchSettings, putSettings } from "@/lib/api";
 import { browserCurrency, currencyMissing } from "@/lib/currency";
 import { LEFT, maxWidth, railShown, RIGHT, shownWidths, usePanelLayout, useViewportWidth } from "@/lib/layout";
+import { noteLocalModel } from "@/lib/lite";
 import { cn } from "@/lib/utils";
 import { useRestartReload } from "@/lib/restart";
 import { VoiceProvider } from "@/lib/voiceContext";
@@ -112,6 +114,10 @@ export default function App() {
   // Founder F12: until the member picks a currency in Settings, the browser's region decides (silently, once).
   // Founder F12b: `member_currency` is null until chosen (the check for "" never matched, so prices stayed in US$).
   const ready = health.kind === "ready";
+  const localModel = ready ? health.data.chat_on_this_pc : undefined;
+  useEffect(() => {
+    if (localModel !== undefined) noteLocalModel(localModel); // B4-fix2 F17
+  }, [localModel]);
   useEffect(() => {
     if (!ready) return;
     fetchSettings()
@@ -144,6 +150,7 @@ function Shell({
   return (
     <div className="flex min-h-full flex-col bg-background text-foreground">
       <TopBar health={health} route={route} />
+      <ModelNotice health={health} />
       <div className={cn("relative flex flex-1 flex-wrap items-stretch overflow-x-clip md:flex-nowrap", view === "workspace" && !welcome && "pb-24 md:pb-0")}>
         <Body health={health} agentsOpen={agentsOpen} toggleAgents={toggleAgents} />
       </div>

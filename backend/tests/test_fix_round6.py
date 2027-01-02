@@ -436,7 +436,7 @@ def test_f148_her_own_brain_never_records_another_agents_brain_as_her_source(tmp
         text="Regulatory & Tax found: Free-zone licences take about four weeks.",
         citations=[SimpleNamespace(path="agents/regulatory_tax/found.md"), SimpleNamespace(path="market/dubai.md")],
     )
-    brains.remember_result(vault, "market_scout", "Dubai office", result)
+    brains.remember_result(vault, "market_scout", "Should we open a Dubai office?", result)
     found = (tmp_path / "agents" / "market_scout" / "found.md").read_text(encoding="utf-8")
     assert "[[market/dubai]]" in found and "regulatory_tax" not in found
 

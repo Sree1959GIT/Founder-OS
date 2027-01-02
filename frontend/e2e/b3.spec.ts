@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { answeredBy } from "./holds";
 
 // B3 (threads, memory and intent): through the real frontend, the real backend and its voice socket (tests/e2e_app.py:
 // scripted model, fake recogniser and voice). A Dubai meeting is kept open; after a restart (the dev control
@@ -114,7 +115,7 @@ test("B3 A1-A4: a Dubai meeting kept open is listed on Decisions and continued f
   let mark = wire.lines.length;
   // checklist step 2 (B3-fix item 13): a one-to-one question before the meeting is kept open
   await say(wire, "George, what would one remote rep cost us?");
-  await heard(wire, (l) => l.speaker === "financial_analyst", mark, 60_000);
+  await heard(wire, answeredBy("financial_analyst"), mark, 60_000);
   await page.waitForTimeout(1500);
   await read(wire);
   mark = wire.lines.length;

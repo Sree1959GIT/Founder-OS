@@ -22,7 +22,15 @@ from loguru import logger
 from pydantic import BaseModel, Field, field_serializer
 
 from app.agents import role_cards
-from app.agents.decision_frame import DecisionFrame, OptionCost, build_frame, cost_phrase, names_goal
+from app.agents.decision_frame import (
+    NOT_PRICED,
+    DecisionFrame,
+    OptionCost,
+    build_frame,
+    cost_phrase,
+    names_goal,
+    runway_effect,
+)
 from app.agents.dedupe import near_duplicate, without_repeats
 from app.agents.events import Artifact, Citation, EventBus
 from app.agents.guards import guarded, in_role, role_problems
@@ -55,6 +63,7 @@ from app.agents.specialists import (
     rule_draft,
     scout_no_web_note,
     scout_without_web,
+    tax_points,
     team_for_message,
     with_real_outcomes,
     with_required_fields,
@@ -226,6 +235,34 @@ STAND_INS: dict[str, str] = {
     "net dollar churn": "Net dollar churn is shown as its counterpart, net revenue retention (assumption, confirm).",
     "net churn": "Net churn is shown as its counterpart, net revenue retention (assumption, confirm).",
 }
+
+
+# B4-fix1 F9: figures asked for in everyday words, the whole line ("How much cash do we have?"): a word like "cash" or
+# "customers" in a longer question never counts as a metric.
+_NOW = (
+    r"(?:\s+(?:now|right now|today|currently|left|in the bank|a month|per month|this month|last month|at the moment))*"
+)
+_OURS = r"(?:our|my|the)\s+(?:(?:current|total|monthly|latest|active)\s+)*"
+BOOK_LOOKUPS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(rf"^(?:and\s+|so\s+)?(?:{pattern}){_NOW}$", re.I), metric)
+    for pattern, metric in (
+        (r"how much (?:cash|money) (?:do we have|have we got|is there|is)|"
+         rf"(?:what(?:'s| is)|how much is) {_OURS}(?:cash|cash balance|cash position|bank balance)", "cash"),
+        (r"how many (?:active |paying )*(?:customers|clients) (?:do we have|have we got|are there)|"
+         rf"what(?:'s| is) {_OURS}(?:customer count|number of (?:active )?(?:customers|clients))", "customers"),
+        (rf"(?:what(?:'s| is| was| are| were)|how much (?:is|was|are|were)) {_OURS}(?:revenues?|sales|turnover|income)|"
+         r"how much (?:revenue )?(?:do|did) we (?:make|earn)", "revenue"),
+        (rf"(?:what(?:'s| is| was| are| were)|how much (?:is|was|are|were)) {_OURS}(?:costs|expenses|spend|spending|"
+         r"outgoings)|how much (?:do|did|are) we (?:spend|spending)", "gross_burn"),
+        (rf"(?:what(?:'s| is| are)|how much (?:is|are)) {_OURS}(?:salaries|staff costs?|wages)|"
+         r"how much do we (?:spend on|pay in) (?:salaries|wages|people|staff)", "headcount_cost"),
+    )
+]  # fmt: skip
+
+
+def book_lookup(message: str) -> str | None:
+    said = " ".join(message.replace("\u2019", "'").split()).strip(" .?!,")
+    return next((metric for pattern, metric in BOOK_LOOKUPS if pattern.match(said)), None)
 
 
 def _keyword(keyword: str) -> str:
@@ -415,6 +452,8 @@ def single_metric(message: str) -> str | None:
 
     "What's our runway?" is a lookup. "Why is burn up?", "runway in March" and "burn and churn" need the model.
     """
+    if (metric := book_lookup(message)) is not None:
+        return metric
     if not _ASKS_FOR_A_NUMBER.match(message) or re.search(r"\d", message):
         return None
     if len(message.split()) > MAX_LOOKUP_WORDS:
@@ -622,6 +661,14 @@ class AgentRunner:
         self.cloud_started: float | None = None
         # MEETING_SPEC §11.20: inside a meeting, the meeting record (charter, findings, challenge, options, last turns)
         self.meeting = ""
+        # B4-fix5 F41: the open meeting's question and options when this agent is asked alone in it, and the answer code
+        # already has for it
+        self.charter = ""
+        self.table: DecisionFrame | None = None
+        self.by_code = ""
+        self.asked = ""  # his words of this turn
+        # B4b (7.7): what this agent's finding is remembered under (thread, turn, clean decision), read at the job's end
+        self.memory: Callable[[], brains.Remembered] | None = None
 
     def _emit(self, type_: Any, agent_id: str, **data: Any) -> None:
         self.bus.emit(type_, self.run_id, agent_id, **data)
@@ -640,7 +687,7 @@ class AgentRunner:
         upstream = upstream or []
         if frame is None and spec.name == "memo_writer":
             frame = await asyncio.to_thread(build_frame, user_message, self.ctx_factory(inst.id))
-        self.frame = frame
+        self.frame, self.asked = frame, user_message
         result = AgentResult(
             agent_id=inst.id,
             type=inst.type,
@@ -651,6 +698,10 @@ class AgentRunner:
             inherited_impact=team_impact(upstream),
         )
         self._emit("agent.status", inst.id, status="thinking")
+        if self.by_code:
+            result.text, result.provider, result.verified = self.by_code, "rules", True
+            result.facts.extend(self.table.facts if self.table is not None else [])
+            return self._finish(inst, result, started)
         await self._look_up_past_decisions(spec, inst, user_message, result)
         findings = f"\nTeam findings so far:\n{findings_for_advisor(upstream)}" if upstream else ""
         framed = frame.for_agents() if frame is not None else ""
@@ -660,9 +711,9 @@ class AgentRunner:
                 spec.prompt()
                 + role_cards.prompt_block(spec.name)
                 # MEETING_SPEC §12.11: its own brain first (what it found before, what it still lacks), then the vault
-                + brains.brain_block(self.ctx_factory(inst.id).vault, spec.name, user_message)
+                + brains.brain_block(self.ctx_factory(inst.id).vault, spec.name, user_message, self.charter)
                 + await self._data_context(spec)
-                + _decisions_context(result)
+                + _decisions_context(result, user_message)
                 + framed
             ),
             Message.user(f"{self._meeting_block()}Brief: {inst.brief}\nFounder's message: {user_message}{findings}"),
@@ -715,6 +766,7 @@ class AgentRunner:
         result.text = guarded(
             in_role(spec.name, result.text, user_message, frame), frame, _records_for(result, upstream)
         )
+        result.text = role_cards.as_itself(result.text, spec.name)  # B4-fix2 F26
         self._remove_unsupported(inst, user_message, upstream, result)
         if not result.text.replace(REMOVED_NOTE, "").strip() and spec.name in RULE_TEXT:
             # Seen live: a small model can return nothing, twice. Or nothing it said could be backed.
@@ -722,7 +774,8 @@ class AgentRunner:
         self._finish_specialist(spec, inst, result)
         result.text = brains.attribute_borrowed(result.text, spec.name)  # F148: another agent's brain, attributed
         _keep_used_sources(result, vault_checker(self.ctx_factory(inst.id)))
-        brains.remember_result(self.ctx_factory(inst.id).vault, spec.name, user_message, result)  # §12.11
+        brains.remember_result(self.ctx_factory(inst.id).vault, spec.name, user_message, result,
+                               self.memory() if self.memory is not None else None)  # §12.11, B4b  # fmt: skip
         return self._finish(inst, result, started)
 
     def _meeting_block(self) -> str:
@@ -792,6 +845,9 @@ class AgentRunner:
             artifact = risk_register(inst.id, result.text.replace(REMOVED_NOTE, "").strip())
             result.artifacts.append(artifact)
             self._emit("agent.artifact", inst.id, artifact=artifact.model_dump(mode="json"))
+        if spec.name == "regulatory_tax" and frame and not result.text.startswith(RULE_TEXT["regulatory_tax"]):
+            # asked alone (no frame), `manager.own_answer` says them, once
+            result.text = tax_points(result.text, frame.type)
         if spec.name == "regulatory_tax" and "not legal" not in result.text.lower():
             result.text = f"{result.text} {REGULATORY_NOTE}".strip()
         web_used = any(c["tool"] == "web_search" and not c.get("error") for c in result.tool_calls)
@@ -983,6 +1039,18 @@ class AgentRunner:
         hires = hires_in_message(user_message)
         if spec.name != "financial_analyst" or hires is None or (self.frame is not None and self.frame.non_hire):
             return
+        if self.frame is not None and self.frame.part_time:
+            # B4-fix2 F24: priced from what he said (the frame ran it), or not priced: never as a full-time hire
+            result.facts.extend(self.frame.facts)
+            model = self.frame.cost_model
+            messages.append(
+                Message.user(
+                    f"The what-if is already computed for you. Say this:\n{model.sentence()}"
+                    if model is not None
+                    else f"This hire is not priced. Say exactly that and what you need:\n{self.frame.not_priced()}"
+                )
+            )
+            return
         call = ToolCall(name="run_scenario", arguments={"new_hires": hires})
         outcome = await self._call_tool(spec, inst, call, result)
         messages.append(Message.assistant("", [call]))
@@ -1068,10 +1136,22 @@ class AgentRunner:
         tool = TOOLS.get(call.name)
         self._emit("agent.status", inst.id, status=tool.status if tool else "thinking")
         self._emit("agent.step", inst.id, step=f"running {call.name}({_args_preview(call.arguments)})")
-        if call.name == "web_search" and "web_search" in spec.tools:
+        part_time = self.frame.part_time if self.frame is not None else ""
+        if part_time and call.name in ("run_scenario", "run_monte_carlo") and call.arguments.get("new_hires"):
+            # B4-fix2 F24: `new_hires` is a full-time person at the average loaded cost: never this decision's cost
+            outcome = ToolOutcome({}, error=f"{part_time} is not a full-time hire: use the cost you were given, or say "
+                                  "it is not priced yet")  # fmt: skip
+        elif refused := self._cost_of_another_matter(call):
+            outcome = ToolOutcome({}, error=refused)
+        elif call.name == "web_search" and "web_search" in spec.tools:
             outcome = await self._search_web(spec, inst, call)
         else:
-            outcome = await run_tool(call.name, self.ctx_factory(inst.id), call.arguments, spec.tools)
+            ctx = self.ctx_factory(inst.id)
+            if self.frame is None and self.charter:
+                ctx = dataclasses.replace(ctx, charter=self.charter)
+            if self.frame is not None:
+                ctx = dataclasses.replace(ctx, charter=self.frame.message)  # F24: findings on another question stay out
+            outcome = await run_tool(call.name, ctx, call.arguments, spec.tools)
         result.tool_calls.append({"tool": call.name, "arguments": call.arguments, "error": outcome.error})
         result.facts.extend(outcome.facts)
         # The first scenario is the founder's: later ones are the model exploring.
@@ -1094,6 +1174,31 @@ class AgentRunner:
             result.artifacts.append(artifact)
             self._emit("agent.artifact", inst.id, artifact=artifact.model_dump(mode="json"))
         return outcome
+
+    def _cost_of_another_matter(self, call: ToolCall) -> str:
+        """B4-fix5 F41 (1 Jan: George priced the CFO with the $3,000 a month of Dubai's pilot): asked alone
+        in a meeting, a what-if takes only a cost of that meeting's options or one he said himself. Why it is refused,
+        or ""."""
+        if self.table is None or self.frame is not None or call.name not in ("run_scenario", "run_monte_carlo"):
+            return ""
+        own = [f.value for f in extract_figures(self.asked)]
+        for option in self.table.options:
+            own += [option.monthly, option.one_off]
+        if self.table.cost_model is not None:
+            own += [x for case in self.table.cost_model.cases for x in (case.monthly, case.one_off)]
+        args = call.arguments
+        costs = [args.get(k) for k in ("spend_change_monthly", "one_off_cost", "cost_per_hire_monthly")]
+        for cost in costs:
+            if isinstance(cost, int | float) and cost and not any(abs(abs(cost) - abs(x)) < 1 for x in own):
+                return (
+                    f"{cost:g} is not a cost of this meeting's options and the founder did not say it. Use only: "
+                    + "; ".join(o.line(self.table.currency) for o in self.table.options)
+                )
+        if args.get("new_hires") and self.table.type != "hire" and hires_in_message(self.asked) is None:
+            return "this decision is not a hire: its costs are in the meeting's options"
+        if args.get("new_hires") and self.table.part_time and hires_in_message(self.asked) is None:
+            return f"{self.table.part_time} is not a full-time hire: {self.table.not_priced() or 'use its own cost'}"
+        return ""
 
     async def _search_web(self, spec: AgentType, inst: AgentInstance, call: ToolCall) -> ToolOutcome:
         query = str(call.arguments.get("query", "")).strip()
@@ -1145,6 +1250,7 @@ class AgentRunner:
         """The model call. A cloud call that runs well past its usual time is named on the card and to the Advisor
         (`agent.slow`); the member may then continue this agent on Qwen (founder F8). Nothing switches on its own."""
         privacy: Any = "local" if self.on_local else spec.privacy
+        await self.router.wait_warm(privacy, needs_tools=bool(tools), agent_type=spec.name)  # B4a
         if self.router.pool is not None and inst.is_cloud and not self.on_local and self.slow_after_s > 0:
             moved = await self._next_row_when_slow(spec, inst, privacy, messages, tools)
             if moved is not None:
@@ -1480,10 +1586,19 @@ def impact_stated(text: str, impact: DecisionImpact) -> bool:
     return said_runway and said_cost
 
 
-def _decisions_context(result: AgentResult) -> str:
+def _decisions_context(result: AgentResult, question: str = "") -> str:
     if not result.past_decisions:
         return ""
-    lines = "\n".join(f"- {record.summary()}" for record in result.past_decisions)
+    # B4-fix2 F24: a memo about another question (a full-time CFO, for a part-time one) is background
+    lines = "\n".join(
+        f"- {record.summary()}"
+        + (
+            ""
+            if not question or brains.same_matter(record.title, question)
+            else " [another question than today's: background, its costs are not this decision's]"
+        )
+        for record in result.past_decisions
+    )
     return f"\n\nPast decisions on record for this topic (from the vault, exact):\n{lines}"
 
 
@@ -1884,7 +1999,7 @@ def _runway_words(before: float | None, after: float | None, change: float | Non
 
 def _option_words(option: OptionCost, currency: str) -> str:
     if not option.modelled:
-        return f"{option.name} (its cost is not modelled)"
+        return f"{option.name} ({NOT_PRICED})"
     cost = (
         f"{format_money(option.one_off, currency)} up front and {format_money(option.monthly, currency)} a month"
         if option.one_off
@@ -1893,7 +2008,7 @@ def _option_words(option: OptionCost, currency: str) -> str:
     effect = (
         "runway does not run out in the model"
         if option.runway_change_months is None
-        else f"runway {option.runway_change_months:+.2f} months"
+        else runway_effect(option.runway_change_months)
     )
     return f"{option.name}, {cost}, {effect}"
 
@@ -2351,7 +2466,7 @@ async def advise(
 def template_answer(results: list[AgentResult]) -> str:
     done = [r for r in results if r.status == "done" and r.text]
     if not done:
-        return "The language model is unavailable and there are no findings yet. Check that Ollama is running."
+        return "The language model is unavailable and there are no findings yet. Check that the local model is running."
     return " ".join(r.text for r in done) + " (Answer assembled without the language model.)"
 
 

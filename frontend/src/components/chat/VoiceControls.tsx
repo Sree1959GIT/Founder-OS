@@ -1,6 +1,7 @@
 import { Mic, MicOff } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { unlockAudio } from "@/lib/audioUnlock";
 import { STATE_WORDS, useVoice } from "@/lib/voiceContext";
 import { cn } from "@/lib/utils";
 
@@ -41,6 +42,38 @@ export function MicButton({ big = false, label }: { big?: boolean; label?: strin
       <Mic aria-hidden="true" />
       {label ? <span>{ptt ? "Hold to talk" : "Listening"}</span> : null}
     </Button>
+  );
+}
+
+/**
+ * B4-fix3 F31 (31 Dec): the microphone, on every page, in the top bar: one button and one shared state. Voice off: it
+ * turns the voice on, hands-free. Voice on: mute and unmute.
+ */
+export function MuteButton() {
+  const v = useVoice();
+  const live = v.on && !v.muted;
+  const label = !v.on ? "Mic off" : v.muted ? "Muted" : "Mute";
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        unlockAudio();
+        if (v.on) v.toggleMute();
+        else void v.micOn();
+      }}
+      aria-label={label}
+      aria-pressed={v.on ? v.muted : undefined}
+      title={!v.on ? "The microphone is off. Turn it on, hands-free" : v.muted ? "She can't hear you. Unmute the microphone (M)" : "Mute the microphone (M)"}
+      className={cn(
+        "inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-md border px-3 text-[13px] font-semibold text-foreground hover:bg-accent",
+        v.on && v.muted ? "border-danger bg-card" : "border-border-strong bg-card",
+      )}
+      data-testid="mic-mute"
+      data-muted={v.muted ? "true" : "false"}
+    >
+      {live ? <Mic aria-hidden="true" className="h-4 w-4" /> : <MicOff aria-hidden="true" className="h-4 w-4" />}
+      <span className="hidden sm:inline">{label}</span>
+    </button>
   );
 }
 

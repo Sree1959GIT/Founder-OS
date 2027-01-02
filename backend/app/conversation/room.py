@@ -38,6 +38,17 @@ _IN_ROOM = re.compile(
 )
 _NOT_A_ROLE = re.compile(r"\b(?:rep|reps|representative|hire|hires|employee|staff)\b", re.I)
 
+# B4-fix2 F26 (29 Dec: "Do you have a recruitment manager?" was answered by People & Ops): asked about who is on the
+# team, in any words: a role that ends in what people are called
+_HAVE_ROLE = re.compile(
+    r"^\W*(?:(?:so|and|ok(?:ay)?|but|hey|well)[,\s]+)*(?:do\s+you\s+(?:guys\s+)?(?:also\s+)?have|have\s+you\s+got|(?P<any>is\s+there|"
+    r"are\s+there|do\s+we\s+have))\s+(?:an?|any)\s+(?P<role>(?:[a-z&-]+\s+){0,3}(?:manager|officer|specialist|expert|"
+    r"recruiter|lawyer|accountant|engineer|designer|consultant|coordinator|director|strategist|planner))s?"
+    r"(?P<here>\s+(?:on|in|with)\s+(?:the|this|your|our)\s+(?:team|room|meeting|table|boardroom))?(?:\s+(?:here|too|as\s+well))?"
+    r"[\s.!?]*$",
+    re.I,
+)
+
 COVERS = {
     "regulatory_tax": "rules and tax",
     "market_scout": "the market",
@@ -72,16 +83,32 @@ def missing_role(text: str, agent_named: object) -> str | None:
     """0.1: the role the owner asks for that no agent has ("political analyst"), or None. `agent_named` resolves a
     name to an agent (None: nobody); a role an agent has is never missing."""
     said = text.strip().replace("\u2019", "'")
-    found = _ASK_ROLE.search(said)
+    have = _HAVE_ROLE.match(said)
+    if have is not None and have["any"] and not have["here"]:
+        have = None  # "Do we have a sales manager?" asks about the business, not about the table
+    found = have or _ASK_ROLE.search(said)
     if found is None:
         return None
     role = re.sub(r"\s+", " ", found["role"]).strip(" ,").lower()
-    if _NOT_A_ROLE.search(role) or not _IN_ROOM.search(said):
+    if _NOT_A_ROLE.search(role) or not (have or _IN_ROOM.search(said)):
         return None
     resolve = agent_named if callable(agent_named) else (lambda _w: None)
     if resolve(role) is not None or resolve(re.sub(r"s$", "", role)) is not None:
         return None
     return role
+
+
+_THE_TEAM = re.compile(
+    r"\b(?:(?:on|in|at|to|of)\s+(?:your|the|this|our)\s+(?:team|table|meeting|room|boardroom|discussion)|with\s+us|"
+    r"participat\w*|join\w*|sit\s+in|bring|invite|who\s+can)\b",
+    re.I,
+)
+
+
+def about_the_team(text: str) -> bool:
+    """B4-fix3 F26: does "do you have a <role>?" ask about who is on this team (hers to answer), not about the business
+    (the agent's he is talking to)?"""
+    return bool(_THE_TEAM.search(text)) or _HAVE_ROLE.match(text.strip().replace("\u2019", "'")) is None
 
 
 def closest(role: str) -> tuple[str, str]:

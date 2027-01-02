@@ -71,6 +71,8 @@ def asked(manager: Any, session: Any) -> str:
 async def to_the_boardroom(session: Any, wire: Any, manager: Any) -> None:
     await say(session, DUBAI)  # B3 0.4: summed up and offered at once, never "Is that right?"
     await wait_for(lambda: asked(manager, session) == "deeper", 15)
+    # B4-fix7: her question is open before it is said (F51); he answers what he has heard
+    await wait_for(lambda: any("deeper look" in t or "dig into that" in t for t in texts(wire)), 15)
     await say(session, "Sure, go on")
     await wait_for(lambda: asked(manager, session) == "team", 15)
     await say(session, "That's okay")
@@ -186,16 +188,38 @@ async def test_g49_closing_words_close_at_once_without_the_model(finance: Any, p
         await session.close()
 
 
-async def test_g50_without_the_model_the_rules_carry_on_and_she_says_so_once(finance: Any) -> None:
+async def test_g50_with_no_model_at_all_she_says_so_once_and_no_team_runs(finance: Any) -> None:
+    """B4b (design 7.6): with no chat model she keeps the decision for later; no interview, no team."""
+    from app.conversation.basic_mode import UNAVAILABLE
+
     session, wire, manager, _voices = golden(finance, "always")
-    manager.router = IntentRouter(lambda: FakeProvider(default=lambda *_: LLMUnavailable("down")), timeout_s=1.0)
+    manager.fast = FakeProvider(default=lambda *_: LLMUnavailable("down"))
+    manager.router = IntentRouter(lambda: manager.fast, timeout_s=1.0)
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await say(session, DUBAI)
+        await said_after(wire, 0, lambda t: "saved Dubai" in t, 15)
+        assert not manager.orchestrator.runs and not any("deeper look" in t for t in texts(wire))
+        await say(session, "What's our runway?")
+        await asyncio.sleep(0.5)
+        assert sum(UNAVAILABLE in t for t in texts(wire)) == 1  # said once
+        assert len(manager.orchestrator.runs) == 1  # the figure still comes from the books
+    finally:
+        await session.close()
+
+
+async def test_g50_with_a_limited_model_the_rules_carry_on_and_she_says_so_once(finance: Any) -> None:
+    session, wire, manager, _voices = golden(finance, "always")
+    manager.router = IntentRouter(lambda: FakeProvider(default=lambda *_: "not json at all"), timeout_s=1.0)
     await session.start()
     try:
         await asyncio.sleep(0.05)
         await say(session, DUBAI)
         await said_after(wire, 0, lambda t: "Want a deeper look?" in t, 15)  # the §1-11 journey still works
         await say(session, "What's our runway?")
-        await asyncio.sleep(0.5)
+        await said_after(wire, 0, lambda t: LIMITED in t, 15)  # (B4-fix7: her offer no longer waits for the plan)
+        await asyncio.sleep(1.0)
         assert sum(LIMITED in t for t in texts(wire)) == 1  # said once
     finally:
         await session.close()
@@ -242,6 +266,11 @@ async def test_g52_an_action_the_floor_does_not_allow_becomes_one_question(finan
 SPEC = Path(__file__).resolve().parents[2] / "docs" / "design" / "MEETING_SPEC.md"
 
 
+# B4-fix6 F28, F42 (founder, 1 Jan): these two are said at once, as written: the piano began in the wait for a model's
+# other words for the first, and the second came late, after George's answer
+AS_WRITTEN = {"Let's go to the boardroom.", "Everything runs locally on our server."}
+
+
 def spec_examples() -> set[str]:
     """Every quoted line of MEETING_SPEC §1-11."""
     text = SPEC.read_text(encoding="utf-8").split("## 12.", 1)[0]
@@ -263,7 +292,7 @@ async def test_g53_a_scripted_meeting_never_repeats_a_line_or_reads_the_spec_wor
         lines = [m["text"] for m in spoken if not is_fixed(m["text"])]
         assert len(lines) >= 8
         assert len(lines) == len(set(lines)), [t for t in lines if lines.count(t) > 1]
-        examples = spec_examples()
+        examples = spec_examples() - AS_WRITTEN
         assert not [t for t in lines if t in examples]
         no_loops(wire, voices)
     finally:
@@ -318,6 +347,13 @@ async def test_g54_a_misheard_turn_brings_one_offer_and_yes_switches(finance: An
         await session.close()
 
 
+def cast_lines() -> list[tuple[str, str]]:
+    """How she introduces each agent, and its hello."""
+    from app.voice.cast import HOST, load_cast
+
+    return [(v.intro, v.hello) for v in load_cast().everyone() if v.speaker != HOST and v.intro and v.hello]
+
+
 async def test_g55_a_scripted_meeting_on_the_generation_path_never_repeats(finance: Any) -> None:
     """§12.12 on the live path: a model words every line; one that tries to repeat itself is caught by code."""
     openers = iter(["Right,", "Okay,", "So,", "Alright,", "Now,", "Good,"] * 40)
@@ -340,9 +376,13 @@ async def test_g55_a_scripted_meeting_on_the_generation_path_never_repeats(finan
         await say(session, "I agree")
         await said_after(wire, 0, lambda t: boardroom.DECIDE_ASK[1:] in t, 30)
         lines = [m["text"] for m in wire.of("say") if m.get("lane") != "answer" and not is_fixed(m["text"])]
+        # B4-fix7: a turn understood by rule and the introductions are said as written (F51, F28), so few lines of a
+        # meeting go to the model: the others are put to the same model here, and none may come twice either
+        said = [line for pair in cast_lines() if pair[0] not in lines for line in pair]
+        lines += [out for out in [await manager.speech.render(x) for x in said] if not is_fixed(out)]
         assert manager.speech.generated >= 5  # the model path was used
         assert len(lines) == len(set(lines)), [t for t in lines if lines.count(t) > 1]
-        assert not [t for t in lines if t in spec_examples()]
+        assert not [t for t in lines if t in spec_examples() - AS_WRITTEN]
         no_loops(wire, voices)
     finally:
         await session.close()

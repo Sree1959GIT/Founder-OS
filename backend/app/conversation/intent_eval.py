@@ -14,9 +14,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from app.conversation.confidence import needed, score
 from app.conversation.intent import IntentRouter, TurnState, check
 from app.llm.fake import FakeProvider
 
+SURE = 0.75  # design B4, section 6.2: the confidence at which an action that changes the meeting is taken
 DATA = Path(__file__).resolve().parents[2] / "tests" / "data" / "intent_phrasings.json"
 ROSTER = [
     "librarian", "financial_analyst", "market_scout", "revenue_customer", "people_ops", "regulatory_tax",
@@ -42,6 +44,13 @@ class Report:
     by_action: Counter[str] = field(default_factory=Counter)
     right_by_action: Counter[str] = field(default_factory=Counter)
     misses: list[tuple[str, str, str]] = field(default_factory=list)  # (text, expected, got)
+    old_total: int = 0  # the 99 phrasings of 16 Dec, on which qwen3:8b scored 86 (design B4, section 8.2)
+    old_correct: int = 0
+    sure: int = 0  # answers with a confidence of at least SURE, and how many of those were wrong
+    sure_wrong: int = 0
+    acted: int = 0  # B4b: sure enough for what the action costs, so taken
+    acted_wrong: int = 0
+    asked: int = 0
 
     @property
     def accuracy(self) -> float:
@@ -50,6 +59,14 @@ class Report:
     def lines(self) -> list[str]:
         out = [f"Intent router: {self.correct}/{self.total} right ({self.accuracy:.0%}); model unavailable on "
                f"{self.unavailable}."]  # fmt: skip
+        if self.old_total not in (0, self.total):
+            out.append(f"  the phrasings of 16 Dec: {self.old_correct}/{self.old_total}")
+        if self.sure:
+            out.append(f"  confidence {SURE:g} or more: {self.sure} answers, {self.sure_wrong} wrong "
+                       f"({self.sure_wrong / self.sure:.0%})")  # fmt: skip
+        if self.acted:  # B4b (6.2): what the app would do with these answers
+            wrong = f"{self.acted_wrong} of them wrong ({self.acted_wrong / self.acted:.1%}; goal: at most 2%)"
+            out.append(f"  in the app: {self.acted} acted on, {wrong}, {self.asked} asked about first")
         for action in sorted(self.by_action):
             out.append(f"  {action}: {self.right_by_action[action]}/{self.by_action[action]}")
         out += [f"  MISS: {text!r}: expected {want}, got {got}" for text, want, got in self.misses]
@@ -64,6 +81,8 @@ async def evaluate(router: IntentRouter, rows: list[dict[str, Any]], pace_s: flo
             await asyncio.sleep(pace_s)
         report.total += 1
         report.by_action[row["action"]] += 1
+        old = "b3fix3" not in row  # the ten phrasings added after 16 Dec carry that mark
+        report.old_total += old
         u = await router.understand(row["text"], state_of(row))
         if u is None:
             report.unavailable += 1
@@ -73,8 +92,16 @@ async def evaluate(router: IntentRouter, rows: list[dict[str, Any]], pace_s: flo
         allowed = {row["action"], *row.get("also", [])}  # where the prompt allows either reading
         # F141 (8 Dec): a decision the floor refuses ("no decision stated") is not understood, whatever its label
         refused = u.action in _DECIDING and check(u, state_of(row), _known) is not None
-        if u.action in allowed and agent_ok and not refused:
+        right = u.action in allowed and agent_ok and not refused
+        doubted = router.find is not None and score(u, row["text"], router.find) < needed(u.action)
+        report.asked += doubted
+        report.acted += not doubted
+        report.acted_wrong += not doubted and not right
+        report.sure += u.confidence >= SURE
+        report.sure_wrong += u.confidence >= SURE and not right
+        if right:
             report.correct += 1
+            report.old_correct += old
             report.right_by_action[row["action"]] += 1
         else:
             got = u.action + (f" ({u.agent})" if u.agent else "") + (" with no decision: refused" if refused else "")

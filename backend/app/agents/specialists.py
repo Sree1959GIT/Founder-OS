@@ -138,6 +138,39 @@ RULE_TEXT: dict[str, str] = {
 }
 
 
+# B4-fix2 F22 (29 Dec: Arjun's whole answer was "verify with a qualified adviser"): what to check, by decision type.
+# Code's own words: questions to settle, no rate, no deadline, nothing stated as law.
+_TAX_POINTS = {
+    "hire": (
+        "Check which employment rules, notice period and payroll taxes come with this hire. If the person works "
+        "part-time or for other clients too, check whether the tax office would still count them as your employee."
+    ),
+    "new_office": (
+        "Check which licence and registration the place asks for before you sign anything. Then check what tax the "
+        "presence creates there, for a small step as well as for a full office, and what it changes at home."
+    ),
+    "pricing": (
+        "Check that your contracts let you change the price, and how much notice they ask for. Then check how sales "
+        "tax is shown on the new price."
+    ),
+    "fundraise": (
+        "Check what the new shares do to control and to your existing agreements. Then check the filings a round needs "
+        "and how it is taxed for you and the company."
+    ),
+}
+_TAX_POINTS_ANY = (
+    "Check whether this needs a licence, a registration or a filing where it happens. Then check what tax it creates "
+    "there, and what it changes in your contracts and data handling."
+)
+_ONLY_A_CAVEAT = re.compile(r"\b(?:not (?:legal|tax|financial)|advi[sc]er|verify|written without)\b", re.I)
+
+
+def tax_points(text: str, decision_type: str) -> str:
+    """The answer as it is when it names a point of its own; else the points to check for this type of decision."""
+    own = [s for s in split_sentences(text) if len(s.split()) >= 4 and not _ONLY_A_CAVEAT.search(s)]
+    return text if own else _TAX_POINTS.get(decision_type, _TAX_POINTS_ANY)
+
+
 def scout_without_web(text: str, retrieved: set[str], note: str = SCOUT_LOCAL_NOTE) -> str:
     """Cloud off: what the vault says, with its source, and what still needs finding. Nothing from the model's memory.
 
@@ -550,7 +583,7 @@ def _why_not(name: str, chosen: str, frame: DecisionFrame | None) -> str:
             f"Takes more runway than {chosen}: {this.runway_change_months:+.2f} against "
             f"{proposed.runway_change_months:+.2f} months."
         )
-    return trade_off.capitalize() if trade_off else "Not chosen for now: its runway effect is not modelled yet."
+    return trade_off.capitalize() if trade_off else "Not chosen for now: it is not priced yet."
 
 
 def _option_reason(name: str, draft: MemoDraft, frame: DecisionFrame | None = None) -> str:

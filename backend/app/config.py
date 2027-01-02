@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # backend/app/config.py -> parents[2] is the repository root.
@@ -62,8 +62,23 @@ class Settings(BaseSettings):
     ollama_num_ctx: int | None = Field(default=8192, ge=2048, le=131072)
     # Load the chat model into VRAM in the background at startup (a cold load can take minutes on a slow disk).
     ollama_warmup: bool = True
-    # ollama: the local provider is OLLAMA_CHAT_MODEL. fake: scripted offline replies (tests, demos without Ollama).
-    llm_provider: Literal["ollama", "fake"] = "ollama"
+    # ollama: the local provider is OLLAMA_CHAT_MODEL. strata: a chat model on this computer that speaks OpenAI's API
+    # (LOCAL_LLM_URL, LOCAL_LLM_MODEL; B4a). fake: scripted offline replies (tests, demos without Ollama).
+    llm_provider: Literal["ollama", "strata", "fake"] = "ollama"
+    # B4a: Strata. Only an address on this computer is accepted; anything else is refused at start-up.
+    local_llm_url: str = "http://127.0.0.1:47831/v1"
+    local_llm_model: str = "qwen4-35b-a3b-ud-q4_k_xl"
+    local_llm_label: str = ""  # the name on the badge ("Qwen4"); empty: from the model id
+    local_llm_max_tokens: int = Field(default=2048, ge=16, le=32768)
+    # native / schema only once scripts/measure_strata.py has shown that the server honours them; until then the tools
+    # and the schema are written into the prompt
+    local_llm_tools: Literal["prompt", "native"] = "prompt"
+    local_llm_json: Literal["prompt", "schema"] = "prompt"
+    # Two owner turns in a row with a first word slower than this, and nothing else on the GPU: the badge says slow.
+    # 2.5 s is the live-turn target (B4-fix1 F6). The app sends no speed tests of its own to the model.
+    local_slow_turn_s: float = Field(default=2.5, gt=0, le=60)
+    # The command that starts Strata, run by run.bat once the voice models have loaded. Empty: run.bat asks for it.
+    strata_start_command: str = ""
     # The meeting simulator only: what the fake model answers to a free-text call (default "OK.").
     llm_fake_text: str = ""
     # The meeting simulator only (F141): the JSON the fake model gives the understanding step (default: none).
@@ -212,6 +227,10 @@ class Settings(BaseSettings):
     # auto: Kokoro on the GPU when onnxruntime-gpu is installed (scripts/enable_tts_gpu.py) and a test line works, else
     # the CPU. cpu: always the CPU (the M5 behaviour).
     voice_tts_device: Literal["auto", "cuda", "cpu"] = "auto"
+    # B4-fix3 F29: the most graphics memory Kokoro may use to make a line (its weights, about 0.3 GB, come on top)
+    voice_tts_gpu_limit_mb: int = Field(default=1536, ge=256, le=8192)
+    # B4-fix3 F29: with less free graphics memory than this, the status pill says so. 0: never.
+    gpu_low_free_gb: float = Field(default=0.6, ge=0, le=8)
     voice_models_dir: Path | None = None  # empty: <data_dir>/models
     # silero: Silero VAD v6 (ONNX, bundled with faster-whisper). energy: an RMS threshold (fallback, tests).
     voice_vad: Literal["silero", "energy"] = "silero"
@@ -252,8 +271,9 @@ class Settings(BaseSettings):
     understanding_local_timeout_s: float = Field(default=20.0, gt=0, le=120)
     # B1c item 1 (design part 7): an owner turn with no answer out after this long gets one holding line ("One
     # moment."); one with no answer within the hard limit (local / cloud) gets a short fallback line. Never silence.
-    # B1e item 4 (founder rule): rare: after ~6 s, at most once per turn, never while an agent speaks or is about to.
-    turn_hold_s: float = Field(default=6.0, gt=0, le=30)
+    # B4-fix3 F27 (founder rule, 31 Dec): after ~1.5 s (was ~6 s under another name, `TURN_HOLD_S`, which an existing
+    # .env may still hold and which is no longer read); at most once per turn, never while a line is heard or about to.
+    holding_line_s: float = Field(default=1.5, gt=0, le=30)
     turn_limit_local_s: float = Field(default=25.0, gt=0, le=300)
     turn_limit_cloud_s: float = Field(default=10.0, gt=0, le=300)
     # §12.12: the Advisor's lines are said in the moment from a style guide (fixed: safety, closing, cost check-in).
@@ -265,6 +285,8 @@ class Settings(BaseSettings):
     agent_brains: bool = True
     # §11.8: after an answer, this many seconds of silence bring one "Anything else you'd like to discuss on this?".
     voice_silence_ask_s: float = Field(default=20.0, ge=0, le=600)
+    # B4-fix4 F38: in a live meeting, this many seconds of quiet on an empty floor and Meera takes it back (0: never).
+    voice_floor_back_s: float = Field(default=1.8, ge=0, le=30)
     # §11.10: a one-to-one this long, while others have findings ready, brings one moderation question.
     voice_one_to_one_s: float = Field(default=120.0, ge=10, le=3600)
     # §2 time box in seconds (0: by depth, 5 min quick, 15 min thorough). Dev only: the simulator's F168 script sets a
@@ -303,6 +325,20 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @model_validator(mode="after")
+    def _strata_is_on_this_computer(self) -> Settings:
+        """B4a: with Strata as the chat model, an address that is not this computer stops the start-up."""
+        if self.llm_provider == "strata":
+            from app.llm.local_openai import local_url
+
+            local_url(self.local_llm_url)
+        return self
+
+    @property
+    def local_chat_model(self) -> str:
+        """The local chat model's id, whichever server runs it."""
+        return self.local_llm_model if self.llm_provider == "strata" else self.ollama_chat_model
 
     @field_validator("ollama_base_url")
     @classmethod

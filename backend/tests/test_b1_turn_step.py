@@ -23,7 +23,7 @@ import pytest
 from app.conversation.manager import Asked
 from app.voice import boardroom
 from app.voice.cast import HOST
-from tests.test_fix_round11 import at_the_table, settled, spoken
+from tests.test_fix_round11 import at_the_table, hands_served, settled, spoken
 from tests.test_m7g2b import finance as finance_fixture
 from tests.test_meeting_golden import golden, says
 from tests.test_voice_round2 import wait_for
@@ -138,7 +138,11 @@ def test_thanks_end_phrases() -> None:
 async def _in_one_to_one(finance: Any, path: str) -> tuple[Any, Any, Any]:
     session, wire, manager, _voices = await at_the_table(finance)
     await owner(path, session, wire, manager, "I want to speak to Devil's Advocate.")
-    assert manager.session(session.session_id).floor.talking_to == DA
+    floor = manager.session(session.session_id).floor
+    assert floor.talking_to == DA
+    # B4-fix6 D2: with a hand up, "Continue." gives that hand the floor: here the hands have been served first
+    if path == "voice":  # (typed straight to the manager, the voice has no turn and serves nothing)
+        await hands_served(session)
     return session, wire, manager
 
 

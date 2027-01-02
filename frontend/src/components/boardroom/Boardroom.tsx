@@ -5,7 +5,9 @@ import { calledBy, Face, memberOf } from "@/components/boardroom/faces";
 import { MicButton } from "@/components/chat/VoiceControls";
 import { Pill } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { useThreads } from "@/hooks/useThreads";
 import { fetchOpening, type DecisionFrame } from "@/lib/api";
+import { unlockAudio } from "@/lib/audioUnlock";
 import { agentsByType, caption, evidenceLine, figureClass, rosterSeats, seatPositions, seatSize, seatStatus, speakingId, teamSeats, useBoardroomRun, type SeatTone } from "@/lib/boardroom";
 import { metricValue, money, prefillAsk, signedMonths, tableTopic } from "@/lib/format";
 import { proposedFrame, runsAfter } from "@/lib/proposal";
@@ -43,23 +45,23 @@ function seatsOf(
   run: RunView | null,
   decision: RunView | null,
   roster: string[] | null | undefined,
-  voiceSpeaking: boolean,
+  voiceSeat: string | null | undefined,
   intro?: IntroState,
 ): { seats: Seat[]; speaking: string | null } {
   // B1b (design part 3): "Meet the team" is seated by the record too: each face comes with the first line of its own
   // introduction (the line carries the record's seats). The screen has no intro seating of its own.
   void intro;
-  return seatsAll(run, decision, roster, voiceSpeaking);
+  return seatsAll(run, decision, roster, voiceSeat);
 }
 
 function seatsAll(
   run: RunView | null,
   decision: RunView | null,
   roster: string[] | null | undefined,
-  voiceSpeaking: boolean,
+  voiceSeat: string | null | undefined,
 ): { seats: Seat[]; speaking: string | null } {
   const agents: AgentView[] = teamOf(run);
-  const speaking = speakingId(run, agents, voiceSpeaking);
+  const speaking = speakingId(run, agents, voiceSeat);
   const host: Seat = {
     id: "advisor",
     type: "advisor",
@@ -145,7 +147,7 @@ function SeatView({ seat, speaking, voiceSpeaking, size = 56, order = 0 }: { sea
     >
       <button
         type="button"
-        aria-label={talking ? `Stop talking to ${seat.name}` : `Talk to ${seat.name}`}
+        aria-label={talking ? `Talking to ${seat.name}` : `Talk to ${seat.name}`}
         aria-pressed={talking}
         onClick={() => void voice.talkTo(seat.type, seat.name)}
         className={cn(
@@ -529,29 +531,18 @@ function CaptionBar({ line, who, seats, speaking, canClose }: { line: string; wh
       </div>
       {voice.on ? (
         <div className="flex shrink-0 items-center gap-1.5">
-          {/* B3-fix4 B6: hands-free or hold to talk, in words, so a tap on a face visibly changes it */}
+          {/* B3-fix4 B6: hands-free or hold to talk, in words. F31: Mute is in the top bar, on every page */}
           <span
             className={cn(
               "inline-flex h-11 items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold",
-              voice.mode === "duplex" ? "border-signal bg-signal text-on-signal" : "border-border-strong text-foreground",
+              voice.mode === "duplex" && !voice.muted ? "border-signal bg-signal text-on-signal" : "border-border-strong text-foreground",
             )}
             aria-live="polite"
             data-testid="voice-mode"
           >
-            <Mic aria-hidden="true" className="h-4 w-4" />
-            {voice.mode === "duplex" ? "Listening" : "Hold to talk"}
-          </span>
-          <Button
-            type="button"
-            variant="outline"
-            className="h-11 gap-1.5 rounded-full"
-            aria-pressed={voice.muted}
-            title="Mute the microphone (M)"
-            onClick={voice.toggleMute}
-          >
             {voice.muted ? <MicOff aria-hidden="true" className="h-4 w-4" /> : <Mic aria-hidden="true" className="h-4 w-4" />}
-            {voice.muted ? "Muted" : "Mute"}
-          </Button>
+            {voice.muted ? "Muted" : voice.mode === "duplex" ? "Listening" : "Hold to talk"}
+          </span>
           <Button type="button" variant="ghost" className="h-11 rounded-full" title="End the voice. The team keeps working." onClick={voice.disconnect}>
             Voice off
           </Button>
@@ -605,15 +596,15 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
   // (for an agent joining) the line that announces it. No seat logic here: no "full roster after close", no speaker
   // seated because it speaks. (An older backend that sends none: the full roster.)
   const closed = Boolean(state.meetingClosed);
-  const all = seatsOf(run, decision, state.seats, voiceSpeaking, intro);
-  const seats = all.seats;
   // M7g-1: the voice speaks as whoever says the line: its "Speaking" tag and stop sit under that face. MEETING_SPEC
   // §11.36 (F111): an agent who speaks always has its own seat; the Advisor's face is never lit for another agent's line.
-  const speakerSeat = seats.find((s) => s.type === voice.speaker.id)?.id ?? (voice.speaker.id === "advisor" ? "advisor" : null);
-  const introduced = intro.introducing ? seats.find((s) => s.type === voice.joined[voice.joined.length - 1])?.id : undefined;
-  const voiceSeat = voiceSpeaking ? speakerSeat : null;
   // MEETING_SPEC §11.4: a face is highlighted only while its line is heard (playback), never while one is prepared.
-  const speaking = voiceSpeaking ? (voice.speaker.id === "advisor" && introduced ? introduced : speakerSeat) : null;
+  // B4-fix4 F39: one speaker, everywhere on the page: the tag, the glow, the strip and the status are all this seat (a
+  // seat's id is its agent type), so an introduction lights the face whose voice is heard.
+  const heard = voiceSpeaking ? voice.speaker.id : null;
+  const seats = seatsOf(run, decision, state.seats, voice.on ? heard : undefined, intro).seats;
+  const voiceSeat = seats.some((s) => s.id === heard) ? heard : null;
+  const speaking = voiceSeat;
   // M7g-1 (brief item 2): entering with nothing open, only the Advisor is at the table and greets the member.
   const opening = useOpening(!run);
   const { on: voiceOn, greet } = voice;
@@ -621,16 +612,23 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
     if (!run && voiceOn) greet("boardroom"); // M7g-2a: once per conversation; met on Home, she is already seated
   }, [run, voiceOn, greet]);
   const shown = decision ?? run;
+  // F34 (31 Dec: an empty table and no hint): no meeting is open and no team is at work
+  const working = Boolean(run && (run.status === "running" || run.awaitingApproval));
+  const idle = !(state.seats ?? []).length && !working && !voice.introducing;
   // Founder F24, F28: the topic of the newest decision question ("Dubai office"); small talk never changes it.
   // F179 (fix round 11): with no decision run on screen, the decision a one-to-one carries (from the backend).
-  const question = tableTopic(
-    decision
-      ? { message: decisionQuestion(Object.values(state.runs)) ?? decision.message, subject: decision.frame?.subject }
-      : state.topic
-        ? { message: state.topic }
-        : null,
-    run ? { message: run.message, isDecision: run === decision } : null,
-  );
+  // F32: with a meeting open, its own topic and no other
+  const meeting = state.openMeeting ?? null;
+  const question = meeting
+    ? tableTopic(decision ? { message: meeting.question || decision.message, subject: decision.frame?.subject } : { message: meeting.topic }, null)
+    : tableTopic(
+        decision
+          ? { message: decisionQuestion(Object.values(state.runs)) ?? decision.message, subject: decision.frame?.subject }
+          : state.topic
+            ? { message: state.topic }
+            : null,
+        run ? { message: run.message, isDecision: run === decision } : null,
+      );
   const said = caption(state.turns, voice.saying, voice.heard) ?? (!run && opening ? { who: "advisor" as const, text: opening } : null);
   const [ref, width] = useOwnWidth();
   const compact = width > 0 && width < TABLE_MIN;
@@ -650,6 +648,7 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
           </Button>
         </div>
       ) : null}
+      {idle ? <NoMeeting /> : null}
       {compact ? null : (
         <div className="hidden md:block">
           <Table question={question} seats={seats} speaking={speaking} voiceSeat={voiceSeat} />
@@ -675,6 +674,47 @@ export function BoardroomStage({ children, focus }: { children: React.ReactNode;
       {children}
       <CaptionBar line={said?.text ?? ""} who={said?.who ?? "advisor"} seats={seats} speaking={speaking} canClose={Boolean(run) && !closed} />
     </main>
+  );
+}
+
+/** B4-fix3 F34 (31 Dec): nothing at the table: say so, and offer the discussion he had open last. */
+export function NoMeeting() {
+  const { openThread, dispatch } = useWorkspace();
+  const voice = useVoice();
+  const threads = useThreads(voice.kept);
+  const [opening, setOpening] = useState(false);
+  useEffect(() => {
+    if (!opening) return;
+    const timer = window.setTimeout(() => setOpening(false), 20_000);
+    return () => window.clearTimeout(timer);
+  }, [opening]);
+  const last = threads.find((t) => t.status === "open" || t.status === "kept" || t.status === "proposed");
+  return (
+    <section aria-label="No meeting open" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3" data-testid="no-meeting">
+      <p className="text-[15px]">
+        <span className="font-semibold">No meeting open.</span> {last ? `Continue ${last.title}?` : "Ask the Advisor a question on Home to start one."}
+      </p>
+      {last ? (
+        <Button
+          type="button"
+          className="h-11 rounded-full"
+          disabled={opening}
+          onClick={() => {
+            setOpening(true);
+            unlockAudio();
+            dispatch({ type: "error", error: null });
+            if (!voice.openThread(last.id)) void openThread(last.id, last.title);
+          }}
+          data-testid="continue-last"
+        >
+          {opening ? "Opening…" : `Continue ${last.title}`}
+        </Button>
+      ) : (
+        <a href="#/" className="inline-flex h-11 items-center rounded-full border border-border-strong px-4 text-[13px] font-semibold hover:bg-accent hover:no-underline">
+          Go to Home
+        </a>
+      )}
+    </section>
   );
 }
 
@@ -819,7 +859,7 @@ export function OptionsPanel({
                     </div>
                   </dl>
                 ) : (
-                  <p className="text-xs text-muted-foreground">Cost not modelled yet</p>
+                  <p className="text-xs text-muted-foreground">Not priced yet</p>
                 )}
                 {option.trade_off ? <p className="text-xs leading-relaxed text-muted-foreground">{option.trade_off}</p> : null}
                 <div className="flex flex-wrap gap-1.5">

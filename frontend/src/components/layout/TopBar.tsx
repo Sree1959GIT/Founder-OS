@@ -3,7 +3,7 @@ import { Database, Home, Moon, Settings, Sun } from "lucide-react";
 import { SystemStatus } from "@/components/HealthBadge";
 import { Logo } from "@/components/Logo";
 import { PrivacyBadge } from "@/components/PrivacyBadge";
-import { VoiceDock } from "@/components/chat/VoiceControls";
+import { MuteButton, VoiceDock } from "@/components/chat/VoiceControls";
 import type { HealthState } from "@/hooks/useHealth";
 import type { Route } from "@/hooks/useRoute";
 import { useTheme } from "@/lib/theme";
@@ -68,6 +68,7 @@ export function TopBar({ health, route }: { health: HealthState; route: Route })
       <div className="flex-1" />
       {/* Founder F33: voice's status is docked here on pages without the LIVE bar; nothing floats over content. */}
       {route.view !== "workspace" ? <VoiceDock /> : null}
+      <MuteButton />
       <PrivacyBadge health={health} />
       <div className="hidden md:contents">
         <SystemStatus health={health} />

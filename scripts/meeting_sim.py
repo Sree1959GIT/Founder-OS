@@ -10,6 +10,8 @@
                                                           cloud, a fresh workspace; text only (no voice models)
     python scripts/meeting_sim.py --local --script b1     B1 (Context & deliberation): the four item a-d scripts on
                                                           your Ollama qwen3:8b, no keys
+    python scripts/meeting_sim.py --local --provider strata --script all
+                                                          the same on Strata (start it first; --model for another id)
     python scripts/meeting_sim.py --list                  the scripted sequences
 
 Each founder turn is typed into `/ws/voice` exactly as the boardroom's text box does, so the floor, the meeting
@@ -36,20 +38,28 @@ import argparse
 import asyncio
 import contextlib
 import json
+import math
 import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from stall_watch import MARK, StallWatch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -63,6 +73,7 @@ CLOSE_ASK = "Shall I write the memo, or keep this open for later?"
 THREAD_ASK = "Pick that up, or is this new?"  # B3 A3: a new topic that matches an open or kept thread
 BACK_TO = "Back to "  # B3 A2: Continue says where the thread stands ("Back to Dubai office: on 14 Dec …")
 THANKS = "Thank you, everyone."
+MUSIC_LINE = "I'll play some light music."  # B4-fix3 F27: the end of the one line that explains a long wait
 TIME_ASK = "We're near our time. Shall we move to options, or keep deliberating?"  # §2 (F168)
 CLOSING = "Thanks, let's close."  # §11.43: the closing has started
 RECOVERY = "I lost my thread"  # F117/F118: the Advisor's line when a turn failed inside the backend
@@ -96,7 +107,13 @@ NEW_RUN = ("Team:", DEEPER, PROPOSAL)
 # Lines the founder's own request brings again (a second hand-over to the same agent): not a loop
 ASKED_AGAIN = ("Sure, I'll hand over to", "Let me look at that", "Okay, let's finish", "Let's go to the boardroom")
 # B1c item 1: her holding line while the model works (no line out after 3 s): not the answer, never a loop
-HOLD = ("One moment.", "Just a moment.", "Bear with me a second.")
+HOLD = (
+    "One moment", "Just a second", "Bear with me", "I'm just coming in.", "Let me think about that for a second.",
+    # B4-fix6 D1: the longer ones after a question, with and without his name (LONG_HOLDS in conversation/floor_back.py)
+    *(f"{start}{name}{rest}" for name in ("", ", Sreedhar") for start, rest in (
+        ("Good question", ". Let me pull the team's view"), ("Good question", ". Give me a moment to go through"),
+        ("Let me look at that properly", ""), ("Right", ". Let me go over what we know"))),
+)  # fmt: skip
 HOLD_FOLLOW_S = 8.0  # B3-fix2 item 2: a holding line is followed by a real line within this long
 # B3-fix2 item 5: her protocol questions, counted by their own checks (never "repeated question")
 PROTOCOL_QUESTIONS = (
@@ -123,7 +140,9 @@ QUESTION_WAIT_S = 8.0
 AGENDA = re.compile(
     r"^(?:Our objective:|Let me bring in the team on|Anything to add before I sum up\?|Now the challenge\.|"
     r"Noted\. That risk|Do you agree with the findings)|(?:, what do we know\?|, you had a point\?|, your reply\?|"
-    r", what would change that\?)$|^(?!Switch to the )[A-Z][\w&' ]{2,30}\?$"
+    r", what would change that\?)$|^(?!Switch to the )[A-Z][\w&' ]{2,30}\?$|"
+    r"^[A-Z][\w' -]{1,20}, (?:your hand is up\.|you're next\.|anything from you\?)|"
+    r"^Over to you, |^And you, "  # B4-fix6 D2: the findings as raised hands
 )
 GREETING_ONLY = re.compile(
     r"^(?:Hello|Hi|Good (?:morning|afternoon|evening))\b[^.?!]{0,30}[.!]$|runs locally on our "
@@ -141,6 +160,7 @@ NOTICES = (
 DEFINE_ASK = re.compile(r"\bwhat (?:does|do) (?:the (?:word|term) )?(?P<term>[\w' -]{2,40}?) mean\b", re.I)
 NOT_WITH_YOU = "not quite with you"  # F141 (8 Dec): her line when the floor refuses what the model understood
 OFFER_ASK = re.compile(r"\bdoes that sound good\b", re.I)  # F150: an offer where a hand-over was asked for
+WARMING_LINE = "My full model is still warming up; I can start with the basics."  # B4a, once per warm-up
 LIMIT_SWITCH = "I'm switching to local mode for now."  # F146: the one switch line, once per meeting
 SWITCH_ASK = re.compile(r"^Switch to the (?:cloud|local) model\?$")
 SWITCH_SAID = re.compile(r"\bswitch\w*\b[^.?!]{0,30}\b(?:local|cloud)\s+(?:mode|model)\b|\bswitch over\b", re.I)
@@ -765,7 +785,7 @@ SCRIPTS: dict[str, list[Step]] = {
     "b2b_room": [
         *intent("Should we open an office in Dubai?"),
         Step("Yes", "advisor", until=PROPOSAL),
-        Step("That's okay.", "advisor", until=CONCUR, timeout=900, before={"type": "dev_team", "delay_s": 20}),
+        Step("That's okay.", "advisor", until=CONCUR, timeout=900, before={"type": "dev_team", "delay_s": 40}),
         Step("Can we get People & Ops in the meeting, Neera?", "people_ops", until="has joined."),
         Step("I want to get Prioritiser into the boardroom.", "prioritiser", until="has joined."),
         Step("What should be our priority now?", "prioritiser"),
@@ -802,10 +822,10 @@ SCRIPTS: dict[str, list[Step]] = {
         Step(
             "George, do you have enough money with us to whatever Sarah said?",
             "financial_analyst",
+            until=DA_POINT,  # B4-fix6 D2: Victor's hand gets the floor when George has finished, with no word of his
             before={"type": "dev_agent", "agent": "devils_advocate", "disagree": DA_POINT},
         ),
-        Step("Keep hashing out things.", until=DA_POINT),
-        Step("Yes, let's continue."),
+        Step("Keep hashing out things."),
         Step("I think Devil's Advocate had a point. He had raised his hands."),
         Step("Can we get people and scout inside the boardroom?", "advisor", until="has joined."),
         Step("Meera, can you get People & Scout in the boardroom?", "advisor"),
@@ -867,7 +887,6 @@ SCRIPTS: dict[str, list[Step]] = {
         Step("Should we open an office in Dubai?", "advisor", until="?"),
         Step("Our clients there keep asking for local support", "advisor", until="?"),
         Step("We'd want it running before March", "advisor", until=THREAD_ASK),  # said with the sum-up
-        Step("Yes", "advisor", until="which one"),  # a yes to an either/or: she asks which, never guesses
         Step("It's new.", "advisor", until=DEEPER),
         Step("Not now, thanks.", "advisor"),
     ],
@@ -1125,6 +1144,183 @@ SCRIPT_ENV["b3fix5_its_new_qwen17"]["FOUNDEROS_PLAN_DELAY_S"] = "6"
 TIMED_FIRST_WORDS["b3fix5_its_new_qwen17"] = 2.5
 # B3-fix3 item 4: the team run of b3fix2_tpm on Local only, as on the founder's PC on 16 Dec
 SCRIPT_ENV["b3fix2_tpm_qwen"] = {**SCRIPT_ENV["b3fix2_tpm_qwen"], "CLOUD_ALLOWED": "false"}
+# B4a (design 4.2): on a fake Strata that has only just loaded: she says it once, and the talk goes on by the rules
+SCRIPTS["b4_warming_up"] = [
+    Step("Should we open an office in Dubai?", "advisor", until=WARMING_LINE),
+    Step("Our clients there keep asking for local support", "advisor", until="?"),
+    Step("We'd want it running before March", "advisor", until=DEEPER),
+]
+SCRIPT_ENV["b4_warming_up"] = {"LLM_PROVIDER": "strata", "VOICE_INTENT_ON_FAKE": "true"}
+
+# --- B4b (design section 9, A1-A10): the founder's lines of 17 Dec, each fails --strict -----------------------------
+LEFT_OPEN = "Shall we start there?"
+CLOSE_KEEP = [
+    Step("Close the meeting", "advisor", until=CLOSE_ASK, timeout=120),
+    Step("Keep it open", "advisor", until=THANKS, timeout=120),
+]
+THERE = ["Let's start over there", "Yes, let's begin there", "We can start there", "Let's go there first",
+         "Sure, let's begin with that", "Start from there", "Go with that one first", "Okay, let's do that first",
+         "Right, let's get into it", "Let's dive in", "That's a good place to start"]  # fmt: skip
+AHEAD = ["Yeah, let's move ahead", "Yes, let's go ahead", "Let's carry on with it", "Let's go ahead with that",
+         "Yes, let's continue", "Let's get going", "Sure, let's proceed", "Let's move forward", "Let's go for it",
+         "Okay, let's get back to it", "Let's resume"]  # fmt: skip
+# B4-fix2 F18: his ways of picking it up on 29 Dec (all but the last were "leave it open")
+PICKS = ["Okay. Pick Dubai office.", "You picked it back up", "Pick that.", "That one.", "Yes, pick it up."]
+# dev_restart: as the next day, in a new app process (within one process a kept meeting is "Welcome back. …", §11.13)
+CONTINUE_DUBAI = Step("Continue a discussion", "advisor", until=LEFT_OPEN, timeout=30, before={"type": "dev_restart"})
+SCRIPTS["b4_team_all"] = [  # A1: the agreed team is seated, and no team works before he says so
+    CONTINUE_DUBAI,
+    Step("Drop Victor", "advisor", timeout=60),
+    Step("Bring the entire team", "advisor", timeout=60),
+    *CLOSE_KEEP,
+]
+SCRIPTS["b4_talk_others_stay"] = [  # A2
+    CONTINUE_DUBAI,
+    Step("Talk to Market Scout with others present", "market_scout", timeout=60),
+    Step("Back to the Advisor", "advisor", timeout=60),
+    *CLOSE_KEEP,
+]
+SCRIPTS["b4_drop_restore"] = [
+    CONTINUE_DUBAI,
+    Step("Drop Victor", "advisor", timeout=60),
+    Step("Bring the others back", "advisor", timeout=60),
+    *CLOSE_KEEP,
+]
+# A3, A6: every wording is a meeting of its own: the open item goes to its owner; the thread is picked up, no interview
+WORDINGS = {
+    "b4_start_over_there": [
+        [CONTINUE_DUBAI, Step(words, "financial_analyst", timeout=60), *CLOSE_KEEP] for words in THERE
+    ],
+    "b4_pickup_move_ahead": [
+        [Step(words, "advisor", until=BACK_TO, timeout=30, before={"type": "sim_opening"}), *CLOSE_KEEP]
+        for words in AHEAD
+    ],
+    "b4fix2_pick": [
+        [Step(words, "advisor", until=BACK_TO, timeout=30, before={"type": "sim_opening"}), *CLOSE_KEEP]
+        for words in PICKS
+    ],
+}
+ALL_WORDINGS = {name: [f"{name}_{n + 1}" for n in range(len(steps))] for name, steps in WORDINGS.items()}
+for _name, _all in WORDINGS.items():
+    SCRIPTS.update(zip(ALL_WORDINGS[_name], _all, strict=True))
+SCRIPTS["b4_raw_words"] = [  # A4, A5: what he tells her is context; only the choice he puts is the decision
+    Step("Something has been on my mind lately", "advisor", until="?"),
+    Step("Local customers are asking for a place to visit", "advisor", until="?"),
+    Step("It's a local office for customers", "advisor", until="?"),
+    Step("Our clients would love it", "advisor", until="?"),
+    Step("Should we open a small office in Dubai?", "advisor", until="whether to open a small office in Dubai"),
+    Step("Not now, thanks.", "advisor"),
+]
+NO_MODEL = "My full model isn't available right now"
+SCRIPTS["b4_no_model"] = [  # A7: ten turns with nothing answering: honest, no question twice, no team
+    Step("Should we open an office in Dubai?", "advisor", until=NO_MODEL, before={"type": "sim_model", "down": True}),
+    *[
+        Step(words, "advisor", timeout=30)
+        for words in (
+            "Our clients there keep asking for local support", "We'd want it running before March", "Yes",
+            "What do you think about it?", "It is mostly for support", "Should we hire a CFO?", "Tell me more",
+            "I think it would help", "So what now?",
+        )
+    ],
+]  # fmt: skip
+SCRIPTS["b4_model_returns"] = [  # requirement 9: said once, and the saved thread is offered; no meeting by itself
+    Step("Should we sponsor a trade fair?", "advisor", until=NO_MODEL, before={"type": "sim_model", "down": True}),
+    # the model answers again a moment later: her own line comes from the health watch, not from a turn of his
+    Step("It would be in March", "advisor", until="My full model is back", timeout=90,
+         before={"type": "sim_model", "down": False}),
+    Step("Not now", "advisor", timeout=30),
+]  # fmt: skip
+SCRIPTS["b4_memory_echo"] = [  # A8: her own line heard back while the team is at the table, then the vault is read
+    *SCRIPTS["b3fix5_echo"][:-2],
+    *CLOSE_KEEP,
+]
+SCRIPTS["b4_reopen_date"] = [  # A10: reopen, look, close: "Kept open on 14 Dec" stays
+    CONTINUE_DUBAI,
+    Step("Yes, let's start there.", "financial_analyst", timeout=60),
+    *CLOSE_KEEP,
+]
+SCRIPTS["b4fix1_each_line_once"] = [  # F12: with a model that words every line, and sometimes says it twice
+    Step("Can I say something?", "advisor"),
+    *intent("Should we open an office in Dubai?"),
+    Step("Yes", "advisor", until=PROPOSAL),
+    Step("Good to go", "advisor", until=CONCUR, timeout=900),
+    Step("I agree", "advisor", until=DECIDE, timeout=600),
+    *CLOSE_KEEP,
+]
+SCRIPTS["b4fix1_basic_mode"] = [  # F9: ten lines with nothing answering: figures and past decisions, never a question
+    Step("What's our current runway?", "advisor", until=NO_MODEL, before={"type": "sim_model", "down": True}),
+    Step("What's our burn?", "advisor", until="burn", timeout=30),
+    *[
+        Step(words, "advisor", timeout=30)
+        for words in (
+            "Let's go to the boardroom", "What do we decide last week?", "Should we raise prices by 10%?",
+            "How much cash do we have?", "What's our MRR?", "Yes, please", "What's our churn?", "I agree",
+        )
+    ],
+]  # fmt: skip
+NO_MUSIC, MUSIC_AGAIN = "Okay, no music.", "I'll play it while the team works."
+SCRIPTS["b4fix1_piano"] = [  # F16: a slow team: one line, soft piano, and "No music" is a wish, not a "no" or a "stop"
+    *intent("Should we open an office in Dubai?"),
+    Step("Yes", "advisor", until=PROPOSAL),
+    Step("That's okay.", "advisor", until=MUSIC_LINE, timeout=120, linger=2.5,
+         before={"type": "dev_team", "delay_s": 40}),
+    Step("No music", "advisor", until=NO_MUSIC, timeout=30),
+    Step("Meera, how long will the team take?", "advisor", until=CONCUR, timeout=300),
+    Step("Play the music again", "advisor", until=MUSIC_AGAIN, timeout=30),  # the next scripts have it as it was
+    *CLOSE_KEEP,
+]  # fmt: skip
+SCRIPTS["b4fix2_new"] = [  # F18: his new question beside a thread kept open: asked once, "new" in his words, never lost
+    Step("Can we do a pop-up store at a trade fair in Dubai?", "advisor", until="?", before={"type": "sim_opening"}),
+    Step("Our clients there keep asking for it", "advisor", until="?"),
+    Step("We'd want it running before March", "advisor", until=THREAD_ASK, timeout=60),
+    Step("This is something which came up to my mind", "advisor", until=DEEPER, timeout=60),
+    Step("Not now, thanks.", "advisor"),
+]
+SCRIPTS["b4fix2_part_time"] = [  # F24: the team works on "part-time"; the full-time findings of before stay out
+    Step("Should we hire a part-time CFO?", "advisor", until="?"),
+    Step("The books take too much of my time", "advisor", until="?"),
+    Step("We'd want it running before March", "advisor", until=DEEPER),
+    Step("Yes", "advisor", until=PROPOSAL),
+    Step("That's okay.", "advisor", until=CONCUR, timeout=300),
+    Step("I agree", "advisor", until=DECIDE, timeout=60),
+    *CLOSE_KEEP,
+]
+SCRIPTS["b4fix2_who"] = [  # F26, F23: Priya has the floor; the host's questions, her name, the whole team
+    CONTINUE_DUBAI,
+    Step("Can I speak to Priya?", "people_ops", timeout=60),
+    # B4-fix3 F26 (31 Dec): with Priya selected this is hers; about Meera's team it stays Meera's
+    Step("Do you have a recruitment manager?", "people_ops", timeout=60),
+    Step("Is there a recruitment manager on your team?", "advisor", until="Priya covers hiring", timeout=60),
+    Step("Priya, what is your name?", "people_ops", until="I'm Priya", timeout=60),
+    Step("I want Meera to answer me.", "advisor", timeout=60),
+    Step("I need to hear from the people.", "advisor", until="Here's everyone", timeout=60, linger=2.0),
+    *CLOSE_KEEP,
+]
+SCRIPTS["b4fix2_mic"] = [  # F21: muted, then unmuted, at the table and on Home: his voice is heard with no other click
+    CONTINUE_DUBAI,
+    Step("What's our runway?", timeout=60, before={"type": "sim_mic"}),
+    *CLOSE_KEEP,
+    Step("What's our burn?", "advisor", timeout=60, before={"type": "sim_mic", "home": True}),
+]
+SCRIPTS["b4_kept"] = SCRIPTS["b3_dubai_kept"]  # the day before, in the same backend: the thread the next ones open
+ON_THE_THREAD = [
+    "b4_kept", "b4_reopen_date", "b4_team_all", "b4_talk_others_stay", "b4_drop_restore",
+    *ALL_WORDINGS["b4_start_over_there"], *ALL_WORDINGS["b4_pickup_move_ahead"],
+    *ALL_WORDINGS["b4fix2_pick"], "b4fix2_who", "b4fix2_mic", "b4fix2_new",
+]  # fmt: skip
+SEEDED = set(ON_THE_THREAD)
+B4B = [*ON_THE_THREAD, "b4_raw_words", "b4_no_model", "b4fix1_basic_mode", "b4_model_returns", "b4_memory_echo"]
+for _name in SEEDED:  # one backend for these, with the Dubai thread kept open (b4_kept)
+    SCRIPT_ENV[_name] = {"FOUNDEROS_SIM_THREAD": "dubai", "LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS})}
+SCRIPT_ENV["b4fix2_part_time"] = {"FOUNDEROS_SIM_THREAD": "none", "FOUNDEROS_SIM_FOUND": "cfo"}
+SCRIPT_ENV["b4_raw_words"] = {"FOUNDEROS_SIM_THREAD": "none"}
+SCRIPT_ENV["b4fix1_each_line_once"] = {
+    "FOUNDEROS_SIM_THREAD": "none", "LLM_FAKE_TEXT": json.dumps({"by_turn": B1_ANSWERS, "reword": True}),
+}  # fmt: skip
+SCRIPT_ENV["b4_no_model"] = {"LLM_PROVIDER": "strata", "VOICE_INTENT_ON_FAKE": "true", "FOUNDEROS_SIM_MODEL": "1"}
+SCRIPT_ENV["b4_model_returns"] = {**SCRIPT_ENV["b4_no_model"], "FOUNDEROS_SIM_MODEL": "2"}
+SCRIPT_ENV["b4fix1_basic_mode"] = SCRIPT_ENV["b4_no_model"]
+SCRIPT_ENV["b4_memory_echo"] = SCRIPT_ENV["b3fix5_echo_qwen17"]
 DEFAULT_SCRIPTS = [
     "dubai_5dec",
     "dubai_talk_to",
@@ -1154,6 +1350,15 @@ DEFAULT_SCRIPTS = [
     "b3fix5_its_new_qwen17",
     "b3fix5_echo",
     "b3fix5_echo_qwen17",
+    # B4a: Strata still warming up
+    "b4_warming_up",
+    # B4b: section 9's carry-overs
+    *B4B,
+    # B4-fix1: the founder's Windows findings of 25-27 Dec
+    "b4fix1_each_line_once",
+    "b4fix1_piano",
+    # B4-fix2: the founder's re-test of 29-30 Dec (F18, F21 and F26 run on the Dubai thread, in B4B)
+    "b4fix2_part_time",
 ]
 
 
@@ -1183,6 +1388,22 @@ def seed_records(data_dir: Path) -> Path:
     return folder
 
 
+def seed_findings(data_dir: Path) -> None:
+    """B4-fix2 F24: what the agents kept from an earlier, full-time question (29 Dec, the founder's vault)."""
+    sys.path.insert(0, str(ROOT / "backend"))
+    from app.knowledge.brains import AgentBrain
+
+    old = "A CFO adds $11,423.62 a month at your average loaded cost and takes 0.75 months off the runway."
+    for agent in ("librarian", "financial_analyst", "people_ops"):
+        AgentBrain(data_dir / "vault" / WORKSPACE, agent).add_found("Should we hire a CFO?", old, [])
+
+
+def threads_now(base: str) -> dict[str, dict[str, Any]]:
+    with contextlib.suppress(httpx.HTTPError, ValueError, KeyError):
+        return {t["id"]: t for t in httpx.get(f"{base}/api/threads", timeout=10).json()["threads"]}
+    return {}
+
+
 def log_errors(log: Path) -> list[str]:
     try:
         text = log.read_text(encoding="utf-8", errors="replace")
@@ -1193,6 +1414,30 @@ def log_errors(log: Path) -> list[str]:
         for line in text.splitlines()
         if any(e in line for e in LOG_ERRORS) and "simulated fault" not in line  # a fault the script asked for
     ]
+
+
+LIVE: dict[str, Meeting] = {}  # the meeting being played, for the watcher
+
+
+def unanswered(base: str) -> tuple[float, str, str] | None:
+    """The owner's last turn while nothing has been heard after it: (seconds, "meeting n: words", the backend)."""
+    m = LIVE.get("meeting")
+    if m is None or not m.turns:
+        return None
+    at, words = m.turns[-1]
+    if any(h.at >= at for h in list(m.heard)[-5:]):
+        return None
+    return m.now() - at, f"meeting {m.number} turn {len(m.turns)}: {words}", base
+
+
+def late_moments(log: Path) -> list[str]:
+    """What the watcher in the backend wrote (scripts/stall_watch.py): the machine paused, the loop was held, or where
+    a slow turn was waiting. Shown in the report, never counted."""
+    try:
+        text = log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return [f"{line.strip()[:2000]} ({log.name})" for line in text.splitlines() if line.startswith(MARK)]
 
 
 # Fix round 8: `--local` runs the scripts against the founder's own Ollama qwen3:8b, nothing cloud. Every key is
@@ -1217,6 +1462,48 @@ LOCAL_ONLY_ENV = {
 }
 
 
+def local_env(provider: str = "ollama", model: str = "", url: str = "") -> dict[str, str]:
+    """B4a: `--local` on Ollama's qwen3:8b, or on Strata (`--provider strata`). No key and no cloud either way."""
+    if provider != "strata":
+        return {**LOCAL_ONLY_ENV, **({"OLLAMA_CHAT_MODEL": model} if model else {})}
+    chosen = {"LLM_PROVIDER": "strata", "LOCAL_LLM_MODEL": model, "LOCAL_LLM_URL": url}
+    return {**LOCAL_ONLY_ENV, **{k: v for k, v in chosen.items() if v}}
+
+
+def warming_strata(switchable: bool = False) -> Any:
+    """A fake Strata on this computer that has just loaded: the app's own first prompt gets no answer for two minutes,
+    and every later first word takes 1.5 s."""
+    sys.path.insert(0, str(ROOT / "backend"))
+    from tests.fake_strata import FakeStrata
+
+    if switchable:  # B4b: a quick one that the script takes away and gives back
+        fake = FakeStrata(reply="That is worth a careful look.")
+        fake.down = True  # not running yet, as when the founder forgot to start it
+        return fake.__enter__()
+    return FakeStrata(
+        reply="That is worth a careful look.", slow_calls=1, slow_s=120.0, cold_s=1.5, cached_s=1.5
+    ).__enter__()
+
+
+def local_name(env: dict[str, str] | None) -> str:
+    env = env or LOCAL_ONLY_ENV
+    if env["LLM_PROVIDER"] == "strata":
+        return f"Strata {env.get('LOCAL_LLM_MODEL', '')}".strip()
+    return f"Ollama {env['OLLAMA_CHAT_MODEL']}"
+
+
+def wait_for_strata(base: str, limit_s: float = 240.0) -> str:
+    """The state of Strata once it has warmed up ("ready", "slow"), as the app sees it. Raises when it is not there."""
+    deadline, state = time.time() + limit_s, "off"
+    while time.time() < deadline:
+        view = httpx.get(f"{base}/api/health", timeout=10).json().get("local_model") or {}
+        state = view.get("state", "off")
+        if state in ("ready", "slow"):
+            return str(state)
+        time.sleep(1.0)
+    raise SystemExit(f"Strata is not ready ({state}: {view.get('detail', '')}). Start it, then run this again.")
+
+
 class Backend:
     """The real backend on a free port with its own data folder (the Northwind sample data)."""
 
@@ -1228,7 +1515,7 @@ class Backend:
         fake: bool,
         approval: str,
         extra: dict[str, str] | None = None,
-        local: bool = False,
+        local: dict[str, str] | None = None,
     ) -> None:
         self.extra = dict(extra or {})
         self.local = local
@@ -1250,6 +1537,9 @@ class Backend:
             CONVERSATION_AGREE_TEAM="true",
             VOICE_SPEC11="true",
             PYTHONUTF8="1",
+            PYTHONPATH=os.pathsep.join(  # scripts/stall_watch.py: the app itself, with a watcher for late moments
+                [str(ROOT / "backend"), str(ROOT / "scripts"), *filter(None, [os.environ.get("PYTHONPATH")])]
+            ),
         )
         if self.fake:
             env.update(
@@ -1265,11 +1555,11 @@ class Backend:
                 VOICE_INTENT_ON_FAKE="true",
             )
         if self.local:
-            env.update(LOCAL_ONLY_ENV)
+            env.update(self.local)
         env.update(self.extra)
         python = ROOT / ".venv" / "Scripts" / "python.exe"
         exe = str(python if python.is_file() else sys.executable)
-        args = [exe, "-m", "uvicorn", "--factory", "app.main:create_app", "--host", "127.0.0.1"]
+        args = [exe, "-m", "uvicorn", "--factory", "stall_watch:create_app", "--host", "127.0.0.1"]
         self.proc = subprocess.Popen(
             [*args, "--port", str(self.port)],
             cwd=ROOT / "backend",
@@ -1345,6 +1635,7 @@ class Heard:
     card: dict | None = None  # §11.18/11.41: the presenter card shown while it is heard
     cut: bool = False  # interrupted before it was heard (the client flushed its audio)
     cut_at: float = 0.0  # when it was flushed
+    shown: str = ""  # B4-fix1 F12: the line on the screen that these words replace
 
 
 SECONDS_PER_WORD = 0.35  # a generous speaking pace: a turn is over only once its lines have been heard
@@ -1355,6 +1646,7 @@ class Meeting:
     script: str
     number: int
     started: float = field(default_factory=time.perf_counter)
+    clock: str = field(default_factory=lambda: f"{datetime.now():%H:%M:%S.%f}"[:-3])  # as in the backend's log
     heard: list[Heard] = field(default_factory=list)
     turns: list[tuple[float, str]] = field(default_factory=list)  # (when, the founder's words)
     misroutes: list[str] = field(default_factory=list)
@@ -1363,6 +1655,9 @@ class Meeting:
     timeouts: list[str] = field(default_factory=list)
     meeting_open: list[tuple[int, int]] = field(default_factory=list)  # heard-index ranges while a meeting is open
     asked_agents: list[tuple[float, str]] = field(default_factory=list)  # (when, agent) a turn asked one agent
+    threads_before: dict[str, dict[str, Any]] = field(default_factory=dict)  # B4b: /api/threads around the script
+    threads_after: dict[str, dict[str, Any]] = field(default_factory=dict)
+    vault: Path | None = None
     faults: int = 0  # owner turns the script made fail inside (dev_fail_turn): their recovery line is expected
     tapped: set[int] = field(default_factory=set)  # owner turns said right after a face was tapped (B1d)
     seats: list[tuple[float, list[str] | None, str]] = field(default_factory=list)  # (when, outcome seats, go_to)
@@ -1370,11 +1665,15 @@ class Meeting:
     records: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
     # B1f: the backend's "dropped" notices (an agent's computed answer to the owner that was not said, and why)
     dropped: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
+    vad: int = 0  # B4-fix2 F21: how often the backend heard the owner's voice through the microphone
+    mic_dead: list[str] = field(default_factory=list)
+    music: list[tuple[float, bool]] = field(default_factory=list)  # B4-fix1 F16: the piano on, off
     # B3 0.9: (when, the agents whose seats show done) for each meeting run's result
     team_done: list[tuple[float, list[str]]] = field(default_factory=list)
     shown: list[tuple[float, list[str]]] = field(default_factory=list)
     # B2 A2: when an agent's seat showed "thinking…" (the founder's rule: no holding line for a named agent)
     thinking: list[float] = field(default_factory=list)
+    replies: list[tuple[float, str]] = field(default_factory=list)  # B4-fix1 F12: her replies as the screen gets them
     thread_new: bool = False  # B3 A3: the simulator answered "It's new." to her thread question
     earlier: list[Meeting] = field(default_factory=list)  # B3 B: the meetings before this one, on the same backend
     run_ids: set[str] = field(default_factory=set)  # B3-fix2 item 15: every run the meeting's messages named
@@ -1814,16 +2113,14 @@ class Meeting:
 
     def done_unsaid(self) -> list[str]:
         """B3 0.9 (founder, 14 Dec evening): every agent whose seat shows done is heard in the meeting (a line in its
-        own voice), or the Advisor says in one line that it is missing ("Leo couldn't finish; I'll come back to him.").
+        own voice: its finding, or why it has none).
         Counted at the end of the script."""
         out: list[str] = []
         for at, done in self.team_done:
             later = [h for h in self.heard if h.got >= at - 0.5]
             for agent in done:
-                name = FIRST.get(agent, agent)
                 spoke = any(h.speaker == agent for h in later)
-                missing = any(h.speaker == "advisor" and h.text.startswith(f"{name} couldn't finish") for h in later)
-                if not spoke and not missing:
+                if not spoke:
                     out.append(f"{agent} shows done but was never heard")
         return out
 
@@ -1832,9 +2129,9 @@ class Meeting:
         line within 8 s of being heard."""
         out: list[str] = []
         for i, h in enumerate(self.heard):
-            if h.speaker != "advisor" or h.text.strip() not in HOLD or h.cut:
+            if h.speaker != "advisor" or not h.text.startswith(HOLD) or h.cut:
                 continue
-            after = [x for x in self.heard[i + 1 :] if not x.cut and x.text.strip() not in HOLD]
+            after = [x for x in self.heard[i + 1 :] if not x.cut and not x.text.startswith(HOLD)]
             nxt = min((x.at for x in after), default=None)
             if nxt is None or nxt - h.ends > HOLD_FOLLOW_S:
                 gap = "nothing after it" if nxt is None else f"{nxt - h.ends:.1f} s"
@@ -1893,6 +2190,147 @@ class Meeting:
             asked.append((h.at, question))
         return out
 
+    def raw_decisions(self) -> list[str]:
+        """B4b (6.4): a decision, a topic or a title that is not a clean choice (his raw words, her own line)."""
+        sys.path.insert(0, str(ROOT / "backend"))
+        from app.conversation.decision_text import clean
+
+        out = [
+            f"thread {t['title']!r}: {t['question']!r}"
+            for key, t in self.threads_after.items()
+            if key not in self.threads_before and t["question"] and not clean(t["question"])
+        ]
+        out += [
+            h.text for h in self.said() if re.search(r"\bgo ahead with (?:it's|that|sorry|our|local)\b", h.text, re.I)
+        ]
+        return out
+
+    def in_two_wordings(self) -> list[str]:
+        """B4-fix1 F12 (25 Dec: "most lines twice, in two wordings"): a reply on the screen and the line said for it are
+        one line (the same words, or `shown` names it); and no line of hers holds the same sentence twice, or follows
+        a line of hers in the same owner turn that says the same."""
+
+        def words(text: str) -> set[str]:
+            return {w for w in re.findall(r"[a-z']+", text.lower()) if len(w) > 3}
+
+        def who(text: str) -> set[str]:
+            return {n for n in FIRST.values() if re.search(rf"\b{n}\b", text)}
+
+        def alike(a: str, b: str) -> bool:
+            if who(a) and who(b) and not who(a) & who(b):
+                return False  # "Emma couldn't finish …" and "George couldn't finish …" are two facts
+            x, y = set(re.findall(r"\d[\d,.]*\d|\d", a)), set(re.findall(r"\d[\d,.]*\d|\d", b))
+            if x and y and not x & y:
+                return False  # two options with their own costs, in the close summary
+            if a.endswith("is joining us.") and b.endswith("has joined."):
+                return False  # B2 A1 (founder, 13 Dec): the hand-in, then the seat that lights up
+            x, y = words(a), words(b)
+            return min(len(x), len(y)) >= 2 and len(x & y) >= 0.65 * min(len(x), len(y))
+
+        out: list[str] = []
+        said = [h for h in self.said() if h.speaker == "advisor"]
+        for at, reply in self.replies:
+            after = [h for h in said if at - 2 <= h.got <= self.next_turn(at)]
+            if any(reply in (h.text, h.shown) for h in after):
+                continue
+            out += [f"on screen {reply!r}, said {h.text!r}" for h in after if alike(reply, h.text)][:1]
+        for a, b in pairwise(said):
+            same_turn = self.next_turn(a.got) == self.next_turn(b.got)
+            if same_turn and a.text != b.text and alike(a.text, b.text):
+                out.append(f"{a.text!r} then {b.text!r}")
+        for h in said:
+            # (an older thread offered after the sum-up names the same subject: it is another fact)
+            parts = [
+                s for s in re.split(r"(?<=[.!?])\s+", h.text)
+                if len(words(s)) >= 3 and not s.endswith("is still open from before.")
+            ]  # fmt: skip
+            if any(alike(a, b) for i, a in enumerate(parts) for b in parts[i + 1 :]):
+                out.append(f"twice in one line: {h.text!r}")
+        return out
+
+    def wrong_piano(self) -> list[str]:
+        """B4-fix1 F16: the piano plays never while anyone is heard or after "No music"; in its own script it must have
+        played. B4-fix3 F27/F28: her line about it (a long wait explained) is said at most once in a meeting."""
+        out: list[str] = []
+        lines = [h for h in self.said() if h.text.endswith(MUSIC_LINE)]
+        off = [t for t, words in self.turns if words == "No music"]
+        back = [t for t, words in self.turns if words == "Play the music again"]
+        played = [
+            (at, next((t for t, on in self.music[i:] if not on), self.now()))
+            for i, (at, on) in enumerate(self.music)
+            if on
+        ]
+        for start, end in played:
+            if any(t < start and not any(t < b < start for b in back) for t in off):
+                out.append(f'played at {start:.1f} s after "No music"')
+            out += [f"played over {h.text!r}" for h in self.said() if start + 0.05 < h.got < end - 0.3]
+        if len(lines) > 1 or (self.script == "b4fix1_piano" and (not played or len(lines) != 1)):
+            out.append(f"played {len(played)} times, her line said {len(lines)} times")
+        return out
+
+    def asked_twice(self) -> list[str]:
+        """B4b (7.6): in basic mode and with an unclear answer, the very same question said twice."""
+        if self.script not in ("b4_no_model", "b4_model_returns", "b4_raw_words", "b4fix1_basic_mode"):
+            return []
+        asked = Counter(
+            q.strip() for h in self.said() if h.speaker == "advisor" and not h.cut
+            for q in re.split(r"(?<=[.!?])\s+", h.text) if q.strip().endswith("?")
+        )  # fmt: skip
+        most = 0 if self.script == "b4fix1_basic_mode" else 1  # B4-fix1 F9: no question at all
+        return [f"{q!r} {n} times" for q, n in asked.items() if n > most]
+
+    def pick_up_asked_again(self) -> list[str]:
+        """B4-fix2 F18: "pick it up, or is this new?" is asked once in a session (29 Dec: six times)."""
+        if not self.script.startswith("b4fix2_"):
+            return []
+        again = re.compile(r"or is this (?:something )?new\?|which one: pick up")
+        return [h.text for h in self.said() if again.search(h.text)][1:]
+
+    def mixed_up(self) -> list[str]:
+        """B4-fix2 F26: an agent that does not know itself, or says George's verdict on the money as its own."""
+        out = []
+        for h in self.said():
+            own = FIRST.get(h.speaker, "")
+            about = rf"\b(?:have|has|know) (?:a |an |no |any )?{own}\b|\b{own} (?:and|has)"
+            stranger = own and re.search(about, h.text)
+            money = h.speaker != "financial_analyst" and re.search(r"we have the money for", h.text)
+            if h.speaker != "advisor" and (stranger or (money and self.script == "b4fix2_who")):
+                out.append(f"{h.speaker}: {h.text}")
+        return out
+
+    def dead_mic(self) -> list[str]:
+        """B4-fix2 F21: muted and heard, or unmuted and not heard."""
+        return self.mic_dead
+
+    def full_time_figures(self) -> list[str]:
+        """B4-fix2 F24: a part-time hire with no price: never the full-time cost, never a free contractor."""
+        if self.script != "b4fix2_part_time":
+            return []
+        wrong = re.compile(
+            r"\b11[ ,.]?(?:423|thousand|4 thousand)|as asked: \$|(?:contractor|firm)[^;.]*no new cost", re.I
+        )
+        out = [h.text for h in self.said() if wrong.search(h.text)]
+        if not any("not priced yet" in h.text for h in self.said()):
+            out.append('"not priced yet" was never said')
+        return out
+
+    def bad_memories(self) -> list[str]:
+        """B4b (7.7): an entry in an agent's memory under a question that is no decision."""
+        sys.path.insert(0, str(ROOT / "backend"))
+        from app.knowledge.brain_cleanup import bad_entries
+
+        return [f"{e.agent}: {e.question!r}" for e in bad_entries(self.vault)] if self.vault else []
+
+    def moved_dates(self) -> list[str]:
+        """B4b (7.8): reopened, looked at and closed: the thread keeps its date."""
+        if self.script != "b4_reopen_date":
+            return []
+        return [
+            f"{t['title']}: {t['updated']} -> {self.threads_after[key]['updated']}"
+            for key, t in self.threads_before.items()
+            if key in self.threads_after and self.threads_after[key]["updated"] != t["updated"]
+        ]
+
     def slow_first_words(self) -> list[str]:
         """B3-fix2 item 1: in a script timed for it, her (or the agent's) first words after every owner turn come within
         `TIMED_FIRST_WORDS` seconds, however busy the cloud model is."""
@@ -1908,19 +2346,24 @@ class Meeting:
 
     def long_silences(self) -> list[str]:
         """B3-fix2 item 1: in a script timed for it, no silence longer than 8 s while the room is waiting on the app (an
-        owner turn not yet answered, or the team at work), from the first owner turn to the last line heard."""
+        owner turn not yet answered, or the team at work), from the first owner turn to the last line heard.
+        B4-fix3 F27: the piano, which starts without a word, is no silence."""
         if self.script not in TIMED_FIRST_WORDS:
             return []
         out: list[str] = []
         heard = sorted((h for h in self.heard if not h.cut), key=lambda h: h.at)
-        marks = sorted([(t, "turn") for t, _w in self.turns] + [(h.at, "line") for h in heard])
+        marks = [(t, "turn") for t, _w in self.turns] + [(h.at, "line") for h in heard]
+        marks = sorted(marks + [(at, "piano" if on else "piano off") for at, on in self.music])
         last_end = None
         for at, kind in marks:
             if kind == "turn":
                 last_end = max(last_end or at, at)
                 continue
             if last_end is not None and at - last_end > HOLD_FOLLOW_S:
-                out.append(f"{at - last_end:.1f} s before the line at {at:.1f} s")
+                out.append(f"{at - last_end:.1f} s before the {kind} at {at:.1f} s")
+            if kind != "line":
+                last_end = at if last_end is not None else None
+                continue
             line = next(h for h in heard if h.at == at)
             last_end = max(last_end or line.ends, line.ends)
             if line.speaker == "advisor" and line.text.rstrip().endswith("?") and len(line.text.split()) > 4:
@@ -1947,9 +2390,13 @@ class Meeting:
         if start is None:
             return []
         out: list[str] = []
+        # who sat down with the thread; a member he brings in for the first time may say who it is
+        back = next((set(seats) for _, seats, _ in self.seats if seats), set())
         for h in heard[start + 1 :]:
-            if h.speaker != "advisor" and (
-                INTRO.match(h.text) or h.text.startswith(f"{FIRST.get(h.speaker, '?')}, the ")
+            if (
+                h.speaker in back
+                and h.speaker != "advisor"
+                and (INTRO.match(h.text) or h.text.startswith(f"{FIRST.get(h.speaker, '?')}, the "))
             ):
                 out.append(f"{h.speaker}: {h.text[:60]!r}")
         return out
@@ -2270,7 +2717,7 @@ class Meeting:
         asked: set[str] = set()
         for when, seats, kind in self.seats:
             words = " ".join(w.lower() for t, w in self.turns if t <= when)
-            asked |= {a for a, names in AGENT_NAMES.items() if any(x in words for x in names)}
+            asked |= {a for a, names in AGENT_NAMES.items() if any(x in words for x in (*names, FIRST[a].lower()))}
             if kind == "boardroom" and seats:
                 agreed = set(seats)
                 continue
@@ -2355,14 +2802,20 @@ def _similar(a: set[str], b: set[str]) -> bool:
 
 
 async def run_meeting(
-    ws_url: str, script: str, number: int, settle: float, fake: bool = False, fake_voice: bool = False
+    ws_url: str,
+    script: str,
+    number: int,
+    settle: float,
+    fake: bool = False,
+    fake_voice: bool = False,
+    model: Any = None,
 ) -> Meeting:
     """`fake`: fake models (template wording); `fake_voice`: the backend's fake TTS (60 ms a word, as `--fake` and
     `--local` start it), so a line is heard at that pace, not at a person's (B1c: the 20 s close reminder fired
     while the simulator was still "hearing" the close question at 0.35 s a word: owner not answered first)."""
     import websockets  # uvicorn[standard] installs it
 
-    m = Meeting(script, number)
+    m = LIVE["meeting"] = Meeting(script, number)
     opened_at: int | None = None
     async with websockets.connect(ws_url, max_size=None) as ws:
         reader_done = asyncio.Event()
@@ -2380,6 +2833,10 @@ async def run_meeting(
                             for h in m.heard:  # §11.42: lines not yet heard are flushed by the client
                                 if h.at > now and not h.cut:
                                     h.cut, h.cut_at = True, now
+                        if msg.get("type") == "vad" and msg.get("speech") is True:
+                            m.vad += 1
+                        if msg.get("type") == "music":
+                            m.music.append((m.now(), msg.get("on") is True))
                         if msg.get("type") == "dropped":
                             m.dropped.append((m.now(), msg))
                         if msg.get("type") == "team_done" and isinstance(msg.get("done"), list):
@@ -2397,6 +2854,8 @@ async def run_meeting(
                             outcome = msg["outcome"]
                             if outcome.get("run_id"):
                                 m.run_ids.add(str(outcome["run_id"]))
+                            if str(outcome.get("reply") or "").strip():
+                                m.replies.append((m.now(), str(outcome["reply"]).strip()))
                             seats = outcome.get("seats")
                             if isinstance(seats, list):
                                 m.shown.append((m.now(), [str(a) for a in seats]))
@@ -2408,7 +2867,8 @@ async def run_meeting(
                             at = got + float(msg.get("starts_in_ms") or 0) / 1000
                             ends = at + len(text.split()) * (0.06 if fake or fake_voice else SECONDS_PER_WORD)
                             card = msg.get("card") if isinstance(msg.get("card"), dict) else None
-                            m.heard.append(Heard(at, msg.get("speaker") or "advisor", text, ends, got, card))
+                            m.heard.append(Heard(at, msg.get("speaker") or "advisor", text, ends, got, card,
+                                                 shown=str(msg.get("shown") or "")))  # fmt: skip
                             if text.startswith("Our objective:") and opened_at is None:
                                 opened_at = len(m.heard) - 1
                             if THANKS in text and opened_at is not None:
@@ -2428,7 +2888,25 @@ async def run_meeting(
                 m.faults += step.before.get("type") == "dev_fail_turn"
                 if step.before.get("type") == "talk_to":
                     m.tapped.add(len(m.turns) - 1)
-                await ws.send(json.dumps(step.before))
+                if step.before.get("type") == "sim_opening":  # B4b: the next day's opening, heard to its end
+                    for control in ("dev_restart", "dev_new_app"):
+                        await ws.send(json.dumps({"type": control}))
+                    await ws.send(json.dumps({"type": "greet", "hour": 9, "place": "home"}))
+                    for _ in range(250):
+                        await asyncio.sleep(0.1)
+                        offer = [h for h in m.heard[mark:] if h.text.endswith("Shall we pick it up?")]
+                        if offer and m.now() > offer[-1].ends + 0.5:
+                            break
+                    mark = len(m.heard)
+                    m.turns[-1] = (m.now(), step.say)
+                elif step.before.get("type") == "sim_mic":
+                    await try_mic(ws, m, bool(step.before.get("home")))
+                    mark = len(m.heard)
+                    m.turns[-1] = (m.now(), step.say)
+                elif step.before.get("type") == "sim_model":  # B4b: its fake model goes away, or answers again
+                    model.down = bool(step.before["down"])
+                else:
+                    await ws.send(json.dumps(step.before))
                 await asyncio.sleep(0.3)
             sent = time.perf_counter()
             # §11.28: with end of speech at about 1.2 s, two sentences said with a short pause are one turn.
@@ -2526,6 +3004,43 @@ def means(until: str, text: str) -> bool:
         return False
     said = set(_words(text))
     return all(w in said for w in wanted)
+
+
+def mic_sound(seconds: float, level: float) -> list[bytes]:
+    """The owner's voice (a plain tone; 0: silence) as the page sends it: 16 kHz, 16 bit, 32 ms at a time."""
+    wave = [int(32767 * level * math.sin(2 * math.pi * 220 * n / 16000)) for n in range(int(seconds * 16000))]
+    return [struct.pack(f"<{len(part)}h", *part) for part in (wave[i : i + 512] for i in range(0, len(wave), 512))]
+
+
+async def try_mic(ws: Any, m: Meeting, home: bool) -> None:
+    """B4-fix2 F21: Mute, then unmute, as the page does it (also after a turn on "hold to talk"), and a word into the
+    microphone each time. The word is dropped by a last Mute, so that it is no turn of the script."""
+    where = "on Home" if home else "in the boardroom"
+
+    async def control(**message: Any) -> None:
+        await ws.send(json.dumps(message))
+
+    async def word() -> bool:
+        before = m.vad
+        for frame in mic_sound(0.4, 0.2):
+            await ws.send(frame)
+            await asyncio.sleep(0.02)
+        await asyncio.sleep(0.4)
+        return m.vad > before
+
+    if home:
+        await control(type="left_boardroom")
+    await control(type="mode", mode="ptt")
+    await control(type="mute", muted=True)
+    if await word():
+        m.mic_dead.append(f"muted {where}, and still heard")
+    await control(type="mute", muted=False)
+    await control(type="mode", mode="duplex")
+    if not await word():
+        m.mic_dead.append(f"unmuted {where}, and not heard")
+    await control(type="mute", muted=True)
+    await control(type="mute", muted=False)
+    await asyncio.sleep(0.5)
 
 
 async def wait_step(m: Meeting, step: Step, mark: int, settle: float, answer: Any = None, loose: bool = False) -> bool:
@@ -2651,7 +3166,20 @@ ROUNDB3 = {
     "memory contradicted": "memory_contradicted",
 }
 ROUND2 = {**ROUND2, **ROUND3, **ROUND5, **ROUND7, **ROUND9, **ROUND10, **ROUND11}
-ROUND2 = {**ROUND2, **ROUNDB1, **ROUNDB1D, **ROUNDB1E, **ROUNDB1F, **ROUNDB3, **ROUNDB3FIX2}
+# B4b (design section 8.3): each fails --strict
+ROUNDB4B = {
+    "decision text not clean": "raw_decisions",
+    "question asked twice": "asked_twice",
+    "pick it up or new, asked again": "pick_up_asked_again",
+    "full-time figures for a part-time hire": "full_time_figures",
+    "an agent mixed up with another": "mixed_up",
+    "microphone not live after unmute": "dead_mic",
+    "refused memory written": "bad_memories",
+    "thread date moved without a change": "moved_dates",
+}
+# B4-fix1 (the founder's Windows findings, 25-27 Dec): each fails --strict
+ROUNDB4FIX1 = {"line in two wordings": "in_two_wordings", "piano at the wrong time": "wrong_piano"}
+ROUND2 = {**ROUND2, **ROUNDB1, **ROUNDB1D, **ROUNDB1E, **ROUNDB1F, **ROUNDB3, **ROUNDB3FIX2, **ROUNDB4B, **ROUNDB4FIX1}
 
 
 # --- report ---------------------------------------------------------------------------------------------------------
@@ -2686,7 +3214,13 @@ def transcript(m: Meeting) -> str:
     return f"# Simulated meeting {m.number}: {m.script}\n\n" + "\n".join(rows) + "\n"
 
 
-def report(meetings: list[Meeting], backend: str, out: Path, errors: list[str] | None = None) -> tuple[str, int]:
+def report(
+    meetings: list[Meeting],
+    backend: str,
+    out: Path,
+    errors: list[str] | None = None,
+    late: list[str] | None = None,
+) -> tuple[str, int]:
     """`errors`: lines of the backend's log where a turn failed (F117/F118); each one fails --strict."""
     totals = {
         "turn errors": len(errors or []),
@@ -2741,6 +3275,11 @@ def report(meetings: list[Meeting], backend: str, out: Path, errors: list[str] |
     details += [f"- backend log: {line}" for line in errors or []]
     if details:
         lines += ["## Details", "", *details, ""]
+    if late:
+        slow = [m for m in meetings if m.silences]
+        lines += ["## Late moments (why a line came late; clock times, never counted)", ""]
+        lines += [f"- meeting {m.number} ({m.script}) began at {m.clock}" for m in slow]
+        lines += [f"- {line}" for line in late] + [""]
     lines += [f"Transcripts: `{out}`", ""]
     strict_failures = sum(v for k, v in totals.items() if k not in ("silences > 3 s",))
     if "slow close" in totals and not backend.startswith("started here (fake"):
@@ -2764,9 +3303,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="start the backend on your own Ollama qwen3:8b only: no keys, nothing cloud (fix round 8)",
     )
+    parser.add_argument("--provider", default="ollama", choices=["ollama", "strata"], help="with --local: whose model")
+    parser.add_argument("--model", default="", help="with --local: another model id")
+    parser.add_argument("--llm-url", default="", help="with --provider strata: its address on this computer")
     parser.add_argument("--runs", type=int, default=1, help="meetings per script")
     parser.add_argument(
-        "--script", nargs="*", default=["dubai_5dec"], help=f"scripts: {', '.join(SCRIPTS)}, 'all', or 'b1'"
+        "--script", nargs="*", default=["dubai_5dec"], help=f"scripts: {', '.join(SCRIPTS)}, 'all', 'b1' or 'b4b'"
     )
     parser.add_argument("--approval", default="always", choices=["always", "cloud_only", "never"])
     parser.add_argument("--out", type=Path, help="output folder (default: data/meeting_sim/<time>)")
@@ -2779,20 +3321,31 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{name}: " + " → ".join(s.say for s in steps))
         return 0
     if args.local and (args.fake or args.url):
-        parser.error("--local starts its own backend on your Ollama qwen3:8b: leave out --fake and --url")
+        parser.error("--local starts its own backend on your local model: leave out --fake and --url")
+    if not args.local and (args.provider != "ollama" or args.model or args.llm_url):
+        parser.error("--provider, --model and --llm-url go with --local")
+    local = local_env(args.provider, args.model, args.llm_url) if args.local else None
     if args.script == ["all"]:
         args.script = DEFAULT_SCRIPTS
+    # B4b: "b4_start_over_there" is all its wordings; "b4_start_over_there_3" is one of them
+    args.script = [one for name in args.script for one in ALL_WORDINGS.get(name, [name])]
+    if args.script == ["b4b"]:
+        args.script = list(B4B)
     if args.script == ["b1"]:
         # B1 of Context & deliberation: the short set the founder runs with --local on his PC (no keys)
         args.script = [k for k in SCRIPTS if k.startswith(("b1_", "b1d_", "b1e_"))]
     unknown = [s for s in args.script if s not in SCRIPTS]
     if unknown:
         parser.error(f"unknown script(s): {', '.join(unknown)}")
+    if args.fake and SEEDED & set(args.script) and "b4_kept" not in args.script:
+        args.script.insert(0, "b4_kept")  # they open the thread it leaves
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     out: Path = args.out or (ROOT / "data" / "meeting_sim" / stamp)
     out.mkdir(parents=True, exist_ok=True)
     settle = args.settle if args.settle is not None else (1.0 if args.fake else 3.0)
     backends: dict[tuple[tuple[str, str], ...], Backend] = {}
+    servers: list[Any] = []  # B4a: fake Strata servers
+    models: dict[tuple[tuple[str, str], ...], Any] = {}  # B4b: …by the backend that asks them
 
     def backend_for(script: str) -> Backend:
         """The fake backend for this script: one for all, plus one per extra setting (SCRIPT_ENV)."""
@@ -2801,7 +3354,12 @@ def main(argv: list[str] | None = None) -> int:
             n = len(backends)
             data = out / "data" if not args.fake else Path(tempfile.mkdtemp(prefix="meeting_sim_"))
             log = out / ("backend.log" if not n else f"backend-{n}.log")
-            started = Backend(data, log, fake=args.fake, approval=args.approval, extra=dict(extra), local=args.local)
+            env = dict(extra)
+            if env.get("LLM_PROVIDER") == "strata":
+                servers.append(warming_strata("FOUNDEROS_SIM_MODEL" in env))
+                models[extra] = servers[-1]
+                env["LOCAL_LLM_URL"] = servers[-1].url
+            started = Backend(data, log, fake=args.fake, approval=args.approval, extra=env, local=local)
             if args.fake:
                 seed_records(data)
                 first = next(iter(backends.values()), None)
@@ -2811,9 +3369,17 @@ def main(argv: list[str] | None = None) -> int:
                         if source.is_dir():
                             shutil.copytree(source, data / WORKSPACE / part, dirs_exist_ok=True)
             started.start()
+            if "FOUNDEROS_SIM_FOUND" in env:  # after the sample notes are copied; the vault watcher indexes it
+                seed_findings(data)
+            if "FOUNDEROS_SIM_THREAD" in env:  # B4b: her opening then offers the thread, instead of asking his name
+                httpx.put(f"{started.base}/api/profile", json={"first_name": "Sreedhar"}, timeout=10).raise_for_status()
             backends[extra] = started
+            if args.provider == "strata":
+                print(f"Strata: {wait_for_strata(started.base)}", flush=True)
         return backends[extra]
 
+    late: list[str] = []
+    watch = StallWatch(late.append, "simulator")
     try:
         if args.url and not args.use_its_workspace:
             parser.error(
@@ -2825,11 +3391,12 @@ def main(argv: list[str] | None = None) -> int:
             wait_for_health(args.url.rstrip("/"))
             label = f"{args.url.rstrip('/')} (running)"
         else:
-            models = "real local model"
+            kind = "real local model"
             if args.fake or args.local:
-                models = "fake models" if args.fake else "Ollama qwen3:8b only, no cloud"
-            label = f"started here ({models}, approval {args.approval})"
+                kind = "fake models" if args.fake else f"{local_name(local)} only, no cloud"
+            label = f"started here ({kind}, approval {args.approval})"
         meetings: list[Meeting] = []
+        watch.start()
         number = 0
         for script in args.script:
             if script in RESTART_BEFORE and not args.url:
@@ -2837,14 +3404,22 @@ def main(argv: list[str] | None = None) -> int:
                 restarted.stop()  # B3 B2: the same data folder, a new process: threads and memory come from disk
                 restarted.start()
             base = args.url.rstrip("/") if args.url else backend_for(script).base
+            watch.unanswered = partial(unanswered, base)
             ws_url = base.replace("http", "ws", 1) + "/ws/voice?mode=ptt"
             for _ in range(args.runs):
                 number += 1
                 print(f"meeting {number}: {script} …", flush=True)
                 url = f"{ws_url}&session_id=sim{stamp.replace('-', '')}{number}"
+                before = threads_now(base)
+                model = models.get(tuple(sorted(SCRIPT_ENV.get(script, {}).items())))
                 m = asyncio.run(
-                    run_meeting(url, script, number, settle, fake=args.fake, fake_voice=args.fake or args.local)
+                    run_meeting(
+                        url, script, number, settle, fake=args.fake, fake_voice=args.fake or args.local, model=model
+                    )
                 )
+                m.threads_before, m.threads_after = before, threads_now(base)
+                if not args.url:
+                    m.vault = backend_for(script).data_dir / "vault"
                 m.earlier = list(meetings)  # B3: "memory contradicted" reads what each agent said before
                 m.engine = engine_figures(base, m.run_ids)  # B3-fix2 item 15: before a restart forgets the runs
                 (out / f"sim-{number}-{script}.md").write_text(transcript(m), encoding="utf-8")
@@ -2856,13 +3431,17 @@ def main(argv: list[str] | None = None) -> int:
                 if meetings_dir.is_dir():
                     shutil.copytree(meetings_dir, out / "data" / WORKSPACE / "meetings", dirs_exist_ok=True)
             errors += log_errors(backend.log)
-        text, failures = report(meetings, label, out, errors)
+            late += late_moments(backend.log)
+        text, failures = report(meetings, label, out, errors, late)
         (out / "report.md").write_text(text, encoding="utf-8")
         print(text)
         return 1 if args.strict and failures else 0
     finally:
+        watch.stop()
         for backend in backends.values():
             backend.stop()
+        for server in servers:
+            server.__exit__(None, None, None)
 
 
 if __name__ == "__main__":

@@ -175,18 +175,18 @@ async def test_item3_continue_while_a_hand_waits_gives_the_hand_the_floor(
     finance: Any, monkeypatch: Any, words: str
 ) -> None:
     """15:10:41: "Yes, let's continue." logged "Continue: financial_analyst goes on": George carried on and Victor was
-    never given the floor. Now Meera gives the raised hand the floor ("Victor has a point. Victor?") and Victor says
+    never given the floor. Now Meera gives the raised hand the floor ("Victor, your hand is up. …") and Victor says
     his point; George does not go on."""
     from tests.test_meeting_golden import says
     from tests.test_voice_round2 import wait_for
 
-    session, wire, _manager, state = await _victors_hand_up(finance, monkeypatch)
+    session, wire, manager, state = await _victors_hand_up(finance, monkeypatch)
     try:
         mark = len(says(wire))
         await say(session, wire, words)
         await wait_for(lambda: (DA, VICTOR_POINT) in says(wire)[mark:], 20)
         lines = says(wire)[mark:]
-        give = lines.index((HOST, "Victor has a point. Victor?"))
+        give = lines.index((HOST, manager.give_line(DA)))
         assert give < lines.index((DA, VICTOR_POINT)), lines
         assert not any(s == FA for s, _t in lines), lines  # the answering agent never goes on while the hand waits
         assert state.floor.hands == [] and state.floor.talking_to == DA
@@ -218,7 +218,7 @@ async def test_item3_the_owner_pointing_at_the_hand_gives_it_the_floor_even_afte
         await say(session, wire, words)
         await wait_for(lambda: (DA, VICTOR_POINT) in says(wire)[mark:], 20)
         lines = says(wire)[mark:]
-        assert lines.index((HOST, "Victor has a point. Victor?")) < lines.index((DA, VICTOR_POINT)), lines
+        assert lines.index((HOST, manager.give_line(DA))) < lines.index((DA, VICTOR_POINT)), lines
     finally:
         await session.close()
 

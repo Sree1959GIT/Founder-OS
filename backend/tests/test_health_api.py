@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 from app.probes import DependencyState
 from tests.conftest import FakeProbe
 
@@ -57,8 +59,13 @@ def test_real_probes_do_not_crash_without_services(settings) -> None:  # type: i
     settings.qdrant_port = 1
     settings.health_probe_timeout_s = 0.5
     with TestClient(create_app(settings)) as client:
-        body = client.get("/api/health").json()
-    states = {d["name"]: d["state"] for d in body["dependencies"]}
+        by = time.monotonic() + 10.0  # a closed port on Windows takes 2 s to refuse; until then it says "checking"
+        while True:
+            body = client.get("/api/health").json()
+            states = {d["name"]: d["state"] for d in body["dependencies"]}
+            if "checking" not in states.values() or time.monotonic() > by:
+                break
+            time.sleep(0.05)
     assert body["status"] == "degraded"
     assert states["ollama"] == "unavailable"
     assert states["qdrant"] == "unavailable"

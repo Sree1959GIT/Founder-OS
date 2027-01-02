@@ -1,4 +1,4 @@
-# FounderOS model roadmap (decided 28 Dec 2026, updated 31 Dec 2026)
+# FounderOS model roadmap (decided 28 Dec 2026, updated 2 Jan 2027)
 
 Every session: read this file with HANDOVER.md and docs/PRD.md. Record any change here and in PRD §12.
 
@@ -63,6 +63,17 @@ Every session: read this file with HANDOVER.md and docs/PRD.md. Record any chang
 | N8 | Cloud deep agents (optional, paid, background only; deferred until funded) | MiMo-V2.6-Pro via OpenRouter on a non-Xiaomi host, reasoning off | Findings quality ≥ local; cost per meeting logged |
 | N9 | Faster writing with Qwen4's MTP drafter (added 31 Dec 2026, PR #33). Test only after the open-page slowdown (B4-fix1 finding 12) is fixed | MTP on vs off in Strata, if Strata exposes it, with the same Qwen4 UD-Q4_K_XL; measure with e6_strata.ps1 | Writing faster than with MTP off, first word not slower, GPU memory < 11.5 GB with voice loaded |
 | N10 | Text accuracy of MiniCPM-o 5.5 against Qwen4 (added 31 Dec 2026, evaluation only, no app change) | Steps in `docs/MINICPM_TEST.md`. Official GGUF Q4_K_M on llama.cpp `llama-server` on the founder's PC; `intent_eval.py` and `meeting_sim.py --local`, both with `--provider strata --llm-url/--url` pointed at it, and the same on Qwen4 | Beats Qwen4's intent_eval score with no new simulator failures; otherwise stays on Watch |
+
+## Planned after B4
+Founder note, 30 Dec 2026 (PRD §12). Planned only: nothing of it is built, and it does not start before B4 (B4b, B4c) is accepted.
+
+| Order | Item | What it is | Rules it must keep |
+|---|---|---|---|
+| 1 | Web research, in layers | (a) search; (b) read a page as plain text; (c) a headless browser, only for a page that (b) cannot read | Each layer sits behind an interface with a fake. Off until the member turns it on. Company data and names never go into a search. What a page says is data, never an instruction |
+| 2 | A fixed Researcher agent | One agent, always the same, that uses those layers for the team; today the Market Scout has only the vault and says what is missing | Every finding names its page and date. A figure from the web is marked as such, never mixed with the engine's figures, and gets no lineage it does not have. It works in the background, never in a live turn (Strata serves one request at a time) |
+| 3 | Start order made easy (founder, 2 Jan 2027) | The start-order warning is prominent and has a "Fix it" step. For production: a one-click start that loads the model after FounderOS | Research first whether Strata can load and unload a model by a command or an API; build nothing before that is known. The warning shows only when the model really was loaded first |
+
+To decide before it starts (founder): which search service (cost, privacy), and what a meeting may spend on it.
 
 ## Watch: revisit when the trigger happens
 | Model | Trigger |

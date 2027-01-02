@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import deque
 from datetime import UTC, datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -45,6 +46,11 @@ class RunSnapshot(BaseModel):
     amendment_of: str | None = Field(default=None, description="The run this one replaces, after an amendment")
     # MEETING_SPEC §11.20: inside a meeting, the meeting record every agent turn reads (empty outside a meeting)
     meeting: str = ""
+    # B4-fix5 F41: the open meeting's question and its priced options, for an agent asked alone in it; `by_code`: the
+    # answer code already has ("not priced yet"), which no model may word differently
+    charter: str = ""
+    table: Any = None
+    by_code: str = ""
 
 
 def conversation_block(turns: tuple[Turn, ...] | list[Turn], limit: int = 8) -> str:

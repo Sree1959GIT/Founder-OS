@@ -74,10 +74,12 @@ def build_conversation(
         converse=settings.voice_converse,
         # §12: the fake provider (demo, browser tests) cannot understand anything, so it keeps the §1-11 rules
         intent=settings.voice_intent and (settings.llm_provider != "fake" or settings.voice_intent_on_fake),
-        natural_speech=settings.voice_natural_speech and settings.llm_provider != "fake",
+        # (the simulator's "reword" fake words every line, as a real model does: B4-fix1 F12)
+        natural_speech=settings.voice_natural_speech
+        and (settings.llm_provider != "fake" or '"reword"' in settings.llm_fake_text),
         speech_timeout_s=settings.voice_speech_timeout_s,
         local_understanding_s=settings.understanding_local_timeout_s,
-        hold_s=settings.turn_hold_s,
+        hold_s=settings.holding_line_s,
         turn_limit_local_s=settings.turn_limit_local_s,
         turn_limit_cloud_s=settings.turn_limit_cloud_s,
         brain=AdvisorBrain(
@@ -93,6 +95,7 @@ def build_conversation(
     # B3 (design part 4): one file per topic thread, data/<workspace>/threads/<id>.json
     manager.threads = ThreadStore(settings.workspace_data_dir() / "threads")
     manager.threads.repair_titles()  # B3-fix5 C1 (d): a title made from an echoed line gets its decision's back
+    manager.threads.merge_twins()  # B4-fix7 F52: two with the same title, from earlier versions, become one
     # B1 (design part 1): data/<workspace>/situation.json, and one line per change in situation.log
     manager.turn_step.log.directory = settings.workspace_data_dir()
     return manager

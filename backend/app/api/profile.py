@@ -21,6 +21,7 @@ router = APIRouter(tags=["profile"])
 class ProfileUpdate(BaseModel):
     first_name: str | None = None
     say_as: str | None = None
+    music: bool | None = None  # B4-fix1 F16
 
 
 def store_of(request: Request) -> ProfileStore:
@@ -39,6 +40,7 @@ def _view(store: ProfileStore) -> dict[str, Any]:
         "spoken": profile.spoken,
         "asked": profile.asked,
         "introduced": profile.introduced,
+        "music": profile.music,
     }
 
 
@@ -60,6 +62,8 @@ async def put_profile(body: ProfileUpdate, request: Request) -> dict[str, Any]:
             changes["say_as"] = clean_name(body.say_as)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    if body.music is not None:
+        changes["music"] = body.music
     store.update(**changes)
     return _view(store)
 

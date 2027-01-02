@@ -188,6 +188,7 @@ async def test_push_to_talk_metric_question_is_acknowledged_then_answered(financ
         "lane": "conversation",
         "text": "Checking that now.",
         "run_id": None,
+        "turn": session.metrics.turns[-1].id,  # B4-fix5: whose sentence it answers
         "speaker": "advisor",
         "name": "Advisor",
         "intro": False,

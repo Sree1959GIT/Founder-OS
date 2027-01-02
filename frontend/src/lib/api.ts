@@ -6,7 +6,8 @@ export type DependencyState =
   | "ok"
   | "degraded"
   | "unavailable"
-  | "not_configured";
+  | "not_configured"
+  | "checking";
 
 export interface DependencyStatus {
   name: string;
@@ -25,6 +26,23 @@ export interface HealthResponse {
   dependencies: DependencyStatus[];
   /** M7g-2b (F43): new each time the backend starts. */
   boot?: string;
+  /** B4b: "Basic mode · no chat model" while no chat model answers; "" otherwise. */
+  mode?: string;
+  /** B4-fix2 F17: the chat model runs on this PC's graphics card (Strata or Ollama): Lite mode by itself. */
+  chat_on_this_pc?: boolean;
+  /** B4-fix3 F29, B4-fix6 F49: the card is nearly full, whose memory grew and what to do, or "". */
+  gpu_warning?: string;
+  /** B4-fix1 F2, F3: what to do about Strata now ("Now start Strata"), or null. */
+  notice?: { kind: "wait_for_voice" | "start_strata" | "restart_strata"; text: string } | null;
+  /** B4a: Strata as the chat model, with its state from the probes ("Local · Qwen4", "Local · warming up"). */
+  local_model?: {
+    provider: string;
+    model: string;
+    label: string;
+    state: "off" | "loading" | "warming_up" | "ready" | "slow";
+    text: string;
+    detail: string;
+  } | null;
 }
 
 export interface SourceRef {
@@ -242,6 +260,12 @@ export interface AgentEvent {
   data: Record<string, unknown>;
 }
 
+export interface OpenMeeting {
+  run_id: string;
+  topic: string;
+  question: string;
+}
+
 export interface TurnOutcome {
   session_id: string;
   kind: string | null;
@@ -261,6 +285,8 @@ export interface TurnOutcome {
   go_to?: string | null;
   /** M7g-2a: the one agent the founder asked for ("advisor": back to the Advisor and the whole team). */
   talking_to?: string | null;
+  /** B4-fix4 F36: who the owner's next words go to: a seat he selected, or "advisor" (no seat selected). */
+  selected?: string | null;
   /** M7g-2b (F50): the closing summary, as it is said aloud (its figures are code's). */
   spoken?: string;
   /** M7g-2b (F50): "closed" once the meeting ends: the team leaves the table; the decision stays open. */
@@ -269,6 +295,8 @@ export interface TurnOutcome {
   seats?: string[] | null;
   /** F179 (fix round 11): the decision a one-to-one carries (the table's topic). */
   topic?: string | null;
+  /** B4-fix3 F32: the meeting at the table; null when none is open (absent: an older server, or not said). */
+  open_meeting?: OpenMeeting | null;
   /** §11.46: the run of a decision the owner just dropped. */
   dropped?: string | null;
 }
@@ -976,6 +1004,8 @@ export interface ProfileView {
   spoken: string;
   asked: boolean;
   introduced: string[];
+  /** B4-fix1 F16: quiet piano while the team works. */
+  music?: boolean;
 }
 
 export interface AgentVoice {
@@ -987,7 +1017,7 @@ export interface AgentVoice {
 }
 
 export const fetchProfile = () => request<ProfileView>("/api/profile");
-export const putProfile = (update: { first_name?: string; say_as?: string }) =>
+export const putProfile = (update: { first_name?: string; say_as?: string; music?: boolean }) =>
   send<ProfileView>("/api/profile", "PUT", update);
 /** B3 (MEETING_SPEC §11.47): a discussion thread, one topic over days (data/<ws>/threads/<id>.json). */
 export interface ThreadView {
@@ -1000,6 +1030,7 @@ export interface ThreadView {
   memos: string[];
   team: string[];
   open_items: string[];
+  context?: string[]; // B4b (6.4): his own words about it, shown as his words, never as the decision
   updated: string;
   meetings: number;
 }

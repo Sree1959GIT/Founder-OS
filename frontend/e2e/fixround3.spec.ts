@@ -106,3 +106,10 @@ test("F118 and F134: Home → confirm → deeper look → agree the team → boa
   await expect(page.getByTestId("welcome")).toBeVisible();
   await expect(page.getByLabel("Advisor answer")).toHaveCount(0);
 });
+
+// B4-fix7 F52: a subject raised again after it was dropped is the same discussion, so this one's open meeting would be
+// offered ("Pick that up, or is this new?") to the next spec, which shares this backend (fake models only).
+test.afterEach(async ({ page }) => {
+  await page.evaluate(() => window.__voice?.send(JSON.stringify({ type: "dev_drop_threads" }))).catch(() => undefined);
+  await page.waitForTimeout(300);
+});

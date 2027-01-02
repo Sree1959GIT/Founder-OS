@@ -34,6 +34,7 @@ export function metricValue(value: number | null, unit: string, metric = ""): st
 
 export function signedMonths(value: number | null): string {
   if (value === null) return "does not run out in the model";
+  if (Math.abs(value) < 0.005) return "no change"; // B4-fix6 F49: an option that costs nothing, never "0.00 mo"
   return `${value > 0 ? "+" : ""}${value.toFixed(2)} mo`;
 }
 

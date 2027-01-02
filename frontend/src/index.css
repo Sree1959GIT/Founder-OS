@@ -98,7 +98,8 @@
 }
 
 /* Glass for frames only; glows as accents only (M7b rules). Lite mode (no blur, no motion) is set on <html>
-   by src/lib/lite.ts: automatically on prefers-reduced-motion or a slow device, or from Settings. */
+   by src/lib/lite.ts: automatically on prefers-reduced-motion, a slow device or a chat model on this PC, or from
+   Settings. */
 .glass {
   background: hsl(var(--glass) / 0.06);
   border: 1px solid hsl(var(--glass) / 0.13);
@@ -159,15 +160,6 @@ html[data-lite="1"] *::after {
     transform: scaleY(0.1);
   }
 }
-/* Founder F25: a warmer glow: a tomato ring, then the agent's own colour (--seat-glow) around it. */
-@keyframes face-glow {
-  0%, 100% {
-    box-shadow: 0 0 0 3px hsl(var(--signal) / 0.95), 0 0 22px 8px hsl(var(--signal) / 0.55), 0 0 44px 16px var(--seat-glow, hsl(var(--signal) / 0.3));
-  }
-  50% {
-    box-shadow: 0 0 0 3px hsl(var(--signal) / 0.95), 0 0 30px 12px hsl(var(--signal) / 0.7), 0 0 60px 22px var(--seat-glow, hsl(var(--signal) / 0.4));
-  }
-}
 .face-eye {
   transform-box: fill-box;
   transform-origin: center;
@@ -175,8 +167,10 @@ html[data-lite="1"] *::after {
 .face-speaking .face-eye {
   animation: face-blink 3.2s infinite;
 }
+/* Founder F25: a tomato ring, then the agent's own colour (--seat-glow) around it. B4-fix2 F17: it stands still. An
+   endless box-shadow animation is drawn again on every frame, on the graphics card the local model needs. */
 .face-speaking {
-  animation: face-glow 1.8s ease-in-out infinite;
+  box-shadow: 0 0 0 3px hsl(var(--signal) / 0.95), 0 0 18px 6px hsl(var(--signal) / 0.55), 0 0 30px 10px var(--seat-glow, hsl(var(--signal) / 0.3));
 }
 @keyframes rise {
   from {
@@ -192,7 +186,6 @@ html[data-lite="1"] *::after {
   animation: rise 0.45s ease-out both;
 }
 @media (prefers-reduced-motion: reduce) {
-  .face-speaking,
   .face-speaking .face-eye,
   .rise {
     animation: none;

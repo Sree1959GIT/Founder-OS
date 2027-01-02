@@ -57,6 +57,31 @@ class SampleRequest(BaseModel):
     text: str = Field("", max_length=200)
 
 
+class CycleRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=600)
+    speaker: str = Field("advisor", max_length=40, pattern=r"^[a-z_]+$")
+
+
+@router.post("/api/voice/cycle")
+async def voice_cycle(body: CycleRequest, request: Request) -> dict[str, Any]:
+    """B4-fix3 F29: one speech cycle (text to speech and back) on the loaded models, with this process's graphics
+    memory after it. For the soak check and the replay script; nothing is played or stored."""
+    service = _service(request.app)
+    if not service.settings.voice_enabled:
+        raise HTTPException(503, "Voice is off on this PC (VOICE_ENABLED=false).")
+    await service.ensure_loaded()
+    try:
+        return await asyncio.to_thread(service.cycle, for_speech(body.text), load_cast().get(body.speaker).voice)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@router.get("/api/voice/gpu")
+async def voice_gpu(request: Request) -> dict[str, float | None]:
+    """B4-fix3 F29: the graphics memory this process holds now, and the card's."""
+    return await asyncio.to_thread(_service(request.app).gpu)
+
+
 def wav_bytes(samples: np.ndarray) -> bytes:
     out = io.BytesIO()
     with wave.open(out, "wb") as w:

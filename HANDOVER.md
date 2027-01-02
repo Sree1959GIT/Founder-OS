@@ -5,6 +5,624 @@
 > **Every session reads this file first.** Update it as you work, not just at the end.
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
+## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch, draft PR [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (merge after PR #30)
+**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3; B4-fix5 answered the re-test of B4-fix4, B4-fix6 answered the re-test of B4-fix5, and B4-fix7 (below) answers the re-test of B4-fix6: FINISHED, AWAITING FOUNDER.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+
+### B4-fix7: the founder's real-model re-test of B4-fix6 (session start 2 Jan 2027, 05:10 UTC), same branch and PR
+**Status: FINISHED, AWAITING FOUNDER.** F51, F52, D1, F28, F53, F50 and Meera's hand-back line are done, each with a test. **Nothing here ran on Windows with a GPU, real Strata or real voices.** CI: the checks of the newest commit on PR #31. Next: your re-test below. B4c is not started. Bugs and the regression only, on this branch (PR #31); PR #30 is not touched. Fake providers only; `.env` not read. `main` (docs only, PR #34) is merged in.
+
+### B4-fix7: Progress (a resumed session continues after the last ticked line; finished items are not redone)
+- [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; `main` merged in; feedback recorded; start-order note in the roadmap.
+- [x] F51 his yes starts the team
+- [x] F52 one decision, one discussion
+- [x] D1 no silence over 3 s after the first question
+- [x] F28 piano: every path
+- [x] F53 two waiting lines; "with others present"
+- [x] F50 the start-order banner
+- [x] Meera hands the floor back clearly
+- [x] Fake replay that reproduces F51; full suite, simulated meetings, HANDOVER finished
+- [ ] CI 5/5 on the newest commit (running; this session watches it and fixes what fails)
+
+### B4-fix7: Founder feedback (2 Jan, real-model re-test of B4-fix6 on 968a47b, Windows, RTX 4080 12 GB, Strata, Qwen4, right start order)
+Tick a box when the fix is committed with a test that failed on 968a47b.
+
+Replay 47 of 65 (56 on ed21237); `measure_strata.py --meeting`: first sound within 1.5 s everywhere, longest silence 4.6 s on the first question; FounderOS GPU memory 1.61 GB, flat. Passed (must not regress): George "can we afford it" (not priced yet, no extra speaker), "Park it... I'm asking Priya" -> Priya (F46), Arjun by name, pickup (Dubai three backup / Pick that), Home phrases, basic mode, memory.
+- [x] F51 (REGRESSION, serious). His consent no longer starts the team. "Should we hire a part-time CFO?" ok; "Yes" -> "Want me to dig deeper into that? I can have the team put some work behind it."; "That's fine" -> the roster question again. The team never runs, and everything after it breaks: "Keep it open for later" -> "a new discussion was made: Hire a part-time CFO"; "Continue the part-time CFO discussion" starts from zero; "Victor, what's your take?" -> sent to the boardroom; "Close the meeting" -> "There's no meeting open."; the team round lists who she'd bring in. Expected: yes / that's fine / ok / sure / go ahead start the team.
+- [x] F52. Keep open / continue never makes a second discussion. Home shows "Hire a part time CFO" (1 Jan) and "Hire a part-time CFO" (31 Dec) as two, and "Hire a CFO (2)"; the replay's Home showed "Dubai office (3)". Continue reopens the existing one; a near-identical title is the same discussion.
+- [x] D1 (not met). Longest silence 4.6 s after the first question. The longer first waiting line must really play (log which line played and its length), and no gap over 3 s may follow it.
+- [x] F28 (third time). Piano at "Let's go to the boardroom" / "Let's head to the boardroom" ("music at the wrong moment"). Find every path that plays it and test each.
+- [x] F53. "What do we know about the market?" -> two waiting lines; "I want to speak to Market Scout with others present" -> "the meeting was left" (expected: Leo joins this meeting).
+- [x] F50. The start-order banner ("Strata started before FounderOS...") came although Strata had no model loaded and Qwen was loaded after FounderOS. Only when the model was loaded first.
+- Answers to B4-fix6's questions: (1) Meera's short fixed line to a raised hand: keep. (2) The selected seat stays selected after raised hands: keep. (3) Meera's line about 2 s after George with no hand up: decided after the voice check; for now it must hand the floor back clearly ("Over to you, Sreedhar."). (4) "With medium confidence": keep.
+- Note (not built now): the start-order warning prominent with a "Fix it" step, and a one-click start; in `docs/MODEL_ROADMAP.md`, "Planned after B4".
+
+### B4-fix7: what changed (short)
+- **F51, your yes starts the team. The cause was not one of the B4-fix6 changes.** Meera's offer "Want a deeper look?" waited until the plan for the team was ready. A "Yes" said before that was lost, and every later yes then answered the question before it. The fault is older: ed21237 has it too, and it shows whenever the plan takes longer than your answer. On 2 Jan your model was simply slower at that point. Now the offer comes at once, your yes is kept while the plan is being made, and "yes", "that's fine", "ok", "sure", "go ahead", "that's enough" and the like all count, at both questions.
+- **F52, one decision is one discussion.** "Part time", "part-time" and "a part-time" are the same title. Continue and Keep open go back to the discussion that exists. When FounderOS starts it joins open doubles on your Home; nothing is deleted, the older file moves to `threads/merged/`.
+- **D1, silence.** The 4.6 s was the wait for the plan, before the offer; it is gone. The long waiting line is made first at the start, and if its voice file is not ready another long one plays. Where no piano plays, a longer wait gets a short line after 2.5 s of quiet ("I'm still with you, Sreedhar. I want to get this right."). The log says which waiting line played, when, and how long it was; `--meeting` prints the same for each turn, and where the longest silence began.
+- **F28, piano.** Two causes. Real: the piano could start between the lines that bring the team in, while your model was rewording one. Now it cannot start from "Let's go to the boardroom" until the introductions are over, by any way in. False: the replay tool thought you were still on Home after the meeting had opened, and reported music there. Three places in the code can start the piano; each is tested on every way in, and a test fails if a fourth is added.
+- **F53.** "I want to speak to Market Scout with others present" while the team is only proposed adds Leo and starts the meeting; in an open meeting he joins it. "The meeting was left" and the two waiting lines I could not reproduce in a meeting that had really opened, so they most likely followed from F51. As a guard, a waiting sentence inside an agent's own answer is now left out.
+- **F50, start-order banner.** It shows only when the model itself was loaded before FounderOS. Strata open with no model is fine, and the start scripts say so ("Now load ... in Strata.").
+- **Meera hands the floor back:** "Thanks, George. Over to you, Sreedhar."
+- **Roadmap:** the "Fix it" step and the one-click start are noted in `docs/MODEL_ROADMAP.md`; nothing is built.
+
+### B4-fix7: Questions for founder (both answered 2 Jan: keep as built)
+1. **The "still with you" lines.** You decided on one waiting line for each wait. To keep every silence under 3 s on a slow turn I added up to two short ones for each part of a long wait, only where no piano plays. **Founder, 2 Jan: keep the lines.**
+2. **Decided discussions stay separate.** If you decided "Hire a CFO" and start it again, the new one is still "Hire a CFO (2)", so the decision on record is not reopened by accident. **Founder, 2 Jan: yes, a new one with "(2)".**
+
+### B4-fix7: checks
+- **Failing first:** the new tests (`backend/tests/test_b4_fix7.py`, `test_meeting_replay.py`, `test_replay_script.py`) fail on 968a47b, except the few that guard what must stay. The whole "priya" part is played with a planner slower than your answers: on 968a47b only 9 of its 16 lines come out right, now all do, the team runs, and the discussion holds its findings. **You asked for a test that passes on ed21237: it fails there too**, because the fault was already there; only the speed of your model hid it.
+- **Replay with fake models:** every part passes, now with a slow planner as well.
+- **Full backend suite** (on 42f2c2f): 3672 passed, 1 skipped, 0 failed. After that CI (arm64 and Windows) found one more fault of this fix, now gone: if you asked a question and at once went to Leo, Meera's offer "Want a deeper look?" came after Leo had begun. Now it waits until you are back with her. The full suite for that change is CI's run on the newest commit.
+- **Simulated meetings** (`meeting_sim.py --fake --strict`): all 102 scripts pass, run here in parts. **Random meetings:** 240 pass. They found one fault of this fix, now gone: after "Back to ..." the piano stayed away while you waited for the next answer.
+- **Browser tests:** all 45 pass. One of them now tidies up the discussion it opens, because a dropped subject raised again is the same discussion (F52). **Frontend:** not changed; lint, types, tests and build pass in CI.
+- **Older tests changed on purpose:** three in `test_fix_round4.py` and `test_spec12_golden.py`. A plain yes no longer needs the model, introductions are said as written, and the tests answer her offer only after it was said.
+- **Known, older, not fixed here:** if you say "Close the meeting" right after "Put it as a choice for me: should we do what?", it is taken as the decision, and Home then shows a discussion called "Close the meeting". It is in 968a47b too.
+- **Not checked here:** Windows, a GPU, real Strata, your model, real voices. D1's 3 s is proved only by your `--meeting`.
+
+### B4-fix7: Windows re-test (start `run.bat` first, then Strata, then load the model; leave both open)
+1. **Replay, all parts** (about half an hour, typed, in a folder of its own). **Expected:** 65 of 65, or a reason on each line that fails. Send `report.md` if any line fails.
+
+```powershell
+.venv\Scripts\python.exe scripts\replay_meetings.py
+```
+
+2. **One measured meeting** (about 10 minutes, do not talk meanwhile). **Expected:** PASS: no first sound over 3 s and no silence over 3 s. Send `report.md` either way; it now names the waiting line of each turn.
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --meeting
+```
+
+3. **Five minutes by voice, for D2.** In the part-time CFO meeting, ask "George, can we afford it?" and watch for a raised hand while he answers. **Expected:** George finishes; Meera gives the floor to that hand; it makes its point; Meera answers; then the next hand; then "Back to you, Sreedhar." Also listen for the piano on the way to the boardroom (none), and tell me whether you want Meera's line when no hand is up.
+4. **Still untested from before, in this order:** F25, F16, F20 (the B4-fix2 list below), then F7, F8/F9, F11, F14 (the B4-fix1 list below).
+
+### B4-fix6: the founder's evening re-test of B4-fix5 (session start 1 Jan 2027, 14:45 UTC), same branch and PR
+**Status: FINISHED, AWAITING FOUNDER.** D1, D2 and every item (F46, F42, F47, F48, F28, F49 a-d, the replay tool) are done, each with a test. **Nothing here ran on Windows with a GPU, real Strata or real voices:** the 3 s of D1 is proved only by your `--meeting`, and your model's answers only by your replay. CI: the checks of the newest commit on PR #31. Next: your re-test below. B4c is not started. Bugs and the founder's two decisions (D1, D2) only, on this branch (PR #31); PRs #30 and #34 are not touched. Fake providers only; `.env` not read. `main` was already merged in.
+
+### B4-fix6: Progress (a resumed session continues after the last ticked line; finished items are not redone)
+- [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; feedback recorded; D1 and D2 in the PRD.
+- [x] D2 raised hands, with F46 (the one asked answers first) and F42 (one speaker)
+- [x] D1 a longer first waiting line
+- [x] F47 no internal scores or ids
+- [x] F48 the recap
+- [x] F28 no piano on the way to the boardroom
+- [x] F49 a-d
+- [x] Tools: replay and `--meeting`
+- [x] Full suite, all simulated meetings, self-review, HANDOVER finished
+- [ ] CI 5/5 on the newest commit (running; this session watches it and fixes what fails)
+
+### B4-fix6: Founder feedback (1 Jan evening, real-model re-test of B4-fix5 on ed21237, Windows, RTX 4080 12 GB, Strata, Qwen4)
+Tick a box when the fix is committed with a test that failed on ed21237.
+
+Replay 56 of 65; `measure_strata.py --meeting`: first sound within 1.5 s on every turn, one silence of 3.9 s; voice check F36 PASS, F39 PASS; FounderOS GPU memory 0.96 GB, flat. Passed (must not regress): F41, F44, F43 pop-up, F40 close sum-up, F45 cached holding lines, F36, F39, F37 team/people, F33, F22, F29 memory, basic questions, pickup.
+- [x] D1 (decision). Silence after the holding line: still ONE waiting line per wait, but the first one for a new question is a longer, natural line of about 3 s of speech ("Good question. Let me pull the team's view together on that."), made in advance like F45. Target: no silence over 3 s in `--meeting`.
+- [x] D2 (decision, replaces B4-fix5's "wait for Go ahead"). When the agent who has the floor finishes, Meera immediately gives the floor to the first raised hand and tells them to give their point or concern briefly, or ask for clarification. Meera answers it herself or brings in the agent it concerns. Then the next, one at a time, until the queue is empty; then the floor returns to the founder. Nobody speaks out of turn.
+- [x] F46. Team reports land on top of the founder's turn: "Arjun, any tax issue with a part-time CFO?" was answered by Emma ("I've looked through everything we have on file..."); Emma also spoke on "What are the options?" with Priya selected and on "Victor, what's your take?"; Victor's risk line answered "Park it and start this one. I'm asking Priya". Expected: a named question or the selected seat always answers first; background team reports queue as raised hands (D2).
+- [x] F42 (still). "George, can we afford it?" -> George answered correctly, then Meera spoke too. Expected: George, then raised hands if any, then the founder.
+- [x] F47. "0.65" spoken aloud in the team round. Expected: no internal scores, confidences or ids in any spoken or shown line.
+- [x] F48. Junk recap: "Take that up" -> "Last time we found that i don't know; I'd need a note or document on it in the vault." Expected: never an error or fallback text as a finding; with nothing real found, the last step instead. Quoted findings keep their capitals ("People & Ops").
+- [x] F28 (still). The piano played at "Let's head to the boardroom".
+- [x] F49. (a) an option with no cost shows "Runway 0.00 mo" -> "no change"; (b) "Next: review in 30 days: me." -> "I'll put a review in 30 days."; (c) "Shall we decide?" followed at once by "One moment, Sreedhar." -> no holding line when no wait is pending; (d) "Graphics memory nearly full; restart FounderOS" while FounderOS stayed flat at 0.96 GB -> blame the right process, give the right advice, and don't say it when FounderOS's own memory is flat.
+- [x] Tool `replay_meetings.py`: "Park it and start this one. I'm asking Priya" expects Priya.
+
+### B4-fix6: what changed (short)
+- **D2, raised hands:** when the agent who has the floor finishes, Meera gives the floor to the first raised hand ("Emma, your hand is up. Briefly, please: your point, your concern, or what you need cleared up."). She answers the point herself, or brings in the agent it concerns. Then the next hand, and after the last one "Back to you, Sreedhar." If you speak in between, you are answered first and the round goes on afterwards; a point you did not hear comes again.
+- **F46:** the agent you name, or the seat you selected, always speaks first. What the team reports in the background while you talk with an agent becomes a raised hand, never an answer to you.
+- **F42:** George, then raised hands if there are any, then you. What followed George in your test was Meera's late greeting or model notice; neither comes there now.
+- **D1:** after a question, the one waiting line is a longer one (about 3 s), made in advance in every voice. After "Yes" or "Okay" it is still a short one.
+- **F47:** scores, confidences given as numbers, and ids are taken out of every line, spoken and shown. Your own figures stay: amounts in any currency, months, percentages, ratios, and credit or customer ratings.
+- **Everyone is heard:** when you break into the findings round, an agent that found nothing is asked "Emma, anything from you?", not told its hand is up.
+- **"Shall I continue?" (the spend question):** raised hands now wait until you have answered it, and "Yes, continue" counts as your yes (before, she asked again).
+- **The screen:** it could stay on "Advisor, speaking" after her last line; and her Home offer "Want a deeper look?" could come again inside the meeting. Both are fixed.
+- **F48:** an "I don't know" or an error is never a finding. With nothing real found she says the last step ("Last time we got as far as the options."). Quoted findings keep their capitals. Also gone: "From what I found." with nothing after it, and "I covered that earlier: I covered that earlier: …".
+- **F28:** "Let's go to the boardroom." and the line that brings the team in are said at once, as written. Before, the piano started while your model was rewording them. There is no piano until somebody has spoken in the room.
+- **F49:** (a) "no change" on the card, "runway unchanged" in a sentence; (b) "I'll put a review in 30 days."; (c) a waiting line is checked again just before it plays, and dropped when nothing is pending; (d) "restart FounderOS" only when FounderOS's own memory has grown by 0.75 GB or more; "close other apps that use the graphics card" only when the others have grown by 1 GB or more; otherwise nothing.
+- **Replay:** it accepts Meera giving the floor and the raised hands after the right answer, and fails a line when somebody speaks out of turn, when a hand comes before the answer, or when a score is said. "Park it and start this one. I'm asking Priya" expects Priya.
+
+### B4-fix6: Questions for founder (the safe default is in; say if you want it otherwise)
+1. **Meera's answers to a raised hand are fixed short lines, not written by your model** ("Thanks, Emma. That's good to know."). That keeps the round quick and adds no figures. Good?
+2. **After the round, the seat you selected stays selected.** You talk to George, Victor makes his point, and your next words still go to George. Good?
+3. **With no hand up, Meera still says one short line about 2 s after George** (your F38 rule: no dead air). Keep it, or silence after a question by name?
+4. **"With medium confidence" stays** in her recommendation: it is a word, not a score. Keep?
+
+### B4-fix6: checks
+- **Single tests:** `backend/tests/test_b4_fix6.py`, one or more for each item. On ed21237 they fail, except the ones that guard what must stay (your own figures).
+- **Your evening sentences, in order:** `test_evening_the_one_he_asks_answers_first` in `tests/test_meeting_replay.py`; F46 to F49, F42 and F28 are in the corpus table there.
+- **Older tests changed on purpose by D2:** the raised-hand tests of B2, B2b and B4-fix5 (also two browser tests) now expect the hand to be served at once, and a hand to stay up until it has been heard.
+- **Replay with fake models:** 65 of 65. **Intent check:** passes. **Frontend:** lint, types, build and 284 tests pass.
+- **Full backend suite** (on 5a108c3): 3614 passed, 1 skipped, 0 failed.
+- **Simulated meetings** (`meeting_sim.py --fake --strict`): all 102 scripts pass (run here in 13 parts, again on 5a108c3). They found the last three faults above (everyone is heard, the empty "From what I found.", the recap of a recap).
+- **Random meetings** (flow check): 160 pass. **Browser tests:** all 45 passed here, five of them after the tests learnt the longer waiting lines and D2; the voice code changed a little after that run, so CI's run is the one that counts.
+- **Not checked here:** Windows, a GPU, real Strata, your model, real voices. D1's 3 s is proved only by your `--meeting`.
+
+### B4-fix6: Windows re-test (start `run.bat` first, then Strata, leave both open)
+1. **Replay, all parts** (about half an hour, typed, in a folder of its own). **Expected:** 65 of 65, or a reason on each line that fails. Send `report.md` if any line fails.
+
+```powershell
+.venv\Scripts\python.exe scripts\replay_meetings.py
+```
+
+2. **One measured meeting** (about 10 minutes, do not talk meanwhile). **Expected:** PASS: no first sound over 3 s and no silence over 3 s. Send `report.md` either way.
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --meeting
+```
+
+3. **Five minutes by voice, for D2.** In the part-time CFO meeting, ask "George, can we afford it?" and watch for a raised hand while he answers. **Expected:** George finishes; Meera gives the floor to that hand; it makes its point; Meera answers; then the next hand; then "Back to you". Ask a second question in the middle of a round: you are answered first.
+4. **Still untested from before, in this order:** F25, F16, F20 (the B4-fix2 list below), then F7, F8/F9, F11, F14 (the B4-fix1 list below).
+
+### B4-fix5: the founder's real-model re-test of B4-fix4 (session start 1 Jan 2027, 08:45 UTC), same branch and PR
+**Status: FINISHED, AWAITING FOUNDER.** All six faults (F40 to F45) and both tools are fixed, each with a test. **Nothing here ran on Windows, a GPU, real Strata or real voices:** the speed of F45 is proved only by your `--meeting`, and your model's answers only by your replay. CI: the checks of the newest commit on PR #31. Next: your re-test below. B4c is not started. Bugs only, on this branch (PR #31); PRs #30, #33 and #34 are not touched. Fake providers only; `.env` not read. `main` (docs only, PR #33) is merged in.
+
+### B4-fix5: Progress (a resumed session continues after the last ticked line; finished items are not redone)
+- [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; `main` merged in; feedback recorded.
+- [x] F41 figures of the open meeting only
+- [x] F42 one speaker for a named question
+- [x] F43 a new idea inside a meeting
+- [x] F44 never silence with a seat selected; the selected agent knows the meeting
+- [x] F40 the close from every path
+- [x] F45 holding lines from a cache
+- [x] Tools: `measure_strata.py --meeting` timing, `replay_meetings.py` expectations
+- [x] Full suite, self-review, HANDOVER finished (CI runs on the newest commit; the backend jobs take about 2 hours)
+
+### B4-fix5: Founder feedback (1 Jan real-model re-test of B4-fix4 on 58c4ff2, Windows, RTX 4080 12 GB, Strata, Qwen4-35B-A3B)
+Tick a box when the fix is committed with a test that failed on 58c4ff2.
+
+Replay 53 of 63; `measure_strata.py --meeting` FAIL. Passed (must not regress): F37 team/people rounds, F33 Mira, F18 on Home, F22 Victor/Arjun/Leo, bring-in requests, basic questions, pickup (Dubai "three backup" / "Pick that"), F29 memory.
+- [x] F41 (SERIOUS). Wrong numbers from another meeting: in the part-time CFO meeting "George, can we afford it?" -> "Yes, you can afford it. This changes costs by 3 thousand dollars a month...". The part-time CFO is not priced; $3,000 a month is the Dubai "Travel-led pilot" figure. Expected: every scenario, cost, runway figure and "can we afford it" answer comes from the OPEN meeting's options only; if the option is unpriced the answer is "not priced yet, tell me days per week or a monthly fee", never yes or no. Also the wording "from about eleven months to eleven months".
+- [x] F42. Two speakers for a named question: after George answered, Meera spoke too. Expected: a question to a named agent gets that agent only, then the floor returns per F38 (one short Meera line only if the floor is empty).
+- [x] F43. A new idea INSIDE a meeting: in the CFO meeting "Can we do a pop-up store at a trade fair in Dubai?" was answered by George ("It depends..."), then "This is something which came up to my mind now" -> "Okay, I'll park Dubai". Expected: Meera's "new question: finish this one or park it and start this one?"; the F18 phrases mean NEW: park the current meeting and start a new thread with the pop-up question (never park the wrong thread).
+- [x] F44. Silence with a seat selected: after "I want to talk to Priya", "Hire a part-time CFO" got no answer at all. Expected: never silence; if the selected agent cannot answer, Meera answers. Priya's "What are the options?" reply ("Your question is open-ended - what decision...?") shows that the selected agent lacks the meeting's topic and options: give selected agents the open meeting's context.
+- [x] F40 (still). "Close the meeting" after talking to Priya -> only "Okay, we'll leave it there." Expected: always the short sum-up and "Shall I write the memo, or keep it open?", from every path.
+- [x] F45. Silence during slow model turns: the measured meeting had 4.8 s and 6.0 s of silence (first words 3.6 s, 5.5 s, 4.7 s). Expected: holding lines play within about 1.5 s even when Strata and the voice are busy: made once at startup (cached audio, several voices), played from the cache, never through the model. Exactly one per wait ("What's our burn?" got two).
+- [x] Tool `measure_strata.py --meeting`: it reported a 0.0 s first word for turns 4 and 6-10 (it timed the wrong line). Expected: each turn from the end of MY sentence to the first word of the reply to THAT sentence; FAIL if no reply arrives.
+- [x] Tool `replay_meetings.py`: with a seat selected, that agent answering is correct (founder answer 3), so "What are the options?" with Priya selected expects Priya, with the meeting's options. "Yes" after "pick it up or something new?" = pick up; a sensible follow-up after that is accepted. "did not get there in time" only for real timeouts, "wrong words" otherwise.
+
+### B4-fix5: what changed (short)
+- **F41:** in a meeting, every figure comes from that meeting's own options. An option without a price gets "not priced yet" and a request for days per week or a monthly fee, never yes or no. Give a figure and it is priced from that. Two runways that round to the same words are now said once ("stays at about eleven months").
+- **F42:** a question to one agent is answered by that agent only. Meera's one short line follows only when nobody speaks.
+- **F43:** a new decision said inside a meeting gets Meera's "new question: finish this one, or park it and start this one?". Your F18 phrases then park the meeting at the table, by its own name, and start the new one. This is a fixed rule; your model does not decide it.
+- **F44:** the selected agent knows the meeting's question and its options, also before the team has started. If the agent has nothing to say, Meera answers.
+- **F40:** closing always gives the short sum-up and "Shall I write the memo, or keep it open?". With nothing decided yet she says so, and "keep it open" puts the decision on Home.
+- **F45:** the holding lines are made once, in every voice, in the background when you first open the app, and then play from memory. They wait for neither Strata nor the voice engine. The 1.5 s count from the end of your sentence. One waiting line per wait.
+- **`--meeting`:** each turn is timed from the end of your sentence to the first sound and to the first word of the reply to that sentence. A late line of the turn before no longer counts. No reply is a FAIL.
+- **Replay:** the selected agent is the right one to answer; "Yes" to "pick it up, or something new?" picks it up; "wrong words" and "did not get there in time" are now two different results; a card that is not on Home is named as that.
+
+### B4-fix5: Questions for founder (the safe default is in; say if you want it otherwise)
+1. **After a question by name, a raised hand waits for you.** You ask "George, …?" and Victor has something to add: his hand stays up until you say "Go ahead, Victor". After a question without a name, Meera still gives him the floor at the pause, as before. Good?
+2. **With a seat selected, a new idea stays with that agent** (your rule from 31 Dec). "This is something which came up to my mind now" then parks the meeting and starts the new one. Good?
+3. **`--meeting` now judges the first sound** against your 3 s, as you asked; a holding line counts. The first word of the real reply is shown beside it but does not fail the turn. This replaces question 7 of B4-fix4.
+
+### B4-fix5: checks
+- **Your sentences of 1 January, in order:** `test_1_january_his_re_test_in_order` in `tests/test_meeting_replay.py`; it fails on 58c4ff2 and passes now. F41 to F45 are in the corpus table there; the single tests are in `tests/test_b4_fix5.py`.
+- **Replay with fake models:** all 65 lines pass. It was 63: the "Hire a part-time CFO" and "What are the options?" steps are now played both with Priya selected and after opening from Home.
+- **Full backend suite here, on the final code:** 3567 passed, 1 skipped. (A first run on 82235fc had five failures: one real fault of this fix, "I would like to close the meeting right now" taken as a new idea, now corrected; four were tests that did not know a new field or the voice cache.)
+- **Meeting-flow checker:** it compared two clocks, so it could not see what happens when you move on before an agent has answered (and it failed by itself on a machine that had just started). It has one clock now. That showed one more real fault: an answer that was rightly left unsaid was still waited for, so Meera's next line could stay away for up to 30 s. Fixed, with a test. 450 seeded meetings pass here; CI runs 50.
+- **Browser tests:** CI on 64ba029 failed three raised-hand tests: the one-speaker rule had gone too far and held back every hand. It now holds only after a question by name. Two of the three ask by name, so they now expect your "Go ahead"; the third passes unchanged.
+- **Intent check:** 109 of 109. **Simulated meetings:** CI runs all 102 scripts in their fixed order. On ed21237, 101 passed and one failed (`b4fix1_piano`), and that was a real fault of this fix: after "Still working on it." or "One moment", the line before the piano ("This will take a little while … I'll play some light music") was dropped, so the piano started without a word (F27). Fixed, with a test; the script passes again. (An earlier version of this note said all but one older script passed here; that was wrong, my own run had this failure too.)
+
+### B4-fix5: Windows re-test (start `run.bat` first, then Strata, leave both open)
+1. **Replay, all parts** (about half an hour, typed, in a folder of its own). **Expected:** 65 of 65, or a reason on each line that fails. Send `report.md` if any line fails.
+
+```powershell
+.venv\Scripts\python.exe scripts\replay_meetings.py
+```
+
+2. **One measured meeting** (about 10 minutes, do not talk meanwhile). **Expected:** PASS: no turn over 3 s to the first sound, no silence over 3 s, no 0.0 s. Send `report.md` either way.
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --meeting
+```
+
+3. **Five minutes by voice.** F36: select Priya in a meeting, go Home, press "Continue Hire a part-time CFO": the bar shows Meera, no agent. F39: ask George, then Priya, and watch the seats: one "speaking" at a time, on the voice you hear.
+4. **Still untested from before, in this order:** F25, F16, F20 (the B4-fix2 list below), then F7, F8/F9, F11, F14 (the B4-fix1 list below).
+
+### B4-fix4 + B4 hardening: the founder's evening re-test (session start 31 Dec 2026, 16:00 UTC), same branch and PR
+**Status: re-tested by the founder on 1 Jan; what was left is B4-fix5 above.** Bugs and tests only, on this branch (PR #31); PR #30's branch is not touched. Fake providers only; `.env` not read. `main` was already contained in the branch (nothing to merge). Part C (web-research design) is on its own branch, docs only.
+
+### B4-fix4: Progress (a resumed session continues after the last ticked line; finished items are not redone)
+- [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; feedback recorded.
+- [x] Part A: F18, F36, F37, F38, F39, F40, face tap (answer 4), one waiting line (answer 2), replay tool (commits 094ffe5, d177366 and the one that ticks this line)
+- [x] Part B1: regression corpus F1-F40 by part (`CORPUS` in `tests/test_meeting_replay.py`), `replay_meetings.py --part`
+- [x] Part B2: meeting-flow checker (`backend/tests/meeting_flow.py`, `test_meeting_flow.py`): 50 seeded meetings, and what it found fixed
+- [x] Part B3: `measure_strata.py --meeting` (`scripts/meeting_latency.py`)
+- [x] Part B4: HANDOVER finished, re-test order; CI: the checks of the newest commit on PR #31 (the backend jobs take about 2 hours)
+- [x] Part C: `docs/design/WEB_RESEARCH.md` on `claude/design-web-research`, draft PR [Sree1959GIT/Founder-OS#34](https://github.com/Sree1959GIT/Founder-OS/pull/34). Docs only; its seven questions are in section 16
+
+### B4-fix4: Founder feedback (31 Dec evening re-test of B4-fix3 on 397f619, Windows, RTX 4080 12 GB, Strata, Qwen4-35B-A3B)
+Tick a box when the fix is committed with a test that failed on 397f619.
+
+Passed on Windows (must not regress): F29 (soak 20 min: FounderOS 1.62 GB, flat, +0 MB); chat first word about 1.1 s; replay 30 of 36, with F26 Priya, F22 Victor/Arjun, F33 "Mira", F18 "three backup" / "Pick that." passing.
+
+Answers to the B4-fix3 questions: 1 keep. 2 keep, but only ONE waiting line per wait (never Meera and the agent). 3 keep. 4 CHANGE: tapping a face never turns hands-free off anywhere; the top-bar mute is for that. 5 keep.
+- [x] F18 (real model). "This is something which came up to my mind now" -> "The whole thing runs locally on our own server..." and no new thread; "Take that up" then went to the CFO options. Expected, as a fixed rule: "came up to my mind", "just thought of", "new idea", "something else", "different question" = a NEW thread with the question just asked.
+- [x] F36. The seat selection survives into the next meeting: after "Continue Hire a part-time CFO" from Home the bar said "Talking to People & Ops" (from the afternoon), so "Hire a part-time CFO" went to Priya. Expected: opening or continuing a meeting from Home starts with no seat selected (talking to Meera).
+- [x] F37. "I would like to hear more from the team" with Priya selected got Priya, then George only. Expected: "team", "everyone", "the people", "all of you" override the selected seat: one short line from each seated agent, then Meera sums up.
+- [x] F38. Dead air: after George finished nobody spoke until "Hello Meera". Expected: when an agent finishes and the floor is empty, Meera takes it back within about 2 s with one short line. No silence over about 3 s without a line or music while a meeting is live.
+- [x] F39. Meera's seat stayed "speaking" while Priya and then George spoke. Expected: exactly one "speaking" tag, on the voice playing now.
+- [x] F40. "Close the meeting" -> only "Okay, we'll leave it there." Expected: the short sum-up and "Shall I write the memo, or keep it open?".
+- [x] Answer 4: tapping a face never turns hands-free off.
+- [x] Answer 2: one waiting line per wait.
+- [x] Replay tool: `replay_meetings.py` took holding lines ("Okay. I'm just coming in", "Hold on a sec") as the whole answer and marked 4 lines "did not get there in time". Expected: it waits past holding lines, judges the full reply (at least 30 s per line) and reports the first word of the real answer separately.
+
+### B4-fix4: what changed (short)
+- **F18:** "came up to my mind", "just thought of", "new idea", "something else", "different question" are a fixed rule, before the model is asked: a new thread with the question just asked, also while "Shall we start there?" is open. "Take that up" then means that new thread.
+- **F36:** opening or continuing a meeting starts with nobody selected; the server says who is selected with every answer and the bar shows that.
+- **F37:** "team", "everyone", "the people", "all of you" override the selected seat: one line each, then Meera sums up. Two agents who found the same both speak.
+- **F38:** Meera takes an empty floor back after about 1.8 s with one short line (`VOICE_FLOOR_BACK_S`); in a live meeting the piano covers a wait from about 2.5 s.
+- **F39:** one "speaking" tag, on the voice that is playing (the audio clock decides).
+- **F40:** closing always gives the short sum-up and asks for the memo.
+- **Answers 2 and 4:** one waiting line per wait; a tap on a face never turns hands-free off.
+- **Replay tool:** waits past holding lines (also in the model's own wording), at least 30 s per line; it shows the first sound and the first word of the real answer apart. New parts `team`, `close`, `basic-mode`; `--part <name>` (`--only` still works).
+
+### B4 hardening: faults the checker and the new report found (all fixed, each with a test)
+- **An agent's answer lost.** When two agents answered in the same words, the second answer was dropped, and Meera's next line waited up to 30 s for it.
+- **Silence:** "No" to a question of Meera's that nothing followed; a second face tapped; her reply dropped because it repeated her last line. Each now gets a line.
+- **"Sorry, I lost my thread"** after any words but yes or no to "Shall I bring Arjun in?".
+- **The piano** played on for a minute while a memo of the closed meeting was written, or while a team was only proposed; it could start on Home.
+- **Two discussions mixed:** a team still at work when you opened another discussion was introduced and gave its findings there. Now it is one line ("the team has finished on …") and the findings stay on their own discussion. A yes to a new team no longer files its meeting under the discussion that happens to be open, and the table shows the new meeting at once.
+
+### B4-fix4: Questions for founder (the safe default is in; say if you want it otherwise)
+1. **After a question of hers** the quiet is your thinking time: no line and no piano, however long. Good?
+2. **The piano now starts about 2.5 s into a wait** in a live meeting (it was about 10 s), because you asked for no silence over 3 s. Too early?
+3. **With "No music"** a long wait can get a second short line, because nothing else would fill it. Good?
+4. **When Meera takes the floor back** the seat you selected stays selected, so your next question still goes to that agent. Good?
+5. **After an agent's "Go ahead."** the quiet is yours too, as after a question. Good?
+6. **A team that finishes on a discussion you left** says so in one line and does not report there. Good?
+7. **`--meeting` judges the first word of the real answer** against your 3 s. "One moment" does not count as the answer; its time is shown beside it. Good?
+
+### B4-fix4: checks
+- **Replay corpus, fake models:** the new sentences for F18, F36, F37, F38, F40 and the one waiting line fail on 397f619 and pass now; F39 is checked in the browser tests (vitest). `replay_meetings.py --fake`: all 8 parts pass.
+- **Meeting-flow checker:** the 50 seeds that run in CI pass, and so do 400 more run once here. Time in it is simulated, so it finds wrong order and dead waits, not slowness.
+- **Full backend suite here:** 3507 passed, 1 skipped, on be11eb4 (all of Part A, B1 and B2). The code changed after that (B3 and the lost-answer fix) passes the replay, meeting-flow and B4-fix2 tests here (221 passed); CI runs everything on the newest commit.
+- **CI on 0eb1e4e:** 4 of 5 green. On Windows 1 of 3514 tests failed (`test_messy_the_objective_is_asked_once…`): a timing gap in the test's set-up, not in the app. Under heavy load 397f619 fails the same way (36 of 240 runs); with the test corrected, 0 of 240.
+- **Not checked by anyone yet:** your PC, a GPU, real Strata, real voices. The `--meeting` figures from your PC are the first real ones.
+
+### B4-fix4: Windows re-test (start `run.bat` first, then Strata, leave both open)
+1. **Replay, all parts** (about half an hour, typed, in a folder of its own). **Expected:** PASS on every line. Send `report.md` if not. One part again: add `--part priya` (home, pickup, priya, arjun, popup, team, close, basic-mode).
+
+```powershell
+.venv\Scripts\python.exe scripts\replay_meetings.py
+```
+
+2. **One measured meeting** (about 10 minutes, do not talk meanwhile). **Expected:** PASS: no first word over 3 s, no silence over 3 s. Send `report.md` either way.
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --meeting
+```
+
+3. **Five minutes by voice, F36 to F40.** On Home press "Continue Hire a part-time CFO": the bar shows Meera, no agent (F36). Select Priya, say "I would like to hear more from the team": one line from each, then Meera sums up (F37). Ask George something and then say nothing: Meera takes the floor back within about 2 s (F38). Watch the seats: one "speaking" at a time (F39). "Close the meeting": a short sum-up and "Shall I write the memo, or keep it open?" (F40).
+4. **Still untested from before, in this order:** F25, F16, F20 (the B4-fix2 list below), then F7, F8/F9, F11, F14 (the B4-fix1 list below).
+
+### B4-fix3: the founder's third Windows re-test (31 Dec 2026), same branch and PR
+**Status: re-tested by the founder on the evening of 31 Dec; what was left is B4-fix4 above.** All twelve items (F18, F22, F24, F26-F29, F31-F35) are fixed, each with a test. Bugs only, on this branch (PR #31); PR #30's branch is not touched. Fake providers only; `.env` not read. CI: the checks of the newest commit on PR #31. **Nothing here ran on Windows, a GPU or the real Strata:** F29 is proved only by your `--soak 20`, and the answers of your own model only by your replay. B4c is not started.
+
+### B4-fix3: Founder feedback (31 Dec re-test of B4-fix2 on e2ec105, Windows, RTX 4080 12 GB, Strata, Qwen4-35B-A3B)
+Tick a box when the fix is committed with a test that failed on e2ec105.
+
+Passed on Windows (must not regress): F17 (Lite mode, e6 502/156 ms), F6 (measure_strata all PASS), F21 (mute, Home, boardroom, no extra clicks), F19 (all options read, every seated agent spoke once); Victor joined on request and answered himself.
+- [x] F29 (TOP PRIORITY). GPU memory creep. In 20-30 min of talk the FounderOS python process (Whisper medium.en + Kokoro on CUDA) grew from ~2.4 GB to ~3.2 GB until the 12 GB card was full (Strata "0.1 GB free"). Strata then slowed 2-3x (cold 3.8 s, cached 0.76 s, 41 tok/s against 1.25/0.37/74) and turns took 12-14 s. Stopping FounderOS freed 3.2 GB; a restart restored the speed. Twice in one afternoon. Expected: flat over a long meeting (models loaded once, no per-turn re-allocation, cached blocks released after each STT/TTS call, sizes capped). A soak check in measure_strata.py (`--soak 20`: STT+TTS+chat cycles, python GPU memory each minute, FAIL if it grows > 200 MB). Status pill warning below 0.6 GB free: "Graphics memory nearly full; restart FounderOS".
+- [x] F27. Silent gaps: no "thinking…", no line, no music; "I wondered if she had gone". Every wait gets exactly one: > ~1.5 s her seat shows "thinking…" and one short varied holding line ("One moment, Sreedhar", "I'm just coming in"), never twice in a row; ~10-30 s soft piano by itself, no announcement; > ~30 s (team/research) she says why first ("This will take a little while, Sreedhar; my colleagues are working on it. I'll play some light music."), then piano, plus a short progress line past a minute. Music stops at my first word and before anyone speaks; "No music" turns it off and is remembered.
+- [x] F28. Piano announced at the wrong moment: in the middle of an agent's turn (Victor, Financial Analyst), on Home with no team working, twice in one meeting. Then "This is going to take a while, should we continue?" while the team was still working; she lost the room and someone spoke over her. Expected: the music line only in a real wait and only per F27; never over an agent; never on Home without team work; never a "continue?" question while the team works; one speaker at a time.
+- [x] F18 (re-open). "This is something which came up to my mind now" -> "Sorry, I didn't quite catch that"; the pop-up question was then discussed inside the CFO meeting, not as a new thread. "Take that up" not taken as pick-up. "Yeah, three backup" (Whisper for "pick 3 back up") left Dubai office (3) open and made a duplicate Dubai office (6). "Meera, what do you think?" made a duplicate "Hire a part time CFO". Expected: those phrases mean new / pick up; a number in the answer picks that thread; NEVER a thread whose title matches an open thread; ask once at most.
+- [x] F26 (re-open). Talking to Priya (seat selected): "Do we have a recruitment manager?" -> Meera: "That's a new question, finish or park?"; "Park it and start this one. I'm asking Priya" PARKED the CFO meeting. "Do you have a recruitment manager?" -> Meera answered, not Priya. "Meera, what do you think?" -> "pick up or new?". Later "I'm not sure who Priya is, she's not one of the agents in this meeting" while Priya was seated. Expected: with an agent selected, questions go to that agent; a question to a seated agent is never a new thread and never parks the meeting; "Meera, what do you think?" gets her view on the current topic; Meera always knows who is seated.
+- [x] F22 (re-open). "Is Arjun around?" -> "I don't have anyone named Arjun on the team" (she knew only seated first names). "He's already here, Regulatory & Tax has the floor" before he joined. "Arjun, any tax issue with a part-time CFO?" -> "Okay, Priya's got something to add" and Priya answered. She credited Victor's point to Emma and gave Priya the floor midway through Arjun's answer. Expected: she knows every member's first name and role, seated or not; a question addressed by name is answered next by that agent and nobody else; correct credit.
+- [x] F33. Name tolerance: "Mira", "Neera" not taken as Meera ("There's no one called Mira in the vault"). Accept Meera/Mira/Meara/Mera/Neera/Nira, and close variants for every agent (Arjun/Arjan, Priya/Pria, Victor/Viktor, Emma/Ema, George/Jorge, Leo/Lio).
+- [x] F24 (still failing). Options line "Hire 1 as asked: $11,423.62 a month"; her recap said "a full-time CFO" although I asked part-time. Expected: spoken money rounded ("about 11 thousand dollars a month"), never cents; the full-time figure never presented as the part-time price.
+- [x] F32. Wrong meeting on screen: charter "Should we hire a part-time CFO?", table topic "Dubai office" with the Dubai options and cost model; Leo talked about Dubai local costs. Expected: table, options, cost model and the agents' context all come from the meeting that is open.
+- [x] F31. Mute everywhere: one mic mute/unmute button on every page (top bar), one shared state, kept across page changes and reloads.
+- [x] F34. The workspace with no meeting open shows an empty table and no hint. Show "No meeting open. Continue <last open thread>?" with a button.
+- [x] F35 (also seen). The voice control went from hands-free "Listening" to "Hold to talk" during the meeting without my asking; keep my chosen mode.
+
+### B4-fix3: what changed (short)
+- **F29:** Whisper and Kokoro kept freed graphics memory for every thread that called them, and the app used up to 32 threads. Each now runs on one thread of its own, loads once, has a size cap and gives memory back after each line. New: `measure_strata.py --soak 20`, and the pill's "Graphics memory nearly full; restart FounderOS" below 0.6 GB free.
+- **F27, F28:** one holding line after 1.5 s (five wordings with your name, never the same twice running). An agent you asked says its own. The piano starts by itself after about 10 s, in a meeting only. A wait over 30 s for the team is explained first, once per meeting, then the piano; a short progress line past a minute. Never over an agent, never while a question is open. "Should we continue?" is not said while the team works: she says where the team stands instead.
+- **F18:** "came up to my mind now" is new, in a meeting too; "Take that up", "Pick that." and "Yeah, three backup" pick up; a number picks that thread. Asked once. No thread gets the title of an open one.
+- **F26, F22, F33:** with a seat selected, your question goes to that agent and never parks the meeting. A question by name goes to that agent, and a raised hand waits until the answer is over. "Meera, what do you think?" is her view on the topic at the table. She knows all eleven by first name and role, seated or not. A line that denies a member, or credits the wrong one, is corrected before it is said. Close variants of each name are mended after Whisper.
+- **F24:** spoken money is rounded, never cents (the card keeps the exact figure). An older part-time thread saved with full-time figures is worked out again when it is picked up; this was the likely source of $11,423.62.
+- **F32:** the server names the meeting at the table with each answer; table, options, cost model and the agents' context follow it. Before, the page showed the decision that had started last.
+- **F31, F34, F35:** the microphone button in the top bar of every page; mute and hands-free are kept over page changes and reloads; "No meeting open. Continue …?" above the table. In a meeting, tapping the face you already talk to no longer turns hands-free off, and Space let go in another window no longer leaves it on "Hold to talk".
+- **Found by the replay and fixed:** "No" to "shall I bring Arjun in?" got silence; with no name saved in Settings the holding line failed and took the wait watch with it.
+
+### B4-fix3: Questions for founder (the safe default is in; say if you want it otherwise)
+1. **A new thread with an open one's title.** You say "it's new" on a subject that is open under the same title: she starts afresh inside that thread, and never makes a second one. Good?
+2. **An agent says its own holding line.** On 13 Dec you asked for no spoken holding line over an agent's turn. F27 asks for one in every wait, so the agent itself now says one short line; Meera still says nothing there. Good?
+3. **"Do you have a recruitment manager?" with Priya selected** is now Priya's (on 30 Dec it was Meera's). "… on your team?" stays Meera's.
+4. **Tapping the same face twice** still turns hands-free off on Home (your wish in B3-fix4), but not in a meeting. Should it stop on Home too?
+5. **The cloud cost question** ("We've used about … Shall I continue?") stays: the team waits for that answer, it is not working. It cannot come up with a local model only.
+
+### B4-fix3: checks
+- **Replay test** (`backend/tests/test_meeting_replay.py`, his real sentences, fake provider): all 30 fail on e2ec105 and pass now. `scripts/replay_meetings.py --fake`: every sentence passes in the parts run last (Priya 11, Arjun 12, pop-up 12), and Home and pick-up in an earlier run.
+- **Full backend suite, once, before the last fixes:** 3366 passed, 9 failed. One was a real regression ("George, what did you say last time?" lost its dated answer), one showed a report's exact figure rounded on screen, one lost the cloud cost estimate of under a dollar. All fixed, and those tests pass. The suite on the final commit is CI's run, not a second one here.
+- **Meeting simulator** (`--fake --strict`): every script passes. **Intent check** (`intent_eval.py --fake-qwen`): 109 of 109, the same as on e2ec105. **Frontend:** tsc, lint, build clean; vitest 277 passed. Playwright: CI; the three browser tests that failed first pass here after the change below.
+- **Tests changed on purpose, because your rule changed:** "pick up or new?" is asked once, and a plain "Yes" picks up (it used to be asked again); an agent asked by name says one holding line (it used to say none); "Do you have a recruitment manager?" goes to the selected agent; the simulator counts the piano as no silence.
+- **Not checked by anyone yet:** Windows, a GPU, real Strata, real voices, how the piano sounds.
+
+### B4-fix3: Windows re-test (about an hour; start `run.bat` first, then Strata, leave both open)
+1. **Replay, before any voice test** (about 10 minutes, typed, in a folder of its own; your discussions are not touched). **Expected:** PASS on every line. Send `report.md` if not. A FAIL shows what your model said.
+
+```powershell
+.venv\Scripts\python.exe scripts\replay_meetings.py
+```
+
+2. **F29, the soak** (20 minutes, do not talk meanwhile). **Expected:** PASS, python's graphics memory grows by less than 200 MB.
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --soak 20
+```
+
+3. **F27, F28 by voice.** Ask something on Home, then run a team, then ask Victor something hard. **Expected:** after about 1.5 s "thinking…" and one short line; piano by itself after about 10 s in the meeting; for the team she says why once, then the piano; nobody speaks over anybody; it stops at your first word. No piano on Home. "No music" is remembered after a restart (switch it on again in Settings).
+4. **F26, F22 by voice, in the part-time CFO meeting.** Select Priya: "Do we have a recruitment manager?", "Meera, what do you think?", "Who is Priya?". Then "Is Arjun around?", "Yes", "Arjun, any tax issue with a part-time CFO?". **Expected:** Priya, Meera, Meera; Meera knows Arjun and offers to bring him in; Arjun alone answers.
+5. **F18 by voice.** In that meeting: "Can we do a pop-up store at a trade fair in Dubai?", then "This is something which came up to my mind now". Later, at "pick it up, or is this new?": "Take that up", or "Pick three back up". **Expected:** a thread of its own; asked once; no second thread with the same title.
+6. **On the way:** no cents and no full-time price for the part-time CFO (F24); the table shows the meeting that is open (F32); mute on each page and after a reload (F31); "Listening" stays (F35); the Workspace with no meeting offers the last one (F34); "Mira" works (F33).
+7. **Still untested from before:** F23, F25, F16, F20 (steps 9 to 12 of the B4-fix2 list below), then F7, F8/F9, F11, F14 (the B4-fix1 list below).
+
+### B4-fix2: the founder's second Windows re-test (session start 30 Dec 2026), same branch and PR
+**Status: re-tested by the founder on 31 Dec; what was left is B4-fix3 above.** CI: the checks of the newest commit on PR #31. All items (F6, F16-F26) are done, each with tests. Bugs only. Every fix is on this branch (PR #31); PR #30's branch is not touched. B4c and the web research are not started. Fake providers only; `.env` not read. `main` was merged in first (docs/MODEL_ROADMAP.md, PR #32); its "Rules for every session" apply and nothing on its Rejected list is proposed.
+
+### B4-fix2: Founder feedback (29-30 Dec re-test of B4-fix1, Windows, RTX 4080 12 GB, Strata 0.2.34, Qwen4-35B-A3B, Lite mode on)
+Tick a box when the fix is committed with its failing-first test. Order of work: F17, F21, F18, F24, F26, then the rest.
+
+Passed on Windows: F1, F2, F3, F4, F5, F10, F12, F13, F15; F6 backend part (tab closed: 752/430 ms, ~12k tok/s) and the "two" test (0.69 s, was ~14 s).
+- [x] F6 (still open). A line after a cut takes 1.36-1.44 s (measure_strata cancel test, limit 1 s).
+- [x] F16. Piano inconsistent: she said "I'll play some quiet piano while the team works." once, but the music did not behave the same on every wait. Expected: every team wait over ~8 s gets the line once and the music; it stops at the owner's first word and before any agent speaks; "No music" stops it and is remembered (Settings switch). Log every start and stop with its reason in the voice log so the founder can check it.
+- [x] F17. With the normal look, an open FounderOS tab makes Strata about 5x slower (e6: 2,840 / 2,490 ms, ~2,000 tok/s). Lite mode on, same tab: 483 / 158 ms, 10,700-36,500 tok/s. Tab closed: 752 / 430 ms. Cause: the page's GPU drawing (glows with 90 px blur, backdrop blur, endless face-glow and blink animations) competes with Strata on the same GPU. "Automatic" did not switch Lite on. Fix per the Founder note above. Also make the speaking face's glow a cheap effect (no endless box-shadow animation) even with Lite off.
+- [x] F18. Pick-up loop. Home offered "Dubai office (4)", then she asked about "(3)". "Shall I pick Dubai office (3) back up, or is this something new?" asked 6 times. "This is something which came up to my mind" (= new) not taken as new. "Okay. Pick Dubai office." and "You picked it back up" taken as LEAVE ("I'll leave Dubai office (3) open"). Only "Yes, pick it up." worked; "Pick that." also failed. My new question (a pop-up store at a trade fair in Dubai) was lost. Expected: ask once; pick / pick it up / pick that / that one = pick up; something new / came to my mind / new direction = a new thread with my question; never confuse (3) and (4).
+- [x] F19. After a pick-up only one option was read ("Wait, or do nothing"). "I would like to hear from the team" got Meera reading MRR/burn/LTV:CAC instead of the team. George said "George and Emma haven't landed yet" (third person). Only Meera's seat was at the table while George and Emma spoke.
+- [x] F20. Close summary: "The team found that the 17th of December 2026 · Should we go ahead with sorry, I didn't follow that." Same text in the Librarian's finding, from agents/librarian/found.md and agents/devils_advocate/found.md. Table topic still "Go ahead with it's a local…". Expected: raw or error text ("sorry, I didn't follow that" and similar) is never filed in agent memory or used in a summary; clean_agent_memory.py finds and moves out existing entries; the startup repair fixes the table topic.
+- [x] F21. Mic not live after Mute: I muted once in the boardroom, unmuted, went to Home; on Home I had to click the mic for every turn; in the boardroom I had to click "Join in" before speaking, although not muted. Expected: after unmute, hands-free listening resumes on every page (Home and boardroom) with no extra clicks.
+- [x] F22. CFO run: "Emma couldn't finish; I'll come back to her." and the same for George; she never came back; George's finding card was empty. "Victor, what's your take?" got no answer. Arjun's tax answer was only "verify with a qualified adviser". Expected: a failed agent is retried once (or says why), the Advisor comes back as promised, a named agent always answers.
+- [x] F23. "I need to hear from the people" was taken as People & Ops only. Expected: "the people / the team / everyone" = the whole team.
+- [x] F24. Charter "Should we hire a part-time CFO?", but the team reused old full-time findings: Librarian and George quoted $11,423.62/month (full-time); options were "Hire 1 as asked" at full cost and "A contractor... no new cost". I said three times it was part-time. Expected: agents work on the current charter; old findings only as background; an unpriced option says "not priced yet", never "no new cost" or a $0 runway change.
+- [x] F25. After "Yeah", Meera proposed a team on raw words: "So the question is whether to can the team look at a CFO option." "Can you restart the discussion on hiring a part-time CFO?" was not done ("Do you want to run the meeting again?", then nothing). Expected: no raw words as a question (one door for decision text); "restart the discussion" restarts it.
+- [x] F26. Speaker mix-ups while "Talking to People & Ops" was on: People & Ops answered questions meant for Meera, including "Do you have a recruitment manager?" (repeating Meera's answer); I had to say "I want Meera to answer me." Priya said "I don't have a Priya on my team" (she is Priya), and "Yes, we have the money for hire 1 as asked" (George's line). Expected: "Meera, ..." or a question to the host goes to Meera; agents know their own names; each agent speaks only its own findings.
+
+Not yet re-tested on Windows (must keep working): F7, F8, F9, F11, F14.
+
+**Founder note, 30 Dec (F17 decision):** Lite mode turns on automatically when the chat model runs on this PC's GPU (local provider); the member can still switch it off in Settings. Recorded in PRD section 12.
+**Founder note, 30 Dec:** web research for agents (search, read page, headless browser as fallback) and a fixed Researcher agent are planned AFTER B4 (see MODEL_ROADMAP "Planned after B4"). Recorded in PRD section 12 only; nothing of it is built.
+
+### B4-fix2: what changed (short)
+- **F17:** Lite mode "Automatic" is on when the chat model runs on this PC's GPU; the speaking face's glow no longer animates a shadow, with Lite off too.
+- **F21:** unmute always means hands-free listening, on every page.
+- **F18:** "pick up or new?" is asked once; the ways you said it are understood; your new question is kept and gets its own thread; (3) and (4) are told apart by their number.
+- **F24:** the charter decides which old findings an agent sees; findings for another decision are background without figures. A part-time hire has its own options; what has no price says "not priced yet".
+- **F26, F23, F25:** a question to the host goes to Meera; each agent knows its name and speaks only its own part; "the people / the team / everyone" is the whole team; "restart the discussion on …" proposes the team again; a request is never taken as the question.
+- **F22:** a failed agent is run once more during the same run; if it fails again it says so itself. Arjun names what to check. A named agent who is not at the table joins and answers.
+- **F6:** the team's request to Strata is cut when you *start* to speak (after half a second of speech), not when your line is complete, so the time Strata needs to stop has passed before your line is there.
+- **F16:** one watch for every wait: agents one after another count as one long wait, also after a page reload, also while a question of hers is open. A start that came while her last word was still playing was lost for the whole wait; now it plays after it.
+- **F19:** a thread without its saved result (parked while the team worked) gets its table back: the team, what each one found, and all options from its question.
+- **F20:** `conversation/raw_text.py` is the one check for raw or error text, wherever a finding is filed, read or said. The startup repair also mends the saved question, result and plan (the table's topic).
+
+### B4-fix2: choices to know about
+- **F6 measures it as the app does now.** The "cancel" test of `measure_strata.py` waits 1 s between the cut and the line (you are still speaking) and judges that against the 1 s limit. It also prints a line sent at once after the cut, with no limit: that is a *typed* line, and it can still take about 1.4 s, because Strata itself needs that time.
+- **A noisy room cannot starve the team:** a request is cut at most twice for somebody who only starts to speak.
+- **F17:** "local model" means on this PC. With a model on another computer, "Automatic" leaves Lite as it was.
+- **F18:** a thread you left is not asked about again in the same session. Two unclear answers count as "new", with your question.
+- **F24:** a part-time hire is priced only from the days a week or the monthly fee you give; she asks for one of them.
+- **F22:** nobody promises to "come back" any more: the second try happens during the run.
+- **F16:** while the piano plays, "The team is still working" is said only after a minute of music. The log lines start with "Piano |" (run.bat's window and `logs/`), and a long wait without music says why ("never on").
+- MODEL_ROADMAP.md has its "Planned after B4" section since B4-fix3.
+
+### B4-fix2: checks (here, fake providers only; nothing here ran on Windows, a GPU or the real Strata)
+- Backend suite: 3,333 passed, 1 skipped (Linux). Frontend: lint, tsc, build, 268 tests. Browser tests: in CI ("Smoke test"), passed.
+- Simulator, every default script with `--strict` (97 scripts, in eleven groups): all strict counts 0. New scripts: `b4fix2_pick` (five wordings) and `b4fix2_new` (F18), `b4fix2_mic` (F21, speaks into the fake microphone), `b4fix2_part_time` (F24), `b4fix2_who` (F26, F23). New counts: "pick it up or new, asked again", "full-time figures for a part-time hire", "an agent mixed up with another", "microphone not live after unmute".
+- `intent_eval.py --fake-qwen`: 109/109.
+- Two older tests recognised an agent by a role name in its prompt; since F26 each prompt also names the colleagues, so they now read "Your name is …".
+- Found by the new scripts and fixed: "Priya, what is your name?" was not answered with her name; with fewer than two findings she never asked "Do you agree with the findings?", so the meeting stopped there; Arjun, asked alone twice, gave the same two sentences.
+- **Speed (F6, F17) could not be measured here.** The causes are fixed and tested against a fake Strata; only your PC can show the real numbers.
+
+### B4-fix2: Windows re-test (about 45 minutes; `run.bat`, then Strata; voice hands-free; Lite mode on "Automatic")
+**First F17 and F6: they decide how quick everything else feels.**
+1. **F17.** Settings, Look & voice: Lite mode on "Automatic". Leave the FounderOS tab open and visible, wait a few minutes after Strata has loaded, and run your `e6_strata.ps1`. **Target:** close to 483 / 158 ms. Lite should be on without you touching it.
+2. **F6.** Then run this and send the report. **Expected:** "cancel" and "two" pass.
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --quick
+```
+
+3. **F21.** In the boardroom: Mute, unmute, speak. Go to Home and speak twice. Back to the boardroom and speak. **Expected:** no click on the mic or "Join in" anywhere.
+4. **F18.** With "Dubai office (3)" and "(4)" on Home, ask "Can we do a pop-up store at a trade fair in Dubai?". At "pick up, or something new?" say "This is something which came up to my mind". **Expected:** asked once; a new thread with that question. Another time: "Okay. Pick Dubai office." or "Pick that." picks it up.
+5. **F19.** After the pick-up: "What are the options?", then "I would like to hear from the team". **Expected:** all options; each seated agent says its own finding; every agent who speaks has a seat.
+6. **F24.** "Should we hire a part-time CFO?" up to the options. **Expected:** nobody quotes $11,423.62 a month; an option without a price says "not priced yet".
+7. **F22.** In that meeting: "Victor, what's your take?", and ask Arjun about tax. **Expected:** Victor joins and answers; Arjun names what to check. No "I'll come back to her".
+8. **F26.** Talk to Priya, then "Do you have a recruitment manager?", "Priya, what's your name?", "Meera, what do you think?". **Expected:** Meera, Priya, Meera answer.
+9. **F23.** "I need to hear from the people." **Expected:** the whole team, one line each.
+10. **F25.** "Can you restart the discussion on hiring a part-time CFO?" **Expected:** she proposes the team for it again, in clean words.
+11. **F16.** Two team runs with a wait. **Expected:** each has her line once, then the piano; it stops at your first word and before an agent speaks. "No music" stops it, also after a restart; turn it on again in Settings. If a wait has no music, send the "Piano |" lines of the log.
+12. **F20.** Close FounderOS and run the clean-up twice, as below. **Expected:** the "sorry, I didn't follow that" entries of the Librarian and Devil's Advocate are listed and moved out; the second run says "No bad entries". After a restart no table topic says "Go ahead with it's a local…", and a close summary has no such text.
+
+```powershell
+.venv\Scripts\python.exe scripts\clean_agent_memory.py --apply
+```
+
+Not re-tested yet from B4-fix1:
+
+13. **F7.** The Home thread "Go ahead with let's go to" has a clean name after the restart, and nothing is filed under "Should we go ahead with let's go to the boardroom?".
+14. **F8, F9.** Quit Strata (and Ollama): badge "Basic mode · no chat model", pill "No chat model". Say "What's our burn?", "What do we decide last week?", "Should we raise prices by 10%?", "Let's go to the boardroom". **Expected:** the figure once; past decisions, and nothing saved; a thread "Raise prices by 10%"; no question from her and no meeting script.
+15. **F11.** Home with more than three open threads: "Show all" lists every one.
+16. **F14.** With the Dubai thread kept open, reload the page and say "Local customers are asking for a place to visit". **Expected:** no card from the Dubai thread.
+
+### B4-fix1: the founder's Windows findings on B4a and B4b (session start 27 Dec 2026), same branch and PR
+**Status: re-tested by the founder on 29-30 Dec; what was left is B4-fix2 above.** All 16 findings and the live-turn-first rule are done, each with a test that failed on the old code. Every fix is on this branch (PR #31, which contains B4a); PR #30's branch is not touched. B4c is not started. Fake providers only; `.env` not read. **Strata's context is set to 32K** on the founder's PC.
+
+### B4-fix1: Founder feedback (25-27 Dec, Windows, RTX 4080 12 GB, Strata 0.2.34, Qwen4-35B-A3B UD-Q4_K_XL)
+Tick a box when the fix is committed with its failing-first test.
+
+- [x] F1. run.bat always waits the full 90 s and opens the browser late when Ollama and/or Strata are not running. The backend log says "Application startup complete" well before, and no /api/health request from the launcher appears in the log. Likely cause: run.bat polls /api/health with -TimeoutSec 2, but /api/health waits up to health_probe_timeout_s (2 s) on the Ollama and Strata probes, and a closed port on Windows takes about 2 s to refuse. Expected: "Backend is up" as soon as the backend listens; health never blocks on a closed port.
+- [x] F2. "Now start Strata" is printed only at the end of the run.bat window, after the 90 s wait, and is easy to miss. Expected: it is also shown in the app (badge or notice) as soon as the voice models are ready.
+- [x] F3. With Strata started before FounderOS (the [WARN] case), the GPU was full (11,929 of 12,282 MiB), first words 11.6 s, STT 3.4 s, and she fell into "still warming up" and "Sorry, I didn't follow that". The warning is right. Also say in the app that voice will be slow until Strata is restarted after FounderOS.
+- [x] F4. Mid-meeting, while the agents were working, the badge changed to "Local · warming up" ("two slow turns in a row: the model was probably loaded again"). Strata had not reloaded: it was busy with the agents. She then said "My full model is still warming up" and answered "Yes, please" and "Can we get more people in this boardroom" with "Sorry, I didn't follow that". Expected: a slow turn because the model is busy is not "warming up"; she keeps understanding.
+- [x] F5. "Get him here" brought Arjun (Regulatory & Tax) in, but he never answered: three questions, seat stuck on "still thinking…".
+- [x] F6. MOST IMPORTANT. While the FounderOS backend is running and connected, Strata never reaches its fast, calibrated state. e6_strata.ps1 (5,150-token prompt, same PC): FounderOS closed: first word 514 ms cold / 220 ms cached, reading 10,000-23,000 tokens/s. FounderOS running, browser tab closed, clean start in the right order, 7+ minutes after load: 3,537 ms / 2,768 ms (no cache benefit), reading about 2,000 tokens/s. On 24 Dec (FounderOS running but not connected to Strata): 571 ms / 159 ms / 9,013 tokens/s. Likely cause: the health and warm-up probes (every 30 s while not READY, each with new random text, so always cold) evict Strata's prompt cache or keep it recalibrating. Expected: probes never disturb Strata. Once it answers, stop probing or use one fixed short prompt; judge speed from real turns. Also: the badge says "slow: still 1.0 s to the first word after 180 s". 1.0 s is well inside the 2.5 s live-turn target, so the 0.75 s "ready" line is too strict.
+- [x] F7. clean_agent_memory.py re-files 3 entries under "Should we go ahead with let's go to the boardroom?", which is itself raw words (a thread title made on the B4a branch before the one-door fix), and the second run does not flag them. The same 24 Dec entry stays for financial_analyst but moves out for librarian. Expected: re-file only under a clean decision title, otherwise move it out. Threads with raw-words titles must be repaired too: the Home thread "Go ahead with let's go to" (25 Dec) kept its raw title after restart.
+- [x] F8. In basic mode the badge says "Basic mode · no chat model" (correct) but the system-status pill says "Slow right now". Expected: the pill agrees ("No chat model").
+- [x] F9. Basic mode (no chat model), ten lines: (a) she asked questions: "Would you like to meet the team, or shall we get started on a decision?", "We're near our time. Shall we move to options, or keep deliberating?", "Would you like to decide, ask more, or park it?", and the boardroom's rules script (options, recommendation) ran. Expected: no question at all and no meeting flow in basic mode (design 7.6, A7). (b) "What's our burn?" was not answered, although "What's our current runway?" was. Expected: any number from the books is answered. (c) "What do we decide last week?" was saved as an open thread with that title. Expected: answered from past decisions, never saved as a decision. (d) "Should we raise prices by 10%?" was saved as "Raise prices by". Expected: "Raise prices by 10%". (e) George answered the runway, then repeated it ("I covered that earlier: …").
+- [x] F10. After Strata started, the header kept "Basic mode · no chat model" until the next spoken line, then switched to "Local · Qwen4 · slow" and she said the model was back. Expected: the header changes as soon as the model answers, without waiting for a spoken line. Basic mode must end on any answering model (slow or ready).
+- [x] F11. Home's "Continue a discussion" shows only the three newest threads. Three basic-mode threads pushed both Dubai threads out of sight. Expected: important open threads stay reachable (a "Show all" link, or the oldest open ones kept).
+- [x] F12. Meera says most lines twice, in two wordings: "Go ahead, I'm listening." then "Alright, you've got the floor. What's on your mind?"; "Sounds like the real question is…" twice; "Want a deeper look?" then "If you want to dig deeper…"; the close summary twice. Expected: each line once.
+- [x] F13. In the CFO meeting: "I want to speak to Market Scout with others present" brought Leo in, but Emma spoke next; Leo only answered when asked again. "Get me Devil's Advocate into this meeting" got Leo's previous line repeated instead. After Victor joined, Meera said "Librarian, what do we know?" and nobody answered (like Arjun in F5).
+- [x] F14. On "Local customers are asking for a place to visit", a card "Proposed: Travel-led pilot … The team is waiting for your approval / Review the team" from the old Dubai thread appeared on the new topic. Expected: no card from another thread.
+- [x] F15. She often starts with "Hm" or "Hmm" ("Hmm, I'm not quite tracking there"). Expected: no "Hm"/"Hmm" fillers in any line, scripted or from the model (prompt rule plus a filter on spoken text).
+- [x] F16. NEW (founder decision 27 Dec, replaces "music later"): when Meera expects a wait of more than about 8 s for the team, she says one short line (for example "I'll play some quiet piano while the team works.") and plays a soft piano loop at low volume. The music stops instantly when anyone speaks, when the owner starts talking, or when an answer is ready; it never plays while the mic is listening to the owner. Saying "No music" or "Turn off the music" stops it and remembers the choice (also a switch in Settings). The audio file must be CC0 or generated in code; record its source and licence in the repo. It must not trigger the voice detector (test: music playing alone never starts a turn).
+
+Live turn first (small form, pulled forward from B4d's queue at the founder's request, "design B4c" in the note):
+- [x] While an owner turn is waiting for Strata, agent requests to Strata wait or are cut (a cut frees Strata in about 0.5 s, measured), and resume after the live line. Target, measured with scripts/measure_strata.py "two" test against the fake server: live first word within 2.5 s beside a long agent job.
+
+### B4-fix1: what changed (short)
+- **F6:** once Strata has answered, nothing is sent to it but real work; a fixed short prompt before that. Speed is judged from real turns; the "ready" line is no longer 0.75 s.
+- **F12:** a line is worded once; the manager's wording is not worded again by the voice. "Shall I continue?" is asked once when you speak in the same moment (found by the simulator).
+- **Live turn first:** agents' requests wait or are cut while your turn needs Strata, then start again (`app/llm/local_gate.py`).
+- **F1-F3, F8, F10:** health answers at once; "Now start Strata" and "voice will be slow until Strata is restarted after FounderOS" are shown in the app; pill and badge agree; the header changes without a spoken line.
+- **F4, F5, F13:** a busy model is not "warming up". "Can we get more people…" is answered by name. Whoever is brought in speaks first; only seated agents who will answer are called on.
+- **F7:** findings stay only under a clean decision title, the same for every agent; raw thread titles are repaired at the start (to "Discussion on 25 December" when nothing clean is known).
+- **F9:** basic mode has no question and no meeting flow; figures come from the books, past decisions from the threads and notes.
+- **F11:** "Show all (n)" on Home. **F14:** an old run named by a reply no longer opens a card.
+- **F15:** `gate.no_humming`, on every line, with a rule in the Advisor's prompts.
+- **F16:** `app/voice/music.py` decides, `frontend/src/lib/piano.ts` plays and also stops by itself. The loop is made by `scripts/make_piano_loop.py`; source and licence in `frontend/public/audio/README.md`.
+
+### B4-fix1: choices to know about
+- **Three new book figures** (cash, revenue, customers) were added for F9 (b), each from a DuckDB routine with its lineage.
+- **"Slot" advice was removed from the "two" test** of `measure_strata.py`: the app itself now puts your turn first.
+- **While the team uses the local model, her fixed lines are said as written** (no rewording call beside the agents).
+- **Basic mode closes a meeting in one line** and greets without a question.
+- **Expected wait (F16):** how long agents' work took in this run of the app, 12 s before anything is known; work that is already longer than usual is expected to last as long again. She speaks about the piano once per team run; after an interruption it plays on without a second line.
+- **"Never while the mic is listening to the owner"** is read as: never while you speak or hold push-to-talk. In hands-free the microphone stays open under the music, or you could not interrupt it; your first word stops it.
+- **Volume is 7 %** (`PIANO_VOLUME`). The app's real voice detector (Silero v6), run here once on the loop at 5 to 100 % volume with no echo cancelling, never took it for speech. The simple stand-in detector stays quiet at 7 %, which the test checks; it does not at 10 %.
+
+### B4-fix1: checks (here, fake providers only; nothing here ran on Windows, a GPU or the real Strata)
+- Backend suite: 3258 passed, 1 skipped. Browser tests: 45 of 45. The first Windows CI run failed 3 tests by their own timing (a closed port takes 2 s to refuse on Windows, which is F1; a live line that came before the long job): the tests wait for it now, no app code changed.
+- Simulator, every default script with `--strict` (88 scripts, in six groups): all strict counts 0 at the end. New scripts: `b4fix1_basic_mode` (F9), `b4fix1_each_line_once` (F12), `b4fix1_piano` (F16). New counts: "line in two wordings", "piano at the wrong time". On the way the first count was made exact: two agents, two options with their own costs, "is joining us" then "has joined" (founder rule, 13 Dec) and an older thread offered are not repeats.
+- `intent_eval.py --fake-qwen`: 109/109, 0 of 108 actions wrong. Frontend: lint, tsc, build, 257 tests.
+- Browser test changed on purpose: `b1e.spec.ts` item 2 now speaks after "Shall I continue?" has been heard to its end. Spoken over in the same moment, it is asked once (F12).
+
+### B4b: progress (one line per item as it lands; a resumed session continues after the last one)
+- B4b: "Repeated question" in messy_6dec done: the owner spoke 0.2 s into her opening, and the cut line was said again from its start, objective included. Now only the rest of the opening is said again (`voice/session.py`). 10 clean strict runs (65329f1).
+- B4b: acceptance tests A1–A10 written first (`backend/tests/test_b4b.py`) and run on the old code: 76 of 83 failed.
+- B4b: one door for decision text done (A4, A5): `conversation/decision_text.py`; `restate()` never returns raw words, "go ahead with …" is gone; his words are kept as context on the thread; "New office" gets "Which office?".
+- B4b: narrow read of the pending question (A3, A6: `conversation/narrow.py`) and team by voice (A1, A2: `conversation/team_voice.py`) done; an unclear answer is asked about once, then left, and never starts the interview.
+- B4b: basic mode done (A7: `conversation/basic_mode.py`): with no chat model she says so once, saves decisions as open threads, runs no team, asks nothing; "My full model is back. Shall we pick up …?" on READY. The rules mode with a *slow or limited* model is unchanged.
+- B4b: agent memory guard and clean-up done (A8: `knowledge/brains.py`, `knowledge/brain_cleanup.py`, `scripts/clean_agent_memory.py`; dry run by default).
+- B4b: opening on the first tap (A9: `voice.ts`, `voice/session.py`) and thread date (A10: `ThreadStore.save`) done.
+- B4b: how sure she must be (6.2, 6.3) done: `confidence.py` corrects the model's own number with facts in the words (is the agent named, is there a clear yes); below the need she names her best reading once ("Do you want to speak to Leo?"). A team never starts without a clear yes. `intent_eval.py` prints what the app would do with the answers.
+- B4b: badge "Basic mode · no chat model" done (`/api/health` `mode`, header badge).
+- B4b: browser test for the first tap (`frontend/e2e/b4b.spec.ts`), tests for the clean-up script and a stopped team, "In your words: …" on the Decisions page done.
+- B4b: simulator scripts done (`b4_*`, four new strict counts). They found and fixed: "My full model is back" was made but never spoken; Leo introduced himself again on a continued thread; a fourth unclear turn in basic mode got silence; the warming-up line beside "isn't available".
+
+### B4b: Design deviations and choices
+Nothing in the B4b scope proved impossible. Where the design left room, or was changed:
+- **Basic mode never asks a question** (7.6 says she "asks for one line"): she says "give it to me in one line that starts with Should we", as a statement, so that no question can ever be asked twice.
+- **Basic mode is never silent.** 7.6 says "then quiet" after the second unclear answer. In voice, silence sounds like a crash, so she says one short line ("I'll need my full model for that."), three wordings in turn.
+- **A slow or limited model is not basic mode.** The rules mode for that is as before; basic mode starts only when nothing answers at all.
+- **Confidence:** 0.50, 0.75 and 0.90 as in the design. On the fake qwen: 0 wrong of 108 actions taken. The real check is `intent_eval.py` on Strata (it prints "in the app: … wrong"); if more than 2% are wrong, raise the numbers in `conversation/narrow.py`.
+- **"A team never starts without a clear yes" is a rule in code,** whatever number the model gives. Closing also needs a word about closing in what he said.
+- **An agent's finding on a question that is no decision is not remembered** (a plain question to one agent, for example): there is no clean decision to file it under.
+- **tev1 on the CPU:** no need seen here, so it was not built (decision 2).
+
+### B4b: checks (here, fake providers only)
+- Simulator, every default script with `--strict` (85 meetings, on 27515de): all strict counts 0; one silence of 3.1 s (reported, not strict).
+- `intent_eval.py --fake-qwen`: 109/109; in the app 0 of 108 actions wrong. Frontend: lint, tsc, build, 234 tests; `e2e/b4b.spec.ts` passed.
+- Backend suite on 27515de: 3171 passed, 2 failed (the wider "yes" also took "start there" on a thread); fixed in the next commit, those tests pass.
+- Windows CI on 331f0b7: 2 failed, 3171 passed. A real fault: "bring everyone back" said just after the team was agreed, before the round opened, started the team again. Fixed, with a test that failed on the old code.
+- CI on 450cb87: 4 of 5 green. Windows: all 3175 tests passed; the simulator failed on "slow first words 1" (`b3fix2_tpm`, one answer after 3.5 s, limit 2.5 s); a second pause (4.8 s, `f128_ask_agent`) is not a strict count. Both turns answer in 0.0 s on Ubuntu and here, also with every core busy. **Cause not known yet.** `scripts/stall_watch.py` now watches the simulator's backend, and the report's "Late moments" says whether the machine paused, the loop was held (and where) or a turn waited (and where). No count or limit changed.
+- Windows CI on 621aaae: 1 failed, 3177 passed: `test_b4a_scripts` (a B4a test) judged "steady within 20%" over "minutes" of 0.3 s, which is the machine's timer, not the server. The verdict is now tested with set times (two steady, two slowing). The fix is on this branch only, so PR #30's own CI can still fail on that test. The simulator did not run on Windows this time, so it said nothing about the 3.5 s pause.
+- Ten strict runs of `messy_6dec` on 65329f1: all clean, every strict count 0.
+- **CI on 09cec8e: 5/5 green** (3181 backend tests and every simulator script with `--strict`, on Ubuntu and Windows). The 3.5 s pause did not come back, so its cause was never seen. If it returns, read "Late moments" in the simulator's report.
+
+### B4b: Windows checklist (about 40 minutes; Strata as in B4a, or qwen3:8b; PowerShell in the repo, `run.bat`, voice hands-free; say each line exactly)
+1. **A1–A6 by voice.** Start with the Dubai topic kept open (if there is none: "Should we open an office in Dubai?", have the team look at it, "Close the meeting", "Keep it open"), then close and restart the app.
+   - On Home she offers to pick it up. Say **"Yeah, let's move ahead"**. **Expected:** "Back to Dubai office: on … ", no interview.
+   - She ends with "Shall we start there?". Say **"Let's start over there"**. **Expected:** the agent that owns the open point answers.
+   - **"Drop Victor"**, then **"Bring the entire team"**. **Expected:** he leaves; then everyone is back; no new team run starts.
+   - **"Talk to Market Scout with others present"**. **Expected:** Leo speaks; the other seats stay lit.
+   - Close, keep open. On Home say "I have something on my mind", and to her questions **"Local customers are asking for a place to visit"**, then **"It's a local office for customers"**. **Expected:** she never says these back as the decision. She asks for the choice ("… should we do what?"). Then say "Should we open a small office in Dubai?": that is the decision, in those words.
+   - Decisions page: no title or topic with your raw words; they may stand below it as "In your words: …".
+2. **No model at all.** Quit Strata, and `docker stop ollama` (or quit the app). Say ten lines, with "Should we hire a CFO?" and "What is our runway?" among them. **Expected:** "My full model isn't available right now…" once; the badge says "Basic mode · no chat model" within half a minute; the runway is answered; the CFO decision is saved as an open thread; no question at all from her; no team. Then start Strata. **Expected:** "My full model is back. Shall we pick up Hire a CFO?", once. (With Ollama she says it on your next line.)
+3. **Agent memory clean-up.** Close FounderOS. First the list, which changes nothing:
+
+```powershell
+.venv\Scripts\python.exe scripts\clean_agent_memory.py
+```
+
+   **Expected:** the two entries of 17 Dec ("sorry, I didn't follow that"), perhaps more, each with the reason. Read the list. Only if every entry in it is bad:
+
+```powershell
+.venv\Scripts\python.exe scripts\clean_agent_memory.py --apply
+```
+
+   **Expected:** "Done: … moved"; the old files and the entries are in `data\default\quarantine\agent-memory-…`; running the first command again says "No bad entries".
+4. **Opening on the first tap.** Start the app and open it in a new tab with voice on, without clicking. **Expected:** her opening is shown as text. Click anywhere: she says it, once. Reload and click again: not said again.
+5. **Reopen date.** Note the date of a thread on Home. Open it, ask nothing new, "Close the meeting", "Keep it open". **Expected:** the same date.
+
+## B4a: Strata provider and measurements (Medium), branch `claude/jolly-cannon-e328ly`, based on PR #29's head, draft PR [Sree1959GIT/Founder-OS#30](https://github.com/Sree1959GIT/Founder-OS/pull/30)
+**Session start 24 Dec 2026, 16:04 UTC. Status: BUILT, CI 5/5 green on 656f07d, AWAITING FOUNDER (merge PR #29 first, then the Windows checklist below).** Scope: the B4a row of section 11 and section 4 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). Then B4b (Major) on its own branch and PR, once this PR's CI is green. Fake providers only; `.env` not read. Two messages to continue this session are scheduled (25 Dec, 00:55 and 07:30 IST).
+
+### B4a: progress (one line per item as it lands; a resumed session continues after the last one)
+- B4a: provider done: `LLM_PROVIDER=strata` (`app/llm/local_openai.py`), local class (no filter, key, cost, cap or cloud badge), this computer's addresses only, streaming, thinking off, cancel; states OFF, LOADING, WARMING UP, READY, SLOW (`app/llm/local_health.py`); no qwen3 warm-up; embeddings on the CPU; badge and health; agents wait while it warms up, she says it once. Tests: `tests/test_b4a_strata.py` with a fake server (`tests/fake_strata.py`).
+- B4a: launcher done: `run.bat` ends with `scripts/start_strata.py` (waits for the voice models, then runs `STRATA_START_COMMAND` from `.env`, or says "Now start Strata"; warns when Strata was first); preflight, `setup.bat` and `download_models.py` pass without Ollama for chat.
+- B4a: scripts done: `--provider strata` in `intent_eval.py`, `bakeoff_providers.py` and `meeting_sim.py --local`; `scripts/measure_strata.py` (CSV and report); simulator script `b4_warming_up`; README. Tests: `tests/test_b4a_scripts.py`, `b4a.test.tsx`.
+
+### B4a: Design deviations and choices
+Nothing in the B4a scope proved impossible. Where the design left room, or was changed:
+- **Tools and JSON go into the prompt** until the measurements show that Strata honours them; then set `LOCAL_LLM_TOOLS=native` and `LOCAL_LLM_JSON=schema` (the report says so).
+- **Probe:** each warm-up starts its test prompt with new random characters, so the first probe is always cold. A PC whose cold first word is already within 400 ms counts as ready without the "half of cold" test.
+- **SLOW** keeps probing (every 30 s) and can still become READY. Only owner turns that had the GPU to themselves count towards "two slow turns".
+- **`FAST_LANE_MODEL` is ignored with Strata** (decision 1: one model for everything spoken).
+- **The browser opens before Strata starts**, so waiting for the voice models never delays the app.
+- **"Both prompt layouts" in the understanding test:** only today's layout exists; the second one is built in B4c (7.1), so `intent_eval` is run again then.
+- **Port:** 47831 is the founder's; Strata's own default may differ. No start command was invented: `STRATA_START_COMMAND` is empty until the founder fills it in.
+- **Not tested here:** the real Strata, a GPU, Windows. Everything ran against a fake server.
+
+### B4a: Windows checklist (about 30 minutes, then the measurements)
+In `.env` set these lines (no key is needed):
+
+```
+LLM_PROVIDER=strata
+LOCAL_LLM_URL=http://127.0.0.1:47831/v1
+LOCAL_LLM_MODEL=qwen4-35b-a3b-ud-q4_k_xl
+```
+
+Optional: `STRATA_START_COMMAND='...'` with the command you start Strata with yourself.
+1. **`run.bat` first, then Strata.** Close Strata and run `.\run.bat`. **Expected:** preflight says "Chat: Strata … Not running yet" and nothing is MISSING for Ollama. After the voice models have loaded it starts Strata, or says "Now start Strata". The badge goes "Local · model off" → "Local · loading" or "warming up" → "Local · Qwen4".
+2. **One Dubai meeting.** While the badge still says "warming up", say "Should we open an office in Dubai?". **Expected:** "My full model is still warming up; I can start with the basics.", once only. When it says "Local · Qwen4", go on: the deeper look, the team, the boardroom, close. No cloud badge and no cost.
+3. **Without Ollama.** `docker stop ollama` (or quit the app), restart with `run.bat`, start Strata, ask something. **Expected:** chat and agents work; Settings → system status says that document search uses keywords only. Start Ollama again afterwards.
+4. **Strata first.** With Strata running, run `.\run.bat`. **Expected:** a `[WARN]` that Strata was already running and took its GPU memory first. The app opens anyway and Strata is not stopped.
+5. **Measurements.** FounderOS open, the badge at "Local · Qwen4", nobody talking. The first command takes about 45 minutes (30 of them the long test). Paste `report.md` from each.
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --strata-version 0.2.34 --slots 1
+```
+
+Restart Strata with 2 slots, if it has that setting, and wait for "Local · Qwen4":
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --strata-version 0.2.34 --slots 2 --only two
+```
+
+Calibration, five times: close FounderOS, restart Strata, and run this as soon as it has loaded:
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --strata-version 0.2.34 --only calibration
+```
+
+Understanding (109 phrasings; the old 99 are shown apart; qwen3:8b had 86 of 99), then the agents beside qwen3:8b (Ollama running):
+
+```powershell
+.venv\Scripts\python.exe scripts\intent_eval.py --provider strata
+```
+
+```powershell
+.venv\Scripts\python.exe scripts\bakeoff_providers.py --provider strata --models qwen3:8b
+```
+
+Optional, the meeting scripts on Strata (FounderOS closed):
+
+```powershell
+.venv\Scripts\python.exe scripts\meeting_sim.py --local --provider strata --script b1
+```
+
+**Second PC (i9, RTX 4070, 80 GB RAM), later:** the report's "GPU" line settles 8 GB or 12 GB. Run the first command there; if it is slow, load a smaller Qwen in Strata and add `--model <its id>` (the id that `http://127.0.0.1:47831/v1/models` lists), also to `intent_eval.py`.
+
 ## B4 design: the meeting engine on local models (24 Dec, design only, no app code), draft PR [Sree1959GIT/Founder-OS#29](https://github.com/Sree1959GIT/Founder-OS/pull/29)
 **Status: DECISIONS ANSWERED 24 Dec; awaiting CI and merge.** Design: [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md), branch `claude/dazzling-fermat-bnvzoi`. The founder's 11 answers are in its section 12 (all as recommended; background music later). Only docs changed: the design, PRD §12 (founder notes of 16 and 24 Dec, and the B4 proposal) and this file.
 
@@ -2047,3 +2665,5 @@ Edge on the PC, `git pull`, `.\run.bat`, sample data, a headset if you have one.
 | Context & deliberation B2b (founder B2 findings: natural hands, straight answers, agents prepared, bringing agents in, past findings) | [Sree1959GIT/Founder-OS#27](https://github.com/Sree1959GIT/Founder-OS/pull/27) | Medium | OPEN (14 Dec): items 1-5 done with tests that fail on main; CI 5/5 green on 12c99b0; awaiting the founder's Windows checklist (HANDOVER B2b). B2 (PR #26) merged |
 | Context & deliberation B3 (threads, memory and intent; founder 14 Dec evening findings) | [Sree1959GIT/Founder-OS#28](https://github.com/Sree1959GIT/Founder-OS/pull/28) | **Major** (milestone gate) | ACCEPTED (SM, 2026-12-22), Major; tested locally on qwen3:8b (Ollama 0.40.21): records/threads pass after B3-fix5 (title set once + startup repair, Home card opens by id, "Still open … Shall we start there?" opening, Owner-turn log). Cloud checklist skipped: local-first (16 Dec decision). Carried to B4 as acceptance tests: team add/drop by voice ("bring the entire team", "talk to Market Scout with others present"), wording variants ("Let's start over there"), charter pasting the founder's words / table topic "New office", replay the opening on first tap, thread date changing on reopen |
 | B4 the meeting engine on local models (design) | [Sree1959GIT/Founder-OS#29](https://github.com/Sree1959GIT/Founder-OS/pull/29) (draft) | n/a (design only; build B4a Medium, B4b–B4e **Major**) | DECISIONS ANSWERED 24 Dec; awaiting CI and merge |
+| B4a Strata provider and measurements | [Sree1959GIT/Founder-OS#30](https://github.com/Sree1959GIT/Founder-OS/pull/30) (draft) | Medium | AWAITING FOUNDER (24 Dec): built and tested on a fake Strata; the Windows checklist and the measurements are in HANDOVER, "B4a: Windows checklist" |
+| B4b Understanding and memory | [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (draft) | **Major** | AWAITING FOUNDER (24 Dec): built and tested with fakes; merge after B4a (PR #30); the Windows checklist is in HANDOVER, "B4b: Windows checklist" |

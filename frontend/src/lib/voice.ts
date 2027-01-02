@@ -4,7 +4,9 @@
  * reports how long the flush took. Voice never blocks the canvas: everything here is optional and fails quietly.
  */
 
-import { meetingQuiet, meetingSpeaks } from "@/lib/player";
+import { onHomeNow } from "@/hooks/useRoute";
+import { Piano } from "@/lib/piano";
+import { meetingQuiet, meetingSpeaks, onPlaying, playingKey } from "@/lib/player";
 import type { TurnOutcome } from "@/lib/api";
 
 export type VoiceMode = "ptt" | "duplex";
@@ -45,6 +47,8 @@ export interface VoiceLine {
   card?: PresenterCard | null;
   /** B1 (part 8 d): the situation record's seats, shown as this line is heard (an agent joining with its announcement). */
   seats?: string[] | null;
+  /** B4-fix1 F12: the line as the screen may have it already; `text` (the words said) takes its place. */
+  shown?: string;
 }
 
 /** MEETING_SPEC §11.18 (F81): the presenter card. Figures exactly as the engine gave them; up to three key points. */
@@ -106,6 +110,8 @@ export interface VoiceHandlers {
   onMissed: () => void;
   /** The recogniser was unsure of these words: they are read back ("Did you say ...?") before anything is done. */
   onUnsure: (text: string) => void;
+  /** B4b (A9): the browser blocks sound until the first tap: her opening as text; it is said on that tap. */
+  onOpening?: (text: string) => void;
   onTurn: (text: string, outcome: TurnOutcome) => void;
   onSay: (lane: string, text: string, line?: VoiceLine) => void;
   /** M7g-1: the Advisor gave the member the floor ("Yes, Sreedhar, go ahead."). */
@@ -113,7 +119,7 @@ export interface VoiceHandlers {
   /** §11.35: the owner's hand is up (shown on the owner's place) or down (the Advisor gave the floor). */
   onHand?: (up: boolean) => void;
   /** MEETING_SPEC §2: the meeting opened with this charter. */
-  onMeeting?: (charter: Charter) => void;
+  onMeeting?: (charter: Charter, selected?: string) => void;
   /** §11.13: a meeting kept open in this workspace ("Continue the meeting"). */
   onKept?: (kept: { runId: string; objective: string }) => void;
   /** M7g-1: a bare "stop" or "quiet" stopped the speech (never the work). */
@@ -186,6 +192,12 @@ export class VoiceClient {
   private mic: MediaStream | null = null;
   private captureCtx: AudioContext | null = null;
   private playCtx: AudioContext | null = null;
+  /** How often the sound was paused: a line queued before a pause is shown by the sound's clock (F39). */
+  private pauses = 0;
+  private readonly piano = new Piano((playing, reason) => this.control({ type: "music_state", playing, reason })); // F16
+  /** B4-fix2 F16: the voice server has said "music" and not "stop": it plays whenever nothing else is heard. */
+  private musicWanted = false;
+  private unfollowMusic: (() => void) | null = null;
   private sources = new Set<AudioBufferSourceNode>();
   private nextTime = 0;
   /** §11.4: lines waiting for their audio to be heard. */
@@ -193,7 +205,7 @@ export class VoiceClient {
   private holding = false;
   private lastTranscript = "";
   /** Founder F27 (M): a muted mic sends nothing, in either mode. */
-  private muted = false;
+  muted = false;
   mode: VoiceMode = "ptt";
 
   constructor(private readonly on: VoiceHandlers) {}
@@ -247,6 +259,8 @@ export class VoiceClient {
   stop(): void {
     this.stopped = true;
     this.pending = [];
+    this.untap?.();
+    this.wantMusic(false, "voice was turned off");
     this.flush();
     this.socket?.close();
     this.mic?.getTracks().forEach((t) => t.stop());
@@ -266,6 +280,7 @@ export class VoiceClient {
 
   pttStart(): void {
     this.holding = true;
+    this.wantMusic(false, "you pressed to speak");
     this.flush(); // the founder pressed to speak: stop talking over them at once
     this.control({ type: "ptt_start" });
   }
@@ -274,6 +289,7 @@ export class VoiceClient {
     if (!this.holding) return;
     this.holding = false;
     this.control({ type: "ptt_end" });
+    this.playMusic();
   }
 
   /**
@@ -281,6 +297,7 @@ export class VoiceClient {
    * its queued lines and the audio being made; the team, its research and its numbers carry on.
    */
   hush(): void {
+    this.wantMusic(false, "you stopped the sound");
     this.flush();
     this.control({ type: "hush" });
   }
@@ -289,6 +306,7 @@ export class VoiceClient {
   skip(): void {
     this.flush();
     this.control({ type: "skip" });
+    this.playMusic();
   }
 
   /** M7g-1: ✋ Join in. The speaker pauses politely, the mic opens, and it carries on after the member is answered. */
@@ -332,7 +350,33 @@ export class VoiceClient {
 
   /** M7g-1: the Advisor's opening, once per conversation, with the member's local time of day. */
   greet(hour: number = new Date().getHours(), place: "home" | "boardroom" = "home"): void {
-    this.control({ type: "greet", hour, place });
+    this.control(() => {
+      // B4b (A9): asked when it is sent: a tab opened with voice on has no sound before the first tap or key
+      const sound = this.playCtx?.state !== "suspended";
+      this.opening = sound;
+      if (!sound && place === "home") this.greetOnTap(hour);
+      return { type: "greet", hour, place, sound };
+    });
+  }
+
+  /** B4b (A9): the first tap or key allows sound; her opening is asked for again then, if the owner is still on Home. */
+  private greetOnTap(hour: number): void {
+    const ctx = this.playCtx;
+    if (!ctx || this.untap) return;
+    const tapped = (): void => {
+      void ctx.resume().then(() => {
+        if (this.stopped || !this.untap || ctx.state === "suspended") return;
+        this.untap();
+        if (onHomeNow()) this.greet(hour, "home");
+      });
+    };
+    window.addEventListener("click", tapped);
+    window.addEventListener("keyup", tapped);
+    this.untap = () => {
+      window.removeEventListener("click", tapped);
+      window.removeEventListener("keyup", tapped);
+      this.untap = null;
+    };
   }
 
   /** MEETING_SPEC §11.19: the owner left the boardroom (during "memo or keep open?" the meeting is kept open). */
@@ -360,13 +404,15 @@ export class VoiceClient {
   }
 
   /** Sent while the socket is still opening (M7g-1: Join in, Meet the team or the greeting right after voice on). */
-  private pending: string[] = [];
+  private pending: (() => string)[] = [];
+  private opening = false; // her opening was asked for with sound on: the first sound played is reported
+  private untap: (() => void) | null = null; // stops waiting for the first tap
   private ready = false;
   private stopped = false;
 
-  private control(message: Record<string, unknown>): void {
-    const text = JSON.stringify(message);
-    if (this.ready && this.socket?.readyState === WebSocket.OPEN) this.socket.send(text);
+  private control(message: Record<string, unknown> | (() => Record<string, unknown>)): void {
+    const text = (): string => JSON.stringify(typeof message === "function" ? message() : message);
+    if (this.ready && this.socket?.readyState === WebSocket.OPEN) this.socket.send(text());
     // F51: while the mic permission is asked there is no socket yet; the greeting (or Join in) waits for "ready"
     // instead of being dropped, and goes out in order. Nothing is kept once the client has stopped.
     else if (!this.stopped && (!this.socket || this.socket.readyState <= WebSocket.OPEN)) this.pending.push(text);
@@ -382,7 +428,7 @@ export class VoiceClient {
       case "ready":
         this.ready = true;
         this.on.onReady(String(m.session_id), (m.status as Record<string, unknown>) ?? {});
-        for (const text of this.pending.splice(0)) this.socket?.send(text);
+        for (const text of this.pending.splice(0)) this.socket?.send(text());
         break;
       case "state":
         this.on.onState(m.state as VoiceState);
@@ -396,6 +442,9 @@ export class VoiceClient {
         break;
       case "missed":
         this.on.onMissed();
+        break;
+      case "opening":
+        this.on.onOpening?.(String(m.text ?? ""));
         break;
       case "unsure":
         this.on.onUnsure(String(m.text ?? ""));
@@ -416,6 +465,7 @@ export class VoiceClient {
           gives: typeof m.gives === "string" ? m.gives : null,
           card: presenterCard(m.card),
           seats: Array.isArray(m.seats) ? m.seats.map(String) : null,
+          shown: typeof m.shown === "string" ? m.shown : undefined,
         };
         // §11.4: the face lights up (and the caption changes) when the line is heard, not when it arrives: its audio
         // plays after what is already queued. Cut speech (an interrupt) cancels lines not yet heard.
@@ -426,11 +476,20 @@ export class VoiceClient {
         const show = () => this.on.onSay(line.lane, line.text, line);
         if (wait < 30) show();
         else {
-          const timer = window.setTimeout(() => {
-            this.timers.delete(timer);
-            show();
-          }, wait);
-          this.timers.add(timer);
+          // B4-fix4 F39: by the clock of the sound itself: while the sound is paused (the owner spoke), that clock stands
+          // still, so the next speaker's face never lights up over the line that is still to be finished.
+          const due = this.nextTime;
+          const pauses = this.pauses;
+          const later = (ms: number) => {
+            const timer = window.setTimeout(() => {
+              this.timers.delete(timer);
+              const left = this.playCtx && due > 0 && this.pauses !== pauses ? heardIn(due, this.playCtx.currentTime, 0) : 0;
+              if (left < 30) show();
+              else later(Math.max(left, 50));
+            }, ms);
+            this.timers.add(timer);
+          };
+          later(wait);
         }
         break;
       }
@@ -454,7 +513,10 @@ export class VoiceClient {
         this.on.onHands?.(Array.isArray(m.hands) ? m.hands.map(String) : []);
         break;
       case "meeting":
-        if (m.charter && typeof m.charter === "object") this.on.onMeeting?.(m.charter as Charter);
+        if (m.charter && typeof m.charter === "object") {
+          if (typeof m.selected === "string") this.on.onMeeting?.(m.charter as Charter, m.selected);
+          else this.on.onMeeting?.(m.charter as Charter);
+        }
         break;
       case "hushed":
         this.on.onHushed?.(String(m.text ?? ""));
@@ -465,7 +527,15 @@ export class VoiceClient {
       case "intro_skipped":
         this.on.onIntroSkipped?.(Array.isArray(m.left) ? m.left.map(String) : []);
         break;
+      case "music":
+        this.wantMusic(m.on === true, String(m.reason ?? ""));
+        break;
+      case "vad":
+        if (m.speech === true) this.piano.stop("you started to speak");
+        break;
       case "pause":
+        this.piano.stop("you started to speak");
+        this.pauses += 1;
         void this.playCtx?.suspend();
         break;
       case "resume":
@@ -501,17 +571,44 @@ export class VoiceClient {
     const at = Math.max(ctx.currentTime + 0.02, this.nextTime);
     source.start(at);
     this.nextTime = at + audio.duration;
+    if (this.opening && ctx.state !== "suspended") {
+      this.opening = false;
+      this.control({ type: "opening_played" }); // B4b (A9): only now has she greeted
+    }
     this.sources.add(source);
+    this.piano.stop("someone speaks");
     meetingSpeaks(() => this.hush()); // F48: one voice in the app; a sample playing stops, and a new one hushes this
     source.onended = () => {
       this.sources.delete(source);
-      if (this.sources.size === 0) meetingQuiet();
+      if (this.sources.size === 0) {
+        meetingQuiet();
+        this.playMusic();
+      }
     };
+  }
+
+  /** B4-fix2 F16: a start that came while her last word was still heard, or a sample played, used to be lost for the
+   * whole wait. It is remembered until the server says stop. */
+  private wantMusic(on: boolean, reason = ""): void {
+    this.musicWanted = on;
+    this.unfollowMusic?.();
+    this.unfollowMusic = on ? onPlaying((key) => key === null && this.playMusic()) : null;
+    if (on) this.playMusic();
+    else this.piano.stop(reason || undefined);
+  }
+
+  private playMusic(): void {
+    const ctx = this.playCtx;
+    if (!this.musicWanted || !ctx || this.stopped || this.holding || this.sources.size > 0 || this.piano.playing) return;
+    if (playingKey() !== null) return; // a sample plays: after it
+    if (ctx.state === "suspended") void ctx.resume();
+    void this.piano.start(ctx);
   }
 
   /** Silence now. Returns how long it took, in ms (reported to the backend as the client's flush time). */
   private flush(): number {
     const started = performance.now();
+    this.piano.stop("her speech was stopped");
     this.timers.forEach((t) => window.clearTimeout(t));
     this.timers.clear();
     this.sources.forEach((s) => {

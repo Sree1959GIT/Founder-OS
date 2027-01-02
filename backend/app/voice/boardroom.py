@@ -18,9 +18,10 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from app.agents import role_cards
-from app.agents.decision_frame import cost_phrase
+from app.agents.decision_frame import NOT_PRICED, cost_phrase
 from app.agents.verifier import extract_figures, format_money, split_sentences, verify_numbers
 from app.conversation import gate
+from app.conversation.raw_text import without_raw
 from app.voice.cast import HOST, first_name, name_of
 from app.voice.spoken import (
     _cost_words,
@@ -110,7 +111,7 @@ BACK_TO_ADVISOR = re.compile(
 )
 # B3-fix3 item 2 (16 Dec: "Hey Meera, are you there?" was answered by Leo): her name, and the ways the recogniser hears
 # it (B3-fix item 4, B2b), addresses her as her role does
-ADVISOR_CALLED = r"(?:advisor|adviser|meera|mira|neera|meara|mera|meerah|vira|miro)"
+ADVISOR_CALLED = r"(?:advisor|adviser|meera|mira|neera|nira|meara|mera|meerah|vira|miro)"
 ADDRESS_ADVISOR = re.compile(
     rf"^(?:(?:hey|hi|hello|ok|okay|so)[,\s]+)?(?:the\s+)?{ADVISOR_CALLED}\b[,.:!?\s]*(?P<rest>.*)$", re.I
 )
@@ -177,7 +178,9 @@ def statements(agent: Any) -> list[str]:
     when every figure is one the engine gave it."""
     known = _known(agent)
     out: list[str] = []
-    raw = gate.prose(str(getattr(agent, "text", "") or ""))  # F170, F172: tables as sentences, no source notes
+    raw = gate.prose(
+        without_raw(str(getattr(agent, "text", "") or ""))
+    )  # F170, F172: tables as sentences, no source notes
     raw = risk_prose(raw)  # B2b-fix item 4: a risk card as sentences, never "Mitigation: …"
     natural = field_sentences(raw)  # F153: "Owner: … Trade-off: … First steps: 1. …" said as natural sentences
     pieces = natural or split_sentences(raw)
@@ -294,8 +297,8 @@ def _said(sentence: str, currency: str) -> str:
 
 
 def finding(agent: Any, currency: str = "USD") -> list[str]:
-    """What the agent reports at the table: its first one or two statements."""
-    return statements(agent)[:2]
+    """What the agent reports at the table: its first one or two statements (B4-fix2 F22: never only its caveat)."""
+    return [s for s in statements(agent) if not _DISCLAIMER.search(s)][:2]
 
 
 MAX_CARD_FIGURES = 3
@@ -530,6 +533,11 @@ DECIDE_ASK = "Would you like to decide, ask more, or park it?"
 _ONE_WAY_TYPES = {"new_office", "hire", "fundraise"}
 
 
+def after_objective(opening: str) -> str:
+    """Her opening without its first sentence, "Our objective: Should we …?" (B4b: never asked twice)."""
+    return re.sub(r"^Our objective: [^?]*\?\s+(?=\S)", "", opening)
+
+
 @dataclass(frozen=True)
 class Charter:
     """Set by the Advisor when the meeting opens, shown on screen (§2). She uses it to bring talk back on track."""
@@ -593,7 +601,10 @@ def _options(frame: Any) -> list[Any]:
 
 
 def option_line(option: Any, currency: str) -> str:
-    """ "Small office: $5,000.00 up front and $3,000.00 a month, runway down 0.5 months" (engine figures only)."""
+    """ "Small office: $5,000.00 up front and $3,000.00 a month, runway down 0.5 months" (engine figures only).
+    B4-fix2 F24: an option with no price says so, never "no new cost, runway unchanged"."""
+    if not getattr(option, "modelled", True):
+        return f"{option.name}: {NOT_PRICED}"
     cost = cost_phrase(float(option.one_off or 0), float(option.monthly or 0), lambda v: format_money(v, currency))
     months = getattr(option, "runway_change_months", None)
     if months is None or abs(months) < 0.05:
@@ -601,6 +612,13 @@ def option_line(option: Any, currency: str) -> str:
     else:
         runway = f"runway {'down' if months < 0 else 'up'} {abs(months):.1f} months"
     return f"{option.name}: {cost}, {runway}"
+
+
+def option_said(option: Any, currency: str) -> str:
+    """B4-fix3 F24 (31 Dec: "Hire 1 as asked: $11,423.62 a month"): an option as she says it, rounded, never cents."""
+    if not getattr(option, "modelled", True):
+        return f"{option.name}: {NOT_PRICED}"
+    return f"{option.name}: {_cost_words(option, currency)}, {option_line(option, currency).rpartition(', ')[2]}"
 
 
 def options_lines(result: Any) -> list[Line]:
@@ -611,8 +629,8 @@ def options_lines(result: Any) -> list[Line]:
     leading = leading_option(result)
     if leading is not None and leading not in named:
         named = [*named[:2], leading]  # F133: the option she will recommend is always among the options said
-    parts = [option_line(o, currency) for o in named]
-    if not any(re.match(r"(?i)^(wait|do nothing|hold|not now)", o.name) for o in named):
+    parts = [option_said(o, currency) for o in named]
+    if not any(re.match(r"(?i)^(wait|do nothing|do not hire|hold|not now)", o.name) for o in named):
         parts.append(f"{WAIT_OPTION}, or do nothing: no new cost, runway unchanged")
     text = "The options. " + "; ".join(parts) + "."
     return [Line(HOST, text, "options", _said(text, currency))]
@@ -651,6 +669,9 @@ def recommendation_line(result: Any) -> Line | None:
         return None
     assumed = _assumptions(result)
     confirm = f" Assumptions to confirm: {' and '.join(assumed)}." if assumed else " Check the figures on screen."
+    open_ = [o for o in result.decision_frame.options if not o.modelled and o.name != leading.name]
+    if open_ and getattr(leading, "modelled", True):  # B4-fix2 F24: never a "no" just because nothing else has a price
+        confirm = f" The other option{'s are' if len(open_) > 1 else ' is'} {NOT_PRICED}, so this can change.{confirm}"
     text = f"My recommendation is {leading.name}, with {confidence(result)} confidence.{confirm}"
     return Line(HOST, text, "recommendation", text)
 
@@ -772,7 +793,7 @@ def spoken_point(sentence: str, currency: str = "USD") -> str:
 # has no market data for this decision" and the Financial Analyst "the cost of this is not modelled yet". What the team
 # could not answer is open, with the agent it belongs to: (what it says, the open item as said).
 _GAPS = (
-    (re.compile(r"\bcosts?\b[^.]{0,40}\bnot (?:modelled|costed|known)\b|\bnot (?:modelled|costed) yet\b", re.I),
+    (re.compile(r"\bcosts?\b[^.]{0,40}\bnot (?:modelled|costed|known)\b|\bnot (?:modelled|costed|priced) yet\b", re.I),
      "the costs"),
     (re.compile(r"\bno market data\b|\bno data on (?:the )?market\b", re.I), "the market data"),
     (re.compile(r"\bno (?:\w+ ){0,2}data\b|\bnot enough (?:data|information)\b", re.I), "the missing data"),
@@ -834,6 +855,7 @@ def closing_summary(result: Any) -> list[str]:
         s
         for s in spoken.lead
         if not s.startswith(("My proposal", "The trade-off", "Part of this", "The costs are", "One warning"))
+        and is_finding(s)  # B4-fix6 F48: never a fallback line as what the team found
         and len(_words(s)) >= 4  # F125: a bare "OK." from the model is not a finding to sum up
     ]
     lines: list[str] = []
@@ -849,7 +871,7 @@ def closing_summary(result: Any) -> list[str]:
     findings = [f for f in findings if not any(gap.search(f) for gap, _i in _GAPS)]  # said once, as "Still open"
     if findings and costliest is None and not _full_finding(findings[0], result):
         found = spoken_point(findings[0], currency)
-        lines.insert(0, f"The team found that {found[0].lower()}{found[1:]}")
+        lines.insert(0, f"The team found that {in_a_sentence(found)}")
     if leading is None and proposal:
         lines.append(spoken_point(proposal, currency))
     state = getattr(getattr(result, "verification", None), "state", "verified")
@@ -890,7 +912,9 @@ def spoken_options(result: Any) -> str:
     currency = _currency(result)
     months = getattr(leading, "runway_change_months", None)
     name = leading.name if leading.name[:1].isupper() and not leading.name.startswith("Full ") else _the(leading.name)
-    text = f"{_lead_name(name)} is {_cost_words(leading, currency)}{_runway_words(months)}"
+    said = f"{_cost_words(leading, currency)}{_runway_words(months)}"
+    is_action = _lead_name(name) == name and not name.startswith("The ")  # "Do not hire now: no new cost"
+    text = f"{_lead_name(name)}{':' if is_action else ' is'} {said}"
     costliest = _costliest(result, leading)
     if costliest is not None:
         full = _the(costliest.name)
@@ -915,7 +939,7 @@ def options_so_far(result: Any) -> str:
         if not first:
             name = f"{name[0].lower()}{name[1:]}"
         if not getattr(option, "modelled", True):
-            return f"{name}, not costed yet"
+            return f"{name}, {NOT_PRICED}"
         return f"{name}, {_cost_words(option, currency)}{_runway_words(getattr(option, 'runway_change_months', None))}"
 
     words = {1: "one option", 2: "two options", 3: "three options", 4: "four options", 5: "five options"}
@@ -927,9 +951,16 @@ def options_so_far(result: Any) -> str:
     return head + lead + (f" Then {'; '.join(others)}." if others else "")
 
 
+def price_said(option: Any, currency: str) -> str:
+    """An option's cost the spoken way ("about 11 thousand dollars a month"), or "not priced yet"."""
+    return _cost_words(option, currency) if getattr(option, "modelled", True) else NOT_PRICED
+
+
 def _lead_name(name: str) -> str:
     """ "Travel-led pilot" said as "The travel-led pilot" (an option's name reads as a thing, not a title)."""
-    return f"The {name[0].lower()}{name[1:]}" if not name.startswith("The ") else name
+    if name.startswith("The ") or re.match(r"(?:Do not|Don't|Hire|Wait|Keep|Change|Cut|Add|Launch|Raise)\b", name):
+        return name  # a name that is an action takes no "the" (B4-fix2 F24: "The do not hire now")
+    return f"The {name[0].lower()}{name[1:]}"
 
 
 def _option_words(option: Any, currency: str) -> str:
@@ -972,8 +1003,8 @@ def next_actions(result: Any) -> str:
     state = getattr(getattr(result, "verification", None), "state", "verified")
     if state == "not_verified":
         actions.append("check the unverified figures on screen: you")
-    actions.append("review in 30 days: me")
-    return "Next: " + "; ".join(actions[:3]) + "."
+    review = "I'll put a review in 30 days."  # B4-fix6 F49: was "Next: review in 30 days: me."
+    return f"Next: {'; '.join(actions[:2])}. {review}" if actions else review
 
 
 def focus_line(topic: str, agent: str | None) -> str:
@@ -1075,7 +1106,9 @@ def agenda_lines(
     if getattr(result, "status", "done") != "done" or frame is None:
         return []
     people = reporters(result)
-    if len(people) < 2:
+    # B4-fix2 F22 (29 Dec): two agents at the table make a round, whether or not each has a finding: a seat with nothing
+    # to present says why, and the round ends on her question (before: a summary, a promise, and then nothing)
+    if len(people) + len(silent_seats(result, people, challenged=False)) < 2:
         return []
     currency = _currency(result)
     lines: list[Line] = []
@@ -1090,7 +1123,7 @@ def agenda_lines(
     )
     challenged = statements(advocate) if advocate is not None and challenge else []
     team = [a.type for a in people]
-    target = (owner_of(challenged[0], team) or team[0]) if challenged else None
+    target = (owner_of(challenged[0], team) or team[0]) if challenged and team else None
     followed = False
     reported: list[str] = []  # F120: a sentence an earlier agent reported is never said again by the next one
     for i, agent in enumerate(people):
@@ -1126,7 +1159,10 @@ def agenda_lines(
     # F129: every seated agent speaks in the round: one with nothing to present says in one line why.
     for agent in silent_seats(result, people, challenged=bool(target)):
         lines.append(Line(HOST, f"{agent.name}?", "call"))
-        lines.append(Line(agent.type, nothing_because(agent), "nothing"))
+        if agent.type == "devils_advocate" and challenged and not team:  # nobody to challenge: its point stands alone
+            lines.append(Line(agent.type, challenged[0], "report", _said(challenged[0], currency)))
+        else:
+            lines.append(Line(agent.type, nothing_because(agent), "nothing"))
     lines.append(Line(HOST, ANYTHING_TO_ADD, "phase"))
     quiet = 0
     for agent in people:
@@ -1166,7 +1202,8 @@ NOTHING_BECAUSE = {
     "regulatory_tax": "Nothing to flag yet; I'd need the setup and licence details.",
     "people_ops": "Nothing from me yet; I'd need the roles and salaries you have in mind.",
 }
-NOTHING_FAILED = "I couldn't finish my part in time, so I've nothing solid to add yet."
+FAILED_ALONE = "I couldn't finish my answer; the model stopped part-way. Ask me again and I'll retry it."
+NOTHING_FAILED = "I tried twice and couldn't finish my part, so I've nothing solid yet. Ask me again and I'll retry it."
 NOTHING_NEW = "Nothing new from me beyond what I said earlier."  # F128: asked again, all its findings said
 NOTHING_DEFAULT = "Nothing from me on this yet; I'd need more data to say something useful."
 
@@ -1225,15 +1262,54 @@ def conclusion_lines(result: Any, *, depth: str = "quick") -> list[Line]:
     return lines
 
 
+# B4-fix6 F48 (1 Jan evening: "Last time we found that i don't know; I'd need a note or document on it in the vault."):
+# a line that says the speaker has nothing, could not finish or needs something first is no finding.
+_NO_FINDING = re.compile(
+    r"\bI (?:don't|do not) (?:know|have)\b|\bI'(?:d|ll) (?:need|want)\b|\bI would need\b|"
+    r"\bI've (?:looked|got nothing|nothing)\b|\bI (?:couldn't|could not|can't|cannot|tried)\b|"
+    r"^(?:sorry|nothing|no (?:figures|challenge|answer|data|notes?|record)\b)|"
+    r"\bask me again\b|\b(?:timed out|went wrong|try again|an error|failed to (?:answer|load|finish))\b|"
+    r"\b(?:found|have|has|there(?:'s| is)) nothing\b|\bnothing (?:on (?:record|file)|in the (?:vault|notes))\b",
+    re.I,
+)
+# The words a sentence may open with that are written small inside another one; anything else may be a name
+_SMALL_INSIDE = frozenset(
+    ("a", "an", "the", "this", "that", "these", "those", "it", "its", "there", "we", "our", "you", "your", "they",
+     "their",
+     "no", "not", "most", "some", "all", "both", "each", "every", "one", "two", "three", "in", "on", "at", "by", "for",
+     "with", "without", "from", "to", "if", "when", "while", "after", "before", "because", "as", "only", "about",
+     "hiring",
+     "opening", "waiting", "keeping", "cash", "runway", "burn", "revenue", "costs", "rent", "demand", "part-time")
+)  # fmt: skip
+
+
+def is_finding(sentence: str) -> bool:
+    """Something the team found, as against a line that says why it has nothing (F48)."""
+    said = sentence.strip().replace("\u2019", "'")
+    fixed = {*NOTHING_TO_ADD, *NOTHING_BECAUSE.values(), FAILED_ALONE, NOTHING_FAILED, NOTHING_NEW, NOTHING_DEFAULT}
+    return bool(said) and said not in fixed and not _NO_FINDING.search(said)
+
+
+def in_a_sentence(said: str) -> str:
+    """A quoted finding inside a sentence of hers: "The rent is…" -> "the rent is…"; a name keeps its capital ("People &
+    Ops", "Dubai", "I")."""
+    words = said.split(" ", 2)
+    first = words[0].strip("\"'*_,")
+    title = len(words) > 1 and (words[1] == "&" or words[1][:1].isupper())
+    return said if title or first.lower() not in _SMALL_INSIDE else f"{said[:1].lower()}{said[1:]}"
+
+
 def recap(result: Any) -> str:
-    """§11.13: two sentences: "Welcome back. Last time we found … Shall we pick up from the options?"."""
+    """§11.13: two sentences: "Welcome back. Last time we found … Shall we pick up from the options?". Nothing real
+    found: the last step instead (F48)."""
     found = ""
     for agent in reporters(result):
-        said = finding(agent, _currency(result))
+        said = [s for s in finding(agent, _currency(result)) if is_finding(s)]
         if said:
             found = said[0].rstrip(".!")
             break
-    middle = f"Last time we found that {found[0].lower()}{found[1:]}." if found else "Last time we heard the findings."
+    step = "got as far as the options" if _options(getattr(result, "decision_frame", None)) else "heard from the team"
+    middle = f"Last time we found that {in_a_sentence(found)}." if found else f"Last time we {step}."
     return f"{WELCOME_BACK} {middle} {PICK_UP}"
 
 
@@ -1292,19 +1368,7 @@ def topic_words(question: str) -> str:
     return text if len(text) <= 70 else text[:67].rsplit(" ", 1)[0] + "…"
 
 
-# --- B3 0.9 (14 Dec evening): every agent whose seat shows done is heard, or the Advisor says it is missing ---------
-def missing_line(agent: str) -> str:
-    """ "Leo couldn't finish; I'll come back to him." (the pronoun from the agent's voice: Kokoro's af_/am_)."""
-    from app.voice.cast import first_name, load_cast
-
-    try:
-        voice = load_cast().voice(agent)
-    except Exception:
-        voice = ""
-    them = "him" if voice[1:2] == "m" else "her" if voice[1:2] == "f" else "them"
-    return f"{first_name(agent) or name_of(agent)} couldn't finish; I'll come back to {them}."
-
-
+# --- B3 0.9 (14 Dec evening): every agent whose seat shows done is heard ----------------------------------------------
 def done_agents(result: Any, *, without_finding: bool = False) -> list[str]:
     """The agents of a run whose seat shows done (status done), who report at the table, in seat order
     (`without_finding`: only those with nothing to present)."""
@@ -1320,10 +1384,11 @@ def done_agents(result: Any, *, without_finding: bool = False) -> list[str]:
 
 
 def with_missing(lines: list[Line], result: Any) -> list[Line]:
-    """B3 0.9: the agenda with one Advisor line for each agent marked done that has no line of its own in it (before
-    "Anything to add before I sum up?", else at the end)."""
+    """B3 0.9, B4-fix2 F22: the agenda with one line of its own for each agent marked done that has none in it: why it
+    has nothing (before "Anything to add before I sum up?", else at the end). Nobody promises to come back to it."""
     speakers = {line.speaker for line in lines}
-    missing = [Line(HOST, missing_line(a), "missing") for a in done_agents(result) if a not in speakers]
+    seats = {a.type: a for a in getattr(result, "agents", []) or []}
+    missing = [Line(a, nothing_because(seats[a]), "missing") for a in done_agents(result) if a not in speakers]
     if not missing or not lines:
         return lines
     at = next((i for i, line in enumerate(lines) if line.kind == "phase" and line.text == ANYTHING_TO_ADD), len(lines))

@@ -140,6 +140,24 @@ describe("G15 (§11.4): the highlight follows the voice", () => {
     vi.advanceTimersByTime(10000);
     expect(onSay).toHaveBeenCalledTimes(1); // never heard: never shown
   });
+
+  it("B4-fix4 F39: while the sound is paused, the next speaker's face waits for the sound", () => {
+    vi.useFakeTimers();
+    const onSay = vi.fn();
+    const client = new VoiceClient({ onSay } as never);
+    const ctx = { currentTime: 1, state: "running", resume: () => Promise.resolve(), suspend: () => Promise.resolve() };
+    const inner = client as unknown as { message: (m: Record<string, unknown>) => void; playCtx: unknown; nextTime: number };
+    inner.playCtx = ctx;
+    inner.nextTime = 3; // Priya still has two seconds to say
+    inner.message({ type: "say", lane: "answer", text: "We can afford it.", speaker: "financial_analyst", name: "Financial Analyst" });
+    inner.message({ type: "pause" }); // the owner made a sound
+    vi.advanceTimersByTime(5000);
+    expect(onSay).not.toHaveBeenCalled(); // George's face lit up here, over Priya's voice
+    inner.message({ type: "resume" });
+    ctx.currentTime = 3;
+    vi.advanceTimersByTime(2100);
+    expect(onSay).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("G16 (§11.5): raised hands", () => {

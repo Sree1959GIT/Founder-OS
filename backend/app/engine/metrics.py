@@ -192,6 +192,9 @@ METRICS: dict[str, MetricDef] = {
             3,
             "Months of cash left at the trailing average net burn (no growth assumptions), and the zero-cash month",
         ),
+        MetricDef("cash", "Cash in the bank", None, "Closing bank balance"),
+        MetricDef("revenue", "Revenue (monthly)", 1, "Average monthly P&L revenue"),
+        MetricDef("customers", "Number of active customers", None, "Customers with a subscription in the month"),
         MetricDef("mrr", "MRR", None, "Monthly recurring revenue"),
         MetricDef("arr", "ARR", None, "Annual recurring revenue (12 x MRR)"),
         MetricDef("arpa", "ARPA", None, "Average MRR per active customer"),
@@ -431,6 +434,25 @@ FROM prev LEFT JOIN cur USING (month, customer_id)"""
             inputs,
             detail={"zero_cash_month": zero_month, "closing_cash": cash, "net_burn": burn},
         )
+
+    def _m_cash(self, t: _Trace, m: str, w: int) -> MetricResult:
+        t.source("bank_balance", f"month = '{m}'")
+        cash = _dec(t.scalar(f"SELECT closing_balance FROM bank_balance WHERE month = '{m}' ORDER BY _source_row DESC"))
+        formula = f"closing_balance[{m}]"
+        return self._result(t, "cash", _q(cash), self.currency, m, [m], formula, {"closing_cash": cash})
+
+    def _m_revenue(self, t: _Trace, m: str, w: int) -> MetricResult:
+        months = month_window(m, w)
+        total = self._pnl_sum(t, months, "category = 'Revenue'")
+        formula = f"sum(pnl.amount where category = 'Revenue') / {w}"
+        inputs: dict[str, Decimal | None] = {"total_revenue": total, "months": Decimal(w)}
+        return self._result(t, "revenue", _q(total / w), self.currency, m, months, formula, inputs)
+
+    def _m_customers(self, t: _Trace, m: str, w: int) -> MetricResult:
+        _, customers = self._mrr_at(t, m)
+        count = Decimal(customers)
+        formula = f"count(distinct subscriptions.customer_id) for {m}"
+        return self._result(t, "customers", count, "count", m, [m], formula, {"active_customers": count})
 
     def _m_mrr(self, t: _Trace, m: str, w: int) -> MetricResult:
         mrr, customers = self._mrr_at(t, m)

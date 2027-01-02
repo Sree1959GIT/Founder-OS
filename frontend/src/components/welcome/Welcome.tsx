@@ -56,6 +56,7 @@ export function KeyChip({ health }: { health: HealthState }) {
     | { text?: string; verified?: boolean; cooling?: boolean }
     | null
     | undefined;
+  const local = health.kind === "ready" ? health.data.local_model : null;
   const on =
     cloud?.info["cloud_allowed"] === true &&
     cloud?.info["cloud_usable"] !== false &&
@@ -75,7 +76,9 @@ export function KeyChip({ health }: { health: HealthState }) {
         ? model?.cooling
           ? model.text
           : `Key verified · ${model?.text}`
-        : "Private · Qwen on our server"}
+        : local
+          ? `Private · ${local.text}`
+          : "Private · Qwen on our server"}
     </a>
   );
 }
@@ -141,7 +144,7 @@ function AdvisorOnHome() {
             type="button"
             onClick={() => void voice.talkTo(who, memberOf(who).name)}
             className={cn("rounded-full bg-ink p-2 transition-shadow", handsFree && "shadow-[0_0_0_3px_var(--signal,#e5533d)]")}
-            aria-label={handsFree ? `Stop listening hands-free to ${memberOf(who).name}` : `Talk to ${memberOf(who).name}`}
+            aria-label={handsFree ? `Talking to ${memberOf(who).name}` : `Talk to ${memberOf(who).name}`}
             aria-pressed={handsFree}
             data-testid="advisor-face"
           >

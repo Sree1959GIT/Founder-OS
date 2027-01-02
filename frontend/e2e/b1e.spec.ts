@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { answeredBy } from "./holds";
 
 // B1e (founder voice test 12 Dec on 65ddfa6, local and cloud: the same failures on both). Items 1-3 through the real
 // frontend, the real backend and its real voice socket (tests/e2e_app.py: scripted model, fake recogniser and voice).
@@ -130,7 +131,7 @@ test("B1e item 1: a named agent asked at the table answers there: shown and queu
   const mark = wire.lines.length;
   const before = await played(page);
   await say(wire, "Financial Analyst, do you think we can spend that kind of money?");
-  const answer = await heard(wire, (l) => l.speaker === "financial_analyst", mark);
+  const answer = await heard(wire, answeredBy("financial_analyst"), mark);
   await read(wire);
   expect(wire.lines.slice(mark).map((l) => l.text)).not.toContain("Sure, I'll hand over to the Financial Analyst.");
   expect(answer.text).not.toMatch(/^(Mm, good\. )?Financial Analyst here/);
@@ -147,11 +148,25 @@ test("B1e item 2: the spend check-in, then Continue: the waiting agent's answer 
   await meeting(wire);
   await heard(wire, has("Do you agree with the findings"), 0, 90_000);
   await say(wire, "Devil's Advocate, what worries you most?");
-  await heard(wire, (l) => l.speaker === "devils_advocate", 0, 30_000);
+  await heard(wire, answeredBy("devils_advocate"), 0, 30_000);
   await page.waitForTimeout(1500);
   // The meeting's spend check-in comes now; the fake model's calls wait at its gate, as cloud calls do.
   await send(wire, { type: "dev_cost_check" });
   await heard(wire, has("Shall I continue?"));
+  // Heard to its end first: spoken over in the same moment it is asked once, not twice (B4-fix1 F12, test_b4_fix1.py).
+  // B4-fix6 D2: a raised hand may be speaking before her question, so the end is the voice falling silent, not a time.
+  await expect
+    .poll(async () => {
+      await read(wire);
+      const states = wire.log.map((m, i) => (m.includes('"type": "state"') ? i : -1)).filter((i) => i >= 0);
+      const last = states[states.length - 1] ?? -1;
+      const asked = wire.log.map((m) => m.includes("Shall I continue?")).lastIndexOf(true);
+      return last > asked && (wire.log[last] ?? "").includes('"idle"');
+    }, { timeout: 15_000 })
+    .toBe(true)
+    .catch((e) => {
+      throw new Error(`${String(e)}\n${wire.log.slice(-40).join("\n")}`);
+    });
   await read(wire);
   let mark = wire.lines.length;
   await say(wire, "Devil's Advocate, are you okay with our priorities?");
@@ -161,7 +176,7 @@ test("B1e item 2: the spend check-in, then Continue: the waiting agent's answer 
   mark = wire.lines.length;
   await page.getByTestId("continue-spend").click();
   await heard(wire, has("Okay, carrying on."), mark);
-  const answer = await heard(wire, (l) => l.speaker === "devils_advocate", mark, 30_000);
+  const answer = await heard(wire, answeredBy("devils_advocate"), mark, 30_000);
   expect(answer.text).not.toMatch(/Shall I continue\?/);
   // and the meeting goes on: the next question is answered too
   await read(wire);

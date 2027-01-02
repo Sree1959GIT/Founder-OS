@@ -269,7 +269,7 @@ def test_the_closing_summary_is_two_or_three_sentences_from_code() -> None:
     assert 2 <= len(summary[:-1]) <= 3  # §7: 2-3 sentences, then the next actions
     assert any(s.startswith("The leading option is Small office: ") for s in summary)  # B3-fix item 8: its figures
     assert summary[-2] == boardroom.STILL_OPEN_ASSUMED
-    assert summary[-1].startswith("Next: ") and summary[-1].endswith("review in 30 days: me.")
+    assert summary[-1] == "I'll put a review in 30 days."  # B4-fix6 F49
 
 
 @pytest.mark.parametrize("policy", ["always", "never"])

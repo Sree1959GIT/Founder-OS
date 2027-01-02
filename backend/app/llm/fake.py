@@ -18,6 +18,10 @@ Reply = Completion | str | list[ToolCall] | BaseException
 Responder = Callable[[list[Message], list[ToolSpec] | None, dict[str, Any] | None], "Reply"]
 
 
+GIST = "The gist of what to say now: "  # `Speech` asks for a line in her words with it
+REWORD_LEADS = ("Well then.", "Good, so.", "Now then.", "Very well.", "All right.")
+
+
 def schema_example(schema: dict[str, Any]) -> Any:
     """A minimal value that satisfies a simple JSON Schema (first enum value, empty strings, zero numbers)."""
     if "enum" in schema:
@@ -61,6 +65,7 @@ class FakeProvider(LLMProvider):
         self.is_cloud = is_cloud
         self.supports_tools = supports_tools
         self.calls: list[dict[str, Any]] = []
+        self.reworded = 0
 
     async def _complete(
         self, messages: list[Message], tools: list[ToolSpec] | None, json_schema: dict[str, Any] | None
@@ -99,6 +104,8 @@ class FakeProvider(LLMProvider):
         if not isinstance(table, dict) or not isinstance(table.get("by_turn"), dict):
             return self.text
         user = str(messages[-1].content) if messages else ""
+        if table.get("reword") and GIST in user:
+            return self._reworded(user.split(GIST, 1)[1].rsplit("\nSay it.", 1)[0])
         found = [k for k in table["by_turn"] if k and k in user]
         if not found:
             # B1f: an agent's last message can be a tool nudge ("Call weighted_scoring now…"): the owner's question is
@@ -111,6 +118,14 @@ class FakeProvider(LLMProvider):
         if not found:
             return str(table.get("default", "OK."))
         return str(table["by_turn"][max(found, key=user.rfind)])  # the latest phrase: the turn being answered
+
+    def _reworded(self, gist: str) -> str:
+        """B4-fix1 F12: `"reword": true`: a model that puts every line in other words, as Qwen4 does;
+        every third time it says the line and then says it again."""
+        self.reworded += 1
+        lead = REWORD_LEADS[self.reworded % len(REWORD_LEADS)]
+        again = f" In other words, {gist[:1].lower()}{gist[1:]}" if self.reworded % 3 == 0 else ""
+        return f"{lead} {gist}{again}"
 
     def _intent_for(self, messages: list[Message]) -> str:
         """The simulator's understanding answer: one for every turn, or (fix round 7, F150) `{"by_turn": {owner

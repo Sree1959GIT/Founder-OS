@@ -26,6 +26,7 @@ import {
   type Artifact,
   type ChatResult,
   type DecisionFrame,
+  type OpenMeeting,
   type TurnOutcome,
 } from "@/lib/api";
 import { load, save, unfinished } from "@/lib/persist";
@@ -86,6 +87,10 @@ export type Turn =
       lineKey?: string;
       /** B3-fix item 2: who said it aloud ("Priya"), for a line the voice said; the Advisor's own lines have none. */
       who?: string;
+      /** B4-fix1 F12: the line as the app wrote it, when she said it in other words (`text`): one line, not two. */
+      gist?: string;
+      /** It has been said aloud. */
+      heard?: boolean;
     }
   | {
       id: string;
@@ -140,6 +145,20 @@ export function openDecision(runs: RunView[], dropped: string[] = []): RunView |
   );
 }
 
+/**
+ * B4-fix3 F32 (31 Dec: the charter said "part-time CFO", the table and its options were Dubai's): with a meeting open, the
+ * decision on screen is that meeting's (its run, or a later run on the same decision), never the newest of another one.
+ */
+export function meetingDecision(runs: RunView[], meeting: OpenMeeting): RunView | null {
+  const own = runs.find((r) => r.id === meeting.run_id) ?? null;
+  const asked = (r: RunView) => r.message.replace(/(?:\n| · changed: )[\s\S]*$/, "").trim();
+  const same = (r: RunView) =>
+    r.id === meeting.run_id ||
+    (Boolean(r.frame || r.decisionType) &&
+      (asked(r) === meeting.question || Boolean(own?.frame && r.frame && own.frame.type === r.frame.type && own.frame.subject === r.frame.subject)));
+  return runs.filter(same).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] ?? null;
+}
+
 export const teamOf = (run: RunView | null): AgentView[] =>
   run ? run.order.flatMap((id) => run.agents[id] ?? []) : [];
 
@@ -149,6 +168,8 @@ export interface WorkspaceState {
   turns: Turn[];
   runs: Record<string, RunView>;
   currentRunId: string | null;
+  /** B4-fix3 F32: the meeting that is open: its run is the decision on screen, never the newest other one. */
+  openMeeting?: OpenMeeting | null;
   sending: boolean;
   error: string | null;
   /** Events that arrived before this window knew their run or session: the POST returns after the run has started. */
@@ -180,7 +201,7 @@ type Action =
   | { type: "sending"; sending: boolean }
   | { type: "error"; error: string | null }
   | { type: "turn"; turn: Turn }
-  | { type: "said"; text: string; who?: string }
+  | { type: "said"; text: string; who?: string; shown?: string }
   | { type: "run"; runId: string; message: string }
   | { type: "event"; event: AgentEvent }
   | { type: "delta"; runId: string; text: string }
@@ -195,7 +216,8 @@ type Action =
   | { type: "talking"; agent: string | null }
   | { type: "meeting"; closed: boolean }
   | { type: "seats"; seats: string[] | null }
-  | { type: "topic"; topic: string };
+  | { type: "topic"; topic: string }
+  | { type: "open-meeting"; meeting: OpenMeeting | null };
 
 export const initialState: WorkspaceState = {
   sessionId: null,
@@ -384,6 +406,18 @@ export function inMeeting(data: Record<string, unknown>): boolean {
 }
 
 /**
+ * B4-fix1 F14: what a run id this screen has not seen means. Only a run this turn started gets a card. A reply also
+ * carries the id of the run last talked about; after a reload that is an old thread's, and its card ("Proposed:
+ * Travel-led pilot … waiting for your approval") was shown under a new topic. An old run is followed, with no card,
+ * only when its meeting is open.
+ */
+export function newRun(outcome: Record<string, unknown>, known: boolean, boardroom = false): "card" | "follow" | "none" {
+  if (!outcome.run_id || known) return "none";
+  if (outcome.started_run === true) return "card";
+  return inMeeting(outcome) || boardroom ? "follow" : "none";
+}
+
+/**
  * F118: whether a newly started run gets an "Advisor answer" card in the conversation. With the voice on, a meeting run
  * is presented at the table by its agents, so it gets none; typed (voice off), the card is where its answer is read.
  */
@@ -450,6 +484,8 @@ function laneTurn(original: WorkspaceState, event: AgentEvent): WorkspaceState {
       turns[same] = { ...(turns[same] as Extract<Turn, { role: "lane" }>), text: data.text as string };
       return { ...state, turns };
     }
+    // B4-fix1 F12: she may have said it, in her words, before its event got here
+    if (event.type === "narration" && saidSinceOwner(state.turns, data.text as string, true) >= 0) return state;
     const turn: Turn = { id, role: "lane", text: data.text as string, kind: event.type, lineKey };
     return { ...state, turns: [...state.turns, turn] };
   }
@@ -509,13 +545,23 @@ function openChangeLast(turns: Turn[], runId: string): Turn[] {
 /** On Home (#/ or no hash): the only place a team is agreed before the boardroom opens (M7g-2a). */
 export const onHome = () => ["", "#", "#/"].includes(window.location.hash);
 
-/** B3-fix item 2: the index of a lane line with these words since the owner's last turn, or -1. */
-export function saidSinceOwner(turns: Turn[], text: string): number {
+/** B3-fix item 2: the index of a lane line with these words since the owner's last turn, or -1. B4-fix1 F12: also when
+ * she said it in other words (`gist`). `heard`: only a line that has been said aloud. */
+export function saidSinceOwner(turns: Turn[], text: string, heard = false): number {
   const clean = text.trim();
   for (let i = turns.length - 1; i >= 0; i--) {
     const t = turns[i];
     if (!t || t.role === "you") return -1;
-    if (t.role === "lane" && t.text.trim() === clean) return i;
+    if (t.role === "lane" && (t.text.trim() === clean || t.gist === clean) && (t.heard || !heard)) return i;
+  }
+  return -1;
+}
+
+/** B4-fix1 F12: a line written on the screen before the owner's last turn and said only now, or -1. */
+function unheard(turns: Turn[], text: string): number {
+  for (let i = turns.length - 1; i >= Math.max(0, turns.length - 12); i--) {
+    const t = turns[i];
+    if (t?.role === "lane" && t.kind !== "recap" && !t.heard && t.text.trim() === text) return i;
   }
   return -1;
 }
@@ -528,6 +574,10 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       return { ...state, meetingClosed: action.closed };
     case "seats":
       return sameSeats(state.seats, action.seats) ? state : { ...state, seats: action.seats };
+    case "open-meeting":
+      return state.openMeeting?.run_id === action.meeting?.run_id && state.openMeeting?.topic === action.meeting?.topic
+        ? state
+        : { ...state, openMeeting: action.meeting };
     case "topic":
       return state.topic === action.topic ? state : { ...state, topic: action.topic };
     case "session": {
@@ -554,16 +604,26 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       // was only spoken: five founder turns in a row on screen)
       const text = action.text.trim();
       if (!text) return state;
-      const at = saidSinceOwner(state.turns, text);
-      if (at >= 0) {
-        const same = state.turns[at];
-        if (!same || same.role !== "lane" || !action.who || same.who) return state;
+      // B4-fix1 F12: the words said take the place of the line as the app wrote it ("Want a deeper look?" was on
+      // screen, and "If you want to dig deeper…" came under it)
+      const gist = action.shown?.trim() || undefined;
+      const said = { text, heard: true, ...(gist && gist !== text ? { gist } : {}) };
+      const exact = saidSinceOwner(state.turns, text);
+      const at = exact >= 0 || !gist ? exact : saidSinceOwner(state.turns, gist);
+      const same = state.turns[at];
+      if (same?.role === "lane") {
         const turns = [...state.turns];
-        turns[at] = { ...same, who: action.who };
+        turns[at] = { ...same, ...said, who: same.who ?? action.who };
         return { ...state, turns };
       }
+      const late = unheard(state.turns, gist ?? text);
+      const old = state.turns[late];
+      if (old?.role === "lane") {
+        const moved: Turn = { ...old, ...said, who: old.who ?? action.who };
+        return { ...state, turns: [...state.turns.filter((_, i) => i !== late), moved] };
+      }
       const id = `said-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      return { ...state, turns: [...state.turns, { id, role: "lane", text, kind: "reply", who: action.who }] };
+      return { ...state, turns: [...state.turns, { id, role: "lane", kind: "reply", who: action.who, ...said }] };
     }
     case "run": {
       const existing = state.runs[action.runId];
@@ -797,7 +857,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         // not open a second one (and a second run) of its own.
         stateRef.current = { ...stateRef.current, sessionId: outcome.session_id };
         dispatch({ type: "session", id: outcome.session_id });
-        if (outcome.talking_to) dispatch({ type: "talking", agent: outcome.talking_to === "advisor" ? null : outcome.talking_to });
+        const to = outcome.selected ?? outcome.talking_to; // F36: a meeting opened from Home has no seat selected
+        if (to) dispatch({ type: "talking", agent: to === "advisor" ? null : to });
         // §11.15: who sits at the table comes from the floor's roster, with every outcome.
         const seats = seatsIn(outcome as unknown as Record<string, unknown>);
         if (seats !== undefined) dispatch({ type: "seats", seats });
@@ -818,11 +879,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         if (isNewSession && stateRef.current.quiet) {
           await setQuiet(outcome.session_id, true).catch(() => dispatch({ type: "quiet", quiet: false }));
         }
-        const startedRun =
-          outcome.run_id !== null &&
-          outcome.run_id !== stateRef.current.currentRunId &&
-          !stateRef.current.runs[outcome.run_id] &&
-          !followed.current.has(outcome.run_id);
+        const known =
+          outcome.run_id === null ||
+          outcome.run_id === stateRef.current.currentRunId ||
+          Boolean(stateRef.current.runs[outcome.run_id]) ||
+          followed.current.has(outcome.run_id);
+        const started = newRun(outcome as unknown as Record<string, unknown>, known, !onHome());
         // An amendment or a queued question shows its own card, with the same words.
         // A question already queued gets no second card, so its reply ("already queued") is shown instead.
         const queuedBefore =
@@ -869,7 +931,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           seatsIn(outcome as unknown as Record<string, unknown>) ?? stateRef.current.seats,
           !onHome(),
         );
-        if (startedRun && outcome.run_id) follow(outcome.run_id, title, card);
+        const table = outcome.open_meeting;
+        const own = table && table.run_id === outcome.run_id && started === "follow" ? table.question : "";
+        // F32: a meeting's run is followed under its own question ("Take that up" is no name for it)
+        if (started !== "none" && outcome.run_id) follow(outcome.run_id, own || title, card && started === "card");
+        if (table !== undefined) {
+          dispatch({ type: "open-meeting", meeting: table });
+          if (table && !stateRef.current.runs[table.run_id] && !followed.current.has(table.run_id)) follow(table.run_id, table.question, false);
+        }
     },
     [follow],
   );
@@ -999,7 +1068,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       slow,
       spoken,
       currentRun: state.currentRunId ? (state.runs[state.currentRunId] ?? null) : null,
-      decisionRun: openDecision(Object.values(state.runs), state.dropped ?? []),
+      decisionRun: state.openMeeting
+        ? meetingDecision(Object.values(state.runs), state.openMeeting)
+        : openDecision(Object.values(state.runs), state.dropped ?? []),
       restoredTurnIds,
     }),
     [state, send, openThread, follow, toggleQuiet, amendment, queued, slow, spoken, restoredTurnIds],

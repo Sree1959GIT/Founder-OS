@@ -12,6 +12,7 @@ import json
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from loguru import logger
@@ -68,6 +69,9 @@ def keep_alive_value(value: str) -> str | int:
     return int(text) if text.lstrip("-").isdigit() else text
 
 
+THIS_PC = ("localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal")
+
+
 class OllamaProvider(LLMProvider):
     name = "ollama"
     is_cloud = False
@@ -86,6 +90,7 @@ class OllamaProvider(LLMProvider):
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
+        self.on_this_pc = (urlsplit(self.base_url).hostname or "") in THIS_PC
         self.model = model
         self.embed_model = embed_model
         self.think = think
@@ -155,6 +160,19 @@ class OllamaProvider(LLMProvider):
             self._loaded_at = time.monotonic()
             return True
         return False
+
+    async def alive(self) -> bool:
+        """B4b: does Ollama answer at all? False only when nothing listens there."""
+        if time.monotonic() - self._loaded_at < 60:
+            return True
+        try:
+            async with self._client() as client:
+                await client.get("/api/version", timeout=1.5)
+        except httpx.ConnectError:
+            return False
+        except Exception:
+            return True
+        return True
 
     async def ensure_loaded(self) -> None:
         """Load the chat model first when Ollama has unloaded it (idle `keep_alive`, restart, another app's model).

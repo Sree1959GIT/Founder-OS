@@ -222,12 +222,14 @@ def test_a4_the_threads_api(client: TestClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a3_on_home_her_thread_question_follows_the_sum_up_and_a_yes_is_asked_again(
-    finance: Any, tmp_path: Path
+@pytest.mark.parametrize("answer", ["Yes", "It's new."])
+async def test_a3_on_home_her_thread_question_follows_the_sum_up_and_is_asked_once(
+    finance: Any, tmp_path: Path, answer: str
 ) -> None:
     """Simulator b3_thread_match (19:0x UTC): on Home the sum-up hid her thread question, so a later "Yes" picked the
-    Dubai thread up unasked (a silent merge). Now the question is said with the sum-up, a plain yes to the either/or is
-    asked again, and "It's new." offers the deeper look without restating the question."""
+    Dubai thread up unasked (a silent merge). Now the question is said with the sum-up. B4-fix3 F18 ("ask once at most",
+    31 Dec): a plain yes to it picks the thread up, aloud ("Back to …"), and is never asked again; "It's new." offers
+    the deeper look without restating the question."""
     await _kept_dubai(finance, tmp_path)
     session, wire, manager, _ = golden(finance)
     manager.threads = ThreadStore(tmp_path)
@@ -239,10 +241,11 @@ async def test_a3_on_home_her_thread_question_follows_the_sum_up_and_a_yes_is_as
         await _turn(session, wire, "Our clients there keep asking for local support")
         said = await _turn(session, wire, "We'd want it running before March")
         assert said == [f"Sounds like the real question is whether to open an office in Dubai before March. {ASKS}"]
-        said = await _turn(session, wire, "Yes")
-        assert said == ["Sorry, which one: pick up Dubai office, or start this as a new discussion?"], said
-        assert not manager.session(session.session_id).floor.in_meeting  # never merged on a guess
-        said = await _turn(session, wire, "It's new.")
+        said = await _turn(session, wire, answer)
+        if answer == "Yes":
+            assert said[0].startswith("Back to Dubai office"), said
+            assert manager.session(session.session_id).floor.in_meeting
+            return
         # B3-fix5 C4: she names the new discussion at once (its own title), then the offer; never the question again
         assert said[0] == "Okay, a new discussion: Dubai office (before March).", said
         assert said[-1] == "Want a deeper look? I can have the team work on it.", said

@@ -91,7 +91,7 @@ def _view(request: Request) -> dict[str, Any]:
         "in_use": {
             "preset": preset.id if active else LOCAL_PRESET,
             "label": preset.label if active else local.label,
-            "model": choice.model if active else settings.ollama_chat_model,
+            "model": choice.model if active else settings.local_chat_model,
             "verified": active,
             "local": not active,
         },
