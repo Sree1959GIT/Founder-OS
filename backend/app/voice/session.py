@@ -62,6 +62,7 @@ from app.conversation.floor_back import (
 )
 from app.conversation.manager import (
     DEEPER,
+    DEEPER_AGAIN,
     ONCE_A_MEETING,
     TEAM_COMING,
     ConversationManager,
@@ -2461,6 +2462,8 @@ class VoiceSession:
             return asked is None or asked.kind != "close_next" or bool(self._turns_running or self._hearing)
         if item.text.endswith(DEEPER) and item.turn not in (None, self.current_turn) and self._in_the_room():
             return True  # B4-fix6: her offer from Home, cut by his "Yes" and held: never made again in the meeting
+        if item.text.endswith((DEEPER, DEEPER_AGAIN)) and floor.talking_to not in (None, HOST):
+            return True  # B4-fix7: he went to an agent before he heard her offer: it comes back with her ("Anyway, …")
         if item.text in TEAM_COMING and item.turn is not self.current_turn:
             return not self.manager.planning(self.session_id)  # B4-fix7 F51: the team has been named since
         closing = floor.state.value in ("closing", "closed")

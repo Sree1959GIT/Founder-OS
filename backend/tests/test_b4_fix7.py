@@ -451,6 +451,33 @@ async def test_f51_the_team_comes_next_is_never_said_after_the_team_was_named(re
         assert session.current_turn is not earlier and session._stale(late), line
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("who", ["Market Scout", "George"])
+async def test_f51_her_offer_never_lands_on_the_agent_he_went_to(finance: Any, who: str) -> None:
+    """CI, 2 Jan: he asks his question and at once for Leo; her offer, now made without waiting for the plan, was said
+    after Leo's "Market Scout here." It comes back when he is back with her."""
+    from app.conversation.manager import DEEPER, DEEPER_AGAIN, RETURN_TO_PROPOSAL
+    from tests.test_meeting_golden import golden, said_after, say, says, texts
+
+    session, wire, _manager, _voices = golden(finance, "always")
+    await session.start()
+    try:
+        await asyncio.sleep(0.05)
+        await say(session, "Can we open dubai office?")
+        await say(session, f"Can I speak to {who}?")
+        await said_after(wire, 0, lambda t: " here. " in t, 15)
+        await asyncio.sleep(1.0)
+        lines = says(wire)
+        opened = next(i for i, (_w, t) in enumerate(lines) if " here. " in t)
+        assert not [t for w, t in lines[opened:] if w == "advisor"], lines
+        mark = len(lines)
+        await say(session, "Back to the Advisor")
+        await said_after(wire, mark, lambda t: t.endswith((RETURN_TO_PROPOSAL, DEEPER, DEEPER_AGAIN)), 15)
+        assert not [t for t in texts(wire)[:mark] if t.endswith((DEEPER, DEEPER_AGAIN))]
+    finally:
+        await session.close()
+
+
 # --- F53: one waiting line; Leo joins this meeting --------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_f53_one_waiting_line_for_a_question_to_the_market(replay: Any) -> None:
