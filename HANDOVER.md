@@ -51,7 +51,7 @@ Replay 47 of 65 (56 on ed21237); `measure_strata.py --meeting`: first sound with
 2. **Decided discussions stay separate.** If you decided "Hire a CFO" and start it again, the new one is still "Hire a CFO (2)", so the decision on record is not reopened by accident. Good?
 
 ### B4-fix7: checks
-@@CHECKS@@
+- Running (full suite, simulated meetings, browser tests, CI); the results come here.
 
 ### B4-fix7: Windows re-test (start `run.bat` first, then Strata, then load the model; leave both open)
 1. **Replay, all parts** (about half an hour, typed, in a folder of its own). **Expected:** 65 of 65, or a reason on each line that fails. Send `report.md` if any line fails.

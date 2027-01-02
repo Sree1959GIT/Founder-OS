@@ -71,6 +71,8 @@ def asked(manager: Any, session: Any) -> str:
 async def to_the_boardroom(session: Any, wire: Any, manager: Any) -> None:
     await say(session, DUBAI)  # B3 0.4: summed up and offered at once, never "Is that right?"
     await wait_for(lambda: asked(manager, session) == "deeper", 15)
+    # B4-fix7: her question is open before it is said (F51); he answers what he has heard
+    await wait_for(lambda: any("deeper look" in t or "dig into that" in t for t in texts(wire)), 15)
     await say(session, "Sure, go on")
     await wait_for(lambda: asked(manager, session) == "team", 15)
     await say(session, "That's okay")
