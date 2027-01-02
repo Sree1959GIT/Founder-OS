@@ -46,9 +46,9 @@ Replay 47 of 65 (56 on ed21237); `measure_strata.py --meeting`: first sound with
 - **Meera hands the floor back:** "Thanks, George. Over to you, Sreedhar."
 - **Roadmap:** the "Fix it" step and the one-click start are noted in `docs/MODEL_ROADMAP.md`; nothing is built.
 
-### B4-fix7: Questions for founder (the safe default is in; say if you want it otherwise)
-1. **The "still with you" lines.** You decided on one waiting line for each wait. To keep every silence under 3 s on a slow turn I added up to two short ones for each part of a long wait, only where no piano plays. Keep them, or rather silence?
-2. **Decided discussions stay separate.** If you decided "Hire a CFO" and start it again, the new one is still "Hire a CFO (2)", so the decision on record is not reopened by accident. Good?
+### B4-fix7: Questions for founder (both answered 2 Jan: keep as built)
+1. **The "still with you" lines.** You decided on one waiting line for each wait. To keep every silence under 3 s on a slow turn I added up to two short ones for each part of a long wait, only where no piano plays. **Founder, 2 Jan: keep the lines.**
+2. **Decided discussions stay separate.** If you decided "Hire a CFO" and start it again, the new one is still "Hire a CFO (2)", so the decision on record is not reopened by accident. **Founder, 2 Jan: yes, a new one with "(2)".**
 
 ### B4-fix7: checks
 - **Failing first:** the new tests (`backend/tests/test_b4_fix7.py`, `test_meeting_replay.py`, `test_replay_script.py`) fail on 968a47b, except the few that guard what must stay. The whole "priya" part is played with a planner slower than your answers: on 968a47b only 9 of its 16 lines come out right, now all do, the team runs, and the discussion holds its findings. **You asked for a test that passes on ed21237: it fails there too**, because the fault was already there; only the speed of your model hid it.
