@@ -331,7 +331,7 @@ class Player:
         reply = next((x for x in real if self.mine and x.turn == self.mine), real[0] if real else None)
         if reply is not None:
             row.answer_ms = (reply.at - sent) * 1000
-        if len([x for x in heard if holding(x.text) and not JOINS.search(x.text)]) > 1:
+        if len([x for x in heard if holding(x.text) and not JOINS.search(x.text) and not goes_on(x.text)]) > 1:
             row.faults.append("more than one waiting line")
         row.who = FIRST.get(real[0].who, real[0].who) if real else "nobody"
         row.said = real[0].text if real else ""
@@ -393,6 +393,13 @@ def holding(line: str) -> bool:
     from app.conversation.manager import is_hold
 
     return is_hold(line) or is_waiting_line(line) or bool(JOINS.search(line))
+
+
+def goes_on(line: str) -> bool:
+    """B4-fix7 D1: where no piano plays, a long wait goes on with "I'm still with you.": right, never over 3 s quiet."""
+    from app.conversation.floor_back import is_still_line
+
+    return is_still_line(line)
 
 
 def scored(line: str) -> bool:

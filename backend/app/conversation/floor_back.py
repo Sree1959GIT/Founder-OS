@@ -1,6 +1,7 @@
 """B4-fix4 F38 (31 Dec evening: George finished and nobody spoke until "Hello Meera"): nobody has the floor, so Meera
 takes it back within about 2 s with one short line that hands it to the owner. A line of code's own, never a model's:
-varied, never the same twice running, and always a question, so that the silence after it is his to think in.
+varied, never the same twice running, and it says that the floor is his, so that the silence after it is his to think in
+(founder answer 3, 2 Jan: "Over to you, Sreedhar.").
 """
 
 from __future__ import annotations
@@ -10,15 +11,11 @@ import re
 FLOOR_BACK_S = 1.8  # the quiet after an agent's last word before she takes the floor back
 WAIT_MUSIC_S = 2.5  # the quiet in a wait (after the one holding line) before the piano plays
 
+_AFTER_HER = ("Over to you{name}.", "The floor is yours{name}.", "Back to you{name}.")
 _AFTER_AGENT = (
-    "Thanks, {who}. What would you like to look at next?",
-    "Thank you, {who}. Would you like to hear from anyone else?",
-    "Thanks, {who}. Where shall we go from here?",
-)
-_AFTER_HER = (
-    "What would you like to look at next?",
-    "Who would you like to hear from next?",
-    "Where shall we go from here?",
+    "Thanks, {who}. Over to you{name}.",
+    "Thank you, {who}. The floor is yours{name}.",
+    "Thanks, {who}. Back to you{name}.",
 )
 _CONCUR = (
     "Thanks{who}. So, back to the findings: do you agree with them so far?",
@@ -28,21 +25,27 @@ _HELD = (
     "Thanks{who}. Shall we go on with the findings?",
     "Thank you{who}. Shall we carry on with the findings?",
 )
-_ENDS = tuple(line.rsplit(". ", 1)[-1].lower().rstrip("?") for line in (*_AFTER_AGENT, *_AFTER_HER, *_CONCUR, *_HELD))
+_ENDS = tuple(line.rsplit(". ", 1)[-1].lower().rstrip("?") for line in (*_CONCUR, *_HELD))
+_HIS = re.compile(
+    r"(?i)(?:thank(?:s| you), [\w' -]{1,30}\. )?(?:over to you|the floor is yours|back to you)(?:, [\w' -]{1,30})?[.!]?"
+)
 
 
-def floor_line(at: int, who: str = "", waiting: str = "") -> str:
-    """Her line: after the agent `who` ("": after a line of her own). `waiting`: "concur" (her question on the findings
-    still stands), "held" (the findings round was paused for his question), or "". `at` turns the wording."""
+def floor_line(at: int, who: str = "", waiting: str = "", name: str = "") -> str:
+    """Her line: after the agent `who` ("": after a line of her own), to the owner `name`. `waiting`: "concur" (her
+    question on the findings still stands), "held" (the findings round was paused for his question), or "". `at` turns
+    the wording."""
     if waiting in ("concur", "held"):
         lines = _CONCUR if waiting == "concur" else _HELD
         return lines[at % len(lines)].format(who=f", {who}" if who else "")
     lines = _AFTER_AGENT if who else _AFTER_HER
-    return lines[at % len(lines)].format(who=who)
+    return lines[at % len(lines)].format(who=who, name=f", {name}" if name else "")
 
 
 def is_floor_line(text: str) -> bool:
     """One of these lines, as said (the replay and the checks: it is not an answer to him)."""
+    if _HIS.fullmatch(text.strip()):
+        return True
     said = text.strip().lower().rstrip("?")
     return len(said.split()) <= 16 and said.endswith(_ENDS)
 
@@ -82,6 +85,26 @@ _A_QUESTION = re.compile(
 )
 
 
+# B4-fix7 D1: where no piano plays (Home, a one-to-one), a wait that goes on past the waiting line never falls silent
+STILL_HERE = ("I'm still with you{name}. I want to get this right.", "Nearly there{name}. Thank you for waiting.")
+STILL_PLANNING = (
+    "I'm still working out who should look at this with us.",
+    "Nearly there{name}. I'm just settling who joins us.",
+)
+_STILL = re.compile(
+    "|".join(re.escape(x).replace(r"\{name\}", r"(?:, [\w' -]{1,30})?") for x in (*STILL_HERE, *STILL_PLANNING)), re.I
+)
+
+
+def is_long_hold(text: str) -> bool:
+    return bool(_LONG_HOLD.fullmatch(text.strip()))
+
+
+def is_still_line(text: str) -> bool:
+    """One of the lines that follow the waiting line in a long wait (the replay: not a second waiting line)."""
+    return bool(_STILL.fullmatch(text.strip()))
+
+
 def is_question(text: str) -> bool:
     """Does he ask something that is to be worked out ("What are the options", with or without its question mark)?"""
     said = text.strip()
@@ -92,7 +115,7 @@ def is_waiting_line(text: str) -> bool:
     """A line that says only "wait": no answer yet. A line with more in it ("Hold on, George says we can afford it") is
     an answer."""
     said = text.strip().replace("\u2019", "'")
-    if _AT_WORK.match(said) or _LONG_HOLD.fullmatch(said):
+    if _AT_WORK.match(said) or _LONG_HOLD.fullmatch(said) or _STILL.fullmatch(said):
         return True
     if not _WAIT.search(said):
         return False
@@ -108,8 +131,8 @@ def hands_over(text: str) -> bool:
 
 
 _GO_AHEAD = re.compile(
-    r"(?i)\b(?:go (?:ahead|on)|i'm listening|(?:the floor|it)'s yours|you have the floor|fire away|"
-    r"back to you(?:, [\w' -]{1,30})?)[.!]*$"
+    r"(?i)\b(?:go (?:ahead|on)|i'm listening|you have the floor|fire away|"
+    r"(?:the floor|it)(?:'s| is) yours(?:, [\w' -]{1,30})?|(?:back|over) to you(?:, [\w' -]{1,30})?)[.!]*$"
 )
 _NOT_CAUGHT = re.compile(r"(?i)\b(?:didn't|did not) (?:quite )?(?:catch|get|follow|hear)\b|\bsay (?:it|that) again\b")
 NOT_CAUGHT_EITHER = "I'm still not with you, sorry. Can you put it another way?"

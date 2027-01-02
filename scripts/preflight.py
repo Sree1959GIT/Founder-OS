@@ -43,6 +43,8 @@ def check_strata(settings: Settings) -> list[str]:
     if models is None:
         how = "run.bat starts it" if settings.strata_start_command.strip() else "start it when run.bat says so"
         return [f"[OK]      Chat: Strata, {where}. Not running yet: {how}, after the voice models."]
+    if not models:  # B4-fix7 F50: its window alone takes no GPU memory
+        return [f"[OK]      Chat: Strata, {where}. It is open with no model loaded: load it after the voice models."]
     lines = [f"[OK]      Chat: Strata, {where}"]
     if settings.local_llm_model not in models:
         have = ", ".join(models) or "nothing yet"
@@ -50,7 +52,7 @@ def check_strata(settings: Settings) -> list[str]:
             f"[MISSING] Strata does not list {settings.local_llm_model}. It lists: {have}.",
             "          Load that model in Strata, or set LOCAL_LLM_MODEL in .env to one it lists.",
         ]
-    lines.append("[WARN]    Strata is running before FounderOS: it takes the GPU memory the voice models need.")
+    lines.append("[WARN]    Strata is running before FounderOS: its model takes the GPU memory the voice models need.")
     lines.append("          Close Strata first; start it after FounderOS.")
     return lines
 

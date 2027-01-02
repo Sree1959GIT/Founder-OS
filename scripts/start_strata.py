@@ -94,7 +94,8 @@ def run(
     """What happened, in lines for the window."""
     if settings.llm_provider != "strata":
         return []
-    if running_models(settings, get) is not None:
+    open_already = running_models(settings, get)
+    if open_already:
         return [
             "[WARN] Strata was already running, so it took its GPU memory before the voice models.",
             "       For the best voice: close Strata, run run.bat again, and start Strata last.",
@@ -103,7 +104,9 @@ def run(
     loaded = wait_for_voice(get, sleep)
     lines = [] if loaded else ["[WARN] The voice models are not loaded yet; see the FounderOS backend window."]
     command = settings.strata_start_command.strip()
-    if loaded and command:
+    if open_already is not None:  # B4-fix7 F50: open with no model loaded: the right order
+        lines.append(f"Now load {settings.local_llm_model} in Strata.")
+    elif loaded and command:
         try:
             launch(command)
         except (OSError, ValueError) as exc:

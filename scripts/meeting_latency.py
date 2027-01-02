@@ -17,7 +17,7 @@ from typing import Any
 
 import httpx
 from meeting_sim import Backend, local_env, wait_for_strata
-from replay_meetings import CONCUR, HOST, OPENS, Player, Row, Step
+from replay_meetings import CONCUR, HOST, OPENS, Player, Row, Step, holding
 
 LIMIT_S = 3.0  # the founder's mark (1 Jan), for the first sound and for a silence
 SETTLE_S = 4.0  # how long it listens after the last sound: longer than the mark, or a silence at the end is missed
@@ -42,16 +42,20 @@ class Sound:
 
 
 def longest_silence(sent: float, until: float, sounds: list[Sound], his: list[float]) -> float:
-    """The longest stretch between `sent` and `until` with no sound. `his`: the moments a line that hands him the floor
-    ended; the quiet that follows one is not counted."""
-    longest, quiet_from, last_end = 0.0, sent, None
+    return silence(sent, until, sounds, his)[0]
+
+
+def silence(sent: float, until: float, sounds: list[Sound], his: list[float]) -> tuple[float, float]:
+    """The longest stretch between `sent` and `until` with no sound, and when it began. `his`: the moments a line that
+    hands him the floor ended; the quiet that follows one is not counted."""
+    longest, began, quiet_from, last_end = 0.0, sent, sent, None
     for sound in [*sorted(sounds, key=lambda s: s.start), Sound(until, until)]:
         his_own = last_end is not None and any(abs(at - last_end) < 0.05 for at in his)
-        if not his_own:
-            longest = max(longest, min(sound.start, until) - quiet_from)
+        if not his_own and min(sound.start, until) - quiet_from > longest:
+            longest, began = min(sound.start, until) - quiet_from, quiet_from
         if last_end is None or sound.end >= last_end:
             quiet_from = last_end = max(sound.end, sent)
-    return longest
+    return longest, began
 
 
 class Listener(Player):
@@ -81,6 +85,16 @@ class Listener(Player):
             elif not message.get("on") and self.piano is not None:
                 self.piano.end, self.piano = now, None
 
+    def waiting(self, since: int) -> str:
+        """B4-fix7 D1: the waiting lines said from the line number `since` on, and how long each one was."""
+        said = []
+        for i, (first, text) in enumerate(self.words[since:], since):
+            after = self.words[i + 1][0] if i + 1 < len(self.words) else len(self.sounds)
+            voice = [s for s in self.sounds[first:after] if s.end != float("inf")]
+            if holding(text) and voice:
+                said.append(f'"{text}" {max(s.end for s in voice) - min(s.start for s in voice):.1f} s')
+        return ", ".join(said) or "none"
+
     def his(self) -> list[float]:
         """When the lines that ask him something, or tell him to go ahead, had been said."""
         from app.conversation.floor_back import hands_over
@@ -109,11 +123,14 @@ async def play(base: str, measure: Any) -> list[tuple[Row, float]]:
         for step in TURNS:
             if reader.done():
                 raise RuntimeError("FounderOS closed the connection")
-            sent = time.perf_counter()
+            sent, said = time.perf_counter(), len(player.words)
             row = await player.play(ws, "meeting", step, step.limit)
-            quiet = longest_silence(sent, time.perf_counter(), player.sounds, player.his())
+            quiet, began = silence(sent, time.perf_counter(), player.sounds, player.his())
             rows.append((row, quiet))
             measure.say(turn_line(len(rows), row, quiet))
+            measure.say(
+                f"     waiting line: {player.waiting(said)}; the longest silence began after {began - sent:.1f} s"
+            )
         reader.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await reader

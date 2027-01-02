@@ -467,9 +467,15 @@ def _agents(words: str, resolve: Callable[[str], str | None]) -> list[str]:
 
 def team_answer(text: str, resolve: Callable[[str], str | None]) -> TeamAnswer | None:
     """What the founder said back to the proposed team. None: not about the team (an ordinary turn)."""
+    from app.conversation.classifier import talk_target
+    from app.conversation.team_voice import without_others
+
     words = plain(text)
     if not words:
         return None
+    alone = without_others(text)
+    if alone != text and (asked := resolve(talk_target(alone) or "")) not in (None, HOST):
+        return TeamAnswer("edit", add=[str(asked)])  # B4-fix7 F53: "… Market Scout with others present": in the team
     if _HOLD.match(words):
         return TeamAnswer("hold")
     just = _JUST.match(words)
@@ -499,8 +505,10 @@ def consents(text: str, resolve: Callable[[str], str | None]) -> bool:
 def team_edit(text: str, resolve: Callable[[str], str | None]) -> TeamAnswer | None:
     """B3-fix3 item 4a: an explicit change to the proposed team ("Add People & Ops and Regulatory & Tax.", "Without
     Market Scout", "Just the Financial Analyst"), read by rule; a name said on its own is not one here."""
+    from app.conversation.team_voice import without_others
+
     words = plain(text)
-    if not (_ADD.search(words) or _DROP.search(words) or _JUST.match(words)):
+    if not (_ADD.search(words) or _DROP.search(words) or _JUST.match(words) or without_others(text) != text):
         return None
     answer = team_answer(text, resolve)
     return answer if answer is not None and answer.action == "edit" else None

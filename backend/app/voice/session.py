@@ -48,7 +48,18 @@ from app.conversation.agree import the as meet_the
 from app.conversation.classifier import by_rules as lane_rules
 from app.conversation.classifier import intent_of, is_filler, is_noise, plain
 from app.conversation.floor import finish_answer, finish_or_stop
-from app.conversation.floor_back import WAIT_MUSIC_S, floor_line, hands_over, is_floor_line, is_waiting_line, once_more
+from app.conversation.floor_back import (
+    LONG_HOLDS,
+    STILL_HERE,
+    STILL_PLANNING,
+    WAIT_MUSIC_S,
+    floor_line,
+    hands_over,
+    is_floor_line,
+    is_long_hold,
+    is_waiting_line,
+    once_more,
+)
 from app.conversation.manager import DEEPER, ONCE_A_MEETING, ConversationManager, change_reminder, hold_lines, is_hold
 from app.conversation.manager import RESUME as GO_ON
 from app.conversation.names import mend_names
@@ -558,6 +569,7 @@ class VoiceSession:
         if self.config.spec11:
             self._spawn(self._team_waits())
             self._spawn(self._floor_watch())
+            self._spawn(self._still_with_him())
         self.warming = self._spawn(asyncio.to_thread(self._warm_acks))
         self._spawn(self._keep_holding_lines())
         await self._set_state("listening" if self.config.mode == "duplex" else "idle")
@@ -591,14 +603,18 @@ class VoiceSession:
         if keep is None:
             return
         self._kept_for = self.meeting.profiles.load().first_name or ""
+        first = True  # B4-fix7 D1: her long line for a first question, which can come at once: made before all else
         for speaker in [HOST, *(v.speaker for v in self.meeting.cast.everyone() if v.speaker != HOST)]:
             for line in hold_lines(self._kept_for, hers=speaker == HOST):
-                for _ in range(20):  # at most 2 s
+                for _ in range(0 if first else 20):  # at most 2 s
                     if self._current is None and not self._turns_running:
                         break
                     await asyncio.sleep(0.1)
                 with contextlib.suppress(Exception):
                     await asyncio.to_thread(keep, line, self.meeting.cast.voice(speaker))
+                if first:
+                    logger.info("The waiting line for a first question is ready: {!r}", line)
+                first = False
 
     def _warm_acks(self) -> None:
         for line in ACKS:
@@ -2107,11 +2123,23 @@ class VoiceSession:
             who = agent if agent and agent != HOST and self._agent_answer_coming(agent) else speaker
             ready = getattr(self.tts, "ready", None)
             audio = ready(text, self.meeting.cast.voice(who)) if ready is not None else None
+            if audio is None and ready is not None and is_long_hold(text):
+                # B4-fix7 D1: another long one that is ready, before one that the busy voice still has to make
+                for other in hold_lines(self._kept_for or "", hers=who == HOST)[: len(LONG_HOLDS)]:
+                    audio = ready(other, self.meeting.cast.voice(who)) if is_long_hold(other) else None
+                    if audio is not None:
+                        text = other
+                        break
             if now - quiet_from >= hold_s + (HOLD_GRACE_S if making else 0) and not self.quiet:
+                since = now - self._ends.get(turn.id, now) if turn is not None else 0.0
                 if audio is not None:
-                    await self._play_held(text, turn, who, audio, waits)
+                    length = audio.size / OUT_RATE
+                    if await self._play_held(text, turn, who, audio, waits):
+                        logger.info("Waiting line {:.1f} s after his words, {:.1f} s long, from memory: {!r}",
+                                    since, length, text)  # fmt: skip
                     return
                 if not making:
+                    logger.info("Waiting line {:.1f} s after his words, not ready, made now: {!r}", since, text)
                     await self._say("conversation", text, None, turn, keep=True, first=True, script=True, hold=True,
                                     speaker=who)  # fmt: skip
                     return
@@ -2129,12 +2157,12 @@ class VoiceSession:
 
     async def _play_held(
         self, text: str, turn: TurnMetric | None, speaker: str, audio: np.ndarray, waits: Callable[[], bool]
-    ) -> None:
+    ) -> bool:
         item = _Say("conversation", text, None, turn, self.epoch, True, speaker=speaker, script=True, hold=True)
         item.shown = text
         async with self._sending:
             if item.epoch != self.epoch or not waits() or self._wait_is_over(turn):
-                return  # (a line of the answer went first)
+                return False  # (a line of the answer went first)
             if turn is not None:
                 self._waited.add(turn.id)
                 self._turn_said.add(turn.id)
@@ -2142,6 +2170,7 @@ class VoiceSession:
             await self._set_state("speaking")
             await self._play(audio, item.epoch)
             self._played(item)
+            return True
 
     async def _ack_if_silent(self, turn: TurnMetric, run_id: str) -> None:
         # B1e item 4: the acknowledgement is the turn's one holding line: after `hold_s` (6 s), never at 0.8 s
@@ -2721,10 +2750,12 @@ class VoiceSession:
         without a line or music. Something on its way: the piano, once the one holding line is over. Nothing on its way
         and the last word was not a question to him: Meera takes the floor back with one short line. After a question
         the quiet is his: he is thinking. The seat he selected stays selected."""
-        quiet_since, mine, lines = self.clock(), False, 0
+        quiet_since, mine, lines, of = self.clock(), False, 0, 0
         while True:
             await asyncio.sleep(0.1)
             session, now = self.manager.session(self.session_id), self.clock()
+            if of != self._turns_taken:  # B4-fix7: his sentence starts a wait of its own: her waiting line comes first
+                of, quiet_since = self._turns_taken, now
             live = self.config.floor_back_s > 0 and self._live(session)
             if not live or self.speaking() or self._current is not None or self._hearing or self._owner_speaking():
                 quiet_since = now
@@ -2750,10 +2781,48 @@ class VoiceSession:
             who = "" if last.speaker == HOST or not replied else first_name(last.speaker) or cast_name(last.speaker)
             waiting = session.floor.waiting
             why = "concur" if waiting is not None and waiting[1] == "concur" else "held" if self._agenda_held else ""
-            line, lines = floor_line(lines, who, why), lines + 1
+            line, lines = floor_line(lines, who, why, self.meeting.profiles.load().first_name or ""), lines + 1
             logger.info("The floor was empty for {:.1f} s: she takes it back", quiet)
             quiet_since = now
             await self._say("conversation", line, None, None, keep=True, script=True, final=True)
+
+    async def _still_with_him(self) -> None:
+        """B4-fix7 D1 (2 Jan: 4.6 s of silence after the first question): where the piano never plays (Home, a
+        one-to-one), a wait that goes on `wait_music_s` after the last line gets one short line, and a second one if it
+        is very long: never more than about 3 s of silence. The meeting has its piano (`_floor_watch`)."""
+        quiet_since, said, of = self.clock(), 0, -1
+        while True:
+            await asyncio.sleep(0.1)
+            m, now = self.manager, self.clock()
+            session = m.session(self.session_id)
+            planning = m.planning(self.session_id)
+            waits = self._turns_running > 0 or self._answers_due() or planning
+            still = self.quiet or session.paused or session.floor.hushed or m.basic_badge or self._live(session)
+            talks = self.speaking() or self._current is not None or self._hearing or self._owner_speaking()
+            if self.config.floor_back_s <= 0 or not waits or still or talks:
+                quiet_since = now
+                continue
+            if of != self._turns_taken:
+                said, of = 0, self._turns_taken
+            last = self._last_played
+            if last is None or self._played_at_turn < self._turns_taken:
+                continue  # his sentence has had no line yet: the waiting line comes first (`_hold`)
+            asked = hands_over(last.words or last.text) and not self._turns_running
+            lines = STILL_PLANNING if planning else STILL_HERE
+            if asked or said >= len(lines) or now - quiet_since < self.config.wait_music_s:
+                continue
+            name = self.meeting.profiles.load().first_name
+            line, said, quiet_since = lines[said].format(name=f", {name}" if name else ""), said + 1, now
+            logger.info("The wait goes on, {:.1f} s of quiet: {!r}", self.config.wait_music_s, line)
+            agent = session.floor.talking_to
+            who = agent if agent and agent != HOST and self._agent_answer_coming(agent) else HOST
+            ready = getattr(self.tts, "ready", None)
+            audio = ready(line, self.meeting.cast.voice(who)) if ready is not None else None
+            if audio is not None:  # the voice engine may be busy too
+                await self._play_held(line, None, who, audio, lambda: True)
+                continue
+            await self._say("conversation", line, None, self.current_turn, keep=True, first=True, script=True,
+                            hold=True, speaker=who, kind="still")  # fmt: skip
 
     def _waits_on_him(self) -> bool:
         """The only lines on their way wait for his answer to what she asked."""

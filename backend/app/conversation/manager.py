@@ -85,7 +85,7 @@ from app.conversation.counsel import (
 from app.conversation.decision_text import PUT_AS_CHOICE, clean, thing_only, which
 from app.conversation.floor import COVERED, KEEP_GOING, TIME_OFFER, TO_OPTIONS, Floor, FloorState
 from app.conversation.floor import recap as floor_recap
-from app.conversation.floor_back import LONG_HOLDS, is_question
+from app.conversation.floor_back import LONG_HOLDS, STILL_HERE, STILL_PLANNING, is_question, is_waiting_line
 from app.conversation.handoff import explain_request, named_agents, offered_agent, without_switch_talk
 from app.conversation.intent import LIMITED, IntentRouter, TurnState, Understood, check, no_model, safety
 from app.conversation.record import MeetingRecord
@@ -270,8 +270,9 @@ def is_hold(line: str) -> bool:
 
 def hold_lines(name: str, *, hers: bool = True) -> list[str]:
     """Every holding line as it is said to this owner (the voice keeps them ready, B4-fix5 F45; B4-fix6 D1: the longer
-    ones for a new question first)."""
-    return [line.format(name=f", {name}" if name else "") for line in (*LONG_HOLDS[0 if hers else 1 :], *HOLD_LINES)]
+    ones for a new question first; B4-fix7 D1: then hers for a wait that goes on)."""
+    lines = (*LONG_HOLDS[0 if hers else 1 :], *HOLD_LINES, *((*STILL_HERE, *STILL_PLANNING) if hers else ()))
+    return [line.format(name=f", {name}" if name else "") for line in lines]
 
 
 # B4-fix6 D2: how she gives a raised hand the floor
@@ -5088,6 +5089,7 @@ class ConversationManager:
         plain: list[str] = []
         for line in lines:
             parts = [x for x in re.split(r"(?<=[.!?])\s+", line.strip()) if x.strip() and not _DUMP.match(x)]
+            parts = [x for x in parts if not is_waiting_line(x)]  # B4-fix7 F53: he has had his one waiting line
             fresh = [x for x in parts if not _already(_norm(x), said)]
             if fresh:
                 kept.append(" ".join(fresh))

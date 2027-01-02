@@ -16,7 +16,7 @@ from app.api.settings import ai_model_in_use, cloud_usable, with_local_agents
 from app.config import Settings
 from app.conversation import basic_mode
 from app.deps import ProbesDep, SettingsDep, watched_model
-from app.llm.local_health import NOT_CHECKED, LocalState
+from app.llm.local_health import ANSWERING, NOT_CHECKED, LocalState
 from app.llm.local_openai import LocalOpenAIProvider
 from app.llm.model_list import ModelListStore
 from app.llm.router import LLMRouter
@@ -85,10 +85,12 @@ def strata_notice(
         else:
             text = f"{ready}Now start Strata with {local.model}."
         return ModelNotice(kind="start_strata", text=text)
-    if health.before_voice and voice is not None and voice.uses_gpu():
+    loaded_first = health.before_voice and health.state in ANSWERING  # B4-fix7 F50: it has answered, so it is loaded
+    if loaded_first and voice is not None and voice.uses_gpu():
         return ModelNotice(
             kind="restart_strata",
-            text="Strata started before FounderOS and took the GPU memory first, so voice will be slow. "
+            text=f"{local.model} was loaded in Strata before FounderOS and took the GPU memory first, so voice will be "
+            "slow. "
             "Close Strata and start it again, with FounderOS open.",
         )
     return None

@@ -63,7 +63,9 @@ class LocalModelHealth:
         self.on_answering: Callable[[], None] = lambda: None  # B4b, F10: "My full model is back.", ready or slow
         # F3: were the voice models loaded when it came up? (it takes the GPU memory that is free when it loads)
         self.voice_loaded: Callable[[], bool] = lambda: True
+        # B4-fix7 F50 (2 Jan: the warning came with no model loaded in Strata): the model itself, never the window alone
         self.before_voice = False
+        self._refused = False  # it is listed, but said at once that it cannot answer: it is not loaded yet
         self._slow_turns = 0
         self._misses = 0
         self._changed = asyncio.Event()
@@ -103,18 +105,18 @@ class LocalModelHealth:
         return self.state in (LocalState.OFF, LocalState.LOADING) and self.detail != NOT_CHECKED
 
     def no_answer(self, detail: str = "it does not answer") -> None:
-        self.before_voice = False
+        self.before_voice = self._refused = False
         self._to(LocalState.OFF, detail)
 
     def listed(self, model: str, models: list[str]) -> None:
         """What `/v1/models` said."""
         self._misses = 0
-        if self.state is LocalState.OFF:
-            self.before_voice = not self.voice_loaded()
         if model not in models:
+            self.before_voice = False
             have = ", ".join(models) or "nothing yet"
             self._to(LocalState.LOADING, f"{model} is not loaded; the server lists: {have}")
         elif self.state in (LocalState.OFF, LocalState.LOADING):
+            self.before_voice = not self.voice_loaded()
             self._to(LocalState.WARMING_UP, f"{model} is loaded; waiting for its first answer")
 
     def answered(self, first_word_s: float | None = None) -> None:
@@ -164,12 +166,17 @@ class LocalModelHealth:
             return 2.0
         if self.owner_waiting():
             return 0.5  # his own turn is the first answer
+        early = not self.voice_loaded()
         try:
             first = await server.probe(PROBE)
         except LLMError as exc:
             self.detail = f"it does not answer yet: {exc}"
+            if "in time" not in str(exc):
+                self._refused, self.before_voice = True, False
             return 5.0
         if first is not None:  # None: a real call took its place
+            if self._refused:  # loaded since the last look
+                self._refused, self.before_voice = False, early
             self.answered(first)
         return 1.0
 
