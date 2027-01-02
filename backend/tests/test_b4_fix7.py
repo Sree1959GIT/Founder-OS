@@ -396,6 +396,18 @@ async def test_f28_the_piano_still_plays_while_the_team_works(replay: Any) -> No
     assert replay.session.music_on
 
 
+@pytest.mark.parametrize("seed", [61, 71, 81, 87, 95, 121, 135])
+def test_f28_a_discussion_picked_up_has_its_piano_at_his_next_question(
+    seed: int, finance: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Found by the meeting-flow checker: after "Back to …" nobody is introduced, and the piano held back for the way
+    in stayed away while he waited for his next answer: more than 3 s of silence."""
+    from tests.meeting_flow import play
+
+    ear = play(seed, finance, tmp_path / "threads", monkeypatch)
+    assert not ear.faults, "\n".join(ear.faults[:3])
+
+
 def test_f28_the_replay_keeps_the_meeting_that_has_just_opened() -> None:
     """Its "music at the wrong moment" of 2 Jan: the turn that opened the meeting reports after it ("open_meeting" still
     empty), and the replay took him to be on Home while the team worked to the piano."""

@@ -1513,6 +1513,8 @@ class VoiceSession:
         turn = TurnMetric(session_id=self.session_id, mode=self.config.mode, text=text, speech_ms=speech_ms)
         turn.stt_ms = stt_ms
         self._turns_taken += 1
+        if "to the boardroom" not in self._arriving_in_room:
+            self._arriving_in_room = ""  # B4-fix7 F28: "Back to …": nobody is introduced, he is in the room already
         self._turn_no[turn.id] = self._turns_taken
         self.metrics.turns.append(turn)
         self.current_turn = turn
@@ -2807,7 +2809,9 @@ class VoiceSession:
             session = m.session(self.session_id)
             planning = m.planning(self.session_id)
             waits = self._turns_running > 0 or self._answers_due() or planning
-            still = self.quiet or session.paused or session.floor.hushed or m.basic_badge or self._live(session)
+            # (on the way into the room the piano is held back, F28: then the line is hers there too)
+            piano = self._live(session) and not self._arriving_in_room
+            still = self.quiet or session.paused or session.floor.hushed or m.basic_badge or piano
             talks = self.speaking() or self._current is not None or self._hearing or self._owner_speaking()
             if self.config.floor_back_s <= 0 or not waits or still or talks:
                 quiet_since = now
