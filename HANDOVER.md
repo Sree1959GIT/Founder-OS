@@ -6,10 +6,10 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch, draft PR [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (merge after PR #30)
-**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3; B4-fix5 answered the re-test of B4-fix4, B4-fix6 answered the re-test of B4-fix5, and B4-fix7 (below) answers the re-test of B4-fix6: IN PROGRESS.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3; B4-fix5 answered the re-test of B4-fix4, B4-fix6 answered the re-test of B4-fix5, and B4-fix7 (below) answers the re-test of B4-fix6: FINISHED, AWAITING FOUNDER.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
 
 ### B4-fix7: the founder's real-model re-test of B4-fix6 (session start 2 Jan 2027, 05:10 UTC), same branch and PR
-**Status: IN PROGRESS.** Bugs and the regression only, on this branch (PR #31); PR #30 is not touched. Fake providers only; `.env` not read. `main` (docs only, PR #34) is merged in.
+**Status: FINISHED, AWAITING FOUNDER.** F51, F52, D1, F28, F53, F50 and Meera's hand-back line are done, each with a test. **Nothing here ran on Windows with a GPU, real Strata or real voices.** CI: the checks of the newest commit on PR #31. Next: your re-test below. B4c is not started. Bugs and the regression only, on this branch (PR #31); PR #30 is not touched. Fake providers only; `.env` not read. `main` (docs only, PR #34) is merged in.
 
 ### B4-fix7: Progress (a resumed session continues after the last ticked line; finished items are not redone)
 - [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; `main` merged in; feedback recorded; start-order note in the roadmap.
@@ -20,8 +20,8 @@
 - [x] F53 two waiting lines; "with others present"
 - [x] F50 the start-order banner
 - [x] Meera hands the floor back clearly
-- [ ] Fake replay that reproduces F51; full suite, simulated meetings, HANDOVER finished
-- [ ] CI 5/5 on the newest commit
+- [x] Fake replay that reproduces F51; full suite, simulated meetings, HANDOVER finished
+- [ ] CI 5/5 on the newest commit (running; this session watches it and fixes what fails)
 
 ### B4-fix7: Founder feedback (2 Jan, real-model re-test of B4-fix6 on 968a47b, Windows, RTX 4080 12 GB, Strata, Qwen4, right start order)
 Tick a box when the fix is committed with a test that failed on 968a47b.
@@ -51,7 +51,14 @@ Replay 47 of 65 (56 on ed21237); `measure_strata.py --meeting`: first sound with
 2. **Decided discussions stay separate.** If you decided "Hire a CFO" and start it again, the new one is still "Hire a CFO (2)", so the decision on record is not reopened by accident. Good?
 
 ### B4-fix7: checks
-- Running (full suite, simulated meetings, browser tests, CI); the results come here.
+- **Failing first:** the new tests (`backend/tests/test_b4_fix7.py`, `test_meeting_replay.py`, `test_replay_script.py`) fail on 968a47b, except the few that guard what must stay. The whole "priya" part is played with a planner slower than your answers: on 968a47b only 9 of its 16 lines come out right, now all do, the team runs, and the discussion holds its findings. **You asked for a test that passes on ed21237: it fails there too**, because the fault was already there; only the speed of your model hid it.
+- **Replay with fake models:** every part passes, now with a slow planner as well.
+- **Full backend suite** (on 42f2c2f): 3672 passed, 1 skipped, 0 failed. Only a browser test and this page changed after that commit.
+- **Simulated meetings** (`meeting_sim.py --fake --strict`): all 102 scripts pass, run here in parts. **Random meetings:** 240 pass. They found one fault of this fix, now gone: after "Back to ..." the piano stayed away while you waited for the next answer.
+- **Browser tests:** all 45 pass. One of them now tidies up the discussion it opens, because a dropped subject raised again is the same discussion (F52). **Frontend:** not changed; lint, types, tests and build pass in CI.
+- **Older tests changed on purpose:** three in `test_fix_round4.py` and `test_spec12_golden.py`. A plain yes no longer needs the model, introductions are said as written, and the tests answer her offer only after it was said.
+- **Known, older, not fixed here:** if you say "Close the meeting" right after "Put it as a choice for me: should we do what?", it is taken as the decision, and Home then shows a discussion called "Close the meeting". It is in 968a47b too.
+- **Not checked here:** Windows, a GPU, real Strata, your model, real voices. D1's 3 s is proved only by your `--meeting`.
 
 ### B4-fix7: Windows re-test (start `run.bat` first, then Strata, then load the model; leave both open)
 1. **Replay, all parts** (about half an hour, typed, in a folder of its own). **Expected:** 65 of 65, or a reason on each line that fails. Send `report.md` if any line fails.
