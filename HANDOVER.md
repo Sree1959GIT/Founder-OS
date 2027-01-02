@@ -6,7 +6,35 @@
 > Spec: `docs/PRD.md` · Session protocol: `docs/GOAL_PROMPT.md` · Repo rules: `CLAUDE.md`
 
 ## B4b: understanding and memory (**Major**), branch `claude/b4b-understanding-memory`, based on the B4a branch, draft PR [Sree1959GIT/Founder-OS#31](https://github.com/Sree1959GIT/Founder-OS/pull/31) (merge after PR #30)
-**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3; B4-fix5 answered the re-test of B4-fix4, and B4-fix6 (below) answers the re-test of B4-fix5: FINISHED, AWAITING FOUNDER.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+**Session start 24 Dec 2026, 16:25 UTC. Status: B4b was finished on 25 Dec (CI 5/5 green on 09cec8e); the founder tested it, B4-fix1 answered that test, B4-fix2 answered the re-test of B4-fix1, B4-fix3 answered the re-test of B4-fix2, and B4-fix4 with the B4 hardening (below) answers the re-test of B4-fix3; B4-fix5 answered the re-test of B4-fix4, B4-fix6 answered the re-test of B4-fix5, and B4-fix7 (below) answers the re-test of B4-fix6: IN PROGRESS.** Scope: the B4b row of section 11 and sections 6, 7.6, 7.7, 7.8 and 9 of [docs/design/B4_MEETING_ENGINE.md](docs/design/B4_MEETING_ENGINE.md). B4b is a Major gate: stop after its PR; B4c is not started. Fake providers only; `.env` not read.
+
+### B4-fix7: the founder's real-model re-test of B4-fix6 (session start 2 Jan 2027, 05:10 UTC), same branch and PR
+**Status: IN PROGRESS.** Bugs and the regression only, on this branch (PR #31); PR #30 is not touched. Fake providers only; `.env` not read. `main` (docs only, PR #34) is merged in.
+
+### B4-fix7: Progress (a resumed session continues after the last ticked line; finished items are not redone)
+- [x] Start: HANDOVER, PRD §8/§12 and MODEL_ROADMAP read; `main` merged in; feedback recorded; start-order note in the roadmap.
+- [ ] F51 his yes starts the team
+- [ ] F52 one decision, one discussion
+- [ ] D1 no silence over 3 s after the first question
+- [ ] F28 piano: every path
+- [ ] F53 two waiting lines; "with others present"
+- [ ] F50 the start-order banner
+- [ ] Meera hands the floor back clearly
+- [ ] Fake replay that reproduces F51; full suite, simulated meetings, HANDOVER finished
+- [ ] CI 5/5 on the newest commit
+
+### B4-fix7: Founder feedback (2 Jan, real-model re-test of B4-fix6 on 968a47b, Windows, RTX 4080 12 GB, Strata, Qwen4, right start order)
+Tick a box when the fix is committed with a test that failed on 968a47b.
+
+Replay 47 of 65 (56 on ed21237); `measure_strata.py --meeting`: first sound within 1.5 s everywhere, longest silence 4.6 s on the first question; FounderOS GPU memory 1.61 GB, flat. Passed (must not regress): George "can we afford it" (not priced yet, no extra speaker), "Park it... I'm asking Priya" -> Priya (F46), Arjun by name, pickup (Dubai three backup / Pick that), Home phrases, basic mode, memory.
+- [ ] F51 (REGRESSION, serious). His consent no longer starts the team. "Should we hire a part-time CFO?" ok; "Yes" -> "Want me to dig deeper into that? I can have the team put some work behind it."; "That's fine" -> the roster question again. The team never runs, and everything after it breaks: "Keep it open for later" -> "a new discussion was made: Hire a part-time CFO"; "Continue the part-time CFO discussion" starts from zero; "Victor, what's your take?" -> sent to the boardroom; "Close the meeting" -> "There's no meeting open."; the team round lists who she'd bring in. Expected: yes / that's fine / ok / sure / go ahead start the team.
+- [ ] F52. Keep open / continue never makes a second discussion. Home shows "Hire a part time CFO" (1 Jan) and "Hire a part-time CFO" (31 Dec) as two, and "Hire a CFO (2)"; the replay's Home showed "Dubai office (3)". Continue reopens the existing one; a near-identical title is the same discussion.
+- [ ] D1 (not met). Longest silence 4.6 s after the first question. The longer first waiting line must really play (log which line played and its length), and no gap over 3 s may follow it.
+- [ ] F28 (third time). Piano at "Let's go to the boardroom" / "Let's head to the boardroom" ("music at the wrong moment"). Find every path that plays it and test each.
+- [ ] F53. "What do we know about the market?" -> two waiting lines; "I want to speak to Market Scout with others present" -> "the meeting was left" (expected: Leo joins this meeting).
+- [ ] F50. The start-order banner ("Strata started before FounderOS...") came although Strata had no model loaded and Qwen was loaded after FounderOS. Only when the model was loaded first.
+- Answers to B4-fix6's questions: (1) Meera's short fixed line to a raised hand: keep. (2) The selected seat stays selected after raised hands: keep. (3) Meera's line about 2 s after George with no hand up: decided after the voice check; for now it must hand the floor back clearly ("Over to you, Sreedhar."). (4) "With medium confidence": keep.
+- Note (not built now): the start-order warning prominent with a "Fix it" step, and a one-click start; in `docs/MODEL_ROADMAP.md`, "Planned after B4".
 
 ### B4-fix6: the founder's evening re-test of B4-fix5 (session start 1 Jan 2027, 14:45 UTC), same branch and PR
 **Status: FINISHED, AWAITING FOUNDER.** D1, D2 and every item (F46, F42, F47, F48, F28, F49 a-d, the replay tool) are done, each with a test. **Nothing here ran on Windows with a GPU, real Strata or real voices:** the 3 s of D1 is proved only by your `--meeting`, and your model's answers only by your replay. CI: the checks of the newest commit on PR #31. Next: your re-test below. B4c is not started. Bugs and the founder's two decisions (D1, D2) only, on this branch (PR #31); PRs #30 and #34 are not touched. Fake providers only; `.env` not read. `main` was already merged in.
