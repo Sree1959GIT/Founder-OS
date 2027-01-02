@@ -427,7 +427,10 @@ _GO = re.compile(
     r"that's (?:ok|okay|alright|all right|great)|that is (?:ok|okay|alright)|it's (?:ok|okay|fine)|alright|all right|"
     r"sounds (?:ok|okay|fine|great)|works for me|fine by me|"
     r"no one else|nobody else|no,? that's fine|go|go ahead|let's go|let's do it|let's start|start|start it|"
-    r"please do|do it|carry on|go on|thanks|thank you|bring them in|that's the team|approve|approved|run it)\b"
+    r"please do|do it|carry on|go on|thanks|thank you|bring them in|that's the team|approve|approved|run it|"
+    # B4-fix7 F51: "… or is that enough?" is how his model asks it
+    r"(?:that's |that is |it's )?(?:enough|plenty)|absolutely|definitely|of course|certainly|let's do (?:that|this)|"
+    r"please)\b"
     r"[\s.!,]*)+$",
     re.I,
 )
@@ -484,6 +487,13 @@ def team_answer(text: str, resolve: Callable[[str], str | None]) -> TeamAnswer |
     if named and len(words.split()) <= 6:
         return TeamAnswer("edit", add=named)  # "Devil's Advocate." on its own: add them
     return None
+
+
+def consents(text: str, resolve: Callable[[str], str | None]) -> bool:
+    """B4-fix7 F51: a plain yes to the team, in any of his words ("That's fine.", "Okay, go.", "That's enough."); "No"
+    to "Anyone else, or fewer?" is read by `team_answer` alone."""
+    answer = team_answer(text, resolve)
+    return answer is not None and answer.action == "go" and not is_plain_no(text)
 
 
 def team_edit(text: str, resolve: Callable[[str], str | None]) -> TeamAnswer | None:

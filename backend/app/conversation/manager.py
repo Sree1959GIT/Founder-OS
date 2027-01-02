@@ -146,6 +146,8 @@ HOME_ONLY_KINDS = frozenset(("check", "explore_question"))
 MEETING_HERE = "I'm here. What would you like to go over?"
 DEEPER = "Want a deeper look? I can have the team work on it."  # §1.2: the team only on the owner's yes
 DEEPER_AGAIN = "Shall I have the team dig into that?"  # the offer again, while the first is unanswered
+# B4-fix7 F51: his yes came while the plan is still being made: what she says to it, and to a second one
+TEAM_COMING = ("Good. I'll put the right people together for that.", "Yes, the team comes next.")
 RETURN_TO_PROPOSAL = "Anyway, shall I bring in the team?"  # §5: after a plain question asked during a proposal
 LEFT_THERE = "Okay, we'll leave it there."
 # B3-fix item 15: a second or third decline is worded afresh (the voice drops a line said word for word again)
@@ -3980,7 +3982,7 @@ class ConversationManager:
         that", and the team card's yes approves the team."""
         if not _YES.match(plain(text)):
             return None
-        for run_id in reversed(list(session.deeper)):
+        for run_id in reversed([*session.deeper, *session.offering]):
             run = self.orchestrator.runs.get(run_id)
             if run is not None and self._pending_agreement(run) and run_id not in session.superseded:
                 return Asked(kind="deeper", ref=run_id)
@@ -5128,6 +5130,7 @@ class ConversationManager:
     def end_turn(self, session_id: str) -> dict[str, Any]:
         """B1: the voice's turn is over: the record is written; a brief of it for the screen and the simulator."""
         session = self.session(session_id)
+        self._offer_now(session)
         return self.turn_step.brief(self.turn_step.end(session) if session.begun else self.turn_step.write(session, ""))
 
     # --- B1: the turn step's rules (design part 2.1) ---------------------------------------------------------------
@@ -5179,7 +5182,8 @@ class ConversationManager:
             pick_up = asked.kind == "deeper" and narrow.TAKE_UP.match(
                 text.strip().replace("\u2019", "'")
             )  # B4-fix3 F18
-            return bool(_YES.match(words) or pick_up)
+            # B4-fix7 F51: "That's fine." too: his consent never hangs on a model's reading of it
+            return bool(_YES.match(words) or pick_up or meet.consents(text, self.agent_named))
         if asked.kind in ("intent", "open"):
             return False
         return self._yes_no(asked, text) is not None or meet.agrees(text) or bool(DROP_IT.match(words))
@@ -5984,8 +5988,11 @@ class ConversationManager:
         if thread is None or thread.status in ("decided", "dropped"):
             thread = self.threads.open_twin(run.message) or thread  # B4-fix3 F18: never a second one with its title
         changed = False  # B3-fix4 B3: a thread opened again keeps its date; a new thread or meeting moves it
-        if thread is None or thread.status in ("decided", "dropped"):
-            # B3-fix4 B4: a second thread on the same topic gets a title that tells them apart
+        if thread is None or thread.status == "decided" or (thread.status == "dropped" and not self._same_topic(
+            run.message, thread.title
+        )):  # fmt: skip
+            # B3-fix4 B4: a second thread on the same topic gets a title that tells them apart (F52: one he dropped and
+            # raises again is the same one)
             thread = TopicThread(title=self.threads.distinct_title(run.message), question=run.message)
             changed = True
         if not any(m.run_id == run.run_id for m in thread.meetings):
@@ -7630,8 +7637,18 @@ class ConversationManager:
             return self._agree(session, question, accepted=True)
         run = self.orchestrator.runs.get(asked.ref)
         event = session.deeper.pop(asked.ref, None)
-        if run is None or event is None or run.approval.is_set():
+        if run is None or run.approval.is_set():
             return None
+        if event is None:
+            early = session.offering.get(asked.ref)
+            if early is None or not self._pending_agreement(run):
+                return None
+            # F51: the plan is still being made: his yes is kept, and the team is named as soon as it is ready
+            session.offering[asked.ref] = "yes"
+            session.asked = asked
+            if pending is not None:
+                pending.accepted = True
+            return self._reply(session, rules, TEAM_COMING[early == "yes"], asked.ref)
         if pending is not None:
             pending.accepted = True
         self._propose_team(session, asked.ref, event)
@@ -7734,6 +7751,9 @@ class ConversationManager:
         if self.basic:
             return basic_mode.turn(self, session, text)  # B4b (7.6): no team without a model: saved for later
         restated = meet.restate(text, session.explored)
+        if on is not None and restated.question:
+            # B4-fix7 F52 (2 Jan: "Continue the part-time CFO discussion" started from zero): she picks it up by name
+            restated = meet.Restated(restated.question, f"Back to {on.title}: nothing is decided yet.")
         if not restated.question:
             return self._ask_choice(session, text)  # B4b (6.4): no clean decision, no plan, no thread, no team
         place = meet.place_in(text) or session.explored
@@ -7743,31 +7763,68 @@ class ConversationManager:
         session.proposed_on[run.run_id] = session.thread_id
         # A new decision replaces a pending (or paused) one.
         session.floor.propose(restated.question, run.run_id, accepted=accepted or bool(staying))
-        if self.offer_deeper and not accepted and not staying:
-            # §1.2: the plan is made now, but the team is proposed only after a yes to "Want a deeper look?".
-            session.offering[run.run_id] = "resume" if back else "offer"
+        # §1.2: the plan is made now, but the team is proposed only after a yes to "Want a deeper look?".
+        offers = self.offer_deeper and not accepted and not staying
+        if self.offer_deeper:
+            # B4-fix7 F51 (2 Jan, real model: "Yes" came before the plan was made, answered nothing and was lost; her
+            # offer then answered it, and every yes after that was one question behind: no team ever started): her
+            # question is open from here on, not from when the plan is made
+            session.offering[run.run_id] = ("resume" if back else "offer") if offers else "yes"
+            session.asked = Asked(kind="deeper", ref=run.run_id, text=DEEPER)
         session.agreeing[run.run_id] = restated.line
         if staying:
             session.staying[run.run_id] = staying
         return TurnOutcome(session_id=session.id, reply="", run_id=run.run_id, started_run=True)
 
+    def _offer_now(self, session: Session) -> None:
+        """B4-fix7 F51, D1: her offer needs no plan, so it is said as soon as the turn has its reply ("Sounds like the
+        real question is … Want a deeper look?"), never after the seconds a local model takes to plan (4.6 s of
+        silence on 2 Jan)."""
+        asked = session.asked
+        mode = session.offering.get(asked.ref) if asked is not None and asked.kind == "deeper" else None
+        run = self.orchestrator.runs.get(asked.ref) if asked is not None else None
+        if mode not in ("offer", "resume") or run is None or not self._pending_agreement(run):
+            return
+        if run.run_id in session.superseded or session.quiet:
+            return
+        session.offering[run.run_id] = "offered"
+        self._make_offer(session, run.run_id, mode)
+
+    def planning(self, session_id: str) -> bool:
+        """He has said yes, and the plan of who is needed is still being made."""
+        session = self.session(session_id)
+        return any(
+            mode == "yes" and run not in session.superseded and self._pending_agreement(self.orchestrator.runs.get(run))
+            for run, mode in session.offering.items()
+        )
+
     def _propose_team(self, session: Session, run_id: str, event: AgentEvent) -> None:
         mode = session.offering.pop(run_id, None)
-        if mode is not None:
-            # §1.2: she restates the decision and offers the team; nothing is proposed or run before a clear yes.
-            session.deeper[run_id] = event
-            line = session.agreeing.get(run_id) or meet.restate(self.orchestrator.runs[run_id].message).line
-            offer = mode == "offer" or (self.spec11 and session.team_ran)  # §11.23: no "Anyway, …" after a meeting
-            # B3 Part D (simulator f141_home_decision): the owner talked on past the offer; the next offer is said in
-            # other words, never the same line again (a loop)
-            offers = [said.text for said in session.situation.lines[-6:] if said.text.endswith((DEEPER, DEEPER_AGAIN))]
-            ask = DEEPER_AGAIN if offers and offers[-1].endswith(DEEPER) else DEEPER
-            text = f"{line} {ask}" if offer else RETURN_TO_PROPOSAL
-            if run_id in session.confirmed:
-                text = ask  # §11.31: the intent was confirmed in her own words; no restating it again
-            session.asked = Asked(kind="deeper", ref=run_id, text=ask)
-            self._say(session, text, kind="deeper")
+        if mode == "offered":
+            session.deeper[run_id] = event  # offered already: the team is proposed on his yes
             return
+        if mode in ("offer", "resume"):
+            session.deeper[run_id] = event
+            self._make_offer(session, run_id, mode)
+            return
+        self._name_team(session, run_id, event)
+
+    def _make_offer(self, session: Session, run_id: str, mode: str) -> None:
+        """§1.2: she restates the decision and offers the team; nothing is proposed or run before a clear yes."""
+        line = session.agreeing.get(run_id) or meet.restate(self.orchestrator.runs[run_id].message).line
+        offer = mode == "offer" or (self.spec11 and session.team_ran)  # §11.23: no "Anyway, …" after a meeting
+        # B3 Part D (simulator f141_home_decision): the owner talked on past the offer; the next offer is said in
+        # other words, never the same line again (a loop)
+        offers = [said.text for said in session.situation.lines[-6:] if said.text.endswith((DEEPER, DEEPER_AGAIN))]
+        ask = DEEPER_AGAIN if offers and offers[-1].endswith(DEEPER) else DEEPER
+        text = f"{line} {ask}" if offer else RETURN_TO_PROPOSAL
+        if run_id in session.confirmed:
+            text = ask  # §11.31: the intent was confirmed in her own words; no restating it again
+        session.asked = Asked(kind="deeper", ref=run_id, text=ask)
+        self._say(session, text, kind="deeper")
+
+    def _name_team(self, session: Session, run_id: str, event: AgentEvent) -> None:
+        """He wants the team: who is in it, and "Anyone else, or fewer?"."""
         team = [str(i.get("type") or "") for i in event.data.get("team", [])]
         staying = session.staying.get(run_id)
         preset = session.preset.get(run_id)
@@ -8131,6 +8188,8 @@ class ConversationManager:
         """The founder's answer to "Anyone else, or fewer?". Their choice wins, even a team of one."""
         run = self.orchestrator.runs.get(asked.ref)
         answer = meet.team_answer(text, self.agent_named)
+        if answer is None and _YES.match(plain(text)):
+            answer = meet.TeamAnswer("go")  # B4-fix7 F51: "Yes please."
         if run is None or run.plan is None or run.approval.is_set() or answer is None:
             if answer is None and run is not None and not run.approval.is_set():
                 session.asked = asked  # not about the team: the proposal is still open

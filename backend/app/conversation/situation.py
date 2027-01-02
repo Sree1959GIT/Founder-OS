@@ -105,7 +105,8 @@ class Thread:
     depth: str = "quick"  # §2: Quick or Thorough
     focus_after: dict[str, str] = field(default_factory=dict)  # run -> "Let's stay focused on …" after its answer
     proposed_on: dict[str, str | None] = field(default_factory=dict)  # run -> the thread open when it was proposed
-    offering: dict[str, str] = field(default_factory=dict)  # run -> "offer" | "resume" before proposing its team
+    offering: dict[str, str] = field(default_factory=dict)  # run -> "offer" | "resume" (her offer is to be
+    # made), "offered" | "yes" (made; he said yes), until its plan is there
     deeper: dict[str, Any] = field(default_factory=dict)  # run -> its planned team, proposed once the owner says yes
     return_after: dict[str, str] = field(default_factory=dict)  # run -> the paused decision to come back to
     beside: dict[str, str] = field(default_factory=dict)  # agent -> its one-to-one answer beside the team's work

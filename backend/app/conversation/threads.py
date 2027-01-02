@@ -212,8 +212,11 @@ _STOP = frozenset(
 )
 
 
+_PARTED = re.compile(r"\b(part|full|pop)[\s-](time|up)\b", re.I)  # "part time", "part-time" -> "parttime" (F52)
+
+
 def content_words(text: str) -> set[str]:
-    words = re.findall(r"[a-z][a-z'-]+", text.lower())
+    words = re.findall(r"[a-z][a-z'-]+", _PARTED.sub(r"\1\2", text.lower()))
     return {w.rstrip("s") if len(w) > 4 else w for w in words if w not in _STOP and len(w) > 2}
 
 
@@ -320,10 +323,15 @@ def short_title(question: str) -> str:
 _CUT_SHORT = re.compile(r"\b(?:by|to|for|of|with|at|in|on|from|than|about|over|under)$", re.I)
 
 
+_NUMBER = re.compile(r"\s*\(\d+\)\s*$")
+
+
 def title_key(title: str) -> str:
-    """Two titles with the same key are the same discussion: case, hyphens, articles and the "(3)" aside."""
-    words = re.findall(r"[a-z0-9$%€£₹&']+", re.sub(r"\(\d+\)\s*$", "", title.strip()).lower())
-    return " ".join(w for w in words if w not in ("a", "an", "the"))
+    """Two titles with the same key are the same discussion: case, hyphens, articles and the "(3)" aside. B4-fix7 F52:
+    word endings and word breaks too ("Hiring a parttime CFO" is "Hire a part-time CFO")."""
+    words = re.findall(r"[a-z0-9$%€£₹&]+", _NUMBER.sub("", title.strip()).lower().replace("'", ""))
+    kept = [w for w in words if w not in ("a", "an", "the", "our", "now")]
+    return "".join(re.sub(r"(?:ing|ed|es|e|s)$", "", w) if len(w) > 3 else w for w in kept)
 
 
 def broken_title(title: str) -> bool:
@@ -394,6 +402,30 @@ def _substance(thread: TopicThread) -> str:
 def spoken_day(iso: str) -> str:
     """ "14 Dec" """
     return _day(iso)
+
+
+def _take_over(main: TopicThread, other: TopicThread) -> None:
+    """F52: what `other` (older) holds goes to `main`; where both say something, the newer one counts."""
+    main.meetings = [*(m for m in other.meetings if m.run_id not in {x.run_id for x in main.meetings}), *main.meetings]
+    for name in ("team", "introduced", "memos", "open_items", "asked"):
+        setattr(main, name, list(dict.fromkeys([*getattr(main, name), *getattr(other, name)])))
+    main.context = list(dict.fromkeys([*other.context, *main.context]))[-6:]
+    main.owners = {**other.owners, **main.owners}
+    main.created = min(main.created, other.created)
+    main.later = main.later and other.later
+    for name in ("question", "stands", "proposed", "result", "plan"):
+        if not getattr(main, name):
+            setattr(main, name, getattr(other, name))
+    for name in ("what", "why", "limits"):
+        if not getattr(main.intent, name):
+            setattr(main.intent, name, getattr(other.intent, name))
+    for agent, theirs in other.memory.items():
+        mine = main.of(agent)
+        for kind in ("found", "said", "asked", "decided"):
+            own = getattr(mine, kind)
+            own[:0] = [e for e in getattr(theirs, kind) if e.text not in {x.text for x in own}]
+            own.sort(key=lambda e: e.on)
+            del own[:-KEEP_PER_KIND]
 
 
 class ThreadStore:
@@ -549,9 +581,11 @@ class ThreadStore:
     def open_twin(self, question: str) -> TopicThread | None:
         """B4-fix3 F18 (founder rule, 31 Dec): the open thread this question's title already belongs to ("Dubai office"
         and "Dubai office (3)", "Hire a part time CFO" and "Hire a part-time CFO"). A second one is never made: what is
-        new about it goes on that thread. None: a title of its own ("Dubai office (before March)" included)."""
+        new about it goes on that thread. None: a title of its own ("Dubai office (before March)" included).
+        B4-fix7 F52: with none open, the one he dropped (raised again, it is the same discussion)."""
         key = title_key(short_title(question))
-        twin = next((t for t in self.waiting() if title_key(t.title) == key), None)
+        candidates = [*self.waiting(), *(t for t in self.all() if t.status == "dropped")]
+        twin = next((t for t in candidates if title_key(t.title) == key), None)
         if twin is None or title_key(self.distinct_title(question)) != key:
             return None
         return twin
@@ -567,13 +601,57 @@ class ThreadStore:
         on the same topic says what sets it apart ("Dubai office (before March)"), else is numbered."""
         title = short_title(question)
         taken = {t.title.lower() for t in self.all()}
+        if title_key(title) in {title_key(t) for t in taken if not _NUMBER.search(t)}:
+            taken.add(title.lower())  # F52: "Hire a part time CFO" next to "Hire a part-time CFO"
         when = _WHEN.search(question)
         if title.lower() in taken and when is not None and f"{title} ({when.group(0)})".lower() not in taken:
             return f"{title} ({when.group(0)[:1].lower()}{when.group(0)[1:]})"
-        return self._free(title)
+        return self._free(title, taken)
 
-    def _free(self, title: str) -> str:
-        taken = {t.title.lower() for t in self.all()}
+    def merge_twins(self) -> list[tuple[str, str]]:
+        """B4-fix7 F52 (2 Jan: "Hire a part time CFO" and "Hire a part-time CFO" on Home, next to "Hire a CFO (2)"):
+        once at startup, the open threads with near-identical titles, made by earlier versions, become one: the newest,
+        with every meeting, memo and note of the others. Their files are not deleted: they move to `threads/merged`. A
+        number that sets nothing apart any more goes. Returns (old title, title it is now under)."""
+        done: list[tuple[str, str]] = []
+        groups: dict[str, list[TopicThread]] = {}
+        for thread in self.waiting():  # newest first
+            groups.setdefault(title_key(thread.title), []).append(thread)
+        for twins in groups.values():
+            main, *others = twins
+            changed = False
+            for other in others:
+                if not self._set_aside(other):
+                    continue
+                _take_over(main, other)
+                changed = True
+                done.append((other.title, main.title))
+                logger.info("Thread {} ({!r}) is the same as {} ({!r}): one discussion now", other.id, other.title,
+                            main.id, main.title)  # fmt: skip
+            plain = _NUMBER.sub("", main.title)
+            alone = plain.lower() not in {t.title.lower() for t in self._cache.values() if t.id != main.id}
+            if alone and plain != main.title:
+                done.append((main.title, plain))
+                main.title, changed = plain, True
+            if changed:
+                self.save(main, touch=False, retitle=True)
+        return done
+
+    def _set_aside(self, thread: TopicThread) -> bool:
+        path = self._path(thread.id)
+        if path is not None and path.exists():
+            try:
+                (path.parent / "merged").mkdir(parents=True, exist_ok=True)
+                os.replace(path, path.parent / "merged" / path.name)
+            except OSError as exc:  # both stay, as they were
+                logger.warning("Thread {} not merged: {}", thread.id, exc)
+                return False
+        for known in (self._cache, self._marks, self._titles):
+            known.pop(thread.id, None)
+        return True
+
+    def _free(self, title: str, taken: set[str] | None = None) -> str:
+        taken = {t.title.lower() for t in self.all()} if taken is None else taken
         if title.lower() not in taken:
             return title
         n = 2

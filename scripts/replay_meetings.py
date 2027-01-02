@@ -67,6 +67,7 @@ NOT_PRICED = r"(?i)not priced|days (?:a|per) week|monthly fee"  # the part-time 
 AFFORDED = r"(?i)\byes,|\bwe can afford|\byou can afford|3 thousand|three thousand"  # (that is the Dubai pilot's)
 # her question when a discussion with the same subject is open: "Yes" to it picks that discussion up
 PICK_UP = re.compile(r"(?i)\bpick (?:it|that|this|.{3,40}) (?:back )?up\b.*\?|\bsomething new\?|\bis this new\?")
+DUBAI = r"Dubai office(?! \()"  # one discussion, so no number after it (B4-fix7 F52)
 PICKED_UP = r"Back to |Welcome back"
 
 
@@ -115,11 +116,11 @@ PARTS: dict[str, list[Step]] = {
         Step("Can the team look at a CFO option?", HOST, never=r"(?i)whether to can"),
     ],
     "pickup": [
-        Step("Should we open an office in Dubai?", HOST, must=r"Dubai office \(3\)"),
-        Step("Yeah, three backup", HOST, must=r"Back to Dubai office \(3\)", never=NOT_HEARD, others=True, limit=240.0),
+        Step("Should we open an office in Dubai?", HOST, must=DUBAI),
+        Step("Yeah, three backup", HOST, must="Back to " + DUBAI, never=NOT_HEARD, others=True, limit=240.0),
         *PARK,
-        Step("Should we open an office in Dubai?", HOST, must=r"Dubai office \(3\)"),
-        Step("Pick that.", HOST, must=r"Back to Dubai office \(3\)", never=NOT_HEARD, others=True, limit=240.0),
+        Step("Should we open an office in Dubai?", HOST, must=DUBAI),
+        Step("Pick that.", HOST, must="Back to " + DUBAI, never=NOT_HEARD, others=True, limit=240.0),
         *PARK,
     ],
     "priya": [
@@ -200,6 +201,7 @@ class Player:
         self.base, self.settle = base, settle
         self.lines: list[Line] = []
         self.meeting: str | None = None
+        self.opened = False  # a discussion opened since his last sentence: its own "turn" comes after it (F28)
         self.outcomes = 0
         self.last = 0.0
         self.music_on_home = False
@@ -224,14 +226,19 @@ class Player:
         elif kind == "heard" and self.awaits:
             # what was said before the app had his sentence, or is numbered as an earlier one's, answers that one
             self.awaits, self.mine, self.mark = False, str(msg.get("id") or ""), len(self.lines)
+            self.opened = False
         elif kind == "turn" and isinstance(msg.get("outcome"), dict):
             self.outcomes += 1
             table = msg["outcome"].get("open_meeting")
-            self.meeting = table.get("run_id") if isinstance(table, dict) else None
+            over = msg["outcome"].get("meeting") in ("closed", "kept")
+            if isinstance(table, dict):
+                self.meeting = table.get("run_id")
+            elif over or not self.opened:
+                self.meeting = None
             self.selected = str(msg["outcome"].get("selected") or self.selected)
             self.seats = [str(x) for x in msg["outcome"].get("seats") or []]
         elif kind == "meeting":  # the discussion opens (or is picked up): it is at the table from here on
-            self.meeting = str(msg.get("run_id") or "") or self.meeting
+            self.meeting, self.opened = str(msg.get("run_id") or "") or self.meeting, True
         elif kind == "music":
             self.piano_on = msg.get("on") is True
             self.music_on_home = self.music_on_home or (self.piano_on and self.meeting is None)
@@ -408,10 +415,17 @@ def is_floor_line(line: str) -> bool:
     return hers(line)
 
 
+FAKE_PLAN_S = 4.0  # B4-fix7 F51: planning a team takes his model longer than he waits before he says "Yes"
+
+
 def fake_strata() -> Any:
     """For --fake: a small Strata on this computer whose understanding is as poor as on 31 December: every question is a
-    new decision, "park" keeps the meeting, all the rest is unclear."""
+    new decision, "park" keeps the meeting, all the rest is unclear; and which plans as slowly as his (2 January)."""
     from tests.fake_strata import FakeStrata
+
+    class SlowToPlan(FakeStrata):
+        def _wait(self, body: dict[str, Any]) -> float:
+            return FAKE_PLAN_S if "agent_type" in json.dumps(body["messages"]) else super()._wait(body)
 
     def reply(body: dict[str, Any]) -> str:
         words = str(body["messages"][-1]["content"])
@@ -427,11 +441,12 @@ def fake_strata() -> Any:
             out = {"action": "memo_or_keep_open", "memo": "keep", "reply": ""}
         return json.dumps({**out, "confidence": 0.95})
 
-    return FakeStrata(reply=reply, schema=False).__enter__()
+    return SlowToPlan(reply=reply, schema=False).__enter__()
 
 
 def seed_dubai(data_dir: Path) -> None:
-    """The discussion that was open on 31 December: "Dubai office (3)"."""
+    """The discussion that was open on 31 December: "Dubai office (3)" (there is no other, so Home says "Dubai office",
+    B4-fix7 F52)."""
     from app.conversation.threads import MeetingRef, ThreadStore
 
     store = ThreadStore(data_dir / WORKSPACE / "threads")

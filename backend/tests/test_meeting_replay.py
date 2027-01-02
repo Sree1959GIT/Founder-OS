@@ -12,6 +12,7 @@ against his own model.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import json
 import re
@@ -166,6 +167,79 @@ def answered_by(lines: list[tuple[str, str]]) -> str:
     """Who answered: the first to say anything but her announcement that someone joins."""
     said = [(who, t) for who, t in lines if not re.search(r"is joining us\.|has joined\.$", t)]
     return said[0][0] if said else ""
+
+
+# --- 2 January: his yes started no team (B4-fix7 F51) ---------------------------------------------------------------
+def _priya_part() -> list[Any]:
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    import replay_meetings
+
+    return replay_meetings.PARTS["priya"]
+
+
+async def test_2_january_the_whole_priya_part_with_a_planner_slower_than_he_is(replay: Replay) -> None:
+    """His sentences in his order; the plan takes longer than he waits before "Yes" (his model that day). On 968a47b
+    "Yes" answered nothing, every yes after it was one question behind, and no team ever started."""
+    replay.manager.orchestrator.dev_plan_s = 5.0
+    steps = _priya_part()
+    lines = await replay.say("Should we hire a part-time CFO?")
+    assert "deeper look?" in " ".join(t for _w, t in lines), lines  # her offer does not wait for the plan
+    lines = await replay.say("Yes", waits_s=12)
+    assert not any("deeper look?" in t or "dig into that?" in t for _w, t in lines), lines
+    for words in ("That's fine", "Yes", "Okay"):  # said before or after she names the team: never lost
+        if replay.meeting:
+            break
+        await replay.say(words, waits_s=12)
+        with contextlib.suppress(AssertionError, TimeoutError):
+            await replay.opened()
+    cfo = await replay.opened()
+    run = replay.manager.orchestrator.runs[cfo]
+    assert run.approved and "part-time CFO" in run.message
+    for _ in range(300):
+        if run.result is not None:
+            break
+        await asyncio.sleep(0.1)
+    thread = next(t for t in replay.manager.threads.all() if t.title == "Hire a part-time CFO")
+    assert any(m.found for m in thread.memory.values()), thread
+    for step in steps[3:]:
+        if step.card:
+            lines = await replay.press({"type": "left_boardroom"})
+            lines = await replay.press({"type": "open_thread", "id": thread.id})
+            assert "Back to" in " ".join(t for _w, t in lines) or replay.meeting == cfo, lines
+            continue
+        lines = await replay.say(step.say, waits_s=12)
+        said = " ".join(t for _w, t in lines)
+        if step.who and step.who != "selected":
+            assert answered_by(lines) == step.who, (step.say, lines)
+        assert not step.never or not re.search(step.never, said), (step.say, lines)
+        if step.stays:
+            assert replay.meeting == cfo, step.say
+    assert replay.meeting is None and thread.status == "kept"
+    assert sorted(replay.titles()) == ["Dubai office (3)", "Hire a part-time CFO"]
+
+
+@pytest.mark.parametrize("yes", ["Yes", "Yes please.", "That's fine", "Ok", "Sure", "Go ahead", "Yes, go ahead."])
+async def test_f51_every_yes_to_both_questions_starts_the_team(replay: Replay, yes: str) -> None:
+    """Her first question answered before the plan is made, her second one ("Anyone else, or fewer?") after it."""
+    replay.manager.orchestrator.dev_plan_s = 2.0
+    await replay.manager.turn(replay.session.session_id, "Should we hire a part-time CFO?")
+    replay.manager.router.understand = _never_asked  # his yes never hangs on the model
+    first = await replay.manager.turn(replay.session.session_id, yes)
+    assert first.reply and "?" not in first.reply, first.reply  # "Good. I'll put the right people together for that."
+    run = replay.manager.orchestrator.runs[first.run_id]
+    for _ in range(100):
+        if replay.state.asked is not None and replay.state.asked.kind == "team":
+            break
+        await asyncio.sleep(0.05)
+    assert replay.state.asked.kind == "team"
+    second = await replay.manager.turn(replay.session.session_id, yes)
+    assert second.go_to == "boardroom" and run.approved, second
+
+
+async def _never_asked(*_args: Any, **_kw: Any) -> Any:
+    raise AssertionError("the model was asked to read his yes")
 
 
 # --- 1 January: the founder's re-test of B4-fix4, his sentences in his order ------------------------------------------

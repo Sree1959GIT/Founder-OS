@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,12 @@ def test_a_part_runs_and_writes_its_report(part: str, tmp_path: Path, capsys: An
     assert "Graphics memory at the start: FounderOS 2.40 GB, card 9.00 GB of 12.00 GB." in report
     assert "at the end: your FounderOS is not open" in report
     assert "sk-never" not in out + report
+    if part == "priya":  # B4-fix7 F51: his yes started the team (the planner takes 4 s here), and it found something
+        kept = [json.loads(p.read_text(encoding="utf-8")) for p in (tmp_path / "out" / "data").rglob("thr_*.json")]
+        [cfo] = [t for t in kept if t["title"] == "Hire a part-time CFO"]
+        assert cfo["status"] == "kept" and cfo["meetings"], cfo
+        assert any(agent["found"] for agent in cfo["memory"].values()), cfo["memory"]
+        assert any(agent["text"] for agent in cfo["result"]["agents"]), cfo["result"]
 
 
 def _row(step: replay.Step, *lines: tuple[str, str]) -> replay.Row:

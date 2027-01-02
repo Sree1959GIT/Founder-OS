@@ -185,6 +185,9 @@ NAME_ROUNDS = 3  # "Did I say it right?" is asked at most this many times
 # The first advisors met when the member asks to meet the team with no decision open (as on the Welcome screen).
 ROSTER = ["financial_analyst", "market_scout", "librarian", "people_ops", "devils_advocate", "memo_writer"]
 COST_CHECK_IN = re.compile(r"We've used about .+ Shall I continue\?$")
+_TO_THE_ROOM = re.compile(
+    r"(?i)\bto the boardroom\b|^(?:okay\W+)?(?:back to|welcome back)\b"
+)  # B4-fix7 F28: the way in
 _NO_MUSIC_OVER = ("say", "turn", "pause", "interrupt")  # B4-fix1 F16: the piano stops before any of these is sent
 SURE_MS = 500.0  # B4-fix2 F6: this much speech is the owner, not a cough: the team's call to the model is cut
 MUSIC_AFTER_S = 1.5  # B4-fix1 F16: the quiet after a line before the piano plays (F28: not in a breath between two)
@@ -614,7 +617,9 @@ class VoiceSession:
                 # F174 / G36: an agreed (or restarted) meeting's own "Let's go to the boardroom." is said once
                 self._go_ok = str(outcome.get("reply") or "")
             # B4-fix6 F28 (1 Jan evening: the piano at "Let's head to the boardroom"): on the way there is no music
-            self._arriving_in_room = str(outcome.get("reply") or "") if self.place != "boardroom" else ""
+            # (B4-fix7: nor when he is looking at the boardroom already: the way in is the line, not the screen)
+            reply = str(outcome.get("reply") or "")
+            self._arriving_in_room = reply if self.place != "boardroom" or _TO_THE_ROOM.search(reply) else ""
             self.place = "boardroom"  # §11.25: the app moves there with this outcome
         if turn:
             message = self._with_seats(message)  # type: ignore[arg-type]
@@ -641,6 +646,8 @@ class VoiceSession:
             return  # F28 (B4b hardening): he has gone Home while an answer is made; never there
         if on and self._arriving_in_room and self.config.floor_back_s > 0:
             return  # B4-fix6 F28: "Let's go to the boardroom." has not been followed by a line in the room yet
+        if on and self._intro_playing():
+            return  # B4-fix7 F28: nor between two introductions
         if on != self.music_on:
             self.music_on = on
             music_log("on" if on else "off", reason)
@@ -1482,7 +1489,6 @@ class VoiceSession:
         turn = TurnMetric(session_id=self.session_id, mode=self.config.mode, text=text, speech_ms=speech_ms)
         turn.stt_ms = stt_ms
         self._turns_taken += 1
-        self._arriving_in_room = ""
         self._turn_no[turn.id] = self._turns_taken
         self.metrics.turns.append(turn)
         self.current_turn = turn
@@ -3717,8 +3723,9 @@ class VoiceSession:
 
     async def _first_audio(self, item: _Say, started: float) -> None:
         now = self.clock()
-        if not item.hold and item.text.strip() != gate.line(self._arriving_in_room):
-            self._arriving_in_room = ""  # B4-fix6 F28: somebody speaks in the room
+        if not item.hold and not item.intro and item.text.strip() not in gate.line(self._arriving_in_room):
+            # B4-fix6 F28: somebody speaks in the room (B4-fix7: the introductions are still the way in)
+            self._arriving_in_room = ""
         if item.turn is not None and not (item.hold or is_waiting_line(item.text) or is_hold(item.text)):
             self._replied.add(item.turn.id)
         if item.offer is not None:
@@ -4010,12 +4017,15 @@ class VoiceSession:
             joined = [a for a in table if a not in seats] + seats[: i + 1]
             self.manager.turn_step.event(state, "introduced", agent=agent)
             if full or agent not in known:
-                await self._say("conversation", voice.intro, run_id, turn, intro=True, about=agent, seats=joined)
-                await self._say("conversation", voice.hello, run_id, turn, intro=True, speaker=agent)
+                # (B4-fix7 F28: as written too: while the team works, the model takes seconds over each of them)
+                await self._say(
+                    "conversation", voice.intro, run_id, turn, intro=True, about=agent, seats=joined, final=True
+                )
+                await self._say("conversation", voice.hello, run_id, turn, intro=True, speaker=agent, final=True)
             else:
                 # B3-fix2 item 11 (15 Dec: "Financial Analyst here." / "Librarian here."): the B2 names
                 name = f"{first_name(agent) or voice.name}, {meet_the(voice.name)}."
-                await self._say("conversation", name, run_id, turn, intro=True, speaker=agent, seats=joined)
+                await self._say("conversation", name, run_id, turn, intro=True, speaker=agent, seats=joined, final=True)
         if any(a not in known for a in seats):
             self.meeting.profiles.update(introduced=sorted(known | set(seats)))
         await self._emit({"type": "meet", "team": seats, "run_id": run_id})
