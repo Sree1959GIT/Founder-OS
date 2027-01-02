@@ -422,6 +422,23 @@ def test_f28_the_replay_keeps_the_meeting_that_has_just_opened() -> None:
     assert player.meeting is None
 
 
+@pytest.mark.asyncio
+async def test_f51_the_team_comes_next_is_never_said_after_the_team_was_named(replay: Any) -> None:
+    """He talks over "I'll put the right people together …": cut lines come again later, this one never once the team
+    is there (found by the older test "What is your name?": she spoke after Leo's answer)."""
+    from app.conversation.manager import TEAM_COMING
+    from app.voice.session import _Say
+
+    await replay.say(*CFO)
+    await replay.opened()
+    session = replay.session
+    earlier = session.current_turn
+    await replay.say("George, can we afford it?")
+    for line in TEAM_COMING:
+        late = _Say("conversation", line, None, earlier, session.epoch, True)
+        assert session.current_turn is not earlier and session._stale(late), line
+
+
 # --- F53: one waiting line; Leo joins this meeting --------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_f53_one_waiting_line_for_a_question_to_the_market(replay: Any) -> None:

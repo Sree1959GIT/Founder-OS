@@ -36,6 +36,39 @@ Replay 47 of 65 (56 on ed21237); `measure_strata.py --meeting`: first sound with
 - Answers to B4-fix6's questions: (1) Meera's short fixed line to a raised hand: keep. (2) The selected seat stays selected after raised hands: keep. (3) Meera's line about 2 s after George with no hand up: decided after the voice check; for now it must hand the floor back clearly ("Over to you, Sreedhar."). (4) "With medium confidence": keep.
 - Note (not built now): the start-order warning prominent with a "Fix it" step, and a one-click start; in `docs/MODEL_ROADMAP.md`, "Planned after B4".
 
+### B4-fix7: what changed (short)
+- **F51, your yes starts the team. The cause was not one of the B4-fix6 changes.** Meera's offer "Want a deeper look?" waited until the plan for the team was ready. A "Yes" said before that was lost, and every later yes then answered the question before it. The fault is older: ed21237 has it too, and it shows whenever the plan takes longer than your answer. On 2 Jan your model was simply slower at that point. Now the offer comes at once, your yes is kept while the plan is being made, and "yes", "that's fine", "ok", "sure", "go ahead", "that's enough" and the like all count, at both questions.
+- **F52, one decision is one discussion.** "Part time", "part-time" and "a part-time" are the same title. Continue and Keep open go back to the discussion that exists. When FounderOS starts it joins open doubles on your Home; nothing is deleted, the older file moves to `threads/merged/`.
+- **D1, silence.** The 4.6 s was the wait for the plan, before the offer; it is gone. The long waiting line is made first at the start, and if its voice file is not ready another long one plays. Where no piano plays, a longer wait gets a short line after 2.5 s of quiet ("I'm still with you, Sreedhar. I want to get this right."). The log says which waiting line played, when, and how long it was; `--meeting` prints the same for each turn, and where the longest silence began.
+- **F28, piano.** Two causes. Real: the piano could start between the lines that bring the team in, while your model was rewording one. Now it cannot start from "Let's go to the boardroom" until the introductions are over, by any way in. False: the replay tool thought you were still on Home after the meeting had opened, and reported music there. Three places in the code can start the piano; each is tested on every way in, and a test fails if a fourth is added.
+- **F53.** "I want to speak to Market Scout with others present" while the team is only proposed adds Leo and starts the meeting; in an open meeting he joins it. "The meeting was left" and the two waiting lines I could not reproduce in a meeting that had really opened, so they most likely followed from F51. As a guard, a waiting sentence inside an agent's own answer is now left out.
+- **F50, start-order banner.** It shows only when the model itself was loaded before FounderOS. Strata open with no model is fine, and the start scripts say so ("Now load ... in Strata.").
+- **Meera hands the floor back:** "Thanks, George. Over to you, Sreedhar."
+- **Roadmap:** the "Fix it" step and the one-click start are noted in `docs/MODEL_ROADMAP.md`; nothing is built.
+
+### B4-fix7: Questions for founder (the safe default is in; say if you want it otherwise)
+1. **The "still with you" lines.** You decided on one waiting line for each wait. To keep every silence under 3 s on a slow turn I added up to two short ones for each part of a long wait, only where no piano plays. Keep them, or rather silence?
+2. **Decided discussions stay separate.** If you decided "Hire a CFO" and start it again, the new one is still "Hire a CFO (2)", so the decision on record is not reopened by accident. Good?
+
+### B4-fix7: checks
+@@CHECKS@@
+
+### B4-fix7: Windows re-test (start `run.bat` first, then Strata, then load the model; leave both open)
+1. **Replay, all parts** (about half an hour, typed, in a folder of its own). **Expected:** 65 of 65, or a reason on each line that fails. Send `report.md` if any line fails.
+
+```powershell
+.venv\Scripts\python.exe scripts\replay_meetings.py
+```
+
+2. **One measured meeting** (about 10 minutes, do not talk meanwhile). **Expected:** PASS: no first sound over 3 s and no silence over 3 s. Send `report.md` either way; it now names the waiting line of each turn.
+
+```powershell
+.venv\Scripts\python.exe scripts\measure_strata.py --meeting
+```
+
+3. **Five minutes by voice, for D2.** In the part-time CFO meeting, ask "George, can we afford it?" and watch for a raised hand while he answers. **Expected:** George finishes; Meera gives the floor to that hand; it makes its point; Meera answers; then the next hand; then "Back to you, Sreedhar." Also listen for the piano on the way to the boardroom (none), and tell me whether you want Meera's line when no hand is up.
+4. **Still untested from before, in this order:** F25, F16, F20 (the B4-fix2 list below), then F7, F8/F9, F11, F14 (the B4-fix1 list below).
+
 ### B4-fix6: the founder's evening re-test of B4-fix5 (session start 1 Jan 2027, 14:45 UTC), same branch and PR
 **Status: FINISHED, AWAITING FOUNDER.** D1, D2 and every item (F46, F42, F47, F48, F28, F49 a-d, the replay tool) are done, each with a test. **Nothing here ran on Windows with a GPU, real Strata or real voices:** the 3 s of D1 is proved only by your `--meeting`, and your model's answers only by your replay. CI: the checks of the newest commit on PR #31. Next: your re-test below. B4c is not started. Bugs and the founder's two decisions (D1, D2) only, on this branch (PR #31); PRs #30 and #34 are not touched. Fake providers only; `.env` not read. `main` was already merged in.
 

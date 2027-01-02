@@ -60,7 +60,15 @@ from app.conversation.floor_back import (
     is_waiting_line,
     once_more,
 )
-from app.conversation.manager import DEEPER, ONCE_A_MEETING, ConversationManager, change_reminder, hold_lines, is_hold
+from app.conversation.manager import (
+    DEEPER,
+    ONCE_A_MEETING,
+    TEAM_COMING,
+    ConversationManager,
+    change_reminder,
+    hold_lines,
+    is_hold,
+)
 from app.conversation.manager import RESUME as GO_ON
 from app.conversation.names import mend_names
 from app.conversation.turn_step import CARRY_ON, COME_BACK, HOLD_FOLLOW_S, VOICE_RULES, turn_log
@@ -2451,6 +2459,8 @@ class VoiceSession:
             return asked is None or asked.kind != "close_next" or bool(self._turns_running or self._hearing)
         if item.text.endswith(DEEPER) and item.turn not in (None, self.current_turn) and self._in_the_room():
             return True  # B4-fix6: her offer from Home, cut by his "Yes" and held: never made again in the meeting
+        if item.text in TEAM_COMING and item.turn is not self.current_turn:
+            return not self.manager.planning(self.session_id)  # B4-fix7 F51: the team has been named since
         closing = floor.state.value in ("closing", "closed")
         if closing and item.kind in AGENDA_KINDS:
             return True

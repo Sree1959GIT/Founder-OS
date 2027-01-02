@@ -216,7 +216,8 @@ async def test_g50_with_a_limited_model_the_rules_carry_on_and_she_says_so_once(
         await say(session, DUBAI)
         await said_after(wire, 0, lambda t: "Want a deeper look?" in t, 15)  # the §1-11 journey still works
         await say(session, "What's our runway?")
-        await asyncio.sleep(0.5)
+        await said_after(wire, 0, lambda t: LIMITED in t, 15)  # (B4-fix7: her offer no longer waits for the plan)
+        await asyncio.sleep(1.0)
         assert sum(LIMITED in t for t in texts(wire)) == 1  # said once
     finally:
         await session.close()
@@ -344,6 +345,13 @@ async def test_g54_a_misheard_turn_brings_one_offer_and_yes_switches(finance: An
         await session.close()
 
 
+def cast_lines() -> list[tuple[str, str]]:
+    """How she introduces each agent, and its hello."""
+    from app.voice.cast import HOST, load_cast
+
+    return [(v.intro, v.hello) for v in load_cast().everyone() if v.speaker != HOST and v.intro and v.hello]
+
+
 async def test_g55_a_scripted_meeting_on_the_generation_path_never_repeats(finance: Any) -> None:
     """§12.12 on the live path: a model words every line; one that tries to repeat itself is caught by code."""
     openers = iter(["Right,", "Okay,", "So,", "Alright,", "Now,", "Good,"] * 40)
@@ -366,6 +374,10 @@ async def test_g55_a_scripted_meeting_on_the_generation_path_never_repeats(finan
         await say(session, "I agree")
         await said_after(wire, 0, lambda t: boardroom.DECIDE_ASK[1:] in t, 30)
         lines = [m["text"] for m in wire.of("say") if m.get("lane") != "answer" and not is_fixed(m["text"])]
+        # B4-fix7: a turn understood by rule and the introductions are said as written (F51, F28), so few lines of a
+        # meeting go to the model: the others are put to the same model here, and none may come twice either
+        said = [line for pair in cast_lines() if pair[0] not in lines for line in pair]
+        lines += [out for out in [await manager.speech.render(x) for x in said] if not is_fixed(out)]
         assert manager.speech.generated >= 5  # the model path was used
         assert len(lines) == len(set(lines)), [t for t in lines if lines.count(t) > 1]
         assert not [t for t in lines if t in spec_examples() - AS_WRITTEN]

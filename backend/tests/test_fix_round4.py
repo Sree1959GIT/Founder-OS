@@ -204,7 +204,8 @@ async def test_f138_when_the_cloud_is_limited_understanding_uses_local_with_the_
     assert len(groq.calls) == 1 and len(local.fake.calls) == 1
     assert local.fake.calls[0]["messages"] == groq.calls[0]["messages"]  # the very same context
     assert router.pool.status(router.pool.rows[0]) == "cooling"
-    again = await manager.turn(session.id, "Yes, that's it")  # the row cools: Local at once, no cloud call
+    # the row cools: Local at once, no cloud call (B4-fix7 F51: a plain yes is read by rule, so he says more than that)
+    again = await manager.turn(session.id, "Our clients there keep asking for local support")
     assert len(groq.calls) == 1 and len(local.fake.calls) == 2 and LIMITED not in again.reply
 
 
